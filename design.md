@@ -82,7 +82,47 @@ A small runtime is required: refcount header, CoW helpers, and a weak side table
 - No existentials (`any P`) and no associated types. Dynamic dispatch is written
   by hand as a struct of function pointers.
 
-### 3.1 Type inference
+### 3.1 Protocols
+
+A protocol is a named set of required free functions, written with `Self` as a
+placeholder for the conforming type:
+
+```
+protocol Hashable {
+    func hash(self: Self) -> u64
+    func eq(a: Self, b: Self) -> bool
+}
+```
+
+- **Conformance is structural.** A type satisfies a protocol if every required
+  function exists, found in the type's module or the protocol's module. There is
+  no conformance declaration. Searching only those two modules keeps conformance
+  coherent: an unrelated third module cannot make a type conform.
+- **Protocols can take type parameters**, which replace associated types for
+  the cases that matter, such as iteration:
+
+  ```
+  protocol Iterator<T> {
+      func next(it: inout Self) -> T?
+  }
+  ```
+
+  `for x in c` works on any `c` that conforms to `Iterator<T>` (or provides an
+  iterator, **OPEN**: an `Iterable<T>` protocol vs. iterating the value
+  directly).
+- **Constraints are written inline only**: `func max<T: Comparable>(a: T, b: T) -> T`.
+  Multiple constraints are written `T: Eq + Hash`. There are no `where` clauses.
+
+### 3.2 Automatic equality and hashing
+
+A struct or enum whose fields and payloads are all `Eq` / `Hash` automatically
+gets field-wise `eq` / `hash`. A hand-written function for that type in its
+module replaces the generated one.
+
+**OPEN**: whether `Comparable` (lexicographic, field order) and a debug-print
+protocol are generated the same way.
+
+### 3.3 Type inference
 
 Local, bidirectional inference. No overloading on return type. This keeps type
 checking linear and avoids Swift's exponential cases.
@@ -190,3 +230,7 @@ The compiler emits **C source**, which is then compiled with a system C compiler
 | 14 | Atomic RC opt-in | `atomic ref` declaration attribute | |
 | 15 | Numeric conversions | Explicit only | Overflow traps in debug |
 | 16 | Loops | `for`-`in` + `while` | |
+| 17 | Protocol conformance | Structural | Functions looked up in the type's module or the protocol's module |
+| 18 | Element types for iteration | Generic protocols (`Iterator<T>`) | Replaces associated types |
+| 19 | Eq/Hash for structs and enums | Generated automatically | Hand-written version replaces it |
+| 20 | Constraint syntax | Inline only, `T: A + B` | No `where` |
