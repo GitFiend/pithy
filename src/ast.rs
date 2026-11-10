@@ -1,0 +1,201 @@
+//! Syntax tree produced by the parser.
+
+use crate::diag::Span;
+
+#[derive(Clone, Debug)]
+pub struct Ident {
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum TypeExpr {
+    Name(Ident),
+    Array(Box<TypeExpr>, u64, Span),
+}
+
+impl TypeExpr {
+    pub fn span(&self) -> Span {
+        match self {
+            TypeExpr::Name(id) => id.span,
+            TypeExpr::Array(_, _, span) => *span,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Module {
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug)]
+pub enum Item {
+    Struct(StructDecl),
+    Enum(EnumDecl),
+    Func(FuncDecl),
+}
+
+#[derive(Debug)]
+pub struct StructDecl {
+    pub name: Ident,
+    pub fields: Vec<(Ident, TypeExpr)>,
+}
+
+#[derive(Debug)]
+pub struct EnumDecl {
+    pub name: Ident,
+    pub variants: Vec<VariantDecl>,
+}
+
+#[derive(Debug)]
+pub struct VariantDecl {
+    pub name: Ident,
+    pub payload: Vec<TypeExpr>,
+}
+
+#[derive(Debug)]
+pub struct FuncDecl {
+    pub name: Ident,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
+    pub body: Block,
+}
+
+#[derive(Debug)]
+pub struct Param {
+    pub name: Ident,
+    pub ty: TypeExpr,
+    pub is_mut: bool,
+}
+
+#[derive(Debug)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum StmtKind {
+    Let { name: Ident, is_const: bool, ty: Option<TypeExpr>, init: Expr },
+    /// `let Enum.Variant(a, b) = init else { ... }`
+    LetElse { pat: Pattern, init: Expr, else_block: Block },
+    /// `target = value`, or `target op= value` when `op` is set.
+    Assign { target: Expr, op: Option<BinOp>, value: Expr },
+    Expr(Expr),
+    If { cond: Expr, then: Block, els: Option<Block> },
+    While { cond: Expr, body: Block },
+    /// `for var of start..end { ... }`
+    For { var: Ident, start: Expr, end: Expr, body: Block },
+    Match { scrutinee: Expr, arms: Vec<Arm> },
+    Return(Option<Expr>),
+    Break,
+    Continue,
+}
+
+#[derive(Debug)]
+pub struct Arm {
+    pub pat: Pattern,
+    pub body: Block,
+}
+
+#[derive(Debug)]
+pub struct Pattern {
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum PatKind {
+    Wildcard,
+    /// `Enum.Variant(a, _, c)`; a `None` binding is `_`.
+    Variant { enum_name: Ident, variant: Ident, bindings: Vec<Option<Ident>> },
+}
+
+#[derive(Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum ExprKind {
+    Int(u64),
+    Float(f64),
+    Bool(bool),
+    Name(String),
+    Field(Box<Expr>, Ident),
+    Index(Box<Expr>, Box<Expr>),
+    Call { callee: Ident, args: Vec<Arg> },
+    /// `recv.name(args)`: a UFCS call, or an enum constructor when `recv` names an enum.
+    MethodCall { recv: Box<Expr>, name: Ident, args: Vec<Arg> },
+    StructLit { name: Ident, fields: Vec<(Ident, Expr)> },
+    ArrayLit(Vec<Expr>),
+    /// `[value; count]`
+    ArrayRepeat(Box<Expr>, u64),
+    Unary(UnOp, Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    Cast(Box<Expr>, TypeExpr),
+}
+
+#[derive(Debug)]
+pub struct Arg {
+    pub is_mut: bool,
+    pub expr: Expr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+impl BinOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+        }
+    }
+
+    pub fn is_arithmetic(self) -> bool {
+        matches!(self, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
+    }
+
+    pub fn is_comparison(self) -> bool {
+        matches!(self, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+    }
+}

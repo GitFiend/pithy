@@ -1,0 +1,53 @@
+// `mut` parameters mutate the caller's place.
+struct Point { x: f32, y: f32 }
+struct Shape { origin: Point, sides: i32 }
+
+function scale(mut p: Point, k: f32) {
+    p.x *= k
+    p.y *= k
+}
+
+function swap(mut a: f32, mut b: f32) {
+    let t = a
+    a = b
+    b = t
+}
+
+function grow(mut s: Shape) {
+    // A `mut` parameter can be lent onward, whole or in part.
+    scale(mut s.origin, 2)
+    s.sides += 1
+}
+
+function bump(mut n: i32): i32 {
+    n += 1
+    return n
+}
+
+function main() {
+    let pt = Point { x: 1, y: 2 }
+    scale(mut pt, 3)
+    print(pt.x)                     // expect: 3
+    print(pt.y)                     // expect: 6
+
+    // Distinct fields are disjoint.
+    swap(mut pt.x, mut pt.y)
+    print(pt.x)                     // expect: 6
+
+    // A receiver whose parameter is `mut` is borrowed mutably.
+    pt.scale(0.5)
+    print(pt.x)                     // expect: 3
+
+    let shapes = [Shape { origin: pt, sides: 3 }, Shape { origin: pt, sides: 4 }]
+    let i = 1
+    scale(mut shapes[i].origin, 10)
+    print(shapes[1].origin.x)       // expect: 30
+    print(shapes[0].origin.x)       // expect: 3
+    grow(mut shapes[0])
+    print(shapes[0].origin.y)       // expect: 3
+    print(shapes[0].sides)          // expect: 4
+
+    let n = 0
+    print(bump(mut n) + bump(mut n))    // expect: 3
+    print(n)                            // expect: 2
+}

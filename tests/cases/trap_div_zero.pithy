@@ -1,0 +1,5 @@
+function main() {
+    let zero = 0
+    print(10 % 3)       // expect: 1
+    print(10 / zero)    // trap: division by zero at
+}

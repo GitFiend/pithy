@@ -1,0 +1,287 @@
+//! Tokeniser.
+//!
+//! Statements end at a newline. The lexer emits a `Newline` token only where a
+//! statement could end: after a token that can finish an expression, and not
+//! while the innermost open bracket is `(` or `[`.
+
+use crate::diag::{Diag, Span};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tok {
+    Ident(String),
+    Int(u64),
+    Float(f64),
+
+    Function,
+    Struct,
+    Enum,
+    Let,
+    Const,
+    Mut,
+    If,
+    Else,
+    While,
+    For,
+    Of,
+    Match,
+    Return,
+    Break,
+    Continue,
+    True,
+    False,
+    As,
+
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Semi,
+    Dot,
+    DotDot,
+    FatArrow,
+    Eq,
+    EqEq,
+    NotEq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Bang,
+    AndAnd,
+    OrOr,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+
+    Newline,
+    Eof,
+}
+
+const KEYWORDS: &[(&str, Tok)] = &[
+    ("function", Tok::Function),
+    ("struct", Tok::Struct),
+    ("enum", Tok::Enum),
+    ("let", Tok::Let),
+    ("const", Tok::Const),
+    ("mut", Tok::Mut),
+    ("if", Tok::If),
+    ("else", Tok::Else),
+    ("while", Tok::While),
+    ("for", Tok::For),
+    ("of", Tok::Of),
+    ("match", Tok::Match),
+    ("return", Tok::Return),
+    ("break", Tok::Break),
+    ("continue", Tok::Continue),
+    ("true", Tok::True),
+    ("false", Tok::False),
+    ("as", Tok::As),
+];
+
+/// Longest first, so `==` wins over `=`.
+const PUNCT: &[(&str, Tok)] = &[
+    ("==", Tok::EqEq),
+    ("!=", Tok::NotEq),
+    ("<=", Tok::Le),
+    (">=", Tok::Ge),
+    ("&&", Tok::AndAnd),
+    ("||", Tok::OrOr),
+    ("=>", Tok::FatArrow),
+    ("..", Tok::DotDot),
+    ("+=", Tok::PlusEq),
+    ("-=", Tok::MinusEq),
+    ("*=", Tok::StarEq),
+    ("/=", Tok::SlashEq),
+    ("%=", Tok::PercentEq),
+    ("(", Tok::LParen),
+    (")", Tok::RParen),
+    ("{", Tok::LBrace),
+    ("}", Tok::RBrace),
+    ("[", Tok::LBracket),
+    ("]", Tok::RBracket),
+    (",", Tok::Comma),
+    (":", Tok::Colon),
+    (";", Tok::Semi),
+    (".", Tok::Dot),
+    ("=", Tok::Eq),
+    ("<", Tok::Lt),
+    (">", Tok::Gt),
+    ("+", Tok::Plus),
+    ("-", Tok::Minus),
+    ("*", Tok::Star),
+    ("/", Tok::Slash),
+    ("%", Tok::Percent),
+    ("!", Tok::Bang),
+];
+
+impl Tok {
+    fn ends_statement(&self) -> bool {
+        matches!(
+            self,
+            Tok::Ident(_)
+                | Tok::Int(_)
+                | Tok::Float(_)
+                | Tok::True
+                | Tok::False
+                | Tok::Return
+                | Tok::Break
+                | Tok::Continue
+                | Tok::RParen
+                | Tok::RBracket
+                | Tok::RBrace
+        )
+    }
+
+    /// How the token is named in a diagnostic.
+    pub fn describe(&self) -> String {
+        match self {
+            Tok::Ident(n) => format!("`{n}`"),
+            Tok::Int(_) | Tok::Float(_) => "a number".into(),
+            Tok::Newline => "end of line".into(),
+            Tok::Eof => "end of file".into(),
+            _ => {
+                let text = KEYWORDS
+                    .iter()
+                    .chain(PUNCT)
+                    .find(|(_, t)| t == self)
+                    .map(|(s, _)| *s)
+                    .unwrap_or("?");
+                format!("`{text}`")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
+pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
+    let b = src.as_bytes();
+    let mut i = 0;
+    let mut toks: Vec<Token> = Vec::new();
+    let mut delims: Vec<u8> = Vec::new();
+    let span = |start: usize, end: usize| Span { start: start as u32, end: end as u32 };
+
+    while i < b.len() {
+        let c = b[i];
+        let start = i;
+        if c == b'\n' {
+            let inside_parens = matches!(delims.last(), Some(b'(' | b'['));
+            if !inside_parens && toks.last().is_some_and(|t| t.tok.ends_statement()) {
+                toks.push(Token { tok: Tok::Newline, span: span(i, i + 1) });
+            }
+            i += 1;
+        } else if c == b' ' || c == b'\t' || c == b'\r' {
+            i += 1;
+        } else if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if c.is_ascii_digit() {
+            let tok = lex_number(src, &mut i).map_err(|msg| Diag::new(span(start, i.max(start + 1)), msg))?;
+            toks.push(Token { tok, span: span(start, i) });
+        } else if c == b'_' || c.is_ascii_alphabetic() {
+            while i < b.len() && (b[i] == b'_' || b[i].is_ascii_alphanumeric()) {
+                i += 1;
+            }
+            let word = &src[start..i];
+            let tok = KEYWORDS
+                .iter()
+                .find(|(k, _)| *k == word)
+                .map(|(_, t)| t.clone())
+                .unwrap_or_else(|| Tok::Ident(word.to_string()));
+            toks.push(Token { tok, span: span(start, i) });
+        } else if let Some((text, tok)) = PUNCT.iter().find(|(p, _)| src[i..].starts_with(p)) {
+            match c {
+                b'(' | b'[' | b'{' => delims.push(c),
+                b')' | b']' | b'}' => {
+                    delims.pop();
+                }
+                _ => {}
+            }
+            i += text.len();
+            toks.push(Token { tok: tok.clone(), span: span(start, i) });
+        } else {
+            let ch = src[i..].chars().next().unwrap();
+            return Err(Diag::new(
+                span(i, i + ch.len_utf8()),
+                format!("unexpected character `{ch}`"),
+            ));
+        }
+    }
+    toks.push(Token { tok: Tok::Eof, span: span(b.len(), b.len()) });
+    Ok(toks)
+}
+
+fn lex_number(src: &str, i: &mut usize) -> Result<Tok, String> {
+    let b = src.as_bytes();
+    let start = *i;
+    let digit_at = |k: usize| b.get(k).is_some_and(|c| c.is_ascii_digit());
+
+    if b[*i] == b'0' && matches!(b.get(*i + 1), Some(b'x' | b'X')) {
+        *i += 2;
+        let digits_start = *i;
+        while *i < b.len() && (b[*i].is_ascii_alphanumeric() || b[*i] == b'_') {
+            *i += 1;
+        }
+        let digits = src[digits_start..*i].replace('_', "");
+        return u64::from_str_radix(&digits, 16)
+            .map(Tok::Int)
+            .map_err(|_| "invalid hexadecimal literal".to_string());
+    }
+
+    let mut is_float = false;
+    while *i < b.len() && (b[*i].is_ascii_digit() || b[*i] == b'_') {
+        *i += 1;
+    }
+    // `0..n` is a range, so a dot only starts a fraction when a digit follows.
+    if b.get(*i) == Some(&b'.') && digit_at(*i + 1) {
+        is_float = true;
+        *i += 1;
+        while *i < b.len() && (b[*i].is_ascii_digit() || b[*i] == b'_') {
+            *i += 1;
+        }
+    }
+    if matches!(b.get(*i), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(b.get(*i + 1), Some(b'+' | b'-')));
+        if digit_at(*i + 1 + sign) {
+            is_float = true;
+            *i += 1 + sign;
+            while digit_at(*i) {
+                *i += 1;
+            }
+        }
+    }
+    if b.get(*i).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
+        while *i < b.len() && (b[*i].is_ascii_alphanumeric() || b[*i] == b'_') {
+            *i += 1;
+        }
+        return Err("invalid number literal".to_string());
+    }
+
+    let text = src[start..*i].replace('_', "");
+    if is_float {
+        match text.parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(Tok::Float(v)),
+            _ => Err("float literal is out of range".to_string()),
+        }
+    } else {
+        text.parse::<u64>()
+            .map(Tok::Int)
+            .map_err(|_| "integer literal is too large".to_string())
+    }
+}

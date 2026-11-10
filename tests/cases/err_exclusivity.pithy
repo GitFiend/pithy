@@ -1,0 +1,17 @@
+struct Point { x: f32, y: f32 }
+
+function both(mut a: Point, mut b: f32) {}
+function two(mut a: i32, mut b: i32) {}
+function one(mut a: i32) {}
+
+function main() {
+    let p = Point { x: 1, y: 2 }
+    both(mut p, mut p.x)        // error: 9:17: error: this `mut` argument overlaps another `mut` argument
+    let v = [1, 2, 3]
+    let i = 0
+    let j = 1
+    two(mut v[i], mut v[j])     // error: 13:19: error: this `mut` argument overlaps
+    two(mut i, mut i)           // error: 14:16: error: this `mut` argument overlaps
+    two(mut i, mut j)
+    one(mut v[i])
+}

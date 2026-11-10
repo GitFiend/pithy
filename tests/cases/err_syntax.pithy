@@ -1,0 +1,14 @@
+function first() {
+    let x = (1 + 2      // error: 3:5: error: expected `)`, found `let`
+    let y = 3
+}
+
+function second() {
+    let a = 1 < 2 < 3   // error: comparison operators cannot be chained
+}
+
+struct Broken { x i32 } // error: expected `:`, found `i32`
+
+function third() {
+    let Shape.Circle(r) = s     // error: a pattern in `let` needs an `else` block
+}

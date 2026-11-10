@@ -1,0 +1,31 @@
+struct Point { x: f32, y: f32 }
+struct Node { value: i32, next: Node }      // error: 2:8: error: type `Node` contains itself by value
+enum Tree { Leaf, Branch([Tree; 2]) }       // error: type `Tree` contains itself by value
+
+function nothing() {}
+function missing(flag: bool): i32 {         // error: function `missing` must return a value of type `i32` on every path
+    if flag { return 1 }
+}
+
+function main() {
+    let a: i32 = 1.5                        // error: expected `i32`, found `f64`
+    let b = 1 + 2.5                         // error: `+` needs operands of the same type, found `i32` and `f64`
+    let c: i8 = 300                         // error: literal `300` does not fit in `i8`
+    let d: u8 = -1                          // error: literal `-1` does not fit in `u8`
+    let e = a + (2 as i64)                  // error: found `i32` and `i64`
+    let f = nothing()                       // error: this call returns no value
+    let p = Point { x: 1 }                  // error: `Point` literal is missing `y`
+    let q = Point { x: 1, y: 2, z: 3 }      // error: struct `Point` has no field `z`
+    print(q.w)                              // error: struct `Point` has no field `w`
+    print(undefined)                        // error: unknown variable `undefined`
+    print(p == q)                           // error: `==` cannot be applied to `Point`
+    print(true + false)                     // error: `+` cannot be applied to `bool`
+    if a { }                                // error: expected `bool`, found `i32`
+    unknown(1)                              // error: unknown function `unknown`
+    nothing(1)                              // error: `nothing` takes 0 argument(s), but 1 were given
+    a + 1                                   // error: this expression is not used
+    break                                   // error: `break` outside of a loop
+    let g: Missing = 1                      // error: unknown type `Missing`
+    let a = 2                               // error: `a` is already declared in this scope
+    return 1                                // error: this function has no return type
+}

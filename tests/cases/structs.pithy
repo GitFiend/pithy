@@ -1,0 +1,36 @@
+// Structs are values: assignment copies.
+struct Point { x: f32, y: f32 }
+
+struct Line {
+    from: Point
+    to: Point
+}
+
+function length_squared(l: Line): f32 {
+    let dx = l.to.x - l.from.x
+    let dy = l.to.y - l.from.y
+    return dx * dx + dy * dy
+}
+
+function main() {
+    let a = Point { x: 1, y: 2 }
+    let b = a
+    b.x = 10
+    print(a.x)                  // expect: 1
+    print(b.x)                  // expect: 10
+
+    let line = Line {
+        from: a,
+        to: Point { x: 4, y: 6 },
+    }
+    print(length_squared(line))            // expect: 25
+    print(line.length_squared())           // expect: 25
+    line.to.y += 1
+    print(line.to.y)                       // expect: 7
+
+    const origin = Point { x: 0, y: 0 }
+    print(origin.x == 0.0)                 // expect: true
+    if a.x == (Point { x: 1, y: 0 }).x {
+        print(1)                           // expect: 1
+    }
+}

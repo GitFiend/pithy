@@ -1,0 +1,42 @@
+struct Grid { cells: [[i32; 3]; 2] }
+
+function sum(xs: [i32; 5]): i32 {
+    let total = 0
+    for i of 0..xs.len {
+        total += xs[i]
+    }
+    return total
+}
+
+function fill(mut xs: [i32; 5], value: i32) {
+    for i of 0..5 {
+        xs[i] = value
+    }
+}
+
+function main() {
+    let a = [1, 2, 3, 4, 5]
+    print(sum(a))               // expect: 15
+    let b = a
+    b[0] = 100
+    print(a[0])                 // expect: 1
+    print(b.sum())              // expect: 114
+
+    fill(mut b, 7)
+    print(sum(b))               // expect: 35
+
+    let zeros = [0.0; 16]
+    print(zeros.len)            // expect: 16
+    print(zeros[15])            // expect: 0
+
+    let bytes: [u8; 3] = [1, 2, 255]
+    print(bytes[2])             // expect: 255
+
+    let g = Grid { cells: [[1, 2, 3], [4, 5, 6]] }
+    g.cells[1][2] += 10
+    print(g.cells[1][2])        // expect: 16
+    let row = g.cells[0]
+    print(row[1])               // expect: 2
+    let last: i64 = 2
+    print(row[last])            // expect: 3
+}
