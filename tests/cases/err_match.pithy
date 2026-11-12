@@ -1,10 +1,10 @@
 enum Shape { Circle(f32), Rect(f32, f32), Empty }
 enum Other { A }
 
-function reset(mut s: Shape) { s = Shape.Empty }
+fn reset(mut s: Shape) { s = Shape.Empty }
 
-function main() {
-    let s = Shape.Circle(1)
+fn main() {
+    var s = Shape.Circle(1)
     match s {                       // error: 8:5: error: `match` does not cover `Shape.Rect`, `Shape.Empty`
         Shape.Circle(r) => {
             s = Shape.Empty         // error: `s` is borrowed by the enclosing `match`
@@ -26,4 +26,6 @@ function main() {
         print(0)
     }
     print(r)
+    let Shape.Rect(w, h) = s else { return }
+    w = h                           // error: `w` is declared with `let`
 }

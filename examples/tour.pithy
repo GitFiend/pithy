@@ -1,0 +1,69 @@
+// A short tour of what the compiler supports today.
+// Run it with: cargo run -- run examples/tour.pithy
+
+struct Point { x: f32, y: f32 }
+
+enum Shape {
+    Circle(Point, f32)
+    Rect(Point, Point)
+}
+
+enum Option<T> {
+    Some(T)
+    None
+}
+
+// Parameters are read-only borrows unless marked `mut`.
+fn area(s: Shape): f32 {
+    match s {
+        Shape.Circle(_, r) => { return 3.14159 * r * r }
+        Shape.Rect(a, b) => { return (b.x - a.x) * (b.y - a.y) }
+    }
+}
+
+// A `mut` parameter changes the caller's value in place.
+fn scale(mut p: Point, k: f32) {
+    p.x *= k
+    p.y *= k
+}
+
+fn largest(shapes: [Shape; 3]): Option<usize> {
+    var best: Option<usize> = Option.None
+    var best_area: f32 = 0
+    for i of 0..shapes.len {
+        let a = area(shapes[i])
+        if a > best_area {
+            best = Option.Some(i)
+            best_area = a
+        }
+    }
+    return best
+}
+
+fn unwrap_or<T>(o: Option<T>, fallback: T): T {
+    // A pattern that might not match needs an `else` that leaves the block.
+    let Option.Some(value) = o else { return fallback }
+    return value
+}
+
+fn main() {
+    let origin = Point { x: 0, y: 0 }
+    var corner = Point { x: 2, y: 3 }
+
+    // Values are copied on assignment: `saved` keeps the old corner.
+    let saved = corner
+    scale(mut corner, 2)
+    print(saved.x)                  // 2
+    print(corner.x)                 // 4
+
+    // `x.f(y)` is another way to write `f(x, y)`.
+    corner.scale(0.5)
+
+    let shapes = [
+        Shape.Circle(origin, 1),
+        Shape.Rect(origin, corner),
+        Shape.Circle(corner, 0.5),
+    ]
+    print(shapes[1].area())         // 6
+    print(largest(shapes).unwrap_or(99))    // 1
+}

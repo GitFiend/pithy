@@ -12,11 +12,11 @@ pub enum Tok {
     Int(u64),
     Float(f64),
 
-    Function,
+    Fn,
     Struct,
     Enum,
     Let,
-    Const,
+    Var,
     Mut,
     If,
     Else,
@@ -69,11 +69,11 @@ pub enum Tok {
 }
 
 const KEYWORDS: &[(&str, Tok)] = &[
-    ("function", Tok::Function),
+    ("fn", Tok::Fn),
     ("struct", Tok::Struct),
     ("enum", Tok::Enum),
     ("let", Tok::Let),
-    ("const", Tok::Const),
+    ("var", Tok::Var),
     ("mut", Tok::Mut),
     ("if", Tok::If),
     ("else", Tok::Else),

@@ -3,9 +3,10 @@
 //!
 //! Every user name is prefixed (`p_` functions, `P_` types, `f_` fields,
 //! `v_` variants) or suffixed with its local id, so no source name can
-//! collide with a C keyword, macro or library function.
+//! collide with a C keyword, macro or library function. Each instance of a
+//! generic type or function gets its own C name.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ast::BinOp;
@@ -15,41 +16,54 @@ use crate::types::*;
 const RUNTIME: &str = include_str!("runtime.h");
 
 pub fn emit(program: &Program, file: &str) -> String {
-    let mut g = Gen { p: program, out: String::new(), defined: HashSet::new() };
+    let mut g = Gen {
+        p: program,
+        out: String::new(),
+        type_names: HashMap::new(),
+        fn_names: Vec::new(),
+        used: HashSet::new(),
+    };
     let escaped = file.replace('\\', "\\\\").replace('"', "\\\"");
     writeln!(g.out, "#define PITHY_FILE \"{escaped}\"\n{RUNTIME}").unwrap();
 
-    for i in 0..program.types.structs.len() {
-        g.define(&Ty::Struct(i));
-    }
-    for i in 0..program.types.enums.len() {
-        g.define(&Ty::Enum(i));
-    }
+    // Every type a function uses is the type of one of its locals.
     for f in &program.funcs {
         for l in &f.locals {
             g.define(&l.ty);
         }
+        let mut name = format!("p_{}", f.name);
+        if !f.type_args.is_empty() {
+            let args: Vec<String> = f.type_args.iter().map(|t| g.mangle(t)).collect();
+            write!(name, "__{}", args.join("_")).unwrap();
+        }
+        let name = g.unique(name);
+        g.fn_names.push(name);
     }
     g.out.push('\n');
-    for f in &program.funcs {
-        let sig = g.signature(f);
+    for (id, f) in program.funcs.iter().enumerate() {
+        let sig = g.signature(id, f);
         writeln!(g.out, "{sig};").unwrap();
     }
-    for f in &program.funcs {
-        let sig = g.signature(f);
+    for (id, f) in program.funcs.iter().enumerate() {
+        let sig = g.signature(id, f);
         writeln!(g.out, "\n{sig} {{").unwrap();
         g.block(f, &f.body, 1);
         g.out.push_str("}\n");
     }
-    let main = &program.funcs[program.main].name;
-    writeln!(g.out, "\nint main(void) {{\n    p_{main}();\n    return 0;\n}}").unwrap();
+    let main = &g.fn_names[program.main];
+    let main = format!("\nint main(void) {{\n    {main}();\n    return 0;\n}}\n");
+    g.out.push_str(&main);
     g.out
 }
 
 struct Gen<'a> {
     p: &'a Program,
     out: String,
-    defined: HashSet<Ty>,
+    /// C name of every struct, enum and array type defined so far.
+    type_names: HashMap<Ty, String>,
+    /// C name of every function, by id.
+    fn_names: Vec<String>,
+    used: HashSet<String>,
 }
 
 fn int_c_name(t: IntTy) -> &'static str {
@@ -102,53 +116,74 @@ impl Gen<'_> {
             Ty::Float(FloatTy::F64) => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "void".to_string(),
-            Ty::Struct(i) => format!("P_{}", self.p.types.structs[*i].name),
-            Ty::Enum(i) => format!("P_{}", self.p.types.enums[*i].name),
-            Ty::Array(elem, len) => {
-                let elem = match &**elem {
-                    Ty::Int(_) | Ty::Float(_) | Ty::Bool => self.p.types.name(elem),
-                    other => self.c_type(other),
-                };
-                format!("Arr_{elem}_{len}")
-            }
+            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) => self.type_names[ty].clone(),
+            Ty::Param(..) => unreachable!("type parameter reached code generation"),
             Ty::Error => unreachable!("error type reached code generation"),
         }
     }
 
+    /// A readable name for a type, used to build C identifiers. Two types can
+    /// share one, so every identifier built from it goes through `unique`.
+    fn mangle(&self, ty: &Ty) -> String {
+        let generic = |name: &str, args: &[Ty]| {
+            let mut s = name.to_string();
+            for arg in args {
+                write!(s, "_{}", self.mangle(arg)).unwrap();
+            }
+            s
+        };
+        match ty {
+            Ty::Struct(i, args) => generic(&self.p.types.structs[*i].name, args),
+            Ty::Enum(i, args) => generic(&self.p.types.enums[*i].name, args),
+            Ty::Array(elem, len) => format!("Arr_{}_{len}", self.mangle(elem)),
+            other => self.p.types.name(other),
+        }
+    }
+
+    /// Reserves a C identifier, adding a numeric suffix if it is taken.
+    fn unique(&mut self, base: String) -> String {
+        let mut name = base.clone();
+        let mut n = 1;
+        while !self.used.insert(name.clone()) {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
+        name
+    }
+
     /// Emits the C definition of a type after the types it stores inline.
     fn define(&mut self, ty: &Ty) {
-        if !matches!(ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(..)) || !self.defined.insert(ty.clone()) {
+        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..)) || self.type_names.contains_key(ty) {
             return;
         }
         let p = self.p;
-        let name = self.c_type(ty);
+        for member in p.types.members(ty) {
+            self.define(&member);
+        }
+        let prefix = if matches!(ty, Ty::Array(..)) { "" } else { "P_" };
+        let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
+        self.type_names.insert(ty.clone(), name.clone());
         match ty {
-            Ty::Struct(i) => {
+            Ty::Struct(i, args) => {
                 let def = &p.types.structs[*i];
-                for (_, fty) in &def.fields {
-                    self.define(fty);
-                }
                 writeln!(self.out, "typedef struct {name} {{").unwrap();
                 for (fname, fty) in &def.fields {
-                    writeln!(self.out, "    {} f_{fname};", self.c_type(fty)).unwrap();
+                    writeln!(self.out, "    {} f_{fname};", self.c_type(&fty.subst(args))).unwrap();
                 }
                 if def.fields.is_empty() {
                     self.out.push_str("    char empty;\n");
                 }
                 writeln!(self.out, "}} {name};").unwrap();
             }
-            Ty::Enum(i) => {
+            Ty::Enum(i, args) => {
                 let def = &p.types.enums[*i];
-                for fty in def.variants.iter().flat_map(|v| &v.payload) {
-                    self.define(fty);
-                }
                 writeln!(self.out, "typedef struct {name} {{\n    uint32_t tag;").unwrap();
                 if def.variants.iter().any(|v| !v.payload.is_empty()) {
                     self.out.push_str("    union {\n");
                     for v in def.variants.iter().filter(|v| !v.payload.is_empty()) {
                         self.out.push_str("        struct {");
                         for (i, fty) in v.payload.iter().enumerate() {
-                            write!(self.out, " {} _{i};", self.c_type(fty)).unwrap();
+                            write!(self.out, " {} _{i};", self.c_type(&fty.subst(args))).unwrap();
                         }
                         writeln!(self.out, " }} v_{};", v.name).unwrap();
                     }
@@ -158,13 +193,14 @@ impl Gen<'_> {
             }
             Ty::Array(elem, len) => {
                 self.define(elem);
+                // The element may be an array type that was only just named.
                 writeln!(self.out, "typedef struct {{ {} data[{len}]; }} {name};", self.c_type(elem)).unwrap();
             }
             _ => {}
         }
     }
 
-    fn signature(&self, f: &Func) -> String {
+    fn signature(&self, id: FuncId, f: &Func) -> String {
         let params: Vec<String> = (0..f.params)
             .map(|id| {
                 let l = &f.locals[id];
@@ -173,7 +209,7 @@ impl Gen<'_> {
             })
             .collect();
         let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
-        format!("static {} p_{}({params})", self.c_type(&f.ret), f.name)
+        format!("static {} {}({params})", self.c_type(&f.ret), self.fn_names[id])
     }
 
     fn line(&mut self, indent: usize, text: &str) {
@@ -191,20 +227,20 @@ impl Gen<'_> {
         let mut ty = root.ty.clone();
         for proj in &place.proj {
             ty = match (proj, &ty) {
-                (Proj::Field(i), Ty::Struct(sid)) => {
+                (Proj::Field(i), Ty::Struct(sid, args)) => {
                     let (fname, fty) = &self.p.types.structs[*sid].fields[*i];
                     write!(s, ".f_{fname}").unwrap();
-                    fty.clone()
+                    fty.subst(args)
                 }
                 (Proj::Index(index, len), Ty::Array(elem, _)) => {
                     let index = operand(f, index);
                     write!(s, ".data[pithy_idx((uint64_t){index}, {len}, {line})]").unwrap();
                     (**elem).clone()
                 }
-                (Proj::Payload { variant, field }, Ty::Enum(eid)) => {
+                (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
                     let v = &self.p.types.enums[*eid].variants[*variant];
                     write!(s, ".u.v_{}._{field}", v.name).unwrap();
-                    v.payload[*field].clone()
+                    v.payload[*field].subst(args)
                 }
                 _ => unreachable!("projection does not match the type"),
             };
@@ -226,7 +262,7 @@ impl Gen<'_> {
                 self.line(indent, &text);
             }
             StmtKind::Eval(rv) => {
-                let Rvalue::Call(fid, args) = rv else { unreachable!("only calls are evaluated for effect") };
+                let Rvalue::Call(fid, _, args) = rv else { unreachable!("only calls are evaluated for effect") };
                 let text = format!("{};", self.call(f, *fid, args, s.line));
                 self.line(indent, &text);
             }
@@ -315,7 +351,7 @@ impl Gen<'_> {
                 Arg::Mut(place) => format!("&{}", self.place(f, place, line)),
             })
             .collect();
-        format!("p_{}({})", self.p.funcs[fid].name, args.join(", "))
+        format!("{}({})", self.fn_names[fid], args.join(", "))
     }
 
     fn let_stmt(&mut self, f: &Func, id: LocalId, rv: &Rvalue, line: u32, indent: usize) {
@@ -413,9 +449,9 @@ impl Gen<'_> {
                     _ => format!("({c_ty}){v}"),
                 }
             }
-            Rvalue::Call(fid, args) => self.call(f, *fid, args, line),
+            Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
             Rvalue::Struct(fields) => {
-                let Ty::Struct(sid) = ty else { unreachable!() };
+                let Ty::Struct(sid, _) = ty else { unreachable!() };
                 let def = &self.p.types.structs[*sid];
                 let inits: Vec<String> = def
                     .fields
@@ -426,7 +462,7 @@ impl Gen<'_> {
                 if inits.is_empty() { "{ 0 }".to_string() } else { format!("{{ {} }}", inits.join(", ")) }
             }
             Rvalue::Variant(variant, payload) => {
-                let Ty::Enum(eid) = ty else { unreachable!() };
+                let Ty::Enum(eid, _) = ty else { unreachable!() };
                 let vname = &self.p.types.enums[*eid].variants[*variant].name;
                 if payload.is_empty() {
                     format!("{{ .tag = {variant} }}")

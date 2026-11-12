@@ -1,9 +1,12 @@
 //! Name resolution, type checking, the exclusivity check, and lowering to IR,
 //! in one pass over each function body.
 //!
-//! Inference is deliberately small: a `let` takes the type of its initialiser,
-//! and a numeric literal takes the type its context asks for (`hint`), falling
-//! back to `i32` or `f64`. Nothing else is inferred.
+//! Inference only flows downwards and forwards. Every expression is checked
+//! with an optional `hint`: the type its context requires. A numeric literal
+//! takes the hint as its type (else `i32` or `f64`), and a generic call,
+//! struct literal or enum constructor uses it to fill in type parameters that
+//! its arguments do not determine. Nothing later in the function can change
+//! the type of an earlier expression.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -19,13 +22,20 @@ struct ParamSig {
 }
 
 struct Sig {
+    type_params: Vec<String>,
     params: Vec<ParamSig>,
     ret: Ty,
 }
 
+#[derive(Clone, Copy)]
+enum TypeDef {
+    Struct(usize),
+    Enum(usize),
+}
+
 struct Globals<'a> {
     sm: &'a SourceMap<'a>,
-    types: HashMap<String, Ty>,
+    types: HashMap<String, TypeDef>,
     tt: TypeTable,
     funcs: HashMap<String, ir::FuncId>,
     sigs: Vec<Sig>,
@@ -42,11 +52,11 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
     };
 
     // Type names first, so declarations can refer to each other in any order.
-    let mut declared: Vec<Option<Ty>> = Vec::new();
+    let mut declared: Vec<Option<TypeDef>> = Vec::new();
     for item in &module.items {
-        let name = match item {
-            Item::Struct(s) => &s.name,
-            Item::Enum(e) => &e.name,
+        let (name, type_params) = match item {
+            Item::Struct(s) => (&s.name, &s.type_params),
+            Item::Enum(e) => (&e.name, &e.type_params),
             Item::Func(_) => {
                 declared.push(None);
                 continue;
@@ -57,41 +67,44 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             declared.push(None);
             continue;
         }
-        let ty = match item {
+        let params = type_param_names(type_params, &mut diags);
+        let def = match item {
             Item::Struct(_) => {
-                g.tt.structs.push(StructDef { name: name.name.clone(), fields: Vec::new() });
-                Ty::Struct(g.tt.structs.len() - 1)
+                g.tt.structs.push(StructDef { name: name.name.clone(), params, fields: Vec::new() });
+                TypeDef::Struct(g.tt.structs.len() - 1)
             }
             _ => {
-                g.tt.enums.push(EnumDef { name: name.name.clone(), variants: Vec::new() });
-                Ty::Enum(g.tt.enums.len() - 1)
+                g.tt.enums.push(EnumDef { name: name.name.clone(), params, variants: Vec::new() });
+                TypeDef::Enum(g.tt.enums.len() - 1)
             }
         };
-        g.types.insert(name.name.clone(), ty.clone());
-        declared.push(Some(ty));
+        g.types.insert(name.name.clone(), def);
+        declared.push(Some(def));
     }
 
-    for (item, ty) in module.items.iter().zip(&declared) {
-        match (item, ty) {
-            (Item::Struct(s), Some(Ty::Struct(id))) => {
+    for (item, def) in module.items.iter().zip(&declared) {
+        match (item, def) {
+            (Item::Struct(s), Some(TypeDef::Struct(id))) => {
                 let mut fields: Vec<(String, Ty)> = Vec::new();
                 for (fname, fty) in &s.fields {
                     if fields.iter().any(|(n, _)| *n == fname.name) {
                         diags.push(Diag::new(fname.span, format!("duplicate field `{}`", fname.name)));
                         continue;
                     }
-                    fields.push((fname.name.clone(), resolve_type(&g.types, fty, &mut diags)));
+                    let ty = resolve_type(&g, &g.tt.structs[*id].params, fty, &mut diags);
+                    fields.push((fname.name.clone(), ty));
                 }
                 g.tt.structs[*id].fields = fields;
             }
-            (Item::Enum(e), Some(Ty::Enum(id))) => {
+            (Item::Enum(e), Some(TypeDef::Enum(id))) => {
                 let mut variants: Vec<VariantDef> = Vec::new();
                 for v in &e.variants {
                     if variants.iter().any(|d| d.name == v.name.name) {
                         diags.push(Diag::new(v.name.span, format!("duplicate variant `{}`", v.name.name)));
                         continue;
                     }
-                    let payload = v.payload.iter().map(|t| resolve_type(&g.types, t, &mut diags)).collect();
+                    let payload =
+                        v.payload.iter().map(|t| resolve_type(&g, &g.tt.enums[*id].params, t, &mut diags)).collect();
                     variants.push(VariantDef { name: v.name.name.clone(), payload });
                 }
                 g.tt.enums[*id].variants = variants;
@@ -102,12 +115,16 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
 
     // A type stored inline inside itself would have infinite size.
     let mut state = HashMap::new();
-    for (item, ty) in module.items.iter().zip(&declared) {
-        let (Some(ty), Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. })) = (ty, item)
+    for (item, def) in module.items.iter().zip(&declared) {
+        let (Some(def), Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. })) = (def, item)
         else {
             continue;
         };
-        if contains_itself(ty, &g.tt, &mut state) {
+        let ty = match def {
+            TypeDef::Struct(id) => Ty::Struct(*id, own_params(&g.tt.structs[*id].params)),
+            TypeDef::Enum(id) => Ty::Enum(*id, own_params(&g.tt.enums[*id].params)),
+        };
+        if contains_itself(&ty, &g.tt, &mut state, 0) {
             diags.push(Diag::new(
                 name.span,
                 format!("type `{}` contains itself by value; recursive types are not supported yet", name.name),
@@ -122,14 +139,15 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             diags.push(Diag::new(f.name.span, format!("function `{}` is already defined", f.name.name)));
             continue;
         }
+        let type_params = type_param_names(&f.type_params, &mut diags);
         let params = f
             .params
             .iter()
-            .map(|p| ParamSig { ty: resolve_type(&g.types, &p.ty, &mut diags), is_mut: p.is_mut })
+            .map(|p| ParamSig { ty: resolve_type(&g, &type_params, &p.ty, &mut diags), is_mut: p.is_mut })
             .collect();
-        let ret = f.ret.as_ref().map_or(Ty::Unit, |t| resolve_type(&g.types, t, &mut diags));
+        let ret = f.ret.as_ref().map_or(Ty::Unit, |t| resolve_type(&g, &type_params, t, &mut diags));
         g.funcs.insert(f.name.name.clone(), g.sigs.len());
-        g.sigs.push(Sig { params, ret });
+        g.sigs.push(Sig { type_params, params, ret });
         func_decls.push(f);
     }
 
@@ -140,7 +158,8 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
 
     let main = match g.funcs.get("main") {
         Some(&id) => {
-            if !g.sigs[id].params.is_empty() || g.sigs[id].ret != Ty::Unit {
+            let sig = &g.sigs[id];
+            if !sig.params.is_empty() || sig.ret != Ty::Unit || !sig.type_params.is_empty() {
                 diags.push(Diag::new(
                     func_decls[id].name.span,
                     "`main` takes no parameters and returns no value",
@@ -163,18 +182,45 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
     }
 }
 
-fn resolve_type(types: &HashMap<String, Ty>, t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
+fn type_param_names(params: &[Ident], diags: &mut Vec<Diag>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for p in params {
+        if names.contains(&p.name) {
+            diags.push(Diag::new(p.span, format!("duplicate type parameter `{}`", p.name)));
+        }
+        names.push(p.name.clone());
+    }
+    names
+}
+
+/// Resolves a written type. `params` are the type parameters in scope.
+fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
     match t {
-        TypeExpr::Name(id) => {
-            if let Some(ty) = Ty::primitive(&id.name).or_else(|| types.get(&id.name).cloned()) {
-                ty
+        TypeExpr::Name(id, arg_exprs) => {
+            let args: Vec<Ty> = arg_exprs.iter().map(|a| resolve_type(g, params, a, diags)).collect();
+            let (wanted, ty) = if let Some(i) = params.iter().position(|p| *p == id.name) {
+                (0, Ty::Param(i, Rc::from(id.name.as_str())))
+            } else if let Some(ty) = Ty::primitive(&id.name) {
+                (0, ty)
             } else {
-                diags.push(Diag::new(id.span, format!("unknown type `{}`", id.name)));
-                Ty::Error
+                match g.types.get(&id.name) {
+                    Some(TypeDef::Struct(sid)) => (g.tt.structs[*sid].params.len(), Ty::Struct(*sid, args.clone())),
+                    Some(TypeDef::Enum(eid)) => (g.tt.enums[*eid].params.len(), Ty::Enum(*eid, args.clone())),
+                    None => {
+                        diags.push(Diag::new(id.span, format!("unknown type `{}`", id.name)));
+                        return Ty::Error;
+                    }
+                }
+            };
+            if args.len() != wanted {
+                let msg = format!("`{}` takes {wanted} type argument(s), but {} were given", id.name, args.len());
+                diags.push(Diag::new(id.span, msg));
+                return Ty::Error;
             }
+            if args.contains(&Ty::Error) { Ty::Error } else { ty }
         }
         TypeExpr::Array(elem, len, span) => {
-            let elem = resolve_type(types, elem, diags);
+            let elem = resolve_type(g, params, elem, diags);
             if *len == 0 {
                 diags.push(Diag::new(*span, "zero-length arrays are not supported yet"));
                 return Ty::Error;
@@ -185,25 +231,25 @@ fn resolve_type(types: &HashMap<String, Ty>, t: &TypeExpr, diags: &mut Vec<Diag>
 }
 
 /// Depth-first search over inline containment. `state` is 1 while a type is
-/// being visited and 2 once it is known to be finite.
-fn contains_itself(ty: &Ty, tt: &TypeTable, state: &mut HashMap<Ty, u8>) -> bool {
+/// being visited and 2 once it is known to be finite. A type whose expansion
+/// keeps producing new types is treated as infinite once it is deep enough.
+fn contains_itself(ty: &Ty, tt: &TypeTable, state: &mut HashMap<Ty, u8>, depth: usize) -> bool {
+    if depth > 64 {
+        return true;
+    }
     match state.get(ty) {
         Some(1) => return true,
         Some(_) => return false,
         None => {}
     }
     state.insert(ty.clone(), 1);
-    let members: Vec<&Ty> = match ty {
-        Ty::Struct(id) => tt.structs[*id].fields.iter().map(|(_, t)| t).collect(),
-        Ty::Enum(id) => tt.enums[*id].variants.iter().flat_map(|v| &v.payload).collect(),
-        _ => Vec::new(),
-    };
     let mut cyclic = false;
-    for mut member in members {
+    for member in tt.members(ty) {
+        let mut member = &member;
         while let Ty::Array(elem, _) = member {
             member = elem;
         }
-        if matches!(member, Ty::Struct(_) | Ty::Enum(_)) && contains_itself(member, tt, state) {
+        if matches!(member, Ty::Struct(..) | Ty::Enum(..)) && contains_itself(member, tt, state, depth + 1) {
             cyclic = true;
             break;
         }
@@ -217,6 +263,7 @@ fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) 
     let mut cx = FnCx {
         g,
         diags,
+        type_params: &sig.type_params,
         locals: Vec::new(),
         vars: Vec::new(),
         scopes: vec![HashMap::new()],
@@ -240,6 +287,9 @@ fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) 
     }
     ir::Func {
         name: f.name.name.clone(),
+        span: f.name.span,
+        type_params: sig.type_params.len(),
+        type_args: Vec::new(),
         params: f.params.len(),
         ret: sig.ret.clone(),
         locals: cx.locals,
@@ -286,10 +336,83 @@ fn has_call(e: &Expr) -> bool {
     }
 }
 
+// ---- type parameter inference ----
+
+/// Matches a signature type against an actual type, binding the signature's
+/// type parameters. Parameters inside `actual` belong to the caller and are
+/// treated as ordinary types.
+fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
+    match (pattern, actual) {
+        (Ty::Error, _) | (_, Ty::Error) => true,
+        (Ty::Param(i, _), _) => match &bindings[*i] {
+            Some(bound) => bound == actual,
+            None => {
+                bindings[*i] = Some(actual.clone());
+                true
+            }
+        },
+        (Ty::Struct(p, pargs), Ty::Struct(a, aargs)) | (Ty::Enum(p, pargs), Ty::Enum(a, aargs)) => {
+            p == a && pargs.iter().zip(aargs).all(|(x, y)| bind(x, y, bindings))
+        }
+        (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => plen == alen && bind(pelem, aelem, bindings),
+        _ => pattern == actual,
+    }
+}
+
+/// The signature type with the known parameters filled in.
+fn fill(pattern: &Ty, bindings: &[Option<Ty>]) -> Ty {
+    match pattern {
+        Ty::Param(i, _) => bindings[*i].clone().unwrap_or_else(|| pattern.clone()),
+        Ty::Struct(id, args) => Ty::Struct(*id, args.iter().map(|t| fill(t, bindings)).collect()),
+        Ty::Enum(id, args) => Ty::Enum(*id, args.iter().map(|t| fill(t, bindings)).collect()),
+        Ty::Array(elem, len) => Ty::Array(Rc::new(fill(elem, bindings)), *len),
+        _ => pattern.clone(),
+    }
+}
+
+fn mentions_unknown(pattern: &Ty, bindings: &[Option<Ty>]) -> bool {
+    match pattern {
+        Ty::Param(i, _) => bindings[*i].is_none(),
+        Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(|t| mentions_unknown(t, bindings)),
+        Ty::Array(elem, _) => mentions_unknown(elem, bindings),
+        _ => false,
+    }
+}
+
+/// The type arguments being worked out for one call, literal or constructor.
+struct Infer {
+    bindings: Vec<Option<Ty>>,
+    /// An error was already reported, so a missing binding needs no second one.
+    tainted: bool,
+}
+
+impl Infer {
+    /// Starts with whatever the required result type (`hint`) determines.
+    fn new(type_params: usize, result: &Ty, hint: Option<&Ty>) -> Infer {
+        let mut bindings = vec![None; type_params];
+        if type_params > 0
+            && let Some(hint) = hint
+        {
+            let mut trial = bindings.clone();
+            if bind(result, hint, &mut trial) {
+                bindings = trial;
+            }
+        }
+        Infer { bindings, tainted: false }
+    }
+
+    /// The type an argument must have, if it is fully known at this point.
+    fn hint(&self, pattern: &Ty) -> Option<Ty> {
+        if mentions_unknown(pattern, &self.bindings) { None } else { Some(fill(pattern, &self.bindings)) }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum VarKind {
+    /// Declared with `let`: read-only.
     Let,
-    Const,
+    /// Declared with `var`.
+    Var,
     Param,
     MutParam,
     MatchBinding,
@@ -298,16 +421,16 @@ enum VarKind {
 
 impl VarKind {
     fn writable(self) -> bool {
-        matches!(self, VarKind::Let | VarKind::MutParam)
+        matches!(self, VarKind::Var | VarKind::MutParam)
     }
 
     fn why_read_only(self, name: &str) -> String {
         match self {
-            VarKind::Const => format!("`{name}` is declared with `const`"),
+            VarKind::Let => format!("`{name}` is declared with `let`; declare it with `var` to change it"),
             VarKind::Param => format!("`{name}` is an immutable parameter; declare it `mut {name}` to change it"),
             VarKind::MatchBinding => format!("`{name}` is bound by a `match` pattern"),
             VarKind::LoopVar => format!("`{name}` is a loop variable"),
-            VarKind::Let | VarKind::MutParam => unreachable!(),
+            VarKind::Var | VarKind::MutParam => unreachable!(),
         }
     }
 }
@@ -342,6 +465,7 @@ struct PlaceInfo {
 struct FnCx<'a> {
     g: &'a Globals<'a>,
     diags: &'a mut Vec<Diag>,
+    type_params: &'a [String],
     locals: Vec<ir::Local>,
     /// Kind of each local that is a source variable, parallel to `locals`.
     vars: Vec<Option<VarKind>>,
@@ -410,19 +534,55 @@ impl<'a> FnCx<'a> {
         }
     }
 
+    fn mismatch(&mut self, want: &Ty, got: &Ty, span: Span) {
+        let msg = if *got == Ty::Unit {
+            format!("expected `{}`, but this call returns no value", self.name(want))
+        } else {
+            format!("expected `{}`, found `{}`", self.name(want), self.name(got))
+        };
+        self.err(span, msg);
+    }
+
     fn expect(&mut self, got: &Ty, want: &Ty, span: Span) {
         if got != want && *got != Ty::Error && *want != Ty::Error {
-            let msg = if *got == Ty::Unit {
-                format!("expected `{}`, but this call returns no value", self.name(want))
-            } else {
-                format!("expected `{}`, found `{}`", self.name(want), self.name(got))
-            };
-            self.err(span, msg);
+            self.mismatch(want, got, span);
         }
     }
 
+    /// Checks an argument type against a signature type, binding any type
+    /// parameters the signature mentions.
+    fn unify(&mut self, inf: &mut Infer, pattern: &Ty, got: &Ty, span: Span) {
+        if *got == Ty::Error || *pattern == Ty::Error {
+            inf.tainted = true;
+            return;
+        }
+        let mut trial = inf.bindings.clone();
+        if *got != Ty::Unit && bind(pattern, got, &mut trial) {
+            inf.bindings = trial;
+        } else {
+            inf.tainted = true;
+            let want = fill(pattern, &inf.bindings);
+            self.mismatch(&want, got, span);
+        }
+    }
+
+    /// The inferred type arguments, or an error naming the first unknown one.
+    fn type_args(&mut self, inf: Infer, params: &[String], what: &str, span: Span) -> Option<Vec<Ty>> {
+        if let Some(i) = inf.bindings.iter().position(Option::is_none) {
+            if !inf.tainted {
+                let msg = format!(
+                    "cannot infer the type parameter `{}` of `{what}`; nothing here says what it is, so give the result a type, for example with `let x: ... =`",
+                    params[i]
+                );
+                self.err(span, msg);
+            }
+            return None;
+        }
+        Some(inf.bindings.into_iter().flatten().collect())
+    }
+
     fn resolve(&mut self, t: &TypeExpr) -> Ty {
-        resolve_type(&self.g.types, t, self.diags)
+        resolve_type(self.g, self.type_params, t, self.diags)
     }
 
     /// An enum named by a bare identifier that no variable shadows.
@@ -432,7 +592,7 @@ impl<'a> FnCx<'a> {
             return None;
         }
         match self.g.types.get(n) {
-            Some(Ty::Enum(id)) => Some(*id),
+            Some(TypeDef::Enum(id)) => Some(*id),
             _ => None,
         }
     }
@@ -449,7 +609,7 @@ impl<'a> FnCx<'a> {
 
     fn stmt(&mut self, s: &Stmt, out: &mut Vec<ir::Stmt>) {
         match &s.kind {
-            StmtKind::Let { name, is_const, ty, init } => {
+            StmtKind::Let { name, mutable, ty, init } => {
                 let want = ty.as_ref().map(|t| self.resolve(t));
                 let (op, got) = self.expr(init, want.as_ref(), out);
                 let ty = match want {
@@ -465,11 +625,13 @@ impl<'a> FnCx<'a> {
                 } else {
                     ty
                 };
-                let kind = if *is_const { VarKind::Const } else { VarKind::Let };
+                let kind = if *mutable { VarKind::Var } else { VarKind::Let };
                 let id = self.declare(name, ty, kind);
                 self.push(out, s.span, ir::StmtKind::Let(id, Rvalue::Use(op)));
             }
-            StmtKind::LetElse { pat, init, else_block } => self.let_else(pat, init, else_block, s.span, out),
+            StmtKind::LetElse { pat, mutable, init, else_block } => {
+                self.let_else(pat, *mutable, init, else_block, s.span, out)
+            }
             StmtKind::Assign { target, op, value } => self.assign(target, *op, value, s.span, out),
             StmtKind::Expr(e) => {
                 if !matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. }) {
@@ -580,7 +742,7 @@ impl<'a> FnCx<'a> {
     }
 
     /// Reports an error unless the place may be written: it must be rooted in
-    /// a `let` variable or `mut` parameter, and not borrowed by a `match`.
+    /// a `var` variable or `mut` parameter, and not borrowed by a `match`.
     fn check_writable(&mut self, pi: &PlaceInfo, span: Span, action: &str) {
         let Some((kind, name)) = &pi.var else {
             self.err(span, format!("cannot {action} a temporary value; a variable, field or element is needed"));
@@ -597,8 +759,8 @@ impl<'a> FnCx<'a> {
         }
     }
 
-    /// Checks a variant pattern against an enum type and returns the variant
-    /// index and its bindings.
+    /// Checks a variant pattern against an enum and returns the variant index
+    /// and its bindings.
     fn variant_pattern<'p>(&mut self, pat: &'p Pattern, eid: usize) -> Option<(usize, &'p [Option<Ident>])> {
         let PatKind::Variant { enum_name, variant, bindings } = &pat.kind else {
             return None;
@@ -628,20 +790,22 @@ impl<'a> FnCx<'a> {
         Some((idx, bindings))
     }
 
-    /// Copies the payload fields of `place` into new variables in the current scope.
+    /// Copies the payload fields of `place` into new variables in the current
+    /// scope. `enum_ty` is the type of the place.
     fn bind_payload(
         &mut self,
         place: &Place,
-        eid: usize,
+        enum_ty: &Ty,
         variant: usize,
         bindings: &[Option<Ident>],
         kind: VarKind,
         out: &mut Vec<ir::Stmt>,
     ) {
+        let Ty::Enum(eid, args) = enum_ty else { return };
         let g = self.g;
         for (field, binding) in bindings.iter().enumerate() {
             let Some(binding) = binding else { continue };
-            let ty = g.tt.enums[eid].variants[variant].payload[field].clone();
+            let ty = g.tt.enums[*eid].variants[variant].payload[field].subst(args);
             let id = self.declare(binding, ty, kind);
             let mut src = place.clone();
             src.proj.push(Proj::Payload { variant, field });
@@ -649,21 +813,29 @@ impl<'a> FnCx<'a> {
         }
     }
 
-    fn let_else(&mut self, pat: &Pattern, init: &Expr, else_block: &Block, span: Span, out: &mut Vec<ir::Stmt>) {
+    fn let_else(
+        &mut self,
+        pat: &Pattern,
+        mutable: bool,
+        init: &Expr,
+        else_block: &Block,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) {
         let (op, ty) = self.expr(init, None, out);
         let mut else_ir = Vec::new();
         self.block(else_block, &mut else_ir);
         if !exits(else_block, true) {
             self.err(
                 else_block.span,
-                "the `else` block of a `let` pattern must end with `return`, `break` or `continue`",
+                "the `else` block of a pattern binding must end with `return`, `break` or `continue`",
             );
         }
         let (eid, local) = match (&ty, &op) {
-            (Ty::Enum(eid), Operand::Local(local)) => (*eid, *local),
+            (Ty::Enum(eid, _), Operand::Local(local)) => (*eid, *local),
             (Ty::Error, _) => return,
             _ => {
-                let msg = format!("a `let` pattern needs an enum value, found `{}`", self.name(&ty));
+                let msg = format!("a pattern binding needs an enum value, found `{}`", self.name(&ty));
                 self.err(init.span, msg);
                 return;
             }
@@ -676,13 +848,14 @@ impl<'a> FnCx<'a> {
         let differs = self.temp(out, Ty::Bool, Rvalue::Bin(BinOp::Ne, tag, wanted, tag_ty), span);
         self.push(out, span, ir::StmtKind::If(differs, else_ir, Vec::new()));
         // The bindings are copies, so they stay valid if `init` is changed later.
-        self.bind_payload(&place, eid, variant, bindings, VarKind::Let, out);
+        let kind = if mutable { VarKind::Var } else { VarKind::Let };
+        self.bind_payload(&place, &ty, variant, bindings, kind, out);
     }
 
     fn match_stmt(&mut self, scrutinee: &Expr, arms: &[Arm], span: Span, out: &mut Vec<ir::Stmt>) {
         let Some(pi) = self.lower_place(scrutinee, false, out) else { return };
         let eid = match &pi.ty {
-            Ty::Enum(eid) => *eid,
+            Ty::Enum(eid, _) => *eid,
             other => {
                 let msg = format!("`match` needs an enum value, found `{}`", self.name(other));
                 self.err(scrutinee.span, msg);
@@ -714,7 +887,7 @@ impl<'a> FnCx<'a> {
                     self.err(arm.pat.span, "this arm is unreachable: the variant is already matched");
                 }
                 seen[idx] = true;
-                self.bind_payload(&pi.place, eid, idx, bindings, VarKind::MatchBinding, &mut body);
+                self.bind_payload(&pi.place, &pi.ty, idx, bindings, VarKind::MatchBinding, &mut body);
                 variant = Some(idx);
             }
             self.block(&arm.body, &mut body);
@@ -743,8 +916,7 @@ impl<'a> FnCx<'a> {
 
     // ---- expressions ----
 
-    /// Lowers an expression to a value. `hint` is the type the context wants;
-    /// only numeric literals use it.
+    /// Lowers an expression to a value. `hint` is the type the context requires.
     fn expr(&mut self, e: &Expr, hint: Option<&Ty>, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
         match &e.kind {
             ExprKind::Int(v) => self.int_literal(*v as i128, hint, e.span),
@@ -756,6 +928,10 @@ impl<'a> FnCx<'a> {
                 (Operand::Float(*v, ft), Ty::Float(ft))
             }
             ExprKind::Bool(b) => (Operand::Bool(*b), Ty::Bool),
+            ExprKind::Field(base, variant) if self.enum_named(base).is_some() => {
+                let eid = self.enum_named(base).unwrap();
+                self.variant(eid, variant, &[], hint, e.span, out)
+            }
             ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
                 let Some(pi) = self.lower_place(e, false, out) else { return bad() };
                 if pi.place.proj.is_empty() && !self.locals[pi.place.local].by_ref {
@@ -829,15 +1005,15 @@ impl<'a> FnCx<'a> {
                 if callee.name == "print" {
                     return self.print(args, e.span, out);
                 }
-                self.call(callee, None, args, e.span, out)
+                self.call(callee, None, args, hint, e.span, out)
             }
             ExprKind::MethodCall { recv, name, args } => {
                 if let Some(eid) = self.enum_named(recv) {
-                    return self.variant(eid, name, args, e.span, out);
+                    return self.variant(eid, name, args, hint, e.span, out);
                 }
-                self.call(name, Some(recv), args, e.span, out)
+                self.call(name, Some(recv), args, hint, e.span, out)
             }
-            ExprKind::StructLit { name, fields } => self.struct_literal(name, fields, e.span, out),
+            ExprKind::StructLit { name, fields } => self.struct_literal(name, fields, hint, e.span, out),
             ExprKind::ArrayLit(elems) => {
                 let Some((first, rest)) = elems.split_first() else {
                     self.err(e.span, "an empty array literal is not supported yet");
@@ -986,6 +1162,7 @@ impl<'a> FnCx<'a> {
         callee: &Ident,
         recv: Option<&Expr>,
         args: &[Arg],
+        hint: Option<&Ty>,
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
@@ -1014,6 +1191,7 @@ impl<'a> FnCx<'a> {
             return bad();
         }
 
+        let mut inf = Infer::new(sig.type_params.len(), &sig.ret, hint);
         let mut ir_args = Vec::new();
         let mut mut_paths: Vec<Path> = Vec::new();
         for (i, ((marker, arg), param)) in all.iter().zip(&sig.params).enumerate() {
@@ -1025,8 +1203,8 @@ impl<'a> FnCx<'a> {
                 }
                 // An immutable borrow is passed as a copy made before the call, so
                 // it may overlap a `mut` argument, as in `push(mut v, v[0])`.
-                let (op, ty) = self.expr(arg, Some(&param.ty), out);
-                self.expect(&ty, &param.ty, arg.span);
+                let (op, ty) = self.expr(arg, inf.hint(&param.ty).as_ref(), out);
+                self.unify(&mut inf, &param.ty, &ty, arg.span);
                 ir_args.push(ir::Arg::Value(self.pin(op, &ty, later_calls, arg.span, out)));
                 continue;
             }
@@ -1038,9 +1216,12 @@ impl<'a> FnCx<'a> {
                 );
                 self.err(arg.span, msg);
             }
-            let Some(pi) = self.lower_place(arg, later_calls, out) else { continue };
+            let Some(pi) = self.lower_place(arg, later_calls, out) else {
+                inf.tainted = true;
+                continue;
+            };
             self.check_writable(&pi, arg.span, "mutably borrow");
-            self.expect(&pi.ty, &param.ty, arg.span);
+            self.unify(&mut inf, &param.ty, &pi.ty, arg.span);
             if pi.var.is_some() {
                 if mut_paths.iter().any(|p| overlaps(p, &pi.path)) {
                     self.err(
@@ -1053,12 +1234,16 @@ impl<'a> FnCx<'a> {
             ir_args.push(ir::Arg::Mut(pi.place));
         }
 
-        let rv = Rvalue::Call(fid, ir_args);
-        if sig.ret == Ty::Unit {
+        let Some(type_args) = self.type_args(inf, &sig.type_params, &callee.name, span) else {
+            return bad();
+        };
+        let ret = sig.ret.subst(&type_args);
+        let rv = Rvalue::Call(fid, type_args, ir_args);
+        if ret == Ty::Unit {
             self.push(out, span, ir::StmtKind::Eval(rv));
             (Operand::Bool(false), Ty::Unit)
         } else {
-            (self.temp(out, sig.ret.clone(), rv, span), sig.ret.clone())
+            (self.temp(out, ret.clone(), rv, span), ret)
         }
     }
 
@@ -1067,6 +1252,7 @@ impl<'a> FnCx<'a> {
         eid: usize,
         name: &Ident,
         args: &[Arg],
+        hint: Option<&Ty>,
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
@@ -1088,17 +1274,22 @@ impl<'a> FnCx<'a> {
             self.err(span, msg);
             return bad();
         }
+        let mut inf = Infer::new(def.params.len(), &Ty::Enum(eid, own_params(&def.params)), hint);
         let mut ops = Vec::new();
         for (i, (arg, ty)) in args.iter().zip(payload).enumerate() {
             if arg.is_mut {
                 self.err(arg.expr.span, "a variant stores a copy of its value; remove `mut`");
             }
-            let (op, got) = self.expr(&arg.expr, Some(ty), out);
-            self.expect(&got, ty, arg.expr.span);
+            let (op, got) = self.expr(&arg.expr, inf.hint(ty).as_ref(), out);
+            self.unify(&mut inf, ty, &got, arg.expr.span);
             let later_calls = args[i + 1..].iter().any(|a| has_call(&a.expr));
             ops.push(self.pin(op, &got, later_calls, arg.expr.span, out));
         }
-        let ty = Ty::Enum(eid);
+        let what = format!("{}.{}", def.name, name.name);
+        let Some(type_args) = self.type_args(inf, &def.params, &what, span) else {
+            return bad();
+        };
+        let ty = Ty::Enum(eid, type_args);
         (self.temp(out, ty.clone(), Rvalue::Variant(idx, ops), span), ty)
     }
 
@@ -1106,28 +1297,31 @@ impl<'a> FnCx<'a> {
         &mut self,
         name: &Ident,
         fields: &[(Ident, Expr)],
+        hint: Option<&Ty>,
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
         let g = self.g;
-        let Some(Ty::Struct(sid)) = g.types.get(&name.name) else {
+        let Some(TypeDef::Struct(sid)) = g.types.get(&name.name) else {
             self.err(name.span, format!("unknown struct `{}`", name.name));
             return bad();
         };
         let def = &g.tt.structs[*sid];
+        let mut inf = Infer::new(def.params.len(), &Ty::Struct(*sid, own_params(&def.params)), hint);
         let mut ops: Vec<Option<Operand>> = vec![None; def.fields.len()];
         for (i, (fname, value)) in fields.iter().enumerate() {
             let Some(idx) = def.fields.iter().position(|(n, _)| *n == fname.name) else {
                 self.err(fname.span, format!("struct `{}` has no field `{}`", def.name, fname.name));
                 self.expr(value, None, out);
+                inf.tainted = true;
                 continue;
             };
             if ops[idx].is_some() {
                 self.err(fname.span, format!("field `{}` is set twice", fname.name));
             }
             let fty = &def.fields[idx].1;
-            let (op, got) = self.expr(value, Some(fty), out);
-            self.expect(&got, fty, value.span);
+            let (op, got) = self.expr(value, inf.hint(fty).as_ref(), out);
+            self.unify(&mut inf, fty, &got, value.span);
             let later_calls = fields[i + 1..].iter().any(|(_, v)| has_call(v));
             ops[idx] = Some(self.pin(op, &got, later_calls, value.span, out));
         }
@@ -1140,9 +1334,12 @@ impl<'a> FnCx<'a> {
             .collect();
         if !missing.is_empty() {
             self.err(span, format!("`{}` literal is missing {}", def.name, missing.join(", ")));
-            return (Operand::Bool(false), Ty::Struct(*sid));
+            return bad();
         }
-        let ty = Ty::Struct(*sid);
+        let Some(type_args) = self.type_args(inf, &def.params, &def.name, span) else {
+            return bad();
+        };
+        let ty = Ty::Struct(*sid, type_args);
         let ops = ops.into_iter().flatten().collect();
         (self.temp(out, ty.clone(), Rvalue::Struct(ops), span), ty)
     }
@@ -1156,7 +1353,10 @@ impl<'a> FnCx<'a> {
         match &e.kind {
             ExprKind::Name(n) => {
                 let Some(local) = self.lookup(n) else {
-                    let msg = if g.types.contains_key(n) || Ty::primitive(n).is_some() {
+                    let is_type = g.types.contains_key(n)
+                        || Ty::primitive(n).is_some()
+                        || self.type_params.contains(n);
+                    let msg = if is_type {
                         format!("`{n}` is a type, not a value")
                     } else {
                         format!("unknown variable `{n}`")
@@ -1177,21 +1377,22 @@ impl<'a> FnCx<'a> {
             }
             ExprKind::Field(base, field) => {
                 if let Some(eid) = self.enum_named(base) {
-                    let (op, ty) = self.variant(eid, field, &[], e.span, out);
+                    let (op, ty) = self.variant(eid, field, &[], None, e.span, out);
                     return self.temp_place(op, ty, e.span, out);
                 }
                 let mut pi = self.lower_place(base, pin_indices, out)?;
                 match &pi.ty {
-                    Ty::Struct(sid) => {
+                    Ty::Struct(sid, args) => {
                         let def = &g.tt.structs[*sid];
                         let Some(idx) = def.fields.iter().position(|(n, _)| *n == field.name) else {
                             let msg = format!("struct `{}` has no field `{}`", def.name, field.name);
                             self.err(field.span, msg);
                             return None;
                         };
+                        let field_ty = def.fields[idx].1.subst(args);
                         pi.place.proj.push(Proj::Field(idx));
                         pi.path.steps.push(Step::Field(idx));
-                        pi.ty = def.fields[idx].1.clone();
+                        pi.ty = field_ty;
                         Some(pi)
                     }
                     Ty::Array(_, len) if field.name == "len" => {
@@ -1212,7 +1413,10 @@ impl<'a> FnCx<'a> {
                     self.err(base.span, msg);
                     return None;
                 };
-                let (op, ity) = self.expr(index, Some(&Ty::Int(IntTy::Usize)), out);
+                // Any integer type can index, so only a literal is steered to `usize`.
+                let usize_ty = Ty::Int(IntTy::Usize);
+                let hint = if is_untyped(index) { Some(&usize_ty) } else { None };
+                let (op, ity) = self.expr(index, hint, out);
                 if !matches!(ity, Ty::Int(_) | Ty::Error) {
                     let msg = format!("an array index must be an integer, found `{}`", self.name(&ity));
                     self.err(index.span, msg);

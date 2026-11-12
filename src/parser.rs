@@ -3,6 +3,7 @@
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::{Tok, Token};
+use crate::types::Ty;
 
 type PResult<T> = Result<T, Diag>;
 
@@ -25,7 +26,7 @@ pub fn parse(toks: Vec<Token>) -> (Module, Vec<Diag>) {
                 if p.pos == start {
                     p.bump();
                 }
-                while !matches!(p.peek(), Tok::Function | Tok::Struct | Tok::Enum | Tok::Eof) {
+                while !matches!(p.peek(), Tok::Fn | Tok::Struct | Tok::Enum | Tok::Eof) {
                     p.bump();
                 }
             }
@@ -125,6 +126,7 @@ impl Parser {
             Tok::Struct => {
                 self.bump();
                 let name = self.ident("a struct name")?;
+                let type_params = self.type_params()?;
                 self.expect(Tok::LBrace)?;
                 let mut fields = Vec::new();
                 loop {
@@ -136,11 +138,12 @@ impl Parser {
                     self.expect(Tok::Colon)?;
                     fields.push((field, self.type_expr()?));
                 }
-                Ok(Item::Struct(StructDecl { name, fields }))
+                Ok(Item::Struct(StructDecl { name, type_params, fields }))
             }
             Tok::Enum => {
                 self.bump();
                 let name = self.ident("an enum name")?;
+                let type_params = self.type_params()?;
                 self.expect(Tok::LBrace)?;
                 let mut variants = Vec::new();
                 loop {
@@ -160,11 +163,12 @@ impl Parser {
                     }
                     variants.push(VariantDecl { name: variant, payload });
                 }
-                Ok(Item::Enum(EnumDecl { name, variants }))
+                Ok(Item::Enum(EnumDecl { name, type_params, variants }))
             }
-            Tok::Function => {
+            Tok::Fn => {
                 self.bump();
                 let name = self.ident("a function name")?;
+                let type_params = self.type_params()?;
                 self.expect(Tok::LParen)?;
                 let mut params = Vec::new();
                 while !self.eat(&Tok::RParen) {
@@ -179,10 +183,24 @@ impl Parser {
                 }
                 let ret = if self.eat(&Tok::Colon) { Some(self.type_expr()?) } else { None };
                 let body = self.block()?;
-                Ok(Item::Func(FuncDecl { name, params, ret, body }))
+                Ok(Item::Func(FuncDecl { name, type_params, params, ret, body }))
             }
-            _ => self.unexpected("`function`, `struct` or `enum`"),
+            _ => self.unexpected("`fn`, `struct` or `enum`"),
         }
+    }
+
+    /// The `<A, B>` after a declared name, if present.
+    fn type_params(&mut self) -> PResult<Vec<Ident>> {
+        let mut params = Vec::new();
+        if self.eat(&Tok::Lt) {
+            while !self.eat(&Tok::Gt) {
+                params.push(self.ident("a type parameter name")?);
+                if *self.peek() != Tok::Gt {
+                    self.expect(Tok::Comma)?;
+                }
+            }
+        }
+        Ok(params)
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -194,7 +212,18 @@ impl Parser {
             self.expect(Tok::RBracket)?;
             Ok(TypeExpr::Array(Box::new(elem), len, self.span_from(start)))
         } else {
-            Ok(TypeExpr::Name(self.ident("a type")?))
+            let name = self.ident("a type")?;
+            let mut args = Vec::new();
+            // A primitive takes no arguments, so in `x as i32 < y` the `<` is a comparison.
+            if Ty::primitive(&name.name).is_none() && self.eat(&Tok::Lt) {
+                while !self.eat(&Tok::Gt) {
+                    args.push(self.type_expr()?);
+                    if *self.peek() != Tok::Gt {
+                        self.expect(Tok::Comma)?;
+                    }
+                }
+            }
+            Ok(TypeExpr::Name(name, args))
         }
     }
 
@@ -230,7 +259,7 @@ impl Parser {
     fn stmt(&mut self) -> PResult<Stmt> {
         let start = self.span();
         let kind = match self.peek() {
-            Tok::Let | Tok::Const => self.let_stmt()?,
+            Tok::Let | Tok::Var => self.let_stmt()?,
             Tok::If => self.if_stmt()?,
             Tok::While => {
                 self.bump();
@@ -306,24 +335,24 @@ impl Parser {
     }
 
     fn let_stmt(&mut self) -> PResult<StmtKind> {
-        let is_const = self.bump().tok == Tok::Const;
-        // A dotted name after `let` is an enum pattern: `let Shape.Circle(r) = s else { ... }`.
-        if !is_const && matches!(self.peek(), Tok::Ident(_)) && *self.peek2() == Tok::Dot {
+        let mutable = self.bump().tok == Tok::Var;
+        // A dotted name here is an enum pattern: `let Shape.Circle(r) = s else { ... }`.
+        if matches!(self.peek(), Tok::Ident(_)) && *self.peek2() == Tok::Dot {
             let pat = self.pattern()?;
             self.expect(Tok::Eq)?;
             let init = self.expr()?;
             if *self.peek() != Tok::Else {
-                return self.unexpected("`else` (a pattern in `let` needs an `else` block)");
+                return self.unexpected("`else` (a pattern in `let` or `var` needs an `else` block)");
             }
             self.bump();
             let else_block = self.block()?;
-            return Ok(StmtKind::LetElse { pat, init, else_block });
+            return Ok(StmtKind::LetElse { pat, mutable, init, else_block });
         }
         let name = self.ident("a variable name")?;
         let ty = if self.eat(&Tok::Colon) { Some(self.type_expr()?) } else { None };
         self.expect(Tok::Eq)?;
         let init = self.expr()?;
-        Ok(StmtKind::Let { name, is_const, ty, init })
+        Ok(StmtKind::Let { name, mutable, ty, init })
     }
 
     fn if_stmt(&mut self) -> PResult<StmtKind> {

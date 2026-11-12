@@ -5,6 +5,7 @@ pub mod cgen;
 pub mod diag;
 pub mod ir;
 pub mod lexer;
+pub mod mono;
 pub mod parser;
 pub mod sema;
 pub mod types;
@@ -20,5 +21,6 @@ pub fn compile(file: &str, src: &str) -> Result<String, String> {
         return Err(render(diags));
     }
     let program = sema::check(&module, &sm).map_err(render)?;
+    let program = mono::monomorphize(program).map_err(|d| render(vec![d]))?;
     Ok(cgen::emit(&program, file))
 }

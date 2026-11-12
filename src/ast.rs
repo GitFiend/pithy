@@ -10,14 +10,15 @@ pub struct Ident {
 
 #[derive(Debug)]
 pub enum TypeExpr {
-    Name(Ident),
+    /// A named type with its type arguments: `i32`, `Option<i32>`.
+    Name(Ident, Vec<TypeExpr>),
     Array(Box<TypeExpr>, u64, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(id) => id.span,
+            TypeExpr::Name(id, _) => id.span,
             TypeExpr::Array(_, _, span) => *span,
         }
     }
@@ -38,12 +39,14 @@ pub enum Item {
 #[derive(Debug)]
 pub struct StructDecl {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub fields: Vec<(Ident, TypeExpr)>,
 }
 
 #[derive(Debug)]
 pub struct EnumDecl {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub variants: Vec<VariantDecl>,
 }
 
@@ -56,6 +59,7 @@ pub struct VariantDecl {
 #[derive(Debug)]
 pub struct FuncDecl {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     pub body: Block,
@@ -82,9 +86,10 @@ pub struct Stmt {
 
 #[derive(Debug)]
 pub enum StmtKind {
-    Let { name: Ident, is_const: bool, ty: Option<TypeExpr>, init: Expr },
-    /// `let Enum.Variant(a, b) = init else { ... }`
-    LetElse { pat: Pattern, init: Expr, else_block: Block },
+    /// `let name = init`, or `var name = init` when `mutable`.
+    Let { name: Ident, mutable: bool, ty: Option<TypeExpr>, init: Expr },
+    /// `let Enum.Variant(a, b) = init else { ... }`; `var` makes the bindings mutable.
+    LetElse { pat: Pattern, mutable: bool, init: Expr, else_block: Block },
     /// `target = value`, or `target op= value` when `op` is set.
     Assign { target: Expr, op: Option<BinOp>, value: Expr },
     Expr(Expr),

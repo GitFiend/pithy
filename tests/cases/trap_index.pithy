@@ -1,8 +1,8 @@
-function get(xs: [i32; 3], i: i32): i32 {
+fn get(xs: [i32; 3], i: i32): i32 {
     return xs[i]    // trap: index out of bounds at
 }
 
-function main() {
+fn main() {
     print(get([1, 2, 3], 2))    // expect: 3
     print(get([1, 2, 3], -1))
 }

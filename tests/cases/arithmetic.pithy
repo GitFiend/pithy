@@ -1,9 +1,9 @@
 // Literals take the type their context asks for; everything else is explicit.
-function half(x: f32): f32 {
+fn half(x: f32): f32 {
     return x / 2
 }
 
-function main() {
+fn main() {
     let a = 7
     let b: i64 = 3
     print(a + 2 * 3)            // expect: 13

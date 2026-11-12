@@ -1,4 +1,4 @@
-function main() {
+fn main() {
     let x: i8 = -128
     print(-x)           // trap: integer overflow at
 }

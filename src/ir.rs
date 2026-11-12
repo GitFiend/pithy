@@ -2,8 +2,13 @@
 //!
 //! Every intermediate value lives in a local, so evaluation order is the
 //! statement order. Control flow stays structured.
+//!
+//! The checker produces one `Func` per declaration, whose types may mention
+//! type parameters. Monomorphization replaces them with one `Func` per
+//! instance, with no type parameters left.
 
 use crate::ast::BinOp;
+use crate::diag::Span;
 use crate::types::{FloatTy, IntTy, Ty, TypeTable};
 
 pub type LocalId = usize;
@@ -15,8 +20,15 @@ pub struct Program {
     pub main: FuncId,
 }
 
+#[derive(Clone)]
 pub struct Func {
     pub name: String,
+    /// The name in the declaration, for diagnostics.
+    pub span: Span,
+    /// Number of type parameters; zero after monomorphization.
+    pub type_params: usize,
+    /// The type arguments this instance was made with.
+    pub type_args: Vec<Ty>,
     /// The first `params` locals are the parameters, in order.
     pub params: usize,
     pub ret: Ty,
@@ -24,6 +36,7 @@ pub struct Func {
     pub body: Vec<Stmt>,
 }
 
+#[derive(Clone)]
 pub struct Local {
     /// Source name; `None` for a compiler temporary.
     pub name: Option<String>,
@@ -32,12 +45,14 @@ pub struct Local {
     pub by_ref: bool,
 }
 
+#[derive(Clone)]
 pub struct Stmt {
     pub kind: StmtKind,
     /// Source line, reported by traps.
     pub line: u32,
 }
 
+#[derive(Clone)]
 pub enum StmtKind {
     /// Declares the local and initialises it.
     Let(LocalId, Rvalue),
@@ -79,6 +94,7 @@ pub enum Proj {
     Payload { variant: usize, field: usize },
 }
 
+#[derive(Clone)]
 pub enum Rvalue {
     Use(Operand),
     Read(Place),
@@ -89,7 +105,8 @@ pub enum Rvalue {
     Neg(Operand, Ty),
     Not(Operand),
     Cast { value: Operand, from: Ty, to: Ty },
-    Call(FuncId, Vec<Arg>),
+    /// The callee, its type arguments, and the call arguments.
+    Call(FuncId, Vec<Ty>, Vec<Arg>),
     /// Field values in declaration order.
     Struct(Vec<Operand>),
     Variant(usize, Vec<Operand>),
@@ -97,6 +114,7 @@ pub enum Rvalue {
     Repeat(Operand, u64),
 }
 
+#[derive(Clone)]
 pub enum Arg {
     Value(Operand),
     /// A `mut` borrow: the callee receives the address of the place.

@@ -1,23 +1,23 @@
 struct Grid { cells: [[i32; 3]; 2] }
 
-function sum(xs: [i32; 5]): i32 {
-    let total = 0
+fn sum(xs: [i32; 5]): i32 {
+    var total = 0
     for i of 0..xs.len {
         total += xs[i]
     }
     return total
 }
 
-function fill(mut xs: [i32; 5], value: i32) {
+fn fill(mut xs: [i32; 5], value: i32) {
     for i of 0..5 {
         xs[i] = value
     }
 }
 
-function main() {
+fn main() {
     let a = [1, 2, 3, 4, 5]
     print(sum(a))               // expect: 15
-    let b = a
+    var b = a
     b[0] = 100
     print(a[0])                 // expect: 1
     print(b.sum())              // expect: 114
@@ -32,7 +32,7 @@ function main() {
     let bytes: [u8; 3] = [1, 2, 255]
     print(bytes[2])             // expect: 255
 
-    let g = Grid { cells: [[1, 2, 3], [4, 5, 6]] }
+    var g = Grid { cells: [[1, 2, 3], [4, 5, 6]] }
     g.cells[1][2] += 10
     print(g.cells[1][2])        // expect: 16
     let row = g.cells[0]

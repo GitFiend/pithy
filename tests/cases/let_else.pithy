@@ -3,7 +3,7 @@ enum Lookup {
     Missing
 }
 
-function find(xs: [i32; 4], wanted: i32): Lookup {
+fn find(xs: [i32; 4], wanted: i32): Lookup {
     for i of 0..4 {
         if xs[i] == wanted {
             return Lookup.Found(i, xs[i])
@@ -12,28 +12,28 @@ function find(xs: [i32; 4], wanted: i32): Lookup {
     return Lookup.Missing
 }
 
-function index_of(xs: [i32; 4], wanted: i32): i32 {
+fn index_of(xs: [i32; 4], wanted: i32): i32 {
     let Lookup.Found(index, _) = find(xs, wanted) else {
         return -1
     }
     return index
 }
 
-function main() {
+fn main() {
     let xs = [10, 20, 30, 40]
     print(index_of(xs, 30))         // expect: 2
     print(index_of(xs, 31))         // expect: -1
 
-    let sum = 0
+    var sum = 0
     for want of 0..5 {
-        let Lookup.Found(i, value) = find(xs, want * 10) else { continue }
-        // The bindings are copies and ordinary `let` variables.
+        var Lookup.Found(i, value) = find(xs, want * 10) else { continue }
+        // The bindings are copies; `var` makes them mutable.
         value += i
         sum += value
     }
     print(sum)                      // expect: 106
 
-    let found = find(xs, 20)
+    var found = find(xs, 20)
     let Lookup.Found(i, value) = found else { return }
     found = Lookup.Missing
     print(i + value)                // expect: 21

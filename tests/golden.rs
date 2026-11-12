@@ -30,13 +30,16 @@ fn run_case(path: &Path) -> Result<(), String> {
             if errors.is_empty() {
                 return Err(format!("unexpected compile errors:\n{diags}"));
             }
-            let missing: Vec<&str> = errors.iter().copied().filter(|e| !diags.contains(e)).collect();
-            let reported = diags.lines().filter(|l| l.starts_with(&name)).count();
+            // Only the message lines count: the source line echoed under each
+            // one contains the expectation comment itself.
+            let reported: Vec<&str> = diags.lines().filter(|l| l.starts_with(&name)).collect();
+            let missing: Vec<&str> =
+                errors.iter().copied().filter(|e| !reported.iter().any(|r| r.contains(e))).collect();
             if !missing.is_empty() {
                 return Err(format!("missing diagnostics {missing:?} in:\n{diags}"));
             }
-            if reported != errors.len() {
-                return Err(format!("expected {} diagnostics, got {reported}:\n{diags}", errors.len()));
+            if reported.len() != errors.len() {
+                return Err(format!("expected {} diagnostics, got {}:\n{diags}", errors.len(), reported.len()));
             }
             return Ok(());
         }

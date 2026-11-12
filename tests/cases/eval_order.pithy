@@ -1,43 +1,43 @@
 // Operands are evaluated left to right, and a value is read when its operand
 // is evaluated, not when the operation runs.
-function bump(mut n: i32): i32 {
+fn bump(mut n: i32): i32 {
     n += 10
     return n
 }
 
-function sub(a: i32, b: i32): i32 {
+fn sub(a: i32, b: i32): i32 {
     return a - b
 }
 
-function set(mut slot: i32, value: i32) {
+fn set(mut slot: i32, value: i32) {
     slot = value
 }
 
-function main() {
-    let x = 1
+fn main() {
+    var x = 1
     print(x + bump(mut x))              // expect: 12
     print(sub(x, bump(mut x)))          // expect: -10
     print(sub(bump(mut x), x))          // expect: 0
 
     // An immutable argument that overlaps a `mut` argument is copied first.
-    let a = [1, 2, 3]
+    var a = [1, 2, 3]
     set(mut a[0], a[2])
     print(a[0])                         // expect: 3
 
     // The index is fixed when the argument is evaluated.
-    let i = 0
-    let v = [0, 0, 0]
+    var i = 0
+    var v = [0, 0, 0]
     set(mut v[i], bump(mut i))
     print(v[0])                         // expect: 10
     print(i)                            // expect: 10
 
-    let j = 0
-    let w = [5, 6, 7]
+    var j = 0
+    var w = [5, 6, 7]
     w[j] = sub(bump(mut j), 3)
     print(w[0])                         // expect: 7
 
     // `&&` and `||` skip the right side when the left side decides.
-    let calls = 0
+    var calls = 0
     if false && bump(mut calls) > 0 {
         print(0)
     }

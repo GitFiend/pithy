@@ -1,4 +1,4 @@
-function main() {
+fn main() {
     let big = 300
     print(big as u16)   // expect: 300
     print(1e10 as i64)  // expect: 10000000000

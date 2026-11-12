@@ -1,5 +1,5 @@
-function main() {
-    let x: i32 = 2147483647
+fn main() {
+    var x: i32 = 2147483647
     print(x)        // expect: 2147483647
     x += 1          // trap: integer overflow at
     print(x)

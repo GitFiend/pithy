@@ -1,4 +1,4 @@
-function main() {
+fn main() {
     let f = 1e10
     print(f as i32)     // trap: conversion out of range at
 }

@@ -67,7 +67,8 @@ impl FloatTy {
     }
 }
 
-/// `Struct` and `Enum` hold indices into the [`TypeTable`].
+/// `Struct` and `Enum` hold an index into the [`TypeTable`] and one type
+/// argument per type parameter of the declaration.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int(IntTy),
@@ -75,10 +76,13 @@ pub enum Ty {
     Bool,
     /// The type of a call to a function with no return type.
     Unit,
-    Struct(usize),
-    Enum(usize),
+    Struct(usize, Vec<Ty>),
+    Enum(usize, Vec<Ty>),
     Array(Rc<Ty>, u64),
-    /// The type of an expression that already produced a diagnostic.
+    /// A type parameter of the enclosing declaration, by position, with its name.
+    Param(usize, Rc<str>),
+    /// The type of an expression that already produced a diagnostic. Never
+    /// nested inside another type.
     Error,
 }
 
@@ -104,10 +108,37 @@ impl Ty {
     pub fn is_numeric(&self) -> bool {
         matches!(self, Ty::Int(_) | Ty::Float(_))
     }
+
+    /// Replaces each type parameter with the argument at its position.
+    pub fn subst(&self, args: &[Ty]) -> Ty {
+        match self {
+            Ty::Param(i, _) => args[*i].clone(),
+            Ty::Struct(id, a) => Ty::Struct(*id, a.iter().map(|t| t.subst(args)).collect()),
+            Ty::Enum(id, a) => Ty::Enum(*id, a.iter().map(|t| t.subst(args)).collect()),
+            Ty::Array(elem, len) => Ty::Array(Rc::new(elem.subst(args)), *len),
+            _ => self.clone(),
+        }
+    }
+
+    /// How deeply type arguments and array elements are nested.
+    pub fn depth(&self) -> usize {
+        match self {
+            Ty::Struct(_, args) | Ty::Enum(_, args) => 1 + args.iter().map(Ty::depth).max().unwrap_or(0),
+            Ty::Array(elem, _) => 1 + elem.depth(),
+            _ => 0,
+        }
+    }
 }
 
+/// The parameters of a declaration as types, for use inside that declaration.
+pub fn own_params(names: &[String]) -> Vec<Ty> {
+    names.iter().enumerate().map(|(i, n)| Ty::Param(i, Rc::from(n.as_str()))).collect()
+}
+
+/// Field and payload types may mention the declaration's type parameters.
 pub struct StructDef {
     pub name: String,
+    pub params: Vec<String>,
     pub fields: Vec<(String, Ty)>,
 }
 
@@ -118,6 +149,7 @@ pub struct VariantDef {
 
 pub struct EnumDef {
     pub name: String,
+    pub params: Vec<String>,
     pub variants: Vec<VariantDef>,
 }
 
@@ -130,15 +162,35 @@ pub struct TypeTable {
 impl TypeTable {
     /// The type as written in source, for diagnostics.
     pub fn name(&self, ty: &Ty) -> String {
+        let generic = |name: &str, args: &[Ty]| {
+            if args.is_empty() {
+                name.to_string()
+            } else {
+                let args: Vec<String> = args.iter().map(|a| self.name(a)).collect();
+                format!("{name}<{}>", args.join(", "))
+            }
+        };
         match ty {
             Ty::Int(t) => t.name().to_string(),
             Ty::Float(t) => t.name().to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "no value".to_string(),
-            Ty::Struct(i) => self.structs[*i].name.clone(),
-            Ty::Enum(i) => self.enums[*i].name.clone(),
+            Ty::Struct(i, args) => generic(&self.structs[*i].name, args),
+            Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
             Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
+            Ty::Param(_, name) => name.to_string(),
             Ty::Error => "<error>".to_string(),
+        }
+    }
+
+    /// The types stored inline in a struct or enum type.
+    pub fn members(&self, ty: &Ty) -> Vec<Ty> {
+        match ty {
+            Ty::Struct(id, args) => self.structs[*id].fields.iter().map(|(_, t)| t.subst(args)).collect(),
+            Ty::Enum(id, args) => {
+                self.enums[*id].variants.iter().flat_map(|v| &v.payload).map(|t| t.subst(args)).collect()
+            }
+            _ => Vec::new(),
         }
     }
 }
