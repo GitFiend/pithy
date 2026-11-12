@@ -1,0 +1,282 @@
+//! Ownership: adds the retains and drops that keep reference counts right.
+//!
+//! Runs after monomorphization, when it is known which types hold a heap
+//! handle. Only locals of those types are affected.
+//!
+//! - A local declared by `Let` owns its value. Parameters are borrowed from
+//!   the caller and are never dropped here.
+//! - Storing a local somewhere (a variable, an aggregate, a place, a `Vec`,
+//!   the return value) takes ownership of it. If that is the local's final
+//!   use, in the block that declares it, the value is moved. Otherwise the
+//!   local is retained first, so there are two owners.
+//! - Passing a local as a call argument lends it and changes nothing.
+//! - A temporary is dropped after the last statement that uses it, and a
+//!   variable when its block ends. Leaving early drops whatever is still owned.
+
+use std::collections::HashMap;
+use std::mem::take;
+
+use crate::ir::*;
+
+pub fn insert(program: &mut Program) {
+    let types = &program.types;
+    for f in &mut program.funcs {
+        let mut cx = Cx {
+            managed: f.locals.iter().map(|l| !l.by_ref && types.managed(&l.ty)).collect(),
+            is_var: f.locals.iter().map(|l| l.name.is_some()).collect(),
+            frames: Vec::new(),
+        };
+        f.body = cx.block(take(&mut f.body), false);
+    }
+}
+
+/// One block being rewritten.
+struct Frame {
+    /// Locals declared in the block that still own a value, oldest first.
+    owned: Vec<LocalId>,
+    /// The block is a loop body, where `break` and `continue` stop unwinding.
+    is_loop: bool,
+}
+
+struct Cx {
+    /// Whether each local holds a heap handle directly (not through a pointer).
+    managed: Vec<bool>,
+    /// Whether each local is a source variable rather than a temporary.
+    is_var: Vec<bool>,
+    frames: Vec<Frame>,
+}
+
+impl Cx {
+    fn block(&mut self, stmts: Vec<Stmt>, is_loop: bool) -> Vec<Stmt> {
+        // How often each statement mentions each local, and the last
+        // statement of this block to mention it.
+        let counts: Vec<HashMap<LocalId, usize>> = stmts
+            .iter()
+            .map(|s| {
+                let mut c = HashMap::new();
+                count_stmt(s, &mut c);
+                c
+            })
+            .collect();
+        let mut last: HashMap<LocalId, usize> = HashMap::new();
+        for (i, c) in counts.iter().enumerate() {
+            for id in c.keys() {
+                last.insert(*id, i);
+            }
+        }
+
+        self.frames.push(Frame { owned: Vec::new(), is_loop });
+        let mut out = Vec::with_capacity(stmts.len());
+        let mut line = 0;
+        let mut ends_in_exit = false;
+        for (i, mut stmt) in stmts.into_iter().enumerate() {
+            line = stmt.line;
+            let emit = |out: &mut Vec<Stmt>, kind: StmtKind| out.push(Stmt { kind, line });
+
+            // Values the statement takes ownership of: moved on their final
+            // use, copied otherwise.
+            for id in consumed(&stmt.kind) {
+                if !self.managed[id] {
+                    continue;
+                }
+                let final_use = last.get(&id) == Some(&i) && counts[i].get(&id) == Some(&1);
+                let frame = self.frames.last_mut().unwrap();
+                match frame.owned.iter().position(|o| *o == id) {
+                    Some(pos) if final_use => {
+                        frame.owned.remove(pos);
+                    }
+                    _ => emit(&mut out, StmtKind::Retain(id)),
+                }
+            }
+
+            match &mut stmt.kind {
+                StmtKind::If(_, then, els) => {
+                    *then = self.block(take(then), false);
+                    *els = self.block(take(els), false);
+                }
+                StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => *body = self.block(take(body), true),
+                StmtKind::Switch { arms, default, .. } => {
+                    for (_, body) in arms {
+                        *body = self.block(take(body), false);
+                    }
+                    if let Some(body) = default {
+                        *body = self.block(take(body), false);
+                    }
+                }
+                _ => {}
+            }
+
+            // Leaving early drops everything still owned in the scopes being left.
+            match &stmt.kind {
+                StmtKind::Return(value) => {
+                    let returned = match value {
+                        Some(Operand::Local(id)) if self.managed[*id] => Some(*id),
+                        _ => None,
+                    };
+                    // Returning a local this function owns hands it to the caller.
+                    let moved = returned.filter(|id| self.frames.iter().any(|f| f.owned.contains(id)));
+                    if let Some(id) = returned
+                        && moved.is_none()
+                    {
+                        emit(&mut out, StmtKind::Retain(id));
+                    }
+                    for frame in self.frames.iter().rev() {
+                        for id in frame.owned.iter().rev().filter(|id| Some(**id) != moved) {
+                            emit(&mut out, StmtKind::Drop(*id));
+                        }
+                    }
+                }
+                StmtKind::Break | StmtKind::Continue => {
+                    for frame in self.frames.iter().rev() {
+                        for id in frame.owned.iter().rev() {
+                            emit(&mut out, StmtKind::Drop(*id));
+                        }
+                        if frame.is_loop {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            ends_in_exit = matches!(stmt.kind, StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue);
+
+            let declared = match &stmt.kind {
+                StmtKind::Let(id, rv) if self.managed[*id] => Some((*id, matches!(rv, Rvalue::Read(_)))),
+                _ => None,
+            };
+            out.push(stmt);
+            let frame = self.frames.last_mut().unwrap();
+            if let Some((id, is_copy)) = declared {
+                // Reading a place copies the value out of it.
+                if is_copy {
+                    emit(&mut out, StmtKind::Retain(id));
+                }
+                frame.owned.push(id);
+            }
+
+            // Nothing runs after an exit, which has already dropped everything.
+            if ends_in_exit {
+                continue;
+            }
+            let is_var = &self.is_var;
+            frame.owned.retain(|id| {
+                let dead = !is_var[*id] && last.get(id).is_none_or(|l| *l <= i);
+                if dead {
+                    emit(&mut out, StmtKind::Drop(*id));
+                }
+                !dead
+            });
+        }
+
+        let frame = self.frames.pop().unwrap();
+        if !ends_in_exit {
+            for id in frame.owned.iter().rev() {
+                out.push(Stmt { kind: StmtKind::Drop(*id), line });
+            }
+        }
+        out
+    }
+}
+
+/// The locals whose value the statement stores somewhere. `Return` is
+/// handled separately, because it may move a local of any enclosing block.
+fn consumed(kind: &StmtKind) -> Vec<LocalId> {
+    let ops: Vec<&Operand> = match kind {
+        StmtKind::Let(_, Rvalue::Use(op)) | StmtKind::Assign(_, op) | StmtKind::Push(_, op) => vec![op],
+        StmtKind::Let(
+            _,
+            Rvalue::Struct(ops) | Rvalue::Variant(_, ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops),
+        ) => ops.iter().collect(),
+        _ => Vec::new(),
+    };
+    ops.into_iter()
+        .filter_map(|op| match op {
+            Operand::Local(id) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+type Counts = HashMap<LocalId, usize>;
+
+fn count_operand(op: &Operand, c: &mut Counts) {
+    if let Operand::Local(id) = op {
+        *c.entry(*id).or_insert(0) += 1;
+    }
+}
+
+fn count_place(place: &Place, c: &mut Counts) {
+    *c.entry(place.local).or_insert(0) += 1;
+    for proj in &place.proj {
+        if let Proj::Index(index) = proj {
+            count_operand(index, c);
+        }
+    }
+}
+
+fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
+    match rv {
+        Rvalue::Use(op) | Rvalue::Neg(op, _) | Rvalue::Not(op) | Rvalue::Repeat(op, _) | Rvalue::VecRepeat(op, _) => {
+            count_operand(op, c)
+        }
+        Rvalue::Cast { value, .. } => count_operand(value, c),
+        Rvalue::Read(place) | Rvalue::Tag(place) | Rvalue::Len(place) | Rvalue::Pop(place) => count_place(place, c),
+        Rvalue::Bin(_, a, b, _) => {
+            count_operand(a, c);
+            count_operand(b, c);
+        }
+        Rvalue::Call(_, _, args) => {
+            for arg in args {
+                match arg {
+                    Arg::Value(op) => count_operand(op, c),
+                    Arg::Mut(place) => count_place(place, c),
+                }
+            }
+        }
+        Rvalue::Struct(ops) | Rvalue::Variant(_, ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops) => {
+            for op in ops {
+                count_operand(op, c);
+            }
+        }
+    }
+}
+
+/// Counts every mention of a local in a statement, including nested blocks.
+fn count_stmt(stmt: &Stmt, c: &mut Counts) {
+    let count_block = |stmts: &[Stmt], c: &mut Counts| {
+        for s in stmts {
+            count_stmt(s, c);
+        }
+    };
+    match &stmt.kind {
+        StmtKind::Let(_, rv) | StmtKind::Eval(rv) => count_rvalue(rv, c),
+        StmtKind::Assign(place, op) | StmtKind::Push(place, op) => {
+            count_place(place, c);
+            count_operand(op, c);
+        }
+        StmtKind::If(cond, then, els) => {
+            count_operand(cond, c);
+            count_block(then, c);
+            count_block(els, c);
+        }
+        StmtKind::Loop(body) => count_block(body, c),
+        StmtKind::ForRange { start, end, body, .. } => {
+            count_operand(start, c);
+            count_operand(end, c);
+            count_block(body, c);
+        }
+        StmtKind::Switch { tag, arms, default } => {
+            count_operand(tag, c);
+            for (_, body) in arms {
+                count_block(body, c);
+            }
+            if let Some(body) = default {
+                count_block(body, c);
+            }
+        }
+        StmtKind::Return(Some(op)) | StmtKind::Print(op, _) => count_operand(op, c),
+        StmtKind::Borrow(_, place) => count_place(place, c),
+        StmtKind::Retain(id) | StmtKind::Drop(id) => *c.entry(*id).or_insert(0) += 1,
+        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+    }
+}

@@ -8,11 +8,6 @@ enum Shape {
     Rect(Point, Point)
 }
 
-enum Option<T> {
-    Some(T)
-    None
-}
-
 // Parameters are read-only borrows unless marked `mut`.
 fn area(s: Shape): f32 {
     match s {
@@ -27,7 +22,8 @@ fn scale(mut p: Point, k: f32) {
     p.y *= k
 }
 
-fn largest(shapes: [Shape; 3]): Option<usize> {
+// `Vec<T>` is a growable array. Like everything else it is a value.
+fn largest(shapes: Vec<Shape>): Option<usize> {
     var best: Option<usize> = Option.None
     var best_area: f32 = 0
     for i of 0..shapes.len {
@@ -38,6 +34,21 @@ fn largest(shapes: [Shape; 3]): Option<usize> {
         }
     }
     return best
+}
+
+fn total_area(shapes: Vec<Shape>): f32 {
+    var total: f32 = 0
+    for s of shapes {
+        total += area(s)
+    }
+    return total
+}
+
+// `for mut` gives the elements themselves, so they can be changed in place.
+fn shift(mut points: Vec<Point>, dx: f32) {
+    for mut p of points {
+        p.x += dx
+    }
 }
 
 fn unwrap_or<T>(o: Option<T>, fallback: T): T {
@@ -59,11 +70,24 @@ fn main() {
     // `x.f(y)` is another way to write `f(x, y)`.
     corner.scale(0.5)
 
-    let shapes = [
+    // A `[...]` literal is a `Vec` when that is the type required.
+    var shapes: Vec<Shape> = [
         Shape.Circle(origin, 1),
         Shape.Rect(origin, corner),
-        Shape.Circle(corner, 0.5),
     ]
+    shapes.push(Shape.Circle(corner, 0.5))
     print(shapes[1].area())         // 6
     print(largest(shapes).unwrap_or(99))    // 1
+
+    print(total_area(shapes) > 9)   // true
+
+    // Copying a `Vec` is cheap: both share one buffer until one is changed.
+    var corners: Vec<Point> = [origin, corner]
+    let before = corners
+    corners.shift(10)
+    corners.pop()
+    print(before[1].x)              // 2
+    print(corners[0].x)             // 10
+    print(before.len)               // 2
+    print(corners.len)              // 1
 }

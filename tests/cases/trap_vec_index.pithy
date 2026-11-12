@@ -1,0 +1,7 @@
+fn main() {
+    var v: Vec<i32> = [1, 2, 3]
+    print(v[2])         // expect: 3
+    v.pop()
+    v[2] = 9            // trap: index out of bounds at
+    print(v.len)
+}

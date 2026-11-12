@@ -5,6 +5,10 @@
 //! `v_` variants) or suffixed with its local id, so no source name can
 //! collide with a C keyword, macro or library function. Each instance of a
 //! generic type or function gets its own C name.
+//!
+//! A `Vec<T>` is a pointer to a buffer `{ count, len, cap, data[] }`, null
+//! when empty. For every type that holds such a pointer the emitter writes a
+//! `retain` and a `release` function, and for every `Vec` type its operations.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -20,17 +24,33 @@ pub fn emit(program: &Program, file: &str) -> String {
         p: program,
         out: String::new(),
         type_names: HashMap::new(),
+        type_order: Vec::new(),
+        pending_vecs: Vec::new(),
+        helpers: HashMap::new(),
         fn_names: Vec::new(),
         used: HashSet::new(),
     };
     let escaped = file.replace('\\', "\\\\").replace('"', "\\\"");
     writeln!(g.out, "#define PITHY_FILE \"{escaped}\"\n{RUNTIME}").unwrap();
 
+    // Reserve the names of local variables, so no global name can equal one.
+    for f in &program.funcs {
+        for id in 0..f.locals.len() {
+            if f.locals[id].name.is_some() {
+                g.used.insert(local_name(f, id));
+            }
+        }
+    }
     // Every type a function uses is the type of one of its locals.
     for f in &program.funcs {
         for l in &f.locals {
             g.define(&l.ty);
         }
+    }
+    g.finish_vecs();
+    g.emit_helpers();
+
+    for f in &program.funcs {
         let mut name = format!("p_{}", f.name);
         if !f.type_args.is_empty() {
             let args: Vec<String> = f.type_args.iter().map(|t| g.mangle(t)).collect();
@@ -59,8 +79,15 @@ pub fn emit(program: &Program, file: &str) -> String {
 struct Gen<'a> {
     p: &'a Program,
     out: String,
-    /// C name of every struct, enum and array type defined so far.
+    /// C name of every struct, enum, array and `Vec` type defined so far.
     type_names: HashMap<Ty, String>,
+    /// The same types in the order they were defined.
+    type_order: Vec<Ty>,
+    /// `Vec` types that are declared but whose buffer struct is not yet
+    /// defined, because it needs the complete element type.
+    pending_vecs: Vec<Ty>,
+    /// C name of each generated helper function, by kind and type.
+    helpers: HashMap<(&'static str, Ty), String>,
     /// C name of every function, by id.
     fn_names: Vec<String>,
     used: HashSet<String>,
@@ -116,7 +143,7 @@ impl Gen<'_> {
             Ty::Float(FloatTy::F64) => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "void".to_string(),
-            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) => self.type_names[ty].clone(),
+            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) => self.type_names[ty].clone(),
             Ty::Param(..) => unreachable!("type parameter reached code generation"),
             Ty::Error => unreachable!("error type reached code generation"),
         }
@@ -136,6 +163,7 @@ impl Gen<'_> {
             Ty::Struct(i, args) => generic(&self.p.types.structs[*i].name, args),
             Ty::Enum(i, args) => generic(&self.p.types.enums[*i].name, args),
             Ty::Array(elem, len) => format!("Arr_{}_{len}", self.mangle(elem)),
+            Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
             other => self.p.types.name(other),
         }
     }
@@ -151,19 +179,36 @@ impl Gen<'_> {
         name
     }
 
+    /// The name of a generated helper function for a type.
+    fn helper(&self, kind: &'static str, ty: &Ty) -> &str {
+        &self.helpers[&(kind, ty.clone())]
+    }
+
     /// Emits the C definition of a type after the types it stores inline.
     fn define(&mut self, ty: &Ty) {
-        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..)) || self.type_names.contains_key(ty) {
+        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_))
+            || self.type_names.contains_key(ty)
+        {
             return;
         }
         let p = self.p;
         for member in p.types.members(ty) {
             self.define(&member);
         }
-        let prefix = if matches!(ty, Ty::Array(..)) { "" } else { "P_" };
+        if let Ty::Array(elem, _) = ty {
+            self.define(elem);
+        }
+        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_)) { "" } else { "P_" };
         let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
         self.type_names.insert(ty.clone(), name.clone());
+        self.type_order.push(ty.clone());
         match ty {
+            Ty::Vec(_) => {
+                // The element type may contain this `Vec`, so only the pointer
+                // is declared here.
+                writeln!(self.out, "typedef struct {name}_buf *{name};").unwrap();
+                self.pending_vecs.push(ty.clone());
+            }
             Ty::Struct(i, args) => {
                 let def = &p.types.structs[*i];
                 writeln!(self.out, "typedef struct {name} {{").unwrap();
@@ -192,12 +237,206 @@ impl Gen<'_> {
                 writeln!(self.out, "}} {name};").unwrap();
             }
             Ty::Array(elem, len) => {
-                self.define(elem);
-                // The element may be an array type that was only just named.
                 writeln!(self.out, "typedef struct {{ {} data[{len}]; }} {name};", self.c_type(elem)).unwrap();
             }
             _ => {}
         }
+    }
+
+    /// Defines the buffer struct of every `Vec` type, once its element type
+    /// is complete. Defining an element type can reveal further `Vec` types.
+    fn finish_vecs(&mut self) {
+        let mut bodies = String::new();
+        while let Some(vec) = self.pending_vecs.pop() {
+            let Ty::Vec(elem) = &vec else { unreachable!() };
+            self.define(elem);
+            let name = &self.type_names[&vec];
+            let elem = self.c_type(elem);
+            writeln!(bodies, "struct {name}_buf {{ size_t count; size_t len; size_t cap; {elem} data[]; }};").unwrap();
+        }
+        self.out.push_str(&bodies);
+    }
+
+    /// Emits `retain` and `release` for every type that holds a heap handle,
+    /// and the operations of every `Vec` type.
+    fn emit_helpers(&mut self) {
+        let p = self.p;
+        let managed: Vec<Ty> = self.type_order.iter().filter(|t| p.types.managed(t)).cloned().collect();
+        for ty in &managed {
+            let mut kinds = vec!["retain", "release"];
+            if matches!(ty, Ty::Vec(_)) {
+                kinds.extend(["vec_len", "vec_at", "vec_at_mut", "vec_alloc", "vec_unique", "vec_push", "vec_pop"]);
+            }
+            for kind in kinds {
+                let name = self.unique(format!("{kind}_{}", self.type_names[ty]));
+                self.helpers.insert((kind, ty.clone()), name);
+            }
+        }
+        self.out.push('\n');
+        for ty in &managed {
+            let name = &self.type_names[ty];
+            let (retain, release) = (self.helper("retain", ty), self.helper("release", ty));
+            let protos = format!("static void {retain}(const {name} *v);\nstatic void {release}({name} *v);\n");
+            self.out.push_str(&protos);
+        }
+        for ty in &managed {
+            let text = match ty {
+                Ty::Vec(elem) => self.vec_helpers(ty, elem),
+                _ => self.aggregate_helpers(ty),
+            };
+            self.out.push_str(&text);
+        }
+    }
+
+    /// `retain(&x);` or `release(&x);` for an lvalue of the type, or nothing
+    /// if the type holds no heap handle.
+    fn count_call(&self, kind: &'static str, ty: &Ty, lvalue: &str) -> String {
+        if self.p.types.managed(ty) { format!("{}(&{lvalue});", self.helper(kind, ty)) } else { String::new() }
+    }
+
+    fn aggregate_helpers(&self, ty: &Ty) -> String {
+        let name = &self.type_names[ty];
+        let mut text = String::new();
+        for kind in ["retain", "release"] {
+            let qualifier = if kind == "retain" { "const " } else { "" };
+            writeln!(text, "\nstatic void {}({qualifier}{name} *v) {{", self.helper(kind, ty)).unwrap();
+            match ty {
+                Ty::Struct(sid, args) => {
+                    for (fname, fty) in &self.p.types.structs[*sid].fields {
+                        let call = self.count_call(kind, &fty.subst(args), &format!("v->f_{fname}"));
+                        if !call.is_empty() {
+                            writeln!(text, "    {call}").unwrap();
+                        }
+                    }
+                }
+                Ty::Enum(eid, args) => {
+                    text.push_str("    switch (v->tag) {\n");
+                    for (tag, variant) in self.p.types.enums[*eid].variants.iter().enumerate() {
+                        let calls: Vec<String> = variant
+                            .payload
+                            .iter()
+                            .enumerate()
+                            .map(|(i, fty)| {
+                                self.count_call(kind, &fty.subst(args), &format!("v->u.v_{}._{i}", variant.name))
+                            })
+                            .filter(|call| !call.is_empty())
+                            .collect();
+                        if !calls.is_empty() {
+                            writeln!(text, "        case {tag}: {} break;", calls.join(" ")).unwrap();
+                        }
+                    }
+                    text.push_str("        default: break;\n    }\n");
+                }
+                Ty::Array(elem, len) => {
+                    let call = self.count_call(kind, elem, "v->data[i]");
+                    writeln!(text, "    for (size_t i = 0; i < {len}; i++) {call}").unwrap();
+                }
+                _ => unreachable!(),
+            }
+            text.push_str("}\n");
+        }
+        text
+    }
+
+    fn vec_helpers(&self, vec: &Ty, elem: &Ty) -> String {
+        let n = &self.type_names[vec];
+        let e = self.c_type(elem);
+        let h = |kind| self.helper(kind, vec);
+        let (len, at, at_mut, alloc, unique, push) =
+            (h("vec_len"), h("vec_at"), h("vec_at_mut"), h("vec_alloc"), h("vec_unique"), h("vec_push"));
+        let (retain, release) = (h("retain"), h("release"));
+        let retain_copy = self.count_call("retain", elem, "v->data[i]");
+        let release_elem = self.count_call("release", elem, "v->data[i]");
+        let mut text = format!(
+            r#"
+static inline size_t {len}({n} v) {{
+    return v ? v->len : 0;
+}}
+
+static inline {e} *{at}({n} v, uint64_t i, int line) {{
+    if (!v || i >= v->len) pithy_trap("index out of bounds", line);
+    return &v->data[i];
+}}
+
+static {n} {alloc}(size_t cap) {{
+    {n} v = pithy_alloc(NULL, sizeof *v, cap, sizeof({e}));
+    v->count = 1;
+    v->len = 0;
+    v->cap = cap;
+    return v;
+}}
+
+// Gives the handle its own buffer before a write, if the buffer is shared.
+static void {unique}({n} *h) {{
+    {n} old = *h;
+    if (!old || old->count == 1) return;
+    {n} v = NULL;
+    if (old->len > 0) {{
+        v = {alloc}(old->len);
+        for (size_t i = 0; i < old->len; i++) {{
+            v->data[i] = old->data[i];
+            {retain_copy}
+        }}
+        v->len = old->len;
+    }}
+    old->count--;
+    *h = v;
+}}
+
+static inline {e} *{at_mut}({n} *h, uint64_t i, int line) {{
+    {unique}(h);
+    return {at}(*h, i, line);
+}}
+
+static void {push}({n} *h, {e} value) {{
+    {unique}(h);
+    {n} v = *h;
+    if (!v) {{
+        v = {alloc}(4);
+    }} else if (v->len == v->cap) {{
+        size_t cap = pithy_double(v->cap);
+        v = pithy_alloc(v, sizeof *v, cap, sizeof({e}));
+        v->cap = cap;
+    }}
+    v->data[v->len++] = value;
+    *h = v;
+}}
+
+static void {retain}(const {n} *h) {{
+    if (*h) (*h)->count++;
+}}
+
+static void {release}({n} *h) {{
+    {n} v = *h;
+    if (!v || --v->count > 0) return;
+    for (size_t i = 0; i < v->len; i++) {{
+        {release_elem}
+    }}
+    free(v);
+}}
+"#
+        );
+        // `pop` returns an `Option`, which exists only if the program uses it.
+        let option = Ty::Enum(self.p.option, vec![elem.clone()]);
+        if let Some(opt) = self.type_names.get(&option) {
+            let variants = &self.p.types.enums[self.p.option].variants;
+            let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+            let (pop, some, none) = (h("vec_pop"), tag("Some"), tag("None"));
+            write!(
+                text,
+                r#"
+static {opt} {pop}({n} *h) {{
+    {unique}(h);
+    {n} v = *h;
+    if (!v || v->len == 0) return ({opt}){{ .tag = {none} }};
+    v->len--;
+    return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ v->data[v->len] }} }} }};
+}}
+"#
+            )
+            .unwrap();
+        }
+        text
     }
 
     fn signature(&self, id: FuncId, f: &Func) -> String {
@@ -220,7 +459,9 @@ impl Gen<'_> {
         self.out.push('\n');
     }
 
-    fn place(&self, f: &Func, place: &Place, line: u32) -> String {
+    /// The C lvalue for a place and its type. With `write`, every shared
+    /// `Vec` buffer on the way is made unique first, outermost first.
+    fn place_typed(&self, f: &Func, place: &Place, line: u32, write: bool) -> (String, Ty) {
         let root = &f.locals[place.local];
         let name = local_name(f, place.local);
         let mut s = if root.by_ref { format!("(*{name})") } else { name };
@@ -232,9 +473,18 @@ impl Gen<'_> {
                     write!(s, ".f_{fname}").unwrap();
                     fty.subst(args)
                 }
-                (Proj::Index(index, len), Ty::Array(elem, _)) => {
+                (Proj::Index(index), Ty::Array(elem, len)) => {
                     let index = operand(f, index);
                     write!(s, ".data[pithy_idx((uint64_t){index}, {len}, {line})]").unwrap();
+                    (**elem).clone()
+                }
+                (Proj::Index(index), Ty::Vec(elem)) => {
+                    let index = operand(f, index);
+                    s = if write {
+                        format!("(*{}(&{s}, (uint64_t){index}, {line}))", self.helper("vec_at_mut", &ty))
+                    } else {
+                        format!("(*{}({s}, (uint64_t){index}, {line}))", self.helper("vec_at", &ty))
+                    };
                     (**elem).clone()
                 }
                 (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
@@ -245,7 +495,17 @@ impl Gen<'_> {
                 _ => unreachable!("projection does not match the type"),
             };
         }
-        s
+        (s, ty)
+    }
+
+    /// A place that is only read.
+    fn place(&self, f: &Func, place: &Place, line: u32) -> String {
+        self.place_typed(f, place, line, false).0
+    }
+
+    /// A place that is written, or lent to a `mut` parameter.
+    fn place_mut(&self, f: &Func, place: &Place, line: u32) -> String {
+        self.place_typed(f, place, line, true).0
     }
 
     fn block(&mut self, f: &Func, stmts: &[Stmt], indent: usize) {
@@ -258,7 +518,31 @@ impl Gen<'_> {
         match &s.kind {
             StmtKind::Let(id, rv) => self.let_stmt(f, *id, rv, s.line, indent),
             StmtKind::Assign(place, value) => {
-                let text = format!("{} = {};", self.place(f, place, s.line), operand(f, value));
+                let (slot, ty) = self.place_typed(f, place, s.line, true);
+                let value = operand(f, value);
+                let text = if self.p.types.managed(&ty) {
+                    // The slot takes over the new value and gives up the old one.
+                    let c_ty = self.c_type(&ty);
+                    let release = self.helper("release", &ty);
+                    format!("{{ {c_ty} *slot = &{slot}; {c_ty} old = *slot; *slot = {value}; {release}(&old); }}")
+                } else {
+                    format!("{slot} = {value};")
+                };
+                self.line(indent, &text);
+            }
+            StmtKind::Push(place, value) => {
+                let (vec, ty) = self.place_typed(f, place, s.line, true);
+                let text = format!("{}(&{vec}, {});", self.helper("vec_push", &ty), operand(f, value));
+                self.line(indent, &text);
+            }
+            StmtKind::Borrow(id, place) => {
+                let (target, ty) = self.place_typed(f, place, s.line, true);
+                let text = format!("{} *{} = &{target};", self.c_type(&ty), local_name(f, *id));
+                self.line(indent, &text);
+            }
+            StmtKind::Retain(id) | StmtKind::Drop(id) => {
+                let kind = if matches!(s.kind, StmtKind::Retain(_)) { "retain" } else { "release" };
+                let text = self.count_call(kind, &f.locals[*id].ty, &local_name(f, *id));
                 self.line(indent, &text);
             }
             StmtKind::Eval(rv) => {
@@ -348,7 +632,7 @@ impl Gen<'_> {
             .iter()
             .map(|a| match a {
                 Arg::Value(op) => operand(f, op),
-                Arg::Mut(place) => format!("&{}", self.place(f, place, line)),
+                Arg::Mut(place) => format!("&{}", self.place_mut(f, place, line)),
             })
             .collect();
         format!("{}({})", self.fn_names[fid], args.join(", "))
@@ -476,12 +760,53 @@ impl Gen<'_> {
                 format!("{{ {{ {} }} }}", values.join(", "))
             }
             Rvalue::Repeat(value, len) => {
+                let Ty::Array(elem, _) = ty else { unreachable!() };
+                let slot = format!("{name}.data[i]");
+                // Each element is one more owner of the value.
+                let retain = self.count_call("retain", elem, &slot);
                 self.line(indent, &format!("{c_ty} {name};"));
                 self.line(
                     indent,
-                    &format!("for (size_t i = 0; i < {len}; i++) {name}.data[i] = {};", op(value)),
+                    &format!("for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}", op(value)),
                 );
                 return;
+            }
+            Rvalue::VecNew(elems) => {
+                if elems.is_empty() {
+                    "NULL".to_string()
+                } else {
+                    let len = elems.len();
+                    self.line(indent, &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)));
+                    for (i, elem) in elems.iter().enumerate() {
+                        self.line(indent, &format!("{name}->data[{i}] = {};", op(elem)));
+                    }
+                    self.line(indent, &format!("{name}->len = {len};"));
+                    return;
+                }
+            }
+            Rvalue::VecRepeat(value, len) => {
+                if *len == 0 {
+                    "NULL".to_string()
+                } else {
+                    let Ty::Vec(elem) = ty else { unreachable!() };
+                    let slot = format!("{name}->data[i]");
+                    let retain = self.count_call("retain", elem, &slot);
+                    self.line(indent, &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)));
+                    self.line(
+                        indent,
+                        &format!("for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}", op(value)),
+                    );
+                    self.line(indent, &format!("{name}->len = {len};"));
+                    return;
+                }
+            }
+            Rvalue::Len(place) => {
+                let (vec, vec_ty) = self.place_typed(f, place, line, false);
+                format!("{}({vec})", self.helper("vec_len", &vec_ty))
+            }
+            Rvalue::Pop(place) => {
+                let (vec, vec_ty) = self.place_typed(f, place, line, true);
+                format!("{}(&{vec})", self.helper("vec_pop", &vec_ty))
             }
         };
         self.line(indent, &format!("{c_ty} {name} = {init};"));

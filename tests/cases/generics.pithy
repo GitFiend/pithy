@@ -1,9 +1,6 @@
 // Generic types and functions. Type arguments are never written at a call:
 // they come from the arguments, or from the type the context requires.
-enum Option<T> {
-    Some(T)
-    None
-}
+// `Option<T>` comes from the prelude.
 
 struct Pair<A, B> { first: A, second: B }
 

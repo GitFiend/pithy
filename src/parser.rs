@@ -269,13 +269,22 @@ impl Parser {
             }
             Tok::For => {
                 self.bump();
+                let mut_span = self.span();
+                let is_mut = self.eat(&Tok::Mut);
                 let var = self.ident("a loop variable")?;
                 self.expect(Tok::Of)?;
                 let start = self.head_expr()?;
-                self.expect(Tok::DotDot)?;
-                let end = self.head_expr()?;
-                let body = self.block()?;
-                StmtKind::For { var, start, end, body }
+                if self.eat(&Tok::DotDot) {
+                    if is_mut {
+                        return Err(Diag::new(mut_span, "the variable of a range loop cannot be `mut`"));
+                    }
+                    let end = self.head_expr()?;
+                    let body = self.block()?;
+                    StmtKind::For { var, start, end, body }
+                } else {
+                    let body = self.block()?;
+                    StmtKind::ForEach { var, is_mut, iter: start, body }
+                }
             }
             Tok::Match => {
                 self.bump();

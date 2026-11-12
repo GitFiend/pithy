@@ -97,6 +97,8 @@ pub enum StmtKind {
     While { cond: Expr, body: Block },
     /// `for var of start..end { ... }`
     For { var: Ident, start: Expr, end: Expr, body: Block },
+    /// `for var of collection { ... }`; with `mut` the variable is the element itself.
+    ForEach { var: Ident, is_mut: bool, iter: Expr, body: Block },
     Match { scrutinee: Expr, arms: Vec<Arm> },
     Return(Option<Expr>),
     Break,

@@ -1,0 +1,154 @@
+// Programs that would leak, free twice or use freed memory if the compiler
+// retained and released at the wrong points. The test run fails on any of those.
+struct Tree { value: i32, kids: Vec<Tree> }
+
+enum Shape {
+    Polygon(Vec<i32>)
+    Dot
+}
+
+fn leaf(value: i32): Tree {
+    return Tree { value: value, kids: [] }
+}
+
+fn total(t: Tree): i32 {
+    var sum = t.value
+    for kid of t.kids {
+        sum += total(kid)
+    }
+    return sum
+}
+
+fn make(n: i32): Vec<i32> {
+    return [n; 3]
+}
+
+fn keep(v: Vec<i32>): Vec<i32> {
+    // Returning a borrowed parameter gives the caller its own share.
+    return v
+}
+
+fn longest(a: Vec<i32>, b: Vec<i32>): Vec<i32> {
+    if a.len >= b.len {
+        return a
+    }
+    let copy = b
+    return copy
+}
+
+fn replace(mut slot: Vec<i32>, with: Vec<i32>) {
+    slot = with
+}
+
+fn append_self(mut v: Vec<i32>, extra: Vec<i32>) {
+    for x of extra {
+        v.push(x)
+    }
+}
+
+fn sides(s: Shape): usize {
+    match s {
+        Shape.Polygon(points) => { return points.len }
+        Shape.Dot => { return 0 }
+    }
+}
+
+fn find(lists: Vec<Vec<i32>>, wanted: i32): Option<Vec<i32>> {
+    for list of lists {
+        for x of list {
+            if x == wanted {
+                // Leaves two loops with `list` and `x` still alive.
+                return Option.Some(list)
+            }
+        }
+    }
+    return Option.None
+}
+
+fn count_until(lists: Vec<Vec<i32>>, stop: i32): i32 {
+    var seen = 0
+    for list of lists {
+        let copy = list
+        if copy.len == 0 { continue }
+        if copy[0] == stop { break }
+        seen += 1
+    }
+    return seen
+}
+
+fn main() {
+    // Temporaries: used once, unused, and passed along.
+    print(make(2).len)                          // expect: 3
+    make(3)
+    print(keep(make(4))[0])                     // expect: 4
+    print(longest(make(1), [9, 9, 9, 9])[3])    // expect: 9
+    print(longest([5, 5, 5], make(1))[0])       // expect: 5
+
+    // Assignment releases the old value.
+    var v = make(1)
+    v = make(2)
+    v = v
+    let old = v
+    replace(mut v, [7])
+    print(v[0])                                 // expect: 7
+    print(old[0])                               // expect: 2
+
+    // The same value as both the `mut` argument and an immutable one.
+    var w: Vec<i32> = [1, 2]
+    append_self(mut w, w)
+    print(w.len)                                // expect: 4
+    replace(mut w, w)
+    print(w.len)                                // expect: 4
+
+    // A value moved into a struct, an enum and a `Vec`.
+    var shapes: Vec<Shape> = [Shape.Polygon(make(1)), Shape.Dot]
+    shapes.push(Shape.Polygon([1, 2, 3, 4]))
+    print(sides(shapes[2]))                     // expect: 4
+    shapes[0] = Shape.Dot
+    print(sides(shapes[0]))                     // expect: 0
+    let Shape.Polygon(points) = shapes[2] else { return }
+    print(points.len)                           // expect: 4
+
+    // A type that contains itself through a `Vec`.
+    var tree = Tree { value: 1, kids: [leaf(2), leaf(3)] }
+    tree.kids[0].kids.push(leaf(10))
+    print(total(tree))                          // expect: 16
+    // Storing a tree inside itself stores a copy: no cycle is formed.
+    tree.kids.push(tree)
+    print(total(tree))                          // expect: 32
+    tree.kids[0] = tree
+    print(total(tree))                          // expect: 52
+    let snapshot = tree
+    tree.kids = []
+    print(total(tree))                          // expect: 1
+    print(total(snapshot))                      // expect: 52
+
+    // Leaving loops and functions early.
+    let lists: Vec<Vec<i32>> = [[1, 2], [], [3, 4], [5]]
+    print(or_len(find(lists, 4)))               // expect: 2
+    print(or_len(find(lists, 8)))               // expect: 0
+    print(count_until(lists, 5))                // expect: 2
+
+    // Popped values and options holding a `Vec`.
+    var stack: Vec<Vec<i32>> = [[1], [2, 2]]
+    let top = stack.pop()
+    print(or_len(top))                          // expect: 2
+    stack.pop()
+    print(or_len(stack.pop()))                  // expect: 0
+
+    // Arrays of `Vec`, copied and changed.
+    var pair = [make(1), make(2)]
+    let before = pair
+    pair[0].push(1)
+    print(pair[0].len)                          // expect: 4
+    print(before[0].len)                        // expect: 3
+    let many = [make(5); 4]
+    print(many[3][2])                           // expect: 5
+}
+
+fn or_len(o: Option<Vec<i32>>): usize {
+    match o {
+        Option.Some(v) => { return v.len }
+        Option.None => { return 0 }
+    }
+}

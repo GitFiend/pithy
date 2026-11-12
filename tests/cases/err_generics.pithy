@@ -1,4 +1,4 @@
-enum Option<T> { Some(T), None }
+// `Option<T>` comes from the prelude.
 struct Pair<A, B> { first: A, second: B }
 struct Chain<T> { next: Option<Chain<T>> }          // error: type `Chain` contains itself by value
 struct Grow<T> { next: Option<Grow<[T; 2]>> }       // error: type `Grow` contains itself by value

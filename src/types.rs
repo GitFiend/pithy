@@ -79,10 +79,13 @@ pub enum Ty {
     Struct(usize, Vec<Ty>),
     Enum(usize, Vec<Ty>),
     Array(Rc<Ty>, u64),
+    /// A growable array: a handle to a reference-counted buffer.
+    Vec(Rc<Ty>),
     /// A type parameter of the enclosing declaration, by position, with its name.
     Param(usize, Rc<str>),
-    /// The type of an expression that already produced a diagnostic. Never
-    /// nested inside another type.
+    /// The type of an expression that already produced a diagnostic. The type
+    /// of an expression never contains it; a hint may, where it stands for a
+    /// part that is not known yet.
     Error,
 }
 
@@ -105,6 +108,17 @@ impl Ty {
         })
     }
 
+    /// Whether the type is, or contains, an unknown type. Only the hint passed
+    /// down to an expression can contain one.
+    pub fn has_error(&self) -> bool {
+        match self {
+            Ty::Error => true,
+            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(Ty::has_error),
+            Ty::Array(elem, _) | Ty::Vec(elem) => elem.has_error(),
+            _ => false,
+        }
+    }
+
     pub fn is_numeric(&self) -> bool {
         matches!(self, Ty::Int(_) | Ty::Float(_))
     }
@@ -116,6 +130,7 @@ impl Ty {
             Ty::Struct(id, a) => Ty::Struct(*id, a.iter().map(|t| t.subst(args)).collect()),
             Ty::Enum(id, a) => Ty::Enum(*id, a.iter().map(|t| t.subst(args)).collect()),
             Ty::Array(elem, len) => Ty::Array(Rc::new(elem.subst(args)), *len),
+            Ty::Vec(elem) => Ty::Vec(Rc::new(elem.subst(args))),
             _ => self.clone(),
         }
     }
@@ -124,7 +139,7 @@ impl Ty {
     pub fn depth(&self) -> usize {
         match self {
             Ty::Struct(_, args) | Ty::Enum(_, args) => 1 + args.iter().map(Ty::depth).max().unwrap_or(0),
-            Ty::Array(elem, _) => 1 + elem.depth(),
+            Ty::Array(elem, _) | Ty::Vec(elem) => 1 + elem.depth(),
             _ => 0,
         }
     }
@@ -178,12 +193,25 @@ impl TypeTable {
             Ty::Struct(i, args) => generic(&self.structs[*i].name, args),
             Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
             Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
+            Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
             Ty::Param(_, name) => name.to_string(),
             Ty::Error => "<error>".to_string(),
         }
     }
 
-    /// The types stored inline in a struct or enum type.
+    /// Whether a value of the type holds a heap handle, so that copying it
+    /// must retain and dropping it must release.
+    pub fn managed(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Vec(_) => true,
+            Ty::Array(elem, _) => self.managed(elem),
+            Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
+            _ => false,
+        }
+    }
+
+    /// The types stored inline in a struct or enum type. A `Vec` stores its
+    /// elements out of line, so it has none.
     pub fn members(&self, ty: &Ty) -> Vec<Ty> {
         match ty {
             Ty::Struct(id, args) => self.structs[*id].fields.iter().map(|(_, t)| t.subst(args)).collect(),

@@ -1,0 +1,6 @@
+// Declarations every program starts with.
+
+enum Option<T> {
+    Some(T)
+    None
+}

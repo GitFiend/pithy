@@ -12,3 +12,7 @@ struct Broken { x i32 } // error: expected `:`, found `i32`
 fn third() {
     let Shape.Circle(r) = s     // error: a pattern in `let` or `var` needs an `else` block
 }
+
+fn fourth() {
+    for mut i of 0..3 {}        // error: the variable of a range loop cannot be `mut`
+}

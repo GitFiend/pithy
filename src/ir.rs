@@ -18,6 +18,8 @@ pub struct Program {
     pub types: TypeTable,
     pub funcs: Vec<Func>,
     pub main: FuncId,
+    /// The prelude's `Option` enum, which `pop` returns.
+    pub option: usize,
 }
 
 #[derive(Clone)]
@@ -41,7 +43,7 @@ pub struct Local {
     /// Source name; `None` for a compiler temporary.
     pub name: Option<String>,
     pub ty: Ty,
-    /// A `mut` parameter: the local is a pointer to a `ty`.
+    /// A `mut` parameter or `for mut` variable: the local is a pointer to a `ty`.
     pub by_ref: bool,
 }
 
@@ -69,6 +71,14 @@ pub enum StmtKind {
     Continue,
     Return(Option<Operand>),
     Print(Operand, Ty),
+    /// Appends the value to the `Vec` at the place.
+    Push(Place, Operand),
+    /// Declares a `by_ref` local that points at the place.
+    Borrow(LocalId, Place),
+    /// Added by the ownership pass: one more owner of the local's heap data.
+    Retain(LocalId),
+    /// Added by the ownership pass: the local gives up its heap data.
+    Drop(LocalId),
 }
 
 #[derive(Clone)]
@@ -89,8 +99,8 @@ pub struct Place {
 #[derive(Clone)]
 pub enum Proj {
     Field(usize),
-    /// Bounds-checked against the array length each time the place is used.
-    Index(Operand, u64),
+    /// An element of an array or `Vec`, bounds-checked each time the place is used.
+    Index(Operand),
     Payload { variant: usize, field: usize },
 }
 
@@ -111,7 +121,16 @@ pub enum Rvalue {
     Struct(Vec<Operand>),
     Variant(usize, Vec<Operand>),
     Array(Vec<Operand>),
+    /// An array of copies of the value.
     Repeat(Operand, u64),
+    /// A new `Vec` holding the values.
+    VecNew(Vec<Operand>),
+    /// A new `Vec` of copies of the value.
+    VecRepeat(Operand, u64),
+    /// The length of the `Vec` at the place.
+    Len(Place),
+    /// Removes the last element of the `Vec` at the place, as an `Option`.
+    Pop(Place),
 }
 
 #[derive(Clone)]

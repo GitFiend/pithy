@@ -1,0 +1,113 @@
+// Ownership along every kind of control-flow path, and through generic code.
+struct Bag { items: Vec<i32>, name: i32 }
+
+fn make(n: i32): Vec<i32> {
+    return [n, n + 1]
+}
+
+fn swap<T>(mut a: T, mut b: T) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn or<T>(o: Option<T>, fallback: T): T {
+    match o {
+        Option.Some(value) => { return value }
+        Option.None => { return fallback }
+    }
+}
+
+fn pick(flag: bool): Vec<i32> {
+    let x = make(1)
+    let y = x
+    if flag {
+        return x
+    }
+    return y
+}
+
+fn first_big(lists: Vec<Vec<i32>>, limit: i32): Vec<i32> {
+    var i = 0
+    while i < 10 && lists[0].len > 0 {
+        let candidate = make(i)
+        if candidate[0] < limit {
+            i += 1
+            continue
+        }
+        if candidate[0] > 100 { break }
+        return candidate
+    }
+    return []
+}
+
+fn bump_until(mut v: Vec<i32>, stop: i32): bool {
+    for mut x of v {
+        if x == stop { return true }
+        x += 1
+    }
+    return false
+}
+
+fn drain(mut bag: Bag): i32 {
+    var total = 0
+    while bag.items.len > 0 {
+        let Option.Some(x) = bag.items.pop() else { break }
+        total += x
+    }
+    return total
+}
+
+fn main() {
+    print(pick(true)[1])                    // expect: 2
+    print(pick(false)[0])                   // expect: 1
+    print(first_big([[1]], 3)[0])           // expect: 3
+    print(first_big([[1]], 200).len)        // expect: 0
+    print(first_big([[]], 3).len)           // expect: 0
+
+    var a = make(1)
+    var b = make(10)
+    swap(mut a, mut b)
+    print(a[0])                             // expect: 10
+    var grid: Vec<Vec<i32>> = [make(5), make(7)]
+    swap(mut grid[0], mut b)
+    print(grid[0][0])                       // expect: 1
+    print(b[0])                             // expect: 5
+
+    print(or(Option.Some(make(3)), [])[1])  // expect: 4
+    let none: Option<Vec<i32>> = Option.None
+    print(or(none, make(8))[0])             // expect: 8
+
+    var v = make(1)
+    v.push(v.len as i32)
+    v[v.len - 1] += 40
+    v[0] = v[2]
+    print(v[0])                             // expect: 42
+    grid[1].push(grid[0][1])
+    print(grid[1][2])                       // expect: 2
+    if v.len > 2 && make(9)[0] == 9 || make(0).len == 0 {
+        print(v.len)                        // expect: 3
+    }
+
+    print(bump_until(mut v, 2))             // expect: true
+    print(v[0])                             // expect: 43
+    print(bump_until(mut v, 0))             // expect: false
+    print(v[2])                             // expect: 43
+
+    var bag = Bag { items: v, name: 1 }
+    let kept = bag
+    print(drain(mut bag))                   // expect: 90
+    print(bag.items.len)                    // expect: 0
+    print(kept.items.len)                   // expect: 3
+    bag.items = kept.items
+    bag = Bag { items: bag.items, name: 2 }
+    print(bag.items[1])                     // expect: 3
+
+    // A variable that shadows another, and one that is never used.
+    let s = make(1)
+    if s.len == 2 {
+        let s = make(20)
+        print(s[0])                         // expect: 20
+    }
+    let unused = s
+}

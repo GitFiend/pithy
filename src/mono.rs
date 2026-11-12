@@ -58,7 +58,12 @@ pub fn monomorphize(program: Program) -> Result<Program, Diag> {
         out[dst] = Some(f);
     }
 
-    Ok(Program { types: program.types, funcs: out.into_iter().flatten().collect(), main })
+    Ok(Program {
+        types: program.types,
+        funcs: out.into_iter().flatten().collect(),
+        main,
+        option: program.option,
+    })
 }
 
 /// Applies `visit` to the callee and type arguments of every call.
