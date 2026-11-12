@@ -9,6 +9,8 @@
 //! A `Vec<T>` is a pointer to a buffer `{ count, len, cap, data[] }`, null
 //! when empty. For every type that holds such a pointer the emitter writes a
 //! `retain` and a `release` function, and for every `Vec` type its operations.
+//! A `String` is a `Vec<u8>` in C: it has the same C type and shares those
+//! functions, and adds a few of its own.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -118,6 +120,29 @@ fn int_const(v: i128, t: IntTy) -> String {
     }
 }
 
+/// A C string literal holding the bytes of the text.
+fn c_string(text: &str) -> String {
+    let mut s = String::from("\"");
+    for b in text.bytes() {
+        match b {
+            // `?` is escaped so that no two of them form a trigraph.
+            b'"' | b'\\' | b'?' => {
+                s.push('\\');
+                s.push(b as char);
+            }
+            0x20..=0x7e => s.push(b as char),
+            // Three octal digits, so a digit that follows is not absorbed.
+            _ => write!(s, "\\{b:03o}").unwrap(),
+        }
+    }
+    s.push('"');
+    s
+}
+
+const VEC_HELPERS: [&str; 9] =
+    ["retain", "release", "vec_len", "vec_at", "vec_at_mut", "vec_alloc", "vec_unique", "vec_push", "vec_pop"];
+const STRING_HELPERS: [&str; 5] = ["str_lit", "str_append", "str_eq", "str_print", "str_check"];
+
 fn local_name(f: &Func, id: LocalId) -> String {
     match &f.locals[id].name {
         Some(name) => format!("{name}_{id}"),
@@ -143,7 +168,7 @@ impl Gen<'_> {
             Ty::Float(FloatTy::F64) => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "void".to_string(),
-            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) => self.type_names[ty].clone(),
+            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Str => self.type_names[ty].clone(),
             Ty::Param(..) => unreachable!("type parameter reached code generation"),
             Ty::Error => unreachable!("error type reached code generation"),
         }
@@ -186,6 +211,12 @@ impl Gen<'_> {
 
     /// Emits the C definition of a type after the types it stores inline.
     fn define(&mut self, ty: &Ty) {
+        if *ty == Ty::Str && !self.type_names.contains_key(ty) {
+            let bytes = Ty::bytes();
+            self.define(&bytes);
+            self.type_names.insert(Ty::Str, self.type_names[&bytes].clone());
+            return;
+        }
         if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_))
             || self.type_names.contains_key(ty)
         {
@@ -263,13 +294,21 @@ impl Gen<'_> {
         let p = self.p;
         let managed: Vec<Ty> = self.type_order.iter().filter(|t| p.types.managed(t)).cloned().collect();
         for ty in &managed {
-            let mut kinds = vec!["retain", "release"];
-            if matches!(ty, Ty::Vec(_)) {
-                kinds.extend(["vec_len", "vec_at", "vec_at_mut", "vec_alloc", "vec_unique", "vec_push", "vec_pop"]);
-            }
+            let kinds = if matches!(ty, Ty::Vec(_)) { &VEC_HELPERS[..] } else { &VEC_HELPERS[..2] };
             for kind in kinds {
                 let name = self.unique(format!("{kind}_{}", self.type_names[ty]));
                 self.helpers.insert((kind, ty.clone()), name);
+            }
+        }
+        let strings = self.type_names.contains_key(&Ty::Str);
+        if strings {
+            for kind in VEC_HELPERS {
+                let name = self.helpers[&(kind, Ty::bytes())].clone();
+                self.helpers.insert((kind, Ty::Str), name);
+            }
+            for kind in STRING_HELPERS {
+                let name = self.unique(kind.to_string());
+                self.helpers.insert((kind, Ty::Str), name);
             }
         }
         self.out.push('\n');
@@ -284,6 +323,10 @@ impl Gen<'_> {
                 Ty::Vec(elem) => self.vec_helpers(ty, elem),
                 _ => self.aggregate_helpers(ty),
             };
+            self.out.push_str(&text);
+        }
+        if strings {
+            let text = self.string_helpers();
             self.out.push_str(&text);
         }
     }
@@ -439,6 +482,66 @@ static {opt} {pop}({n} *h) {{
         text
     }
 
+    fn string_helpers(&self) -> String {
+        let n = &self.type_names[&Ty::Str];
+        let h = |kind| self.helper(kind, &Ty::Str);
+        let (alloc, lit, append, eq, print, check) =
+            (h("vec_alloc"), h("str_lit"), h("str_append"), h("str_eq"), h("str_print"), h("str_check"));
+        format!(
+            r#"
+static {n} {lit}(const char *text, size_t len) {{
+    {n} v = {alloc}(len);
+    memcpy(v->data, text, len);
+    v->len = len;
+    return v;
+}}
+
+// Appends the bytes of `tail`, which may be the buffer `*h` itself.
+static void {append}({n} *h, {n} tail) {{
+    size_t add = tail ? tail->len : 0;
+    if (add == 0) return;
+    {n} old = *h;
+    size_t len = old ? old->len : 0;
+    size_t total;
+    if (__builtin_add_overflow(len, add, &total)) pithy_out_of_memory();
+    {n} v = old;
+    if (!old || old->count > 1) {{
+        // Shared or empty: the result gets a buffer of its own.
+        v = {alloc}(total);
+        if (old) {{
+            memcpy(v->data, old->data, len);
+            old->count--;
+        }}
+    }} else if (total > old->cap) {{
+        size_t cap = pithy_double(old->cap);
+        if (cap < total) cap = total;
+        v = pithy_alloc(old, sizeof *v, cap, 1);
+        v->cap = cap;
+        if (tail == old) tail = v;
+    }}
+    memcpy(v->data + len, tail->data, add);
+    v->len = total;
+    *h = v;
+}}
+
+static bool {eq}({n} a, {n} b) {{
+    size_t len = a ? a->len : 0;
+    if (len != (b ? b->len : 0)) return false;
+    return len == 0 || memcmp(a->data, b->data, len) == 0;
+}}
+
+static void {print}({n} s) {{
+    if (s) fwrite(s->data, 1, s->len, stdout);
+    putchar('\n');
+}}
+
+static void {check}({n} s, int line) {{
+    if (s && !pithy_utf8(s->data, s->len)) pithy_trap("invalid UTF-8", line);
+}}
+"#
+        )
+    }
+
     fn signature(&self, id: FuncId, f: &Func) -> String {
         let params: Vec<String> = (0..f.params)
             .map(|id| {
@@ -478,14 +581,18 @@ static {opt} {pop}({n} *h) {{
                     write!(s, ".data[pithy_idx((uint64_t){index}, {len}, {line})]").unwrap();
                     (**elem).clone()
                 }
-                (Proj::Index(index), Ty::Vec(elem)) => {
+                (Proj::Index(index), Ty::Vec(_) | Ty::Str) => {
+                    let elem = match &ty {
+                        Ty::Vec(elem) => (**elem).clone(),
+                        _ => Ty::Int(IntTy::U8),
+                    };
                     let index = operand(f, index);
                     s = if write {
                         format!("(*{}(&{s}, (uint64_t){index}, {line}))", self.helper("vec_at_mut", &ty))
                     } else {
                         format!("(*{}({s}, (uint64_t){index}, {line}))", self.helper("vec_at", &ty))
                     };
-                    (**elem).clone()
+                    elem
                 }
                 (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
                     let v = &self.p.types.enums[*eid].variants[*variant];
@@ -533,6 +640,15 @@ static {opt} {pop}({n} *h) {{
             StmtKind::Push(place, value) => {
                 let (vec, ty) = self.place_typed(f, place, s.line, true);
                 let text = format!("{}(&{vec}, {});", self.helper("vec_push", &ty), operand(f, value));
+                self.line(indent, &text);
+            }
+            StmtKind::Append(place, value) => {
+                let (target, ty) = self.place_typed(f, place, s.line, true);
+                let text = format!("{}(&{target}, {});", self.helper("str_append", &ty), operand(f, value));
+                self.line(indent, &text);
+            }
+            StmtKind::CheckUtf8(value) => {
+                let text = format!("{}({}, {});", self.helper("str_check", &Ty::Str), operand(f, value), s.line);
                 self.line(indent, &text);
             }
             StmtKind::Borrow(id, place) => {
@@ -620,6 +736,7 @@ static {opt} {pop}({n} *h) {{
                     Ty::Int(t) if t.signed() => format!("printf(\"%lld\\n\", (long long){v});"),
                     Ty::Int(_) => format!("printf(\"%llu\\n\", (unsigned long long){v});"),
                     Ty::Float(_) => format!("printf(\"%g\\n\", (double){v});"),
+                    Ty::Str => format!("{}({v});", self.helper("str_print", ty)),
                     _ => format!("puts({v} ? \"true\" : \"false\");"),
                 };
                 self.line(indent, &text);
@@ -682,6 +799,10 @@ static {opt} {pop}({n} *h) {{
                         }
                     }
                 }
+            }
+            Rvalue::Bin(bin, a, b, Ty::Str) => {
+                let not = if *bin == BinOp::Ne { "!" } else { "" };
+                format!("{not}{}({}, {})", self.helper("str_eq", &Ty::Str), op(a), op(b))
             }
             Rvalue::Bin(bin, a, b, _) => format!("{} {} {}", op(a), bin.symbol(), op(b)),
             Rvalue::Neg(value, Ty::Int(t)) => {
@@ -800,6 +921,8 @@ static {opt} {pop}({n} *h) {{
                     return;
                 }
             }
+            Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
+            Rvalue::Str(text) => format!("{}({}, {})", self.helper("str_lit", ty), c_string(text), text.len()),
             Rvalue::Len(place) => {
                 let (vec, vec_ty) = self.place_typed(f, place, line, false);
                 format!("{}({vec})", self.helper("vec_len", &vec_ty))

@@ -214,13 +214,21 @@ impl Parser {
         } else {
             let name = self.ident("a type")?;
             let mut args = Vec::new();
-            // A primitive takes no arguments, so in `x as i32 < y` the `<` is a comparison.
-            if Ty::primitive(&name.name).is_none() && self.eat(&Tok::Lt) {
+            // These take no arguments, so in `x as i32 < y` the `<` is a comparison.
+            let plain = Ty::primitive(&name.name).is_some() || name.name == "String";
+            if !plain && self.eat(&Tok::Lt) {
                 while !self.eat(&Tok::Gt) {
                     args.push(self.type_expr()?);
                     if *self.peek() != Tok::Gt {
                         self.expect(Tok::Comma)?;
                     }
+                }
+                // The lexer does not end a statement after `>`; a type does.
+                let next = &mut self.toks[self.pos];
+                if next.after_break {
+                    next.after_break = false;
+                    let span = Span { start: next.span.start, end: next.span.start };
+                    self.toks.insert(self.pos, Token { tok: Tok::Newline, span, after_break: false });
                 }
             }
             Ok(TypeExpr::Name(name, args))
@@ -549,6 +557,10 @@ impl Parser {
             Tok::Float(v) => {
                 self.bump();
                 ExprKind::Float(v)
+            }
+            Tok::Str(text) => {
+                self.bump();
+                ExprKind::Str(text)
             }
             Tok::True => {
                 self.bump();

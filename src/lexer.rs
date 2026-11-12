@@ -3,6 +3,13 @@
 //! Statements end at a newline. The lexer emits a `Newline` token only where a
 //! statement could end: after a token that can finish an expression, and not
 //! while the innermost open bracket is `(` or `[`.
+//!
+//! One case needs the parser: the `>` that closes `x as Vec<u8>` can finish an
+//! expression, while the `>` of a comparison cannot, and the lexer cannot tell
+//! them apart. So a token that follows a dropped newline is marked, and the
+//! parser ends the statement itself after a type's closing `>`.
+
+use std::mem::take;
 
 use crate::diag::{Diag, Span};
 
@@ -11,6 +18,7 @@ pub enum Tok {
     Ident(String),
     Int(u64),
     Float(f64),
+    Str(String),
 
     Fn,
     Struct,
@@ -132,6 +140,7 @@ impl Tok {
             Tok::Ident(_)
                 | Tok::Int(_)
                 | Tok::Float(_)
+                | Tok::Str(_)
                 | Tok::True
                 | Tok::False
                 | Tok::Return
@@ -148,6 +157,7 @@ impl Tok {
         match self {
             Tok::Ident(n) => format!("`{n}`"),
             Tok::Int(_) | Tok::Float(_) => "a number".into(),
+            Tok::Str(_) => "a string".into(),
             Tok::Newline => "end of line".into(),
             Tok::Eof => "end of file".into(),
             _ => {
@@ -167,6 +177,9 @@ impl Tok {
 pub struct Token {
     pub tok: Tok,
     pub span: Span,
+    /// The token starts a line, and the newline before it was dropped because
+    /// the token before that cannot end a statement.
+    pub after_break: bool,
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
@@ -174,6 +187,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
     let mut i = 0;
     let mut toks: Vec<Token> = Vec::new();
     let mut delims: Vec<u8> = Vec::new();
+    let mut dropped_newline = false;
     let span = |start: usize, end: usize| Span { start: start as u32, end: end as u32 };
 
     while i < b.len() {
@@ -182,7 +196,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
         if c == b'\n' {
             let inside_parens = matches!(delims.last(), Some(b'(' | b'['));
             if !inside_parens && toks.last().is_some_and(|t| t.tok.ends_statement()) {
-                toks.push(Token { tok: Tok::Newline, span: span(i, i + 1) });
+                toks.push(Token { tok: Tok::Newline, span: span(i, i + 1), after_break: false });
+            } else if !inside_parens && toks.last().is_some_and(|t| t.tok != Tok::Newline) {
+                dropped_newline = true;
             }
             i += 1;
         } else if c == b' ' || c == b'\t' || c == b'\r' {
@@ -191,9 +207,12 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             while i < b.len() && b[i] != b'\n' {
                 i += 1;
             }
+        } else if c == b'"' {
+            let tok = lex_string(src, &mut i).map_err(|(at, len, msg)| Diag::new(span(at, at + len), msg))?;
+            toks.push(Token { tok, span: span(start, i), after_break: take(&mut dropped_newline) });
         } else if c.is_ascii_digit() {
             let tok = lex_number(src, &mut i).map_err(|msg| Diag::new(span(start, i.max(start + 1)), msg))?;
-            toks.push(Token { tok, span: span(start, i) });
+            toks.push(Token { tok, span: span(start, i), after_break: take(&mut dropped_newline) });
         } else if c == b'_' || c.is_ascii_alphabetic() {
             while i < b.len() && (b[i] == b'_' || b[i].is_ascii_alphanumeric()) {
                 i += 1;
@@ -204,7 +223,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                 .find(|(k, _)| *k == word)
                 .map(|(_, t)| t.clone())
                 .unwrap_or_else(|| Tok::Ident(word.to_string()));
-            toks.push(Token { tok, span: span(start, i) });
+            toks.push(Token { tok, span: span(start, i), after_break: take(&mut dropped_newline) });
         } else if let Some((text, tok)) = PUNCT.iter().find(|(p, _)| src[i..].starts_with(p)) {
             match c {
                 b'(' | b'[' | b'{' => delims.push(c),
@@ -214,7 +233,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                 _ => {}
             }
             i += text.len();
-            toks.push(Token { tok: tok.clone(), span: span(start, i) });
+            toks.push(Token { tok: tok.clone(), span: span(start, i), after_break: take(&mut dropped_newline) });
         } else {
             let ch = src[i..].chars().next().unwrap();
             return Err(Diag::new(
@@ -223,8 +242,44 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             ));
         }
     }
-    toks.push(Token { tok: Tok::Eof, span: span(b.len(), b.len()) });
+    toks.push(Token { tok: Tok::Eof, span: span(b.len(), b.len()), after_break: dropped_newline });
     Ok(toks)
+}
+
+/// Lexes a string literal starting at its opening quote. An error gives the
+/// offset and length of the text at fault.
+fn lex_string(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
+    let start = *i;
+    let mut text = String::new();
+    let mut chars = src[start + 1..].char_indices();
+    while let Some((at, c)) = chars.next() {
+        let at = start + 1 + at;
+        match c {
+            '"' => {
+                *i = at + 1;
+                return Ok(Tok::Str(text));
+            }
+            '\n' => break,
+            '\\' => {
+                let escaped = match chars.next() {
+                    Some((_, 'n')) => '\n',
+                    Some((_, 't')) => '\t',
+                    Some((_, 'r')) => '\r',
+                    Some((_, '0')) => '\0',
+                    Some((_, '\\')) => '\\',
+                    Some((_, '"')) => '"',
+                    Some((_, '\n')) | None => break,
+                    Some((_, other)) => {
+                        let msg = format!("unknown escape `\\{other}` in a string");
+                        return Err((at, 1 + other.len_utf8(), msg));
+                    }
+                };
+                text.push(escaped);
+            }
+            _ => text.push(c),
+        }
+    }
+    Err((start, 1, "this string has no closing `\"`".to_string()))
 }
 
 fn lex_number(src: &str, i: &mut usize) -> Result<Tok, String> {

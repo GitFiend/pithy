@@ -73,6 +73,10 @@ pub enum StmtKind {
     Print(Operand, Ty),
     /// Appends the value to the `Vec` at the place.
     Push(Place, Operand),
+    /// Appends the bytes of the `String` operand to the `String` at the place.
+    Append(Place, Operand),
+    /// Traps unless the `Vec<u8>` operand holds valid UTF-8.
+    CheckUtf8(Operand),
     /// Declares a `by_ref` local that points at the place.
     Borrow(LocalId, Place),
     /// Added by the ownership pass: one more owner of the local's heap data.
@@ -99,7 +103,8 @@ pub struct Place {
 #[derive(Clone)]
 pub enum Proj {
     Field(usize),
-    /// An element of an array or `Vec`, bounds-checked each time the place is used.
+    /// An element of an array or `Vec`, or a byte of a `String`, bounds-checked
+    /// each time the place is used.
     Index(Operand),
     Payload { variant: usize, field: usize },
 }
@@ -127,7 +132,9 @@ pub enum Rvalue {
     VecNew(Vec<Operand>),
     /// A new `Vec` of copies of the value.
     VecRepeat(Operand, u64),
-    /// The length of the `Vec` at the place.
+    /// A new `String` holding the text of a literal.
+    Str(String),
+    /// The length of the `Vec` or `String` at the place.
     Len(Place),
     /// Removes the last element of the `Vec` at the place, as an `Option`.
     Pop(Place),

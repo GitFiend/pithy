@@ -135,6 +135,7 @@ pub enum ExprKind {
     Int(u64),
     Float(f64),
     Bool(bool),
+    Str(String),
     Name(String),
     Field(Box<Expr>, Ident),
     Index(Box<Expr>, Box<Expr>),

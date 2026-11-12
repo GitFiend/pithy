@@ -76,7 +76,8 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
                 continue;
             }
         };
-        if Ty::primitive(&name.name).is_some() || name.name == "Vec" || g.types.contains_key(&name.name) {
+        let built_in = Ty::primitive(&name.name).is_some() || name.name == "Vec" || name.name == "String";
+        if built_in || g.types.contains_key(&name.name) {
             diags.push(Diag::new(name.span, format!("type `{}` is already defined", name.name)));
             declared.push(None);
             continue;
@@ -245,6 +246,8 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                 (0, Ty::Param(i, Rc::from(id.name.as_str())))
             } else if let Some(ty) = Ty::primitive(&id.name) {
                 (0, ty)
+            } else if id.name == "String" {
+                (0, Ty::Str)
             } else if id.name == "Vec" {
                 (1, args.first().map_or(Ty::Error, |elem| Ty::Vec(Rc::new(elem.clone()))))
             } else {
@@ -373,7 +376,7 @@ fn is_untyped(e: &Expr) -> bool {
 fn has_call(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { .. } | ExprKind::MethodCall { .. } => true,
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) => false,
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Name(_) => false,
         ExprKind::Field(base, _) | ExprKind::Unary(_, base) | ExprKind::Cast(base, _) => has_call(base),
         ExprKind::ArrayRepeat(value, _) => has_call(value),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
@@ -516,6 +519,8 @@ struct PlaceInfo {
     /// `None` when the root is a temporary rather than a variable.
     var: Option<(VarKind, String)>,
     path: Path,
+    /// The place is a byte of a `String`, which can be read but not written.
+    string_byte: bool,
 }
 
 struct FnCx<'a> {
@@ -796,17 +801,27 @@ impl<'a> FnCx<'a> {
         let usize_ty = Ty::Int(IntTy::Usize);
         let (elem, len) = match &pi.ty {
             Ty::Array(elem, len) => ((**elem).clone(), Operand::Int(*len as i128, IntTy::Usize)),
-            Ty::Vec(elem) => {
+            Ty::Vec(_) | Ty::Str => {
+                let elem = match &pi.ty {
+                    Ty::Vec(elem) => (**elem).clone(),
+                    _ => Ty::Int(IntTy::U8),
+                };
                 let len = self.temp(out, usize_ty.clone(), Rvalue::Len(pi.place.clone()), iter.span);
-                ((**elem).clone(), len)
+                (elem, len)
             }
             other => {
-                let msg = format!("`for` needs a `Vec`, an array or a range, found `{}`", self.name(other));
+                let msg =
+                    format!("`for` needs a `Vec`, a `String`, an array or a range, found `{}`", self.name(other));
                 self.err(iter.span, msg);
                 return;
             }
         };
-        if is_mut {
+        if is_mut && pi.ty == Ty::Str {
+            self.err(
+                iter.span,
+                "cannot change the bytes of a `String` in place; convert it with `as Vec<u8>`, change that, and convert back",
+            );
+        } else if is_mut {
             self.check_writable(&pi, iter.span, "mutably borrow");
         }
         let borrowed = pi.var.is_some();
@@ -857,6 +872,16 @@ impl<'a> FnCx<'a> {
                 let v = self.pin(v, &vty, same_root, value.span, out);
                 self.push(out, span, ir::StmtKind::Assign(pi.place, v));
             }
+            // `s += t` on a `String` grows the buffer in place when `s` is its
+            // only owner. If `t` calls a function, the general form below is
+            // used, which reads `s` before the call as the order requires.
+            Some(BinOp::Add) if pi.ty == Ty::Str && !has_call(value) => {
+                let (v, vty) = self.expr(value, Some(&pi.ty), out);
+                self.expect(&vty, &pi.ty, value.span);
+                if vty == Ty::Str {
+                    self.push(out, span, ir::StmtKind::Append(pi.place, v));
+                }
+            }
             Some(op) => {
                 let current = self.temp(out, pi.ty.clone(), Rvalue::Read(pi.place.clone()), span);
                 let (v, vty) = self.expr(value, Some(&pi.ty), out);
@@ -869,6 +894,13 @@ impl<'a> FnCx<'a> {
     /// Reports an error unless the place may be written: it must be rooted in
     /// a `var` variable or a `mut` borrow, and not borrowed by a `match` or `for`.
     fn check_writable(&mut self, pi: &PlaceInfo, span: Span, action: &str) {
+        if pi.string_byte {
+            let msg = format!(
+                "cannot {action} a byte of a `String`; convert it with `as Vec<u8>`, change that, and convert back"
+            );
+            self.err(span, msg);
+            return;
+        }
         let Some((kind, name)) = &pi.var else {
             self.err(span, format!("cannot {action} a temporary value; a variable, field or element is needed"));
             return;
@@ -1053,6 +1085,7 @@ impl<'a> FnCx<'a> {
                 (Operand::Float(*v, ft), Ty::Float(ft))
             }
             ExprKind::Bool(b) => (Operand::Bool(*b), Ty::Bool),
+            ExprKind::Str(text) => (self.temp(out, Ty::Str, Rvalue::Str(text.clone()), e.span), Ty::Str),
             ExprKind::Field(base, variant) if self.enum_named(base).is_some() => {
                 let eid = self.enum_named(base).unwrap();
                 self.variant(eid, variant, &[], hint, e.span, out)
@@ -1111,10 +1144,19 @@ impl<'a> FnCx<'a> {
                 self.bin_result(*op, l, &lty, r, &rty, e.span, out)
             }
             ExprKind::Cast(inner, ty) => {
-                let (op, from) = self.expr(inner, None, out);
                 let to = self.resolve(ty);
+                // Only bytes convert to a `String`, so a `[...]` literal is taken as bytes.
+                let bytes = Ty::bytes();
+                let (op, from) = self.expr(inner, if to == Ty::Str { Some(&bytes) } else { None }, out);
                 if from == Ty::Error || to == Ty::Error {
                     bad()
+                } else if (from == Ty::Str && to == bytes) || (from == bytes && to == Ty::Str) {
+                    // Both share one representation, so the buffer is handed
+                    // over or shared, never copied.
+                    if to == Ty::Str {
+                        self.push(out, e.span, ir::StmtKind::CheckUtf8(op.clone()));
+                    }
+                    (self.temp(out, to.clone(), Rvalue::Use(op), e.span), to)
                 } else if !from.is_numeric() || !to.is_numeric() {
                     let msg = format!("cannot convert `{}` to `{}`", self.name(&from), self.name(&to));
                     self.err(e.span, msg);
@@ -1283,13 +1325,22 @@ impl<'a> FnCx<'a> {
         }
         let ok = match op {
             BinOp::Rem => matches!(lty, Ty::Int(_)),
-            BinOp::Eq | BinOp::Ne => lty.is_numeric() || *lty == Ty::Bool,
+            BinOp::Eq | BinOp::Ne => lty.is_numeric() || matches!(lty, Ty::Bool | Ty::Str),
+            BinOp::Add => lty.is_numeric() || *lty == Ty::Str,
             _ => lty.is_numeric(),
         };
         if !ok {
             let msg = format!("`{}` cannot be applied to `{}`", op.symbol(), self.name(lty));
             self.err(span, msg);
             return bad();
+        }
+        if op == BinOp::Add && *lty == Ty::Str {
+            // A new string that starts as the left side. The append copies
+            // the buffer, unless this was the left side's last use.
+            let joined = self.temp(out, Ty::Str, Rvalue::Use(l), span);
+            let Operand::Local(local) = joined else { unreachable!() };
+            self.push(out, span, ir::StmtKind::Append(Place { local, proj: Vec::new() }, r));
+            return (joined, Ty::Str);
         }
         let result = if op.is_comparison() { Ty::Bool } else { lty.clone() };
         (self.temp(out, result.clone(), Rvalue::Bin(op, l, r, lty.clone()), span), result)
@@ -1302,12 +1353,12 @@ impl<'a> FnCx<'a> {
         };
         let (op, ty) = self.expr(&arg.expr, None, out);
         match ty {
-            Ty::Int(_) | Ty::Float(_) | Ty::Bool => {
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str => {
                 self.push(out, span, ir::StmtKind::Print(op, ty));
             }
             Ty::Error => {}
             _ => {
-                let msg = format!("`print` takes a number or a bool, found `{}`", self.name(&ty));
+                let msg = format!("`print` takes a number, a bool or a `String`, found `{}`", self.name(&ty));
                 self.err(arg.expr.span, msg);
             }
         }
@@ -1584,6 +1635,7 @@ impl<'a> FnCx<'a> {
                     ty,
                     var: self.vars[local].map(|kind| (kind, n.clone())),
                     path: Path { root: local, steps: Vec::new() },
+                    string_byte: false,
                 })
             }
             ExprKind::Field(base, field) => {
@@ -1610,7 +1662,7 @@ impl<'a> FnCx<'a> {
                         let len = Operand::Int(*len as i128, IntTy::Usize);
                         self.temp_place(len, Ty::Int(IntTy::Usize), e.span, out)
                     }
-                    Ty::Vec(_) if field.name == "len" => {
+                    Ty::Vec(_) | Ty::Str if field.name == "len" => {
                         // The length is read here, so the borrow check cannot
                         // be left to the caller, which only sees the result.
                         if !self.check_unlocked(&pi, e.span) {
@@ -1629,11 +1681,16 @@ impl<'a> FnCx<'a> {
             }
             ExprKind::Index(base, index) => {
                 let mut pi = self.place_steps(base, pin_indices, out)?;
-                let (Ty::Array(elem, _) | Ty::Vec(elem)) = pi.ty.clone() else {
-                    let msg = format!("cannot index a value of type `{}`", self.name(&pi.ty));
-                    self.err(base.span, msg);
-                    return None;
+                let elem = match &pi.ty {
+                    Ty::Array(elem, _) | Ty::Vec(elem) => (**elem).clone(),
+                    Ty::Str => Ty::Int(IntTy::U8),
+                    other => {
+                        let msg = format!("cannot index a value of type `{}`", self.name(other));
+                        self.err(base.span, msg);
+                        return None;
+                    }
                 };
+                pi.string_byte = pi.ty == Ty::Str;
                 // Any integer type can index, so only a literal is steered to `usize`.
                 let usize_ty = Ty::Int(IntTy::Usize);
                 let hint = if is_untyped(index) { Some(&usize_ty) } else { None };
@@ -1646,7 +1703,7 @@ impl<'a> FnCx<'a> {
                 let op = self.pin(op, &ity, pin_indices, index.span, out);
                 pi.place.proj.push(Proj::Index(op));
                 pi.path.steps.push(Step::Index);
-                pi.ty = (*elem).clone();
+                pi.ty = elem;
                 Some(pi)
             }
             _ => {
@@ -1675,6 +1732,7 @@ impl<'a> FnCx<'a> {
             ty,
             var: None,
             path: Path { root: local, steps: Vec::new() },
+            string_byte: false,
         })
     }
 }

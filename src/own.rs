@@ -9,7 +9,8 @@
 //!   the return value) takes ownership of it. If that is the local's final
 //!   use, in the block that declares it, the value is moved. Otherwise the
 //!   local is retained first, so there are two owners.
-//! - Passing a local as a call argument lends it and changes nothing.
+//! - Passing a local as a call argument lends it and changes nothing. The
+//!   same goes for the `String` appended to another, whose bytes are copied.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
 
@@ -225,6 +226,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
             count_operand(a, c);
             count_operand(b, c);
         }
+        Rvalue::Str(_) => {}
         Rvalue::Call(_, _, args) => {
             for arg in args {
                 match arg {
@@ -250,7 +252,7 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
     };
     match &stmt.kind {
         StmtKind::Let(_, rv) | StmtKind::Eval(rv) => count_rvalue(rv, c),
-        StmtKind::Assign(place, op) | StmtKind::Push(place, op) => {
+        StmtKind::Assign(place, op) | StmtKind::Push(place, op) | StmtKind::Append(place, op) => {
             count_place(place, c);
             count_operand(op, c);
         }
@@ -274,7 +276,7 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
                 count_block(body, c);
             }
         }
-        StmtKind::Return(Some(op)) | StmtKind::Print(op, _) => count_operand(op, c),
+        StmtKind::Return(Some(op)) | StmtKind::Print(op, _) | StmtKind::CheckUtf8(op) => count_operand(op, c),
         StmtKind::Borrow(_, place) => count_place(place, c),
         StmtKind::Retain(id) | StmtKind::Drop(id) => *c.entry(*id).or_insert(0) += 1,
         StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}

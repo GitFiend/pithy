@@ -1,0 +1,5 @@
+fn main() {
+    let s = "abc"
+    print(s[2])                         // expect: 99
+    print(s[3])                         // trap: index out of bounds at
+}

@@ -81,6 +81,8 @@ pub enum Ty {
     Array(Rc<Ty>, u64),
     /// A growable array: a handle to a reference-counted buffer.
     Vec(Rc<Ty>),
+    /// UTF-8 text: a handle to the same kind of buffer as a `Vec<u8>`.
+    Str,
     /// A type parameter of the enclosing declaration, by position, with its name.
     Param(usize, Rc<str>),
     /// The type of an expression that already produced a diagnostic. The type
@@ -117,6 +119,11 @@ impl Ty {
             Ty::Array(elem, _) | Ty::Vec(elem) => elem.has_error(),
             _ => false,
         }
+    }
+
+    /// `Vec<u8>`, the type a `String` converts to and from.
+    pub fn bytes() -> Ty {
+        Ty::Vec(Rc::new(Ty::Int(IntTy::U8)))
     }
 
     pub fn is_numeric(&self) -> bool {
@@ -194,6 +201,7 @@ impl TypeTable {
             Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
             Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
             Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
+            Ty::Str => "String".to_string(),
             Ty::Param(_, name) => name.to_string(),
             Ty::Error => "<error>".to_string(),
         }
@@ -203,15 +211,15 @@ impl TypeTable {
     /// must retain and dropping it must release.
     pub fn managed(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Vec(_) => true,
+            Ty::Vec(_) | Ty::Str => true,
             Ty::Array(elem, _) => self.managed(elem),
             Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
             _ => false,
         }
     }
 
-    /// The types stored inline in a struct or enum type. A `Vec` stores its
-    /// elements out of line, so it has none.
+    /// The types stored inline in a struct or enum type. A `Vec` or `String`
+    /// stores its contents out of line, so it has none.
     pub fn members(&self, ty: &Ty) -> Vec<Ty> {
         match ty {
             Ty::Struct(id, args) => self.structs[*id].fields.iter().map(|(_, t)| t.subst(args)).collect(),

@@ -9,7 +9,7 @@ fn same<T>(a: T, b: T): T { return a }
 fn nothing() {}
 
 fn add<T>(a: T, b: T): T {
-    print(a)                                        // error: `print` takes a number or a bool, found `T`
+    print(a)                                        // error: `print` takes a number, a bool or a `String`, found `T`
     return a + b                                    // error: `+` cannot be applied to `T`
 }
 
@@ -24,5 +24,5 @@ fn main() {
     let h: T = 1                                    // error: unknown type `T`
     let i = same(nothing(), 1)                      // error: expected `T`, but this call returns no value
     let j: Option<i32> = same(Option.Some(1), 2)    // error: expected `Option<i32>`, found `i32`
-    print(Option.Some(1))                           // error: `print` takes a number or a bool, found `Option<i32>`
+    print(Option.Some(1))                           // error: `print` takes a number, a bool or a `String`, found `Option<i32>`
 }

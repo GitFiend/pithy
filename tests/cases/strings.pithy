@@ -1,0 +1,137 @@
+struct Person { name: String, age: i32 }
+
+fn greet(p: Person): String {
+    return "hello, " + p.name + "!"
+}
+
+fn shout(mut s: String) {
+    s += "!"
+}
+
+fn repeat(s: String, n: i32): String {
+    var out = ""
+    for i of 0..n {
+        out += s
+    }
+    return out
+}
+
+fn first<T>(v: Vec<T>, fallback: T): T {
+    for x of v { return x }
+    return fallback
+}
+
+fn count(s: String, byte: u8): i32 {
+    var n = 0
+    for b of s {
+        if b == byte { n += 1 }
+    }
+    return n
+}
+
+fn main() {
+    let s = "hello"
+    print(s)                            // expect: hello
+    print(s.len)                        // expect: 5
+    print(s[1])                         // expect: 101
+    print("")                           // expect:
+    print("".len)                       // expect: 0
+    print("tab\tquote\"slash\\")        // expect: tab	quote"slash\
+    print("a\nb")                       // expect: a
+                                        // expect: b
+    print("what??/")                    // expect: what??/
+    print("zero\0byte".len)             // expect: 9
+
+    // Lengths and indexes count bytes.
+    let cafe = "café ✓"
+    print(cafe)                         // expect: café ✓
+    print(cafe.len)                     // expect: 9
+    print(cafe[3])                      // expect: 195
+
+    // Joining leaves both sides as they were.
+    let a = "ab"
+    let b = "cd"
+    let c = a + b + a
+    print(c)                            // expect: abcdab
+    print(a)                            // expect: ab
+    print(b)                            // expect: cd
+    print("" + "")                      // expect:
+    print(("" + a).len)                 // expect: 2
+
+    // A copy shares the buffer until one side changes.
+    var x = "one"
+    var y = x
+    y += " two"
+    print(x)                            // expect: one
+    print(y)                            // expect: one two
+    x += x
+    print(x)                            // expect: oneone
+    x += x + x
+    print(x)                            // expect: oneoneoneoneoneone
+    x += ""
+    print(x.len)                        // expect: 18
+
+    var grown = ""
+    for i of 0..1000 {
+        grown += "ab"
+    }
+    print(grown.len)                    // expect: 2000
+    print(repeat("xy", 3))              // expect: xyxyxy
+    print(repeat("xy", 0).len)          // expect: 0
+
+    // Equality compares the bytes.
+    print(a + b == "abcd")              // expect: true
+    print(a == b)                       // expect: false
+    print(a != b)                       // expect: true
+    print("" == "")                     // expect: true
+    print("a" == "ab")                  // expect: false
+
+    // Strings inside other values.
+    var p = Person { name: "Ada", age: 36 }
+    print(greet(p))                     // expect: hello, Ada!
+    p.name += " L."
+    shout(mut p.name)
+    print(p.name)                       // expect: Ada L.!
+    let q = p
+    p.name = "Grace"
+    print(q.name)                       // expect: Ada L.!
+    print(p.name)                       // expect: Grace
+
+    var words: Vec<String> = ["a", "b"]
+    words.push("c" + "d")
+    words[0] += "!"
+    words[1] += words[1]
+    var all = ""
+    for w of words {
+        all += w + ";"
+    }
+    print(all)                          // expect: a!;bb;cd;
+    for mut w of words {
+        w += "?"
+    }
+    print(words[2])                     // expect: cd?
+    let Option.Some(last) = words.pop() else { return }
+    print(last)                         // expect: cd?
+    print(first(words, "none"))         // expect: a!?
+    let none: Vec<String> = []
+    print(first(none, "none"))          // expect: none
+
+    print(count("banana", 97))          // expect: 3
+
+    // To bytes and back, without copying when the value is not used again.
+    var bytes = "abc" as Vec<u8>
+    bytes[0] = 65
+    bytes.push(33)
+    let back = bytes as String
+    print(back)                         // expect: Abc!
+    print(bytes.len)                    // expect: 4
+    print([104, 105] as String)         // expect: hi
+    let kept = "keep"
+    var raw = kept as Vec<u8>
+    raw[0] = 75
+    print(kept)                         // expect: keep
+    print(raw as String)                // expect: Keep
+    let empty: Vec<u8> = []
+    print((empty as String).len)        // expect: 0
+    print([0xE2, 0x9C, 0x93] as String) // expect: ✓
+}

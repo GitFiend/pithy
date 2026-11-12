@@ -51,6 +51,14 @@ fn shift(mut points: Vec<Point>, dx: f32) {
     }
 }
 
+// A `String` is UTF-8 text. `+` joins two strings into a new one.
+fn describe(s: Shape): String {
+    match s {
+        Shape.Circle(_, _) => { return "a circle" }
+        Shape.Rect(_, _) => { return "a rectangle" }
+    }
+}
+
 fn unwrap_or<T>(o: Option<T>, fallback: T): T {
     // A pattern that might not match needs an `else` that leaves the block.
     let Option.Some(value) = o else { return fallback }
@@ -90,4 +98,14 @@ fn main() {
     print(corners[0].x)             // 10
     print(before.len)               // 2
     print(corners.len)              // 1
+
+    // A `String` behaves the same way, and `+=` appends to it in place.
+    var list = "shapes:"
+    let title = list
+    for s of shapes {
+        list += " " + describe(s) + ","
+    }
+    print(list)                     // shapes: a circle, a rectangle, a circle,
+    print(title)                    // shapes:
+    print(list.len)                 // 40
 }

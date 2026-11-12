@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
 
-The compiler is written in Rust. It covers the value core of that document and the first heap type, `Vec<T>`.
+The compiler is written in Rust. It covers the value core of that document and the first two heap types, `Vec<T>` and `String`.
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -90,6 +90,7 @@ fn area(s: Shape): f32 { ... }
 | `bool` | |
 | `[T; N]` | Fixed array, stored inline. `xs.len` is its length; indexing is bounds-checked. |
 | `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
+| `String` | UTF-8 text on the heap. See [String](#string). |
 | Structs and enums | Nominal. A type cannot contain itself, except through a `Vec`. |
 
 Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
@@ -137,7 +138,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 
 - `match` works on enums and must cover every variant or have a `_` arm. The matched value cannot be changed inside the arms.
 - `let Pattern = value else { ... }` binds the payload when the value is that variant. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable.
-- `for x of xs` goes through a `Vec` or an array, with `x` a read-only copy of each element. The body cannot change `xs`.
+- `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
 - `break` and `continue` work in `while` and `for`.
 
@@ -161,6 +162,27 @@ let last = w.pop()          // Option<i32>
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
 - Memory is freed when the last owner goes away: at the end of a variable's block, or when it is assigned a new value.
+
+### String
+
+```
+var s = "hello"
+s += ", world"                  // appends in place while s is the only owner
+let t = s + "!"                 // a new string; s is unchanged
+print(t == "hello, world!")     // true
+print(s.len)                    // 12, counted in bytes
+print(s[0])                     // 104, a u8
+
+var bytes = s as Vec<u8>        // the same buffer, seen as bytes
+bytes[0] = 72
+let again = bytes as String     // checked to be UTF-8
+```
+
+- A `String` is UTF-8 text held in the same kind of buffer as a `Vec<u8>`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
+- A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
+- `a + b` joins two strings into a new one, `s += t` appends to `s`, and `==` and `!=` compare the bytes.
+- `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
+- `s as Vec<u8>` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
 
 ### Generics
 
@@ -193,7 +215,7 @@ Inference flows from the context into an expression and never from later code:
 
 ### Built-ins
 
-- `print(x)` prints a number or a bool followed by a newline.
+- `print(x)` prints a number, a bool or a `String`, followed by a newline.
 - `push` and `pop` work on a `Vec`. A program cannot define functions with these names.
 
 ### Traps
@@ -202,13 +224,15 @@ Inference flows from the context into an expression and never from later code:
 | --- | --- |
 | `integer overflow` | `+`, `-`, `*`, `/` or negation with a result outside the type's range |
 | `division by zero` | Integer `/` or `%` by zero |
-| `index out of bounds` | Indexing an array or `Vec` outside its length |
+| `index out of bounds` | Indexing an array, `Vec` or `String` outside its length |
 | `conversion out of range` | `as` on a value the target type cannot hold |
+| `invalid UTF-8` | `as String` on bytes that are not UTF-8 |
 | `out of memory` | An allocation failed |
 
 ### Not implemented yet
 
-- The other heap types: `String`, `Map`, `Rc`, `Shared`.
+- The other heap types: `Map`, `Rc`, `Shared`.
+- For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Closures, modules, constraints on type parameters, `extern` and `unsafe`.
 - `==` on structs, enums, arrays and `Vec`.
 - Changing an enum's payload in place (`match mut`), `if` and `match` as expressions, bitwise operators.
