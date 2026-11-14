@@ -87,6 +87,10 @@ enum Callee {
 enum Found<'g> {
     Func(ir::FuncId),
     Required(&'g Requirement),
+    /// The `eq` or `hash` of a struct, an enum, an array or a `Vec` for which
+    /// the program defines none. The compiler writes it from the members,
+    /// provided each member has one.
+    Derived,
 }
 
 struct Globals<'a> {
@@ -98,6 +102,10 @@ struct Globals<'a> {
     sigs: Vec<Sig>,
     traits: Vec<TraitDef>,
     trait_ids: HashMap<String, usize>,
+    /// The prelude's `Eq` and `Hash` traits, which give the signatures of a
+    /// derived `eq` and `hash`.
+    eq_trait: usize,
+    hash_trait: usize,
     /// Names that some trait requires. A call to one is always chosen by the
     /// type of its first argument.
     required: HashSet<String>,
@@ -116,6 +124,8 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         sigs: Vec::new(),
         traits: Vec::new(),
         trait_ids: HashMap::new(),
+        eq_trait: 0,
+        hash_trait: 0,
         required: HashSet::new(),
         builtins: HashMap::new(),
     };
@@ -274,6 +284,13 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         g.trait_ids.insert(t.name.name.clone(), g.traits.len());
         g.traits.push(TraitDef { name: t.name.name.clone(), reqs });
     }
+
+    let prelude_trait = |name: &str, func: &str| match g.trait_ids.get(name) {
+        Some(&id) if matches!(&g.traits[id].reqs[..], [req] if req.name == func) => id,
+        _ => panic!("the prelude must declare the `{name}` trait, which requires `{func}`"),
+    };
+    g.eq_trait = prelude_trait("Eq", "eq");
+    g.hash_trait = prelude_trait("Hash", "hash");
 
     // The compiler's own functions come first, so a program that redefines
     // one gets the error on its own declaration.
@@ -444,7 +461,34 @@ fn find_fn<'g>(g: &'g Globals, bounds: &[Vec<usize>], name: &str, first: &Ty) ->
     {
         return Some(Found::Required(req));
     }
-    g.overloads.find(name, first).map(Found::Func)
+    if let Some(fid) = g.overloads.find(name, first) {
+        return Some(Found::Func(fid));
+    }
+    let compound = matches!(first, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_));
+    (compound && (name == "eq" || name == "hash")).then_some(Found::Derived)
+}
+
+/// The requirement whose signature a derived `eq` or `hash` has.
+fn derived_req<'g>(g: &'g Globals, name: &str) -> (usize, &'g Requirement) {
+    let trait_id = if name == "eq" { g.eq_trait } else { g.hash_trait };
+    (trait_id, &g.traits[trait_id].reqs[0])
+}
+
+/// Checks that the compiler can write `eq` or `hash` for a type: each of its
+/// fields, payloads or elements must have one.
+fn derivable(
+    g: &Globals,
+    bounds: &[Vec<usize>],
+    name: &str,
+    ty: &Ty,
+    open: &mut Vec<(Ty, usize)>,
+) -> Result<(), String> {
+    let (trait_id, _) = derived_req(g, name);
+    let members = match ty {
+        Ty::Array(elem, _) | Ty::Vec(elem) => vec![(**elem).clone()],
+        _ => g.tt.members(ty),
+    };
+    members.iter().try_for_each(|member| satisfies(g, bounds, member, trait_id, open))
 }
 
 /// Checks that the type has every function the trait requires, and says why
@@ -489,6 +533,16 @@ fn missing_requirement(
                     return Some(format!("its bounds require a `{}` that is not `{shown}`", req.name));
                 }
                 continue;
+            }
+            Some(Found::Derived) => {
+                let wanted = &derived_req(g, &req.name).1.sig;
+                if wanted.params != req.sig.params || wanted.ret != req.sig.ret {
+                    return Some(format!("its `{}` does not have the signature `{shown}`", req.name));
+                }
+                match derivable(g, bounds, &req.name, ty, open) {
+                    Ok(()) => continue,
+                    Err(why) => return Some(why),
+                }
             }
             Some(Found::Func(fid)) => fid,
             None if matches!(ty, Ty::Param(..)) => return Some(format!("none of its bounds requires `{shown}`")),
@@ -1685,6 +1739,14 @@ impl<'a> FnCx<'a> {
                     Rvalue::Call(fid, type_args, args)
                 })
             }
+            Some(Found::Derived) => {
+                let mut open = vec![(ty.clone(), g.eq_trait)];
+                if let Err(why) = derivable(g, self.bounds, "eq", ty, &mut open) {
+                    self.err(span, format!("`{}` cannot be applied to `{name}`: {why}", op.symbol()));
+                    return bad();
+                }
+                Some(Rvalue::Required { name: "eq".to_string(), params: want, ret: Ty::Bool, args })
+            }
             None => {
                 let fix = if matches!(ty, Ty::Param(..)) {
                     format!("give `{name}` a bound that requires `eq`, such as `{name}: Eq`")
@@ -1756,6 +1818,7 @@ impl<'a> FnCx<'a> {
         let by_first_arg = fns.len() > 1 || g.required.contains(name);
         // The first argument, when it had to be lowered to choose the function.
         let mut first: Option<PlaceInfo> = None;
+        let derived_sig: Sig;
         let (target, sig) = if let Some((builtin, sig)) = g.builtins.get(name) {
             (*builtin, sig)
         } else if let ([(_, fid)], false) = (fns, by_first_arg) {
@@ -1783,11 +1846,30 @@ impl<'a> FnCx<'a> {
                 self.err(callee.span, msg);
                 return bad();
             };
-            first = Some(pi);
-            match found {
+            let target = match found {
                 Found::Func(fid) => (Callee::User(fid), &g.sigs[fid]),
                 Found::Required(req) => (Callee::Required, &req.sig),
-            }
+                Found::Derived => {
+                    let (trait_id, req) = derived_req(g, name);
+                    let mut open = vec![(pi.ty.clone(), trait_id)];
+                    if let Err(why) = derivable(g, self.bounds, name, &pi.ty, &mut open) {
+                        let msg = format!("`{}` has no `{name}`: {why}", self.name(&pi.ty));
+                        self.err(callee.span, msg);
+                        return bad();
+                    }
+                    // Mono writes the function, reached like one a bound requires.
+                    let self_arg = [pi.ty.clone()];
+                    derived_sig = Sig {
+                        type_params: Vec::new(),
+                        bounds: Vec::new(),
+                        params: req.sig.params.iter().map(|p| ParamSig { ty: p.ty.subst(&self_arg), is_mut: false }).collect(),
+                        ret: req.sig.ret.subst(&self_arg),
+                    };
+                    (Callee::Required, &derived_sig)
+                }
+            };
+            first = Some(pi);
+            target
         };
 
         if all.len() != sig.params.len() {

@@ -2,6 +2,9 @@
 struct Point { x: i32, y: i32 }
 struct Plain { n: i32 }
 struct Odd { n: i32 }
+struct Holder { odd: Odd, n: i32 }
+struct Reading { value: f64 }
+struct Cell<T> { value: T }
 
 trait Shape {
     fn area(s: Self): f32
@@ -11,6 +14,7 @@ trait Shape {
 }
 trait Shape {}                                      // error: trait `Shape` is already defined
 trait Grow { fn grow(mut x: Self) }
+trait OddEq { fn eq(a: Self, b: i32): bool }
 
 fn eq(a: Point, b: Point): bool { return a.x == b.x }
 fn eq(a: Point, b: Point): bool { return true }     // error: function `eq` is already defined for `Point`
@@ -39,6 +43,10 @@ fn unbounded<T>(a: T, b: T): bool {
     return a == b                                   // error: `==` cannot be applied to `T`; give `T` a bound that requires `eq`, such as `T: Eq`
 }
 
+fn cells<T>(a: Cell<T>, b: Cell<T>): bool {
+    return a == b                                   // error: `==` cannot be applied to `Cell<T>`: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
+}
+
 fn only_eq<T: Eq>(a: T, b: T): bool {
     needs_both(a)                                   // error: `T` does not satisfy `Hash`: none of its bounds requires `fn hash(x: T): u64`
     let n: i32 = eq(a, b)                           // error: expected `i32`, found `bool`
@@ -47,27 +55,32 @@ fn only_eq<T: Eq>(a: T, b: T): bool {
     return a != b
 }
 
-check Plain: Eq                                     // error: `Plain` does not satisfy `Eq`: there is no `fn eq(a: Plain, b: Plain): bool`
+check Plain: Shape                                  // error: `Plain` does not satisfy `Shape`: there is no `fn area(s: Plain): f32`
 check Odd: Eq                                       // error: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
 check Odd: Hash                                     // error: `Odd` does not satisfy `Hash`: its `hash` does not have the signature `fn hash(x: Odd): u64`
 check Plain: Grow                                   // error: `Plain` does not satisfy `Grow`: its `grow` does not have the signature `fn grow(mut x: Plain)`
 check f64: Hash                                     // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-check Option<Plain>: Eq                             // error: `Option<Plain>` does not satisfy `Eq`: `Plain` does not satisfy `Eq`: there is no `fn eq(a: Plain, b: Plain): bool`
+check Option<Odd>: Eq                               // error: `Option<Odd>` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
+// A derived `eq` or `hash` needs one from every member.
+check Holder: Eq                                    // error: `Holder` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature
+check Vec<[Reading; 2]>: Hash                       // error: `Vec<[Reading; 2]>` does not satisfy `Hash`: `[Reading; 2]` does not satisfy `Hash`: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
+check Plain: OddEq                                  // error: `Plain` does not satisfy `OddEq`: its `eq` does not have the signature `fn eq(a: Plain, b: i32): bool`
 check Point: Nothing                                // error: unknown trait `Nothing`
 check Option: Eq                                    // error: `Option` takes 1 type argument(s), but 0 were given
 
 fn main() {
     let plain = Plain { n: 1 }
-    print(plain == plain)                           // error: `==` cannot be applied to `Plain`; define `fn eq(a: Plain, b: Plain): bool` to allow it
+    let holder = Holder { odd: Odd { n: 1 }, n: 2 }
+    print(holder == holder)                         // error: `==` cannot be applied to `Holder`: `Odd` does not satisfy `Eq`
+    let reading = Reading { value: 1.5 }
+    print(hash(reading))                            // error: `Reading` has no `hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
+    needs_both(reading)                             // error: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`
+    print(eq(plain))                                // error: 78:11: error: `eq` takes 2 argument(s), but 1 were given
+    print(area(plain))                              // error: there is no function `area` for a first argument of type `Plain`
     let odd = Odd { n: 1 }
     print(odd != odd)                               // error: `!=` needs `fn eq(a: Odd, b: Odd): bool`, but the `eq` for `Odd` has a different signature
-    needs_eq(plain)                                 // error: `Plain` does not satisfy `Eq`: there is no `fn eq(a: Plain, b: Plain): bool`
     needs_both(1.5)                                 // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-    needs_eq(Option.Some(plain))                    // error: `Option<Plain>` does not satisfy `Eq`: `Plain` does not satisfy `Eq`
-    print(Option.Some(plain) == Option.Some(plain)) // error: 67:11: error: `Plain` does not satisfy `Eq`: there is no `fn eq(a: Plain, b: Plain): bool`
-    print(hash(plain))                              // error: there is no function `hash` for a first argument of type `Plain`
     print(area(1))                                  // error: there is no function `area` for a first argument of type `i32`
     print(hash())                                   // error: `hash` is chosen by the type of its first argument, so it needs one
     print(eq(1, true))                              // error: expected `i32`, found `bool`
-    print([1, 2] == [1, 2])                         // error: `==` cannot be applied to `[i32; 2]`
 }

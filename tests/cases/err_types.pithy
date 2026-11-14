@@ -19,7 +19,7 @@ fn main() {
     let r = Point { x: 1, y: 2 }
     print(r.w)                              // error: struct `Point` has no field `w`
     print(undefined)                        // error: unknown variable `undefined`
-    print(r == r)                           // error: `==` cannot be applied to `Point`
+    print(r < r)                            // error: `<` cannot be applied to `Point`
     print(true + false)                     // error: `+` cannot be applied to `bool`
     if a { }                                // error: expected `bool`, found `i32`
     unknown(1)                              // error: unknown function `unknown`

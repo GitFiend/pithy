@@ -867,6 +867,7 @@ static void {check}({n} s, int line) {{
             Rvalue::Required { .. } => unreachable!("a required call reached code generation"),
             Rvalue::Hash(value, Ty::Str) => format!("{}({})", self.helper("str_hash", &Ty::Str), op(value)),
             Rvalue::Hash(value, _) => format!("pithy_hash((uint64_t){})", op(value)),
+            Rvalue::HashMix(a, b) => format!("pithy_hash_mix({}, {})", op(a), op(b)),
             Rvalue::Struct(fields) => {
                 let Ty::Struct(sid, _) = ty else { unreachable!() };
                 let def = &self.p.types.structs[*sid];

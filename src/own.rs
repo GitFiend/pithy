@@ -222,7 +222,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
         }
         Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
         Rvalue::Read(place) | Rvalue::Tag(place) | Rvalue::Len(place) | Rvalue::Pop(place) => count_place(place, c),
-        Rvalue::Bin(_, a, b, _) => {
+        Rvalue::Bin(_, a, b, _) | Rvalue::HashMix(a, b) => {
             count_operand(a, c);
             count_operand(b, c);
         }

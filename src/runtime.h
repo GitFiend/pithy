@@ -91,6 +91,12 @@ static inline uint64_t pithy_hash(uint64_t x) {
     return x;
 }
 
+// One hash from two. The order matters, so swapping two fields of a struct
+// changes its hash.
+static inline uint64_t pithy_hash_mix(uint64_t seed, uint64_t h) {
+    return pithy_hash(seed ^ (h + 0x9E3779B97F4A7C15ULL + (seed << 6) + (seed >> 2)));
+}
+
 // The hash of a run of bytes (FNV-1a, then mixed).
 static inline uint64_t pithy_hash_bytes(const uint8_t *p, size_t len) {
     uint64_t h = 0xCBF29CE484222325ULL;

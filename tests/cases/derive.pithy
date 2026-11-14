@@ -1,0 +1,142 @@
+// `eq` and `hash` that the compiler writes for structs, enums, arrays and
+// `Vec`s whose members have them. `Option<T>` comes from the prelude.
+
+struct Point { x: i32, y: i32 }
+struct Line { from: Point, to: Point }
+struct Person { name: String, tags: Vec<String>, age: u8 }
+struct Pair<A, B> { first: A, second: B }
+struct Empty {}
+struct Reading { value: f64 }
+struct Tree { label: String, kids: Vec<Tree> }
+
+enum Shape {
+    Dot
+    Circle(Point, i32)
+    Rect(Point, Point)
+    Blank
+}
+
+// A function the program writes replaces the derived one.
+struct Word { text: String, uses: i32 }
+fn eq(a: Word, b: Word): bool { return a.text == b.text }
+fn hash(w: Word): u64 { return hash(w.text) }
+
+struct Entry { word: Word, shape: Shape }
+
+fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<usize> {
+    for i of 0..xs.len {
+        if xs[i] == wanted { return Option.Some(i) }
+    }
+    return Option.None
+}
+
+fn bucket<K: Eq + Hash>(key: K, buckets: u64): u64 {
+    return hash(key) % buckets
+}
+
+fn same_pair<T: Eq>(a: Pair<T, T>, b: Pair<T, T>): bool {
+    return a == b
+}
+
+fn leaf(label: String): Tree {
+    return Tree { label: label, kids: [] }
+}
+
+check Point: Eq + Hash
+check Person: Eq + Hash
+check Reading: Eq
+check Tree: Eq + Hash
+check Option<Vec<[Shape; 2]>>: Eq + Hash
+check Pair<Word, Empty>: Eq + Hash
+
+fn main() {
+    let p = Point { x: 1, y: 2 }
+    let q = Point { x: 2, y: 1 }
+    print(p == p)                                   // expect: true
+    print(p == q)                                   // expect: false
+    print(p != q)                                   // expect: true
+    print(eq(p, Point { x: 1, y: 2 }))              // expect: true
+    print(p.hash() == Point { x: 1, y: 2 }.hash())  // expect: true
+    // The order of the fields counts.
+    print(hash(p) == hash(q))                       // expect: false
+
+    // Members are compared with their own `eq`.
+    let line = Line { from: p, to: q }
+    print(line == Line { from: p, to: q })          // expect: true
+    print(line == Line { from: q, to: p })          // expect: false
+    print(hash(line) == hash(Line { from: p, to: q }))  // expect: true
+
+    let ann = Person { name: "Ann", tags: ["a", "b"], age: 30 }
+    var other = ann
+    print(ann == other)                             // expect: true
+    print(hash(ann) == hash(other))                 // expect: true
+    other.tags[1] += "c"
+    print(ann == other)                             // expect: false
+    print(hash(ann) == hash(other))                 // expect: false
+    print(ann.tags == ["a", "b"])                   // expect: true
+
+    print(Empty {} == Empty {})                     // expect: true
+    print(hash(Empty {}) == hash(Empty {}))         // expect: true
+    print(Reading { value: 1.5 } == Reading { value: 1.5 })     // expect: true
+
+    // Enums: the same variant with equal payloads.
+    let circle = Shape.Circle(p, 3)
+    print(circle == Shape.Circle(p, 3))             // expect: true
+    print(circle == Shape.Circle(p, 4))             // expect: false
+    print(circle == Shape.Rect(p, p))               // expect: false
+    print(Shape.Dot == Shape.Dot)                   // expect: true
+    print(Shape.Dot != Shape.Blank)                 // expect: true
+    print(hash(circle) == hash(Shape.Circle(p, 3))) // expect: true
+    print(hash(Shape.Dot) == hash(Shape.Blank))     // expect: false
+    let some = Option.Some(5)
+    print(some == Option.Some(5))                   // expect: true
+    print(some == Option.None)                      // expect: false
+    print(hash(some) == hash(Option.Some(5)))       // expect: true
+    let none: Option<String> = Option.None
+    print(none == Option.None)                      // expect: true
+
+    // Arrays and `Vec`s: the same length and equal elements.
+    print([1, 2, 3] == [1, 2, 3])                   // expect: true
+    print([1, 2, 3] == [1, 2, 4])                   // expect: false
+    let v: Vec<i32> = [1, 2, 3]
+    var w = v
+    print(v == w)                                   // expect: true
+    w.push(4)
+    print(v == w)                                   // expect: false
+    print(hash(v) == hash(w))                       // expect: false
+    let empty: Vec<i32> = []
+    print(empty == [])                              // expect: true
+    print(hash([p, q]) == hash([p, q]))             // expect: true
+    print(hash([p, q]) == hash([q, p]))             // expect: false
+    let grid: Vec<[Option<Point>; 2]> = [[Option.Some(p), Option.None]]
+    print(grid == [[Option.Some(p), Option.None]])  // expect: true
+    print(grid == [[Option.None, Option.Some(p)]])  // expect: false
+
+    // A type that contains itself through a `Vec`.
+    let tree = Tree { label: "root", kids: [leaf("a"), leaf("b")] }
+    var copy = tree
+    print(tree == copy)                             // expect: true
+    print(hash(tree) == hash(copy))                 // expect: true
+    copy.kids[1].label = "c"
+    print(tree == copy)                             // expect: false
+
+    // A hand-written `eq` is the one the derived functions around it call.
+    let cat = Word { text: "cat", uses: 1 }
+    let cat_again = Word { text: "cat", uses: 9 }
+    print(cat == cat_again)                         // expect: true
+    print(Option.Some(cat) == Option.Some(cat_again))   // expect: true
+    let entry = Entry { word: cat, shape: Shape.Dot }
+    print(entry == Entry { word: cat_again, shape: Shape.Dot })     // expect: true
+    print(hash(entry) == hash(Entry { word: cat_again, shape: Shape.Dot }))     // expect: true
+    print(entry == Entry { word: cat, shape: Shape.Blank })         // expect: false
+
+    // Derived functions satisfy bounds.
+    let Option.Some(at) = index_of([p, q], q) else { return }
+    print(at)                                       // expect: 1
+    let Option.Some(found) = index_of([circle, Shape.Dot], Shape.Dot) else { return }
+    print(found)                                    // expect: 1
+    print(bucket(line, 8) == bucket(Line { from: p, to: q }, 8))    // expect: true
+    print(bucket(Pair { first: "k", second: some }, 8) < 8)         // expect: true
+    print(same_pair(Pair { first: p, second: q }, Pair { first: p, second: q }))    // expect: true
+    print(same_pair(Pair { first: 1, second: 2 }, Pair { first: 1, second: 3 }))    // expect: false
+}

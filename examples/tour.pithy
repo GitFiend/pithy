@@ -65,13 +65,9 @@ fn unwrap_or<T>(o: Option<T>, fallback: T): T {
     return value
 }
 
-// `a == b` means `eq(a, b)`, so this gives `Point` the `==` operator.
-fn eq(a: Point, b: Point): bool {
-    return a.x == b.x && a.y == b.y
-}
-
 // The bound `T: Eq` lets the function compare values of type `T`. A type
-// satisfies `Eq` by having an `eq`; nothing has to declare it.
+// satisfies `Eq` by having an `eq`, and nothing has to declare it. The
+// compiler writes `eq` for a struct such as `Point` from its fields.
 fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<usize> {
     for i of 0..xs.len {
         if xs[i] == wanted { return Option.Some(i) }
@@ -113,7 +109,8 @@ fn main() {
     print(before.len)               // 2
     print(corners.len)              // 1
 
-    // `index_of` works for any type with an `eq`.
+    // `index_of` works for any type with an `eq`, and so does `==`.
+    print(origin == corner)         // false
     print(before.index_of(corner).unwrap_or(99))    // 1
     print(index_of(["a", "b"], "c").unwrap_or(99))  // 99
 

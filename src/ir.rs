@@ -135,6 +135,8 @@ pub enum Rvalue {
     Required { name: String, params: Vec<Ty>, ret: Ty, args: Vec<Arg> },
     /// The built-in hash of a number, a `bool` or a `String`, as a `u64`.
     Hash(Operand, Ty),
+    /// One hash made from two, where the order matters.
+    HashMix(Operand, Operand),
     /// Field values in declaration order.
     Struct(Vec<Operand>),
     Variant(usize, Vec<Operand>),

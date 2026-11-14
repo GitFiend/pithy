@@ -5,8 +5,10 @@ enum Option<T> {
     None
 }
 
-// The compiler supplies `eq` for numbers, `bool` and `String`, and `hash` for
-// all of those but floats. `a == b` means `eq(a, b)`.
+// `a == b` means `eq(a, b)`. The compiler supplies `eq` for numbers, `bool`
+// and `String`, and `hash` for all of those but floats. It writes both for a
+// struct, an enum, an array or a `Vec` whose members have them, unless the
+// program defines its own.
 
 trait Eq {
     fn eq(a: Self, b: Self): bool
