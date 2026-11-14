@@ -220,14 +220,14 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
         Rvalue::Use(op) | Rvalue::Neg(op, _) | Rvalue::Not(op) | Rvalue::Repeat(op, _) | Rvalue::VecRepeat(op, _) => {
             count_operand(op, c)
         }
-        Rvalue::Cast { value, .. } => count_operand(value, c),
+        Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
         Rvalue::Read(place) | Rvalue::Tag(place) | Rvalue::Len(place) | Rvalue::Pop(place) => count_place(place, c),
         Rvalue::Bin(_, a, b, _) => {
             count_operand(a, c);
             count_operand(b, c);
         }
         Rvalue::Str(_) => {}
-        Rvalue::Call(_, _, args) => {
+        Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
             for arg in args {
                 match arg {
                     Arg::Value(op) => count_operand(op, c),

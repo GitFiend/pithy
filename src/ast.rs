@@ -34,6 +34,37 @@ pub enum Item {
     Struct(StructDecl),
     Enum(EnumDecl),
     Func(FuncDecl),
+    Trait(TraitDecl),
+    Check(CheckDecl),
+}
+
+/// A type parameter of a function, with the traits it is bound by: `T: Eq + Hash`.
+#[derive(Debug)]
+pub struct TypeParam {
+    pub name: Ident,
+    pub bounds: Vec<Ident>,
+}
+
+/// `trait Name { fn f(x: Self): T ... }`: the functions a type must have.
+#[derive(Debug)]
+pub struct TraitDecl {
+    pub name: Ident,
+    pub funcs: Vec<TraitFunc>,
+}
+
+/// A function signature inside a trait, written in terms of `Self`.
+#[derive(Debug)]
+pub struct TraitFunc {
+    pub name: Ident,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
+}
+
+/// `check Type: Trait + Trait`: reports an error unless the type satisfies each trait.
+#[derive(Debug)]
+pub struct CheckDecl {
+    pub ty: TypeExpr,
+    pub traits: Vec<Ident>,
 }
 
 #[derive(Debug)]
@@ -59,7 +90,7 @@ pub struct VariantDecl {
 #[derive(Debug)]
 pub struct FuncDecl {
     pub name: Ident,
-    pub type_params: Vec<Ident>,
+    pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     pub body: Block,

@@ -1,5 +1,6 @@
 //! Semantic types and the table of user-defined types.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,7 +92,37 @@ pub enum Ty {
     Error,
 }
 
+/// The outermost shape of a type, ignoring type arguments. Functions that
+/// share a name are told apart by the head of their first parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Head {
+    Int(IntTy),
+    Float(FloatTy),
+    Bool,
+    Str,
+    Vec,
+    /// Arrays of one length; there is no way to be generic over the length.
+    Array(u64),
+    Struct(usize),
+    Enum(usize),
+}
+
 impl Ty {
+    /// `None` for a type parameter, which has no shape of its own.
+    pub fn head(&self) -> Option<Head> {
+        Some(match self {
+            Ty::Int(t) => Head::Int(*t),
+            Ty::Float(t) => Head::Float(*t),
+            Ty::Bool => Head::Bool,
+            Ty::Str => Head::Str,
+            Ty::Vec(_) => Head::Vec,
+            Ty::Array(_, len) => Head::Array(*len),
+            Ty::Struct(id, _) => Head::Struct(*id),
+            Ty::Enum(id, _) => Head::Enum(*id),
+            Ty::Unit | Ty::Param(..) | Ty::Error => return None,
+        })
+    }
+
     pub fn primitive(name: &str) -> Option<Ty> {
         Some(match name {
             "i8" => Ty::Int(IntTy::I8),
@@ -149,6 +180,76 @@ impl Ty {
             Ty::Array(elem, _) | Ty::Vec(elem) => 1 + elem.depth(),
             _ => 0,
         }
+    }
+}
+
+/// Matches a signature type against an actual type, binding the signature's
+/// type parameters. Parameters inside `actual` belong to the caller and are
+/// treated as ordinary types.
+pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
+    match (pattern, actual) {
+        (Ty::Error, _) | (_, Ty::Error) => true,
+        // A hint can be only partly known; such a type decides nothing.
+        (Ty::Param(..), _) if actual.has_error() => true,
+        (Ty::Param(i, _), _) => match &bindings[*i] {
+            Some(bound) => bound == actual,
+            None => {
+                bindings[*i] = Some(actual.clone());
+                true
+            }
+        },
+        (Ty::Struct(p, pargs), Ty::Struct(a, aargs)) | (Ty::Enum(p, pargs), Ty::Enum(a, aargs)) => {
+            p == a && pargs.iter().zip(aargs).all(|(x, y)| bind(x, y, bindings))
+        }
+        (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => plen == alen && bind(pelem, aelem, bindings),
+        (Ty::Vec(pelem), Ty::Vec(aelem)) => bind(pelem, aelem, bindings),
+        _ => pattern == actual,
+    }
+}
+
+/// The type arguments with which a function of `type_params` type parameters
+/// has exactly the wanted parameter and return types, if there are any.
+pub fn instantiate<'a>(
+    type_params: usize,
+    params: impl ExactSizeIterator<Item = &'a Ty>,
+    ret: &Ty,
+    want_params: &[Ty],
+    want_ret: &Ty,
+) -> Option<Vec<Ty>> {
+    if params.len() != want_params.len() {
+        return None;
+    }
+    let mut bindings = vec![None; type_params];
+    let fits = params.zip(want_params).all(|(have, want)| bind(have, want, &mut bindings));
+    if !fits || !bind(ret, want_ret, &mut bindings) {
+        return None;
+    }
+    bindings.into_iter().collect()
+}
+
+/// Every function by name. Functions may share a name when the heads of
+/// their first parameters differ. A function with no parameters, or whose
+/// first parameter is a type parameter, has no head and has its name alone.
+#[derive(Default)]
+pub struct Overloads {
+    by_name: HashMap<String, Vec<(Option<Head>, usize)>>,
+}
+
+impl Overloads {
+    pub fn add(&mut self, name: &str, head: Option<Head>, id: usize) {
+        self.by_name.entry(name.to_string()).or_default().push((head, id));
+    }
+
+    pub fn named(&self, name: &str) -> &[(Option<Head>, usize)] {
+        self.by_name.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    /// The function of this name that takes a first argument of type `first`.
+    pub fn find(&self, name: &str, first: &Ty) -> Option<usize> {
+        let fns = self.named(name);
+        let head = first.head();
+        let exact = fns.iter().find(|(h, _)| h.is_some() && *h == head);
+        exact.or_else(|| fns.iter().find(|(h, _)| h.is_none())).map(|(_, id)| *id)
     }
 }
 

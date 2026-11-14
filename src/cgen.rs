@@ -54,6 +54,10 @@ pub fn emit(program: &Program, file: &str) -> String {
 
     for f in &program.funcs {
         let mut name = format!("p_{}", f.name);
+        if f.overloaded {
+            // Functions that share a name are told apart by their first parameter.
+            write!(name, "_{}", g.mangle(&f.locals[0].ty)).unwrap();
+        }
         if !f.type_args.is_empty() {
             let args: Vec<String> = f.type_args.iter().map(|t| g.mangle(t)).collect();
             write!(name, "__{}", args.join("_")).unwrap();
@@ -141,7 +145,7 @@ fn c_string(text: &str) -> String {
 
 const VEC_HELPERS: [&str; 9] =
     ["retain", "release", "vec_len", "vec_at", "vec_at_mut", "vec_alloc", "vec_unique", "vec_push", "vec_pop"];
-const STRING_HELPERS: [&str; 5] = ["str_lit", "str_append", "str_eq", "str_print", "str_check"];
+const STRING_HELPERS: [&str; 6] = ["str_lit", "str_append", "str_eq", "str_hash", "str_print", "str_check"];
 
 fn local_name(f: &Func, id: LocalId) -> String {
     match &f.locals[id].name {
@@ -487,6 +491,7 @@ static {opt} {pop}({n} *h) {{
         let h = |kind| self.helper(kind, &Ty::Str);
         let (alloc, lit, append, eq, print, check) =
             (h("vec_alloc"), h("str_lit"), h("str_append"), h("str_eq"), h("str_print"), h("str_check"));
+        let hash = h("str_hash");
         format!(
             r#"
 static {n} {lit}(const char *text, size_t len) {{
@@ -528,6 +533,10 @@ static bool {eq}({n} a, {n} b) {{
     size_t len = a ? a->len : 0;
     if (len != (b ? b->len : 0)) return false;
     return len == 0 || memcmp(a->data, b->data, len) == 0;
+}}
+
+static uint64_t {hash}({n} s) {{
+    return s ? pithy_hash_bytes(s->data, s->len) : pithy_hash_bytes(NULL, 0);
 }}
 
 static void {print}({n} s) {{
@@ -855,6 +864,9 @@ static void {check}({n} s, int line) {{
                 }
             }
             Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
+            Rvalue::Required { .. } => unreachable!("a required call reached code generation"),
+            Rvalue::Hash(value, Ty::Str) => format!("{}({})", self.helper("str_hash", &Ty::Str), op(value)),
+            Rvalue::Hash(value, _) => format!("pithy_hash((uint64_t){})", op(value)),
             Rvalue::Struct(fields) => {
                 let Ty::Struct(sid, _) = ty else { unreachable!() };
                 let def = &self.p.types.structs[*sid];

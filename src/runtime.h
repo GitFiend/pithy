@@ -79,3 +79,24 @@ static bool pithy_utf8(const uint8_t *p, size_t len) {
     }
     return true;
 }
+
+// The hash of an integer: every bit of the input affects every bit of the
+// result (the splitmix64 finalizer).
+static inline uint64_t pithy_hash(uint64_t x) {
+    x ^= x >> 30;
+    x *= 0xBF58476D1CE4E5B9ULL;
+    x ^= x >> 27;
+    x *= 0x94D049BB133111EBULL;
+    x ^= x >> 31;
+    return x;
+}
+
+// The hash of a run of bytes (FNV-1a, then mixed).
+static inline uint64_t pithy_hash_bytes(const uint8_t *p, size_t len) {
+    uint64_t h = 0xCBF29CE484222325ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= p[i];
+        h *= 0x100000001B3ULL;
+    }
+    return pithy_hash(h);
+}

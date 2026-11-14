@@ -9,7 +9,7 @@
 
 use crate::ast::BinOp;
 use crate::diag::Span;
-use crate::types::{FloatTy, IntTy, Ty, TypeTable};
+use crate::types::{FloatTy, IntTy, Overloads, Ty, TypeTable};
 
 pub type LocalId = usize;
 pub type FuncId = usize;
@@ -20,6 +20,9 @@ pub struct Program {
     pub main: FuncId,
     /// The prelude's `Option` enum, which `pop` returns.
     pub option: usize,
+    /// Every function by name, for finding the functions that trait bounds
+    /// require. Not used after monomorphization.
+    pub overloads: Overloads,
 }
 
 #[derive(Clone)]
@@ -27,6 +30,10 @@ pub struct Func {
     pub name: String,
     /// The name in the declaration, for diagnostics.
     pub span: Span,
+    /// Another function has the same name and a different first parameter type.
+    pub overloaded: bool,
+    /// Supplied by the compiler, and emitted only if something calls it.
+    pub builtin: bool,
     /// Number of type parameters; zero after monomorphization.
     pub type_params: usize,
     /// The type arguments this instance was made with.
@@ -122,6 +129,12 @@ pub enum Rvalue {
     Cast { value: Operand, from: Ty, to: Ty },
     /// The callee, its type arguments, and the call arguments.
     Call(FuncId, Vec<Ty>, Vec<Arg>),
+    /// A call to a function that a trait bound requires. The parameter and
+    /// return types say which one, once the type parameters in them are
+    /// known; monomorphization replaces this with a `Call`.
+    Required { name: String, params: Vec<Ty>, ret: Ty, args: Vec<Arg> },
+    /// The built-in hash of a number, a `bool` or a `String`, as a `u64`.
+    Hash(Operand, Ty),
     /// Field values in declaration order.
     Struct(Vec<Operand>),
     Variant(usize, Vec<Operand>),

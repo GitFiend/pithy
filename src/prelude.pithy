@@ -4,3 +4,14 @@ enum Option<T> {
     Some(T)
     None
 }
+
+// The compiler supplies `eq` for numbers, `bool` and `String`, and `hash` for
+// all of those but floats. `a == b` means `eq(a, b)`.
+
+trait Eq {
+    fn eq(a: Self, b: Self): bool
+}
+
+trait Hash {
+    fn hash(x: Self): u64
+}

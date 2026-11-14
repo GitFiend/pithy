@@ -2,10 +2,11 @@
 //! arguments it is called with.
 
 use std::collections::HashMap;
+use std::mem::take;
 
 use crate::diag::Diag;
 use crate::ir::*;
-use crate::types::Ty;
+use crate::types::{Ty, instantiate};
 
 /// A generic function that calls itself with an ever larger type would need
 /// infinitely many instances; past this nesting depth it is reported instead.
@@ -16,9 +17,9 @@ pub fn monomorphize(program: Program) -> Result<Program, Diag> {
     let mut work: Vec<(FuncId, Vec<Ty>)> = Vec::new();
     let mut out: Vec<Option<Func>> = Vec::new();
 
-    // Every non-generic function is emitted, called or not.
+    // Every non-generic function the program declares is emitted, called or not.
     for (id, f) in program.funcs.iter().enumerate() {
-        if f.type_params == 0 {
+        if f.type_params == 0 && !f.builtin {
             instances.insert((id, Vec::new()), out.len());
             out.push(None);
             work.push((id, Vec::new()));
@@ -35,7 +36,13 @@ pub fn monomorphize(program: Program) -> Result<Program, Diag> {
         f.ret = f.ret.subst(&args);
         f.type_params = 0;
         let span = f.span;
-        retarget_calls(&mut f.body, &mut |callee, type_args| {
+        retarget_calls(&mut f.body, &mut |rv| {
+            if let Rvalue::Required { name, params, ret, args: call_args } = rv {
+                let params: Vec<Ty> = params.iter().map(|t| t.subst(&args)).collect();
+                let (callee, type_args) = required(&program, name, &params, &ret.subst(&args));
+                *rv = Rvalue::Call(callee, type_args, take(call_args));
+            }
+            let Rvalue::Call(callee, type_args, _) = rv else { return Ok(()) };
             let key: Vec<Ty> = type_args.iter().map(|t| t.subst(&args)).collect();
             if key.iter().any(|t| t.depth() > MAX_TYPE_DEPTH) {
                 let msg = format!(
@@ -63,18 +70,30 @@ pub fn monomorphize(program: Program) -> Result<Program, Diag> {
         funcs: out.into_iter().flatten().collect(),
         main,
         option: program.option,
+        overloads: program.overloads,
     })
 }
 
-/// Applies `visit` to the callee and type arguments of every call.
+/// The function that a trait bound requires, now that the types are known,
+/// and the type arguments to call it with. The checker has made sure that
+/// one exists for every type a bounded parameter is given.
+fn required(program: &Program, name: &str, params: &[Ty], ret: &Ty) -> (FuncId, Vec<Ty>) {
+    let found = program.overloads.find(name, &params[0]).and_then(|id| {
+        let f = &program.funcs[id];
+        let own = f.locals[..f.params].iter().map(|l| &l.ty);
+        instantiate(f.type_params, own, &f.ret, params, ret).map(|type_args| (id, type_args))
+    });
+    found.unwrap_or_else(|| panic!("no `{name}` for a type that passed its bound"))
+}
+
+/// Applies `visit` to every call.
 fn retarget_calls(
     stmts: &mut [Stmt],
-    visit: &mut impl FnMut(&mut FuncId, &mut Vec<Ty>) -> Result<(), Diag>,
+    visit: &mut impl FnMut(&mut Rvalue) -> Result<(), Diag>,
 ) -> Result<(), Diag> {
     for stmt in stmts {
         match &mut stmt.kind {
-            StmtKind::Let(_, Rvalue::Call(callee, type_args, _))
-            | StmtKind::Eval(Rvalue::Call(callee, type_args, _)) => visit(callee, type_args)?,
+            StmtKind::Let(_, rv) | StmtKind::Eval(rv) => visit(rv)?,
             StmtKind::If(_, then, els) => {
                 retarget_calls(then, visit)?;
                 retarget_calls(els, visit)?;

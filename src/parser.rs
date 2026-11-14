@@ -26,7 +26,7 @@ pub fn parse(toks: Vec<Token>) -> (Module, Vec<Diag>) {
                 if p.pos == start {
                     p.bump();
                 }
-                while !matches!(p.peek(), Tok::Fn | Tok::Struct | Tok::Enum | Tok::Eof) {
+                while !matches!(p.peek(), Tok::Fn | Tok::Struct | Tok::Enum | Tok::Trait | Tok::Eof) {
                     p.bump();
                 }
             }
@@ -126,7 +126,7 @@ impl Parser {
             Tok::Struct => {
                 self.bump();
                 let name = self.ident("a struct name")?;
-                let type_params = self.type_params()?;
+                let type_params = self.plain_type_params()?;
                 self.expect(Tok::LBrace)?;
                 let mut fields = Vec::new();
                 loop {
@@ -143,7 +143,7 @@ impl Parser {
             Tok::Enum => {
                 self.bump();
                 let name = self.ident("an enum name")?;
-                let type_params = self.type_params()?;
+                let type_params = self.plain_type_params()?;
                 self.expect(Tok::LBrace)?;
                 let mut variants = Vec::new();
                 loop {
@@ -169,38 +169,101 @@ impl Parser {
                 self.bump();
                 let name = self.ident("a function name")?;
                 let type_params = self.type_params()?;
-                self.expect(Tok::LParen)?;
-                let mut params = Vec::new();
-                while !self.eat(&Tok::RParen) {
-                    let is_mut = self.eat(&Tok::Mut);
-                    let pname = self.ident("a parameter name")?;
-                    self.expect(Tok::Colon)?;
-                    let ty = self.type_expr()?;
-                    params.push(Param { name: pname, ty, is_mut });
-                    if *self.peek() != Tok::RParen {
-                        self.expect(Tok::Comma)?;
-                    }
-                }
-                let ret = if self.eat(&Tok::Colon) { Some(self.type_expr()?) } else { None };
+                let (params, ret) = self.params_and_return()?;
                 let body = self.block()?;
                 Ok(Item::Func(FuncDecl { name, type_params, params, ret, body }))
             }
-            _ => self.unexpected("`fn`, `struct` or `enum`"),
+            Tok::Trait => {
+                self.bump();
+                let name = self.ident("a trait name")?;
+                self.expect(Tok::LBrace)?;
+                let mut funcs = Vec::new();
+                loop {
+                    self.skip_terminators();
+                    if self.eat(&Tok::RBrace) {
+                        break;
+                    }
+                    self.expect(Tok::Fn)?;
+                    let fname = self.ident("a function name")?;
+                    let (params, ret) = self.params_and_return()?;
+                    if *self.peek() == Tok::LBrace {
+                        return Err(Diag::new(self.span(), "a function in a trait has no body"));
+                    }
+                    funcs.push(TraitFunc { name: fname, params, ret });
+                }
+                Ok(Item::Trait(TraitDecl { name, funcs }))
+            }
+            // `check` is a keyword only here, so it stays usable as a name.
+            Tok::Ident(word) if word == "check" => {
+                self.bump();
+                let ty = self.type_expr()?;
+                self.expect(Tok::Colon)?;
+                let traits = self.bounds()?;
+                if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+                    return self.unexpected("the end of the line");
+                }
+                Ok(Item::Check(CheckDecl { ty, traits }))
+            }
+            _ => self.unexpected("`fn`, `struct`, `enum`, `trait` or `check`"),
         }
     }
 
-    /// The `<A, B>` after a declared name, if present.
-    fn type_params(&mut self) -> PResult<Vec<Ident>> {
+    /// The `(a: A, mut b: B): R` of a function, from the opening parenthesis.
+    fn params_and_return(&mut self) -> PResult<(Vec<Param>, Option<TypeExpr>)> {
+        self.expect(Tok::LParen)?;
+        let mut params = Vec::new();
+        while !self.eat(&Tok::RParen) {
+            let is_mut = self.eat(&Tok::Mut);
+            let name = self.ident("a parameter name")?;
+            self.expect(Tok::Colon)?;
+            let ty = self.type_expr()?;
+            params.push(Param { name, ty, is_mut });
+            if *self.peek() != Tok::RParen {
+                self.expect(Tok::Comma)?;
+            }
+        }
+        let ret = if self.eat(&Tok::Colon) { Some(self.type_expr()?) } else { None };
+        Ok((params, ret))
+    }
+
+    /// The `<A, B: Eq + Hash>` after a declared name, if present.
+    fn type_params(&mut self) -> PResult<Vec<TypeParam>> {
         let mut params = Vec::new();
         if self.eat(&Tok::Lt) {
             while !self.eat(&Tok::Gt) {
-                params.push(self.ident("a type parameter name")?);
+                let name = self.ident("a type parameter name")?;
+                let bounds = if self.eat(&Tok::Colon) { self.bounds()? } else { Vec::new() };
+                params.push(TypeParam { name, bounds });
                 if *self.peek() != Tok::Gt {
                     self.expect(Tok::Comma)?;
                 }
             }
         }
         Ok(params)
+    }
+
+    /// The type parameters of a struct or enum, which take no bounds.
+    fn plain_type_params(&mut self) -> PResult<Vec<Ident>> {
+        let mut names = Vec::new();
+        for param in self.type_params()? {
+            if let Some(bound) = param.bounds.first() {
+                return Err(Diag::new(
+                    bound.span,
+                    "a type's parameters take no bounds; put the bound on the functions that need it",
+                ));
+            }
+            names.push(param.name);
+        }
+        Ok(names)
+    }
+
+    /// One or more trait names joined by `+`.
+    fn bounds(&mut self) -> PResult<Vec<Ident>> {
+        let mut traits = vec![self.ident("a trait name")?];
+        while self.eat(&Tok::Plus) {
+            traits.push(self.ident("a trait name")?);
+        }
+        Ok(traits)
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {

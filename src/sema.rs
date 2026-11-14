@@ -8,7 +8,7 @@
 //! its arguments do not determine. Nothing later in the function can change
 //! the type of an earlier expression.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -16,6 +16,7 @@ use crate::diag::{Diag, SourceMap, Span};
 use crate::ir::{self, LocalId, Operand, Place, Proj, Rvalue};
 use crate::types::*;
 
+#[derive(Clone, PartialEq)]
 struct ParamSig {
     ty: Ty,
     is_mut: bool,
@@ -23,8 +24,44 @@ struct ParamSig {
 
 struct Sig {
     type_params: Vec<String>,
+    /// The traits that bound each type parameter.
+    bounds: Vec<Vec<usize>>,
     params: Vec<ParamSig>,
     ret: Ty,
+}
+
+/// A function that a trait requires. Its signature has one type parameter,
+/// `Self`, which is also the type of its first parameter.
+struct Requirement {
+    name: String,
+    param_names: Vec<String>,
+    sig: Sig,
+}
+
+impl Requirement {
+    /// The function a type needs in order to meet the requirement, as source.
+    fn show(&self, tt: &TypeTable, ty: &Ty) -> String {
+        let self_arg = [ty.clone()];
+        let params: Vec<String> = self
+            .param_names
+            .iter()
+            .zip(&self.sig.params)
+            .map(|(name, p)| {
+                format!("{}{name}: {}", if p.is_mut { "mut " } else { "" }, tt.name(&p.ty.subst(&self_arg)))
+            })
+            .collect();
+        let ret = match &self.sig.ret {
+            Ty::Unit => String::new(),
+            ret => format!(": {}", tt.name(&ret.subst(&self_arg))),
+        };
+        format!("fn {}({}){ret}", self.name, params.join(", "))
+    }
+}
+
+/// Traits are structural: only the requirements matter, not the name.
+struct TraitDef {
+    name: String,
+    reqs: Vec<Requirement>,
 }
 
 #[derive(Clone, Copy)]
@@ -41,14 +78,29 @@ enum Callee {
     Push,
     /// `pop(mut v: Vec<T>): Option<T>`
     Pop,
+    /// A function required by a bound of the caller's type parameter. Which
+    /// function that is depends on the type the caller is compiled for.
+    Required,
+}
+
+/// What a function name means for one type of first argument.
+enum Found<'g> {
+    Func(ir::FuncId),
+    Required(&'g Requirement),
 }
 
 struct Globals<'a> {
     sm: &'a SourceMap<'a>,
     types: HashMap<String, TypeDef>,
     tt: TypeTable,
-    funcs: HashMap<String, ir::FuncId>,
+    overloads: Overloads,
+    /// Signature of every function, by id.
     sigs: Vec<Sig>,
+    traits: Vec<TraitDef>,
+    trait_ids: HashMap<String, usize>,
+    /// Names that some trait requires. A call to one is always chosen by the
+    /// type of its first argument.
+    required: HashSet<String>,
     /// Functions the compiler implements itself. They are checked like any
     /// other call and differ only in what they lower to.
     builtins: HashMap<&'static str, (Callee, Sig)>,
@@ -60,8 +112,11 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         sm,
         types: HashMap::new(),
         tt: TypeTable::default(),
-        funcs: HashMap::new(),
+        overloads: Overloads::default(),
         sigs: Vec::new(),
+        traits: Vec::new(),
+        trait_ids: HashMap::new(),
+        required: HashSet::new(),
         builtins: HashMap::new(),
     };
 
@@ -71,7 +126,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         let (name, type_params) = match item {
             Item::Struct(s) => (&s.name, &s.type_params),
             Item::Enum(e) => (&e.name, &e.type_params),
-            Item::Func(_) => {
+            _ => {
                 declared.push(None);
                 continue;
             }
@@ -82,7 +137,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             declared.push(None);
             continue;
         }
-        let params = type_param_names(type_params, &mut diags);
+        let params = type_param_names(type_params.iter(), &mut diags);
         let def = match item {
             Item::Struct(_) => {
                 g.tt.structs.push(StructDef { name: name.name.clone(), params, fields: Vec::new() });
@@ -158,6 +213,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             Callee::Push,
             Sig {
                 type_params: vec!["T".to_string()],
+                bounds: vec![Vec::new()],
                 params: vec![vec_param(), ParamSig { ty: elem(), is_mut: false }],
                 ret: Ty::Unit,
             },
@@ -169,49 +225,133 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             Callee::Pop,
             Sig {
                 type_params: vec!["T".to_string()],
+                bounds: vec![Vec::new()],
                 params: vec![vec_param()],
                 ret: Ty::Enum(option, vec![elem()]),
             },
         ),
     );
 
+    // Traits. A trait cannot mention another, so one pass is enough.
+    let self_param = ["Self".to_string()];
+    for item in &module.items {
+        let Item::Trait(t) = item else { continue };
+        if g.trait_ids.contains_key(&t.name.name) {
+            diags.push(Diag::new(t.name.span, format!("trait `{}` is already defined", t.name.name)));
+            continue;
+        }
+        let mut reqs: Vec<Requirement> = Vec::new();
+        for f in &t.funcs {
+            if reqs.iter().any(|r| r.name == f.name.name) {
+                let msg = format!("trait `{}` already requires a function `{}`", t.name.name, f.name.name);
+                diags.push(Diag::new(f.name.span, msg));
+                continue;
+            }
+            let params: Vec<ParamSig> = f
+                .params
+                .iter()
+                .map(|p| ParamSig { ty: resolve_type(&g, &self_param, &p.ty, &mut diags), is_mut: p.is_mut })
+                .collect();
+            let ret = f.ret.as_ref().map_or(Ty::Unit, |t| resolve_type(&g, &self_param, t, &mut diags));
+            match params.first().map(|p| &p.ty) {
+                Some(Ty::Param(..)) => {}
+                Some(Ty::Error) => continue,
+                _ => {
+                    diags.push(Diag::new(
+                        f.name.span,
+                        "the first parameter of a trait function must have the type `Self`, which decides the function a call reaches",
+                    ));
+                    continue;
+                }
+            }
+            g.required.insert(f.name.name.clone());
+            reqs.push(Requirement {
+                name: f.name.name.clone(),
+                param_names: f.params.iter().map(|p| p.name.name.clone()).collect(),
+                sig: Sig { type_params: self_param.to_vec(), bounds: vec![Vec::new()], params, ret },
+            });
+        }
+        g.trait_ids.insert(t.name.name.clone(), g.traits.len());
+        g.traits.push(TraitDef { name: t.name.name.clone(), reqs });
+    }
+
+    // The compiler's own functions come first, so a program that redefines
+    // one gets the error on its own declaration.
+    let mut funcs = builtin_funcs(&mut g);
+    let first_user = funcs.len();
+
     let mut func_decls: Vec<&FuncDecl> = Vec::new();
     for item in &module.items {
         let Item::Func(f) = item else { continue };
-        let taken = f.name.name == "print" || g.builtins.contains_key(f.name.name.as_str());
-        if taken || g.funcs.contains_key(&f.name.name) {
-            diags.push(Diag::new(f.name.span, format!("function `{}` is already defined", f.name.name)));
-            continue;
-        }
-        let type_params = type_param_names(&f.type_params, &mut diags);
-        let params = f
+        let type_params = type_param_names(f.type_params.iter().map(|p| &p.name), &mut diags);
+        let bounds: Vec<Vec<usize>> = f
+            .type_params
+            .iter()
+            .map(|p| p.bounds.iter().filter_map(|b| trait_named(&g, b, &mut diags)).collect())
+            .collect();
+        let params: Vec<ParamSig> = f
             .params
             .iter()
             .map(|p| ParamSig { ty: resolve_type(&g, &type_params, &p.ty, &mut diags), is_mut: p.is_mut })
             .collect();
         let ret = f.ret.as_ref().map_or(Ty::Unit, |t| resolve_type(&g, &type_params, t, &mut diags));
-        g.funcs.insert(f.name.name.clone(), g.sigs.len());
-        g.sigs.push(Sig { type_params, params, ret });
+
+        // Functions may share a name when the first parameter tells them apart.
+        let name = &f.name.name;
+        let first = params.first().map(|p| &p.ty);
+        let head = first.and_then(Ty::head);
+        let others = g.overloads.named(name);
+        let clash = if name == "print" || g.builtins.contains_key(name.as_str()) {
+            Some(String::new())
+        } else if head.is_some() && others.iter().any(|(h, _)| *h == head) {
+            Some(format!(" for `{}`", head_name(&g.tt, head.unwrap())))
+        } else if !others.is_empty()
+            && first != Some(&Ty::Error)
+            && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
+        {
+            Some("; functions can share a name only when their first parameters have different types".to_string())
+        } else {
+            None
+        };
+        if let Some(detail) = clash {
+            diags.push(Diag::new(f.name.span, format!("function `{name}` is already defined{detail}")));
+            continue;
+        }
+        g.overloads.add(name, head, g.sigs.len());
+        g.sigs.push(Sig { type_params, bounds, params, ret });
         func_decls.push(f);
     }
 
-    let mut funcs = Vec::new();
-    for (id, f) in func_decls.iter().enumerate() {
-        funcs.push(check_func(&g, f, id, &mut diags));
+    for item in &module.items {
+        let Item::Check(c) = item else { continue };
+        let ty = resolve_type(&g, &[], &c.ty, &mut diags);
+        for t in &c.traits {
+            let Some(trait_id) = trait_named(&g, t, &mut diags) else { continue };
+            if ty == Ty::Error {
+                continue;
+            }
+            if let Err(why) = satisfies(&g, &[], &ty, trait_id, &mut Vec::new()) {
+                diags.push(Diag::new(c.ty.span(), why));
+            }
+        }
     }
 
-    let main = match g.funcs.get("main") {
-        Some(&id) => {
-            let sig = &g.sigs[id];
+    for (i, f) in func_decls.iter().enumerate() {
+        funcs.push(check_func(&g, f, first_user + i, &mut diags));
+    }
+
+    let main = match g.overloads.named("main") {
+        [(_, id), ..] => {
+            let sig = &g.sigs[*id];
             if !sig.params.is_empty() || sig.ret != Ty::Unit || !sig.type_params.is_empty() {
                 diags.push(Diag::new(
-                    func_decls[id].name.span,
+                    func_decls[*id - first_user].name.span,
                     "`main` takes no parameters and returns no value",
                 ));
             }
-            id
+            *id
         }
-        None => {
+        [] => {
             let end = sm.src.len() as u32;
             diags.push(Diag::new(Span { start: end, end }, "no `main` function"));
             0
@@ -219,14 +359,162 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
     };
 
     if diags.is_empty() {
-        Ok(ir::Program { types: g.tt, funcs, main, option })
+        Ok(ir::Program { types: g.tt, funcs, main, option, overloads: g.overloads })
     } else {
         diags.sort_by_key(|d| d.span.start);
         Err(diags)
     }
 }
 
-fn type_param_names(params: &[Ident], diags: &mut Vec<Diag>) -> Vec<String> {
+/// The `eq` and `hash` that the compiler supplies for numbers, `bool` and
+/// `String`. A float has no `hash`: `NaN` is not equal to itself, so a float
+/// cannot be looked up by its hash.
+fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
+    use IntTy::*;
+    let mut tys: Vec<Ty> = [I8, I16, I32, I64, U8, U16, U32, U64, Usize].map(Ty::Int).to_vec();
+    tys.extend([Ty::Bool, Ty::Str, Ty::Float(FloatTy::F32), Ty::Float(FloatTy::F64)]);
+    let mut funcs = Vec::new();
+    for ty in &tys {
+        for name in ["eq", "hash"] {
+            let (arity, ret, rv) = if name == "eq" {
+                (2, Ty::Bool, Rvalue::Bin(BinOp::Eq, Operand::Local(0), Operand::Local(1), ty.clone()))
+            } else if matches!(ty, Ty::Float(_)) {
+                continue;
+            } else {
+                (1, Ty::Int(U64), Rvalue::Hash(Operand::Local(0), ty.clone()))
+            };
+            let local = |ty: &Ty| ir::Local { name: None, ty: ty.clone(), by_ref: false };
+            let mut locals = vec![local(ty); arity];
+            locals.push(local(&ret));
+            let stmt = |kind| ir::Stmt { kind, line: 0 };
+            g.overloads.add(name, ty.head(), g.sigs.len());
+            g.sigs.push(Sig {
+                type_params: Vec::new(),
+                bounds: Vec::new(),
+                params: vec![ParamSig { ty: ty.clone(), is_mut: false }; arity],
+                ret: ret.clone(),
+            });
+            funcs.push(ir::Func {
+                name: name.to_string(),
+                span: Span { start: 0, end: 0 },
+                overloaded: true,
+                builtin: true,
+                type_params: 0,
+                type_args: Vec::new(),
+                params: arity,
+                ret,
+                locals,
+                body: vec![
+                    stmt(ir::StmtKind::Let(arity, rv)),
+                    stmt(ir::StmtKind::Return(Some(Operand::Local(arity)))),
+                ],
+            });
+        }
+    }
+    funcs
+}
+
+/// A head as it is named in a diagnostic.
+fn head_name(tt: &TypeTable, head: Head) -> String {
+    match head {
+        Head::Int(t) => t.name().to_string(),
+        Head::Float(t) => t.name().to_string(),
+        Head::Bool => "bool".to_string(),
+        Head::Str => "String".to_string(),
+        Head::Vec => "Vec".to_string(),
+        Head::Array(len) => format!("arrays of length {len}"),
+        Head::Struct(id) => tt.structs[id].name.clone(),
+        Head::Enum(id) => tt.enums[id].name.clone(),
+    }
+}
+
+fn trait_named(g: &Globals, name: &Ident, diags: &mut Vec<Diag>) -> Option<usize> {
+    let id = g.trait_ids.get(&name.name).copied();
+    if id.is_none() {
+        diags.push(Diag::new(name.span, format!("unknown trait `{}`", name.name)));
+    }
+    id
+}
+
+/// The meaning of `name` in a call whose first argument has type `first`.
+/// `bounds` are the bounds of the type parameters in scope.
+fn find_fn<'g>(g: &'g Globals, bounds: &[Vec<usize>], name: &str, first: &Ty) -> Option<Found<'g>> {
+    if let Ty::Param(i, _) = first
+        && let Some(req) = bounds[*i].iter().flat_map(|&t| &g.traits[t].reqs).find(|r| r.name == name)
+    {
+        return Some(Found::Required(req));
+    }
+    g.overloads.find(name, first).map(Found::Func)
+}
+
+/// Checks that the type has every function the trait requires, and says why
+/// if it does not. `bounds` are the bounds of the type parameters that the
+/// type may mention. `open` holds the questions being answered further up;
+/// meeting one again means the functions refer to each other, which is fine.
+fn satisfies(
+    g: &Globals,
+    bounds: &[Vec<usize>],
+    ty: &Ty,
+    trait_id: usize,
+    open: &mut Vec<(Ty, usize)>,
+) -> Result<(), String> {
+    let question = (ty.clone(), trait_id);
+    if open.contains(&question) {
+        return Ok(());
+    }
+    open.push(question);
+    let result = missing_requirement(g, bounds, ty, trait_id, open);
+    open.pop();
+    match result {
+        Some(why) => Err(format!("`{}` does not satisfy `{}`: {why}", g.tt.name(ty), g.traits[trait_id].name)),
+        None => Ok(()),
+    }
+}
+
+/// Why the type does not satisfy the trait, if it does not.
+fn missing_requirement(
+    g: &Globals,
+    bounds: &[Vec<usize>],
+    ty: &Ty,
+    trait_id: usize,
+    open: &mut Vec<(Ty, usize)>,
+) -> Option<String> {
+    let self_arg = [ty.clone()];
+    for req in &g.traits[trait_id].reqs {
+        let shown = req.show(&g.tt, ty);
+        let fid = match find_fn(g, bounds, &req.name, ty) {
+            // A type parameter has what its own bounds require.
+            Some(Found::Required(own)) => {
+                if own.sig.params != req.sig.params || own.sig.ret != req.sig.ret {
+                    return Some(format!("its bounds require a `{}` that is not `{shown}`", req.name));
+                }
+                continue;
+            }
+            Some(Found::Func(fid)) => fid,
+            None if matches!(ty, Ty::Param(..)) => return Some(format!("none of its bounds requires `{shown}`")),
+            None => return Some(format!("there is no `{shown}`")),
+        };
+        let sig = &g.sigs[fid];
+        let want: Vec<Ty> = req.sig.params.iter().map(|p| p.ty.subst(&self_arg)).collect();
+        let want_ret = req.sig.ret.subst(&self_arg);
+        let same_marks = sig.params.iter().map(|p| p.is_mut).eq(req.sig.params.iter().map(|p| p.is_mut));
+        let type_args =
+            instantiate(sig.type_params.len(), sig.params.iter().map(|p| &p.ty), &sig.ret, &want, &want_ret);
+        let Some(type_args) = type_args.filter(|_| same_marks) else {
+            return Some(format!("its `{}` does not have the signature `{shown}`", req.name));
+        };
+        for (arg, arg_bounds) in type_args.iter().zip(&sig.bounds) {
+            for &bound in arg_bounds {
+                if let Err(why) = satisfies(g, bounds, arg, bound, open) {
+                    return Some(why);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn type_param_names<'a>(params: impl Iterator<Item = &'a Ident>, diags: &mut Vec<Diag>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for p in params {
         if names.contains(&p.name) {
@@ -255,7 +543,14 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                     Some(TypeDef::Struct(sid)) => (g.tt.structs[*sid].params.len(), Ty::Struct(*sid, args.clone())),
                     Some(TypeDef::Enum(eid)) => (g.tt.enums[*eid].params.len(), Ty::Enum(*eid, args.clone())),
                     None => {
-                        diags.push(Diag::new(id.span, format!("unknown type `{}`", id.name)));
+                        let msg = if g.trait_ids.contains_key(&id.name) {
+                            format!("`{}` is a trait, not a type", id.name)
+                        } else if id.name == "Self" {
+                            "`Self` can only be used inside a trait".to_string()
+                        } else {
+                            format!("unknown type `{}`", id.name)
+                        };
+                        diags.push(Diag::new(id.span, msg));
                         return Ty::Error;
                     }
                 }
@@ -312,6 +607,7 @@ fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) 
         g,
         diags,
         type_params: &sig.type_params,
+        bounds: &sig.bounds,
         locals: Vec::new(),
         vars: Vec::new(),
         scopes: vec![HashMap::new()],
@@ -337,6 +633,8 @@ fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) 
     ir::Func {
         name: f.name.name.clone(),
         span: f.name.span,
+        overloaded: g.overloads.named(&f.name.name).len() > 1,
+        builtin: false,
         type_params: sig.type_params.len(),
         type_args: Vec::new(),
         params: f.params.len(),
@@ -386,30 +684,6 @@ fn has_call(e: &Expr) -> bool {
 }
 
 // ---- type parameter inference ----
-
-/// Matches a signature type against an actual type, binding the signature's
-/// type parameters. Parameters inside `actual` belong to the caller and are
-/// treated as ordinary types.
-fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
-    match (pattern, actual) {
-        (Ty::Error, _) | (_, Ty::Error) => true,
-        // A hint can be only partly known; such a type decides nothing.
-        (Ty::Param(..), _) if actual.has_error() => true,
-        (Ty::Param(i, _), _) => match &bindings[*i] {
-            Some(bound) => bound == actual,
-            None => {
-                bindings[*i] = Some(actual.clone());
-                true
-            }
-        },
-        (Ty::Struct(p, pargs), Ty::Struct(a, aargs)) | (Ty::Enum(p, pargs), Ty::Enum(a, aargs)) => {
-            p == a && pargs.iter().zip(aargs).all(|(x, y)| bind(x, y, bindings))
-        }
-        (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => plen == alen && bind(pelem, aelem, bindings),
-        (Ty::Vec(pelem), Ty::Vec(aelem)) => bind(pelem, aelem, bindings),
-        _ => pattern == actual,
-    }
-}
 
 /// The signature type with the known parameters filled in. An unknown
 /// parameter stays as it is, or becomes `Ty::Error` when `blank_unknown`.
@@ -527,6 +801,8 @@ struct FnCx<'a> {
     g: &'a Globals<'a>,
     diags: &'a mut Vec<Diag>,
     type_params: &'a [String],
+    /// The traits that bound each type parameter.
+    bounds: &'a [Vec<usize>],
     locals: Vec<ir::Local>,
     /// Kind of each local that is a source variable, parallel to `locals`.
     vars: Vec<Option<VarKind>>,
@@ -1092,11 +1368,7 @@ impl<'a> FnCx<'a> {
             }
             ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
                 let Some(pi) = self.lower_place(e, false, out) else { return bad() };
-                if pi.place.proj.is_empty() && !self.locals[pi.place.local].by_ref {
-                    (Operand::Local(pi.place.local), pi.ty)
-                } else {
-                    (self.temp(out, pi.ty.clone(), Rvalue::Read(pi.place), e.span), pi.ty)
-                }
+                self.read(pi, e.span, out)
             }
             ExprKind::Unary(UnOp::Neg, inner) => {
                 if let ExprKind::Int(v) = inner.kind {
@@ -1323,6 +1595,10 @@ impl<'a> FnCx<'a> {
             self.err(span, msg);
             return bad();
         }
+        let compared_here = lty.is_numeric() || matches!(lty, Ty::Bool | Ty::Str);
+        if matches!(op, BinOp::Eq | BinOp::Ne) && !compared_here {
+            return self.eq_call(op, l, r, lty, span, out);
+        }
         let ok = match op {
             BinOp::Rem => matches!(lty, Ty::Int(_)),
             BinOp::Eq | BinOp::Ne => lty.is_numeric() || matches!(lty, Ty::Bool | Ty::Str),
@@ -1374,6 +1650,87 @@ impl<'a> FnCx<'a> {
         }
     }
 
+    /// `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. For a type
+    /// the compiler does not compare itself, this is the call.
+    fn eq_call(
+        &mut self,
+        op: BinOp,
+        l: Operand,
+        r: Operand,
+        ty: &Ty,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> (Operand, Ty) {
+        let g = self.g;
+        let name = self.name(ty);
+        let wanted = format!("fn eq(a: {name}, b: {name}): bool");
+        let want = vec![ty.clone(), ty.clone()];
+        let args = vec![ir::Arg::Value(l), ir::Arg::Value(r)];
+        let rv = match find_fn(g, self.bounds, "eq", ty) {
+            Some(Found::Required(req)) => {
+                let self_arg = [ty.clone()];
+                let params = &req.sig.params;
+                let fits = params.len() == 2
+                    && params.iter().all(|p| !p.is_mut && p.ty.subst(&self_arg) == *ty)
+                    && req.sig.ret == Ty::Bool;
+                fits.then(|| Rvalue::Required { name: "eq".to_string(), params: want, ret: Ty::Bool, args })
+            }
+            Some(Found::Func(fid)) => {
+                let sig = &g.sigs[fid];
+                let type_args =
+                    instantiate(sig.type_params.len(), sig.params.iter().map(|p| &p.ty), &sig.ret, &want, &Ty::Bool)
+                        .filter(|_| sig.params.iter().all(|p| !p.is_mut));
+                type_args.map(|type_args| {
+                    self.check_bounds(sig, &type_args, span);
+                    Rvalue::Call(fid, type_args, args)
+                })
+            }
+            None => {
+                let fix = if matches!(ty, Ty::Param(..)) {
+                    format!("give `{name}` a bound that requires `eq`, such as `{name}: Eq`")
+                } else {
+                    format!("define `{wanted}` to allow it")
+                };
+                self.err(span, format!("`{}` cannot be applied to `{name}`; {fix}", op.symbol()));
+                return bad();
+            }
+        };
+        let Some(rv) = rv else {
+            let msg = format!(
+                "`{}` needs `{wanted}`, but the `eq` for `{name}` has a different signature",
+                op.symbol()
+            );
+            self.err(span, msg);
+            return bad();
+        };
+        let equal = self.temp(out, Ty::Bool, rv, span);
+        if op == BinOp::Ne {
+            (self.temp(out, Ty::Bool, Rvalue::Not(equal), span), Ty::Bool)
+        } else {
+            (equal, Ty::Bool)
+        }
+    }
+
+    /// Reports each type argument that does not satisfy a bound of its type parameter.
+    fn check_bounds(&mut self, sig: &Sig, type_args: &[Ty], span: Span) {
+        for (arg, arg_bounds) in type_args.iter().zip(&sig.bounds) {
+            for &bound in arg_bounds {
+                if let Err(why) = satisfies(self.g, self.bounds, arg, bound, &mut Vec::new()) {
+                    self.err(span, why);
+                }
+            }
+        }
+    }
+
+    /// The value held in a place.
+    fn read(&mut self, pi: PlaceInfo, span: Span, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
+        if pi.place.proj.is_empty() && !self.locals[pi.place.local].by_ref {
+            (Operand::Local(pi.place.local), pi.ty)
+        } else {
+            (self.temp(out, pi.ty.clone(), Rvalue::Read(pi.place), span), pi.ty)
+        }
+    }
+
     /// Lowers a call and applies the exclusivity rule to its arguments.
     /// `recv` is the receiver of `recv.f(args)`, which becomes the first argument.
     fn call(
@@ -1386,14 +1743,7 @@ impl<'a> FnCx<'a> {
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
         let g = self.g;
-        let (target, sig) = if let Some(&fid) = g.funcs.get(&callee.name) {
-            (Callee::User(fid), &g.sigs[fid])
-        } else if let Some((builtin, sig)) = g.builtins.get(callee.name.as_str()) {
-            (*builtin, sig)
-        } else {
-            self.err(callee.span, format!("unknown function `{}`", callee.name));
-            return bad();
-        };
+        let name = callee.name.as_str();
 
         // `None` marks the receiver, which borrows mutably without a marker.
         let mut all: Vec<(Option<bool>, &Expr)> = Vec::new();
@@ -1401,6 +1751,45 @@ impl<'a> FnCx<'a> {
             all.push((None, recv));
         }
         all.extend(args.iter().map(|a| (Some(a.is_mut), &a.expr)));
+
+        let fns = g.overloads.named(name);
+        let by_first_arg = fns.len() > 1 || g.required.contains(name);
+        // The first argument, when it had to be lowered to choose the function.
+        let mut first: Option<PlaceInfo> = None;
+        let (target, sig) = if let Some((builtin, sig)) = g.builtins.get(name) {
+            (*builtin, sig)
+        } else if let ([(_, fid)], false) = (fns, by_first_arg) {
+            (Callee::User(*fid), &g.sigs[*fid])
+        } else if !by_first_arg {
+            self.err(callee.span, format!("unknown function `{name}`"));
+            return bad();
+        } else {
+            // Several functions share the name, or a trait requires it. The
+            // type of the first argument, found without a hint, picks one.
+            let Some((_, arg)) = all.first() else {
+                let msg = format!("`{name}` is chosen by the type of its first argument, so it needs one");
+                self.err(span, msg);
+                return bad();
+            };
+            let later_calls = all[1..].iter().any(|(_, e)| has_call(e));
+            let Some(pi) = self.lower_place(arg, later_calls, out) else { return bad() };
+            let found = find_fn(g, self.bounds, name, &pi.ty);
+            let Some(found) = found else {
+                let msg = if matches!(pi.ty, Ty::Param(..)) {
+                    format!("no bound of `{}` requires a function `{name}`", self.name(&pi.ty))
+                } else {
+                    format!("there is no function `{name}` for a first argument of type `{}`", self.name(&pi.ty))
+                };
+                self.err(callee.span, msg);
+                return bad();
+            };
+            first = Some(pi);
+            match found {
+                Found::Func(fid) => (Callee::User(fid), &g.sigs[fid]),
+                Found::Required(req) => (Callee::Required, &req.sig),
+            }
+        };
+
         if all.len() != sig.params.len() {
             let msg = format!(
                 "`{}` takes {} argument(s), but {} were given{}",
@@ -1424,12 +1813,16 @@ impl<'a> FnCx<'a> {
         let mut mut_paths: Vec<Path> = Vec::new();
         for (i, ((marker, arg), param)) in all.iter().zip(&sig.params).enumerate() {
             let later_calls = all[i + 1..].iter().any(|(_, e)| has_call(e));
+            let lowered = if i == 0 { first.take() } else { None };
             if !param.is_mut {
                 if *marker == Some(true) {
                     let msg = format!("argument {} of `{}` is not a `mut` parameter", i + 1, callee.name);
                     self.err(arg.span, msg);
                 }
-                let (op, ty) = self.expr(arg, Some(&inf.hint(&param.ty)), out);
+                let (op, ty) = match lowered {
+                    Some(pi) => self.read(pi, arg.span, out),
+                    None => self.expr(arg, Some(&inf.hint(&param.ty)), out),
+                };
                 self.unify(&mut inf, &param.ty, &ty, arg.span);
                 // An immutable argument is lent to the callee without a copy.
                 // A variable that this call also borrows mutably is copied
@@ -1446,7 +1839,7 @@ impl<'a> FnCx<'a> {
                 );
                 self.err(arg.span, msg);
             }
-            let Some(pi) = self.lower_place(arg, later_calls, out) else {
+            let Some(pi) = lowered.or_else(|| self.lower_place(arg, later_calls, out)) else {
                 inf.tainted = true;
                 continue;
             };
@@ -1468,27 +1861,34 @@ impl<'a> FnCx<'a> {
             return bad();
         };
         let ret = sig.ret.subst(&type_args);
-        match target {
+        let rv = match target {
             Callee::User(fid) => {
-                let rv = Rvalue::Call(fid, type_args, ir_args);
-                if ret == Ty::Unit {
-                    self.push(out, span, ir::StmtKind::Eval(rv));
-                    (Operand::Bool(false), Ty::Unit)
-                } else {
-                    (self.temp(out, ret.clone(), rv, span), ret)
-                }
+                self.check_bounds(sig, &type_args, span);
+                Rvalue::Call(fid, type_args, ir_args)
             }
+            Callee::Required => Rvalue::Required {
+                name: name.to_string(),
+                params: sig.params.iter().map(|p| p.ty.subst(&type_args)).collect(),
+                ret: ret.clone(),
+                args: ir_args,
+            },
             Callee::Push => {
                 let (Some(ir::Arg::Value(value)), Some(ir::Arg::Mut(vec))) = (ir_args.pop(), ir_args.pop()) else {
                     return bad();
                 };
                 self.push(out, span, ir::StmtKind::Push(vec, value));
-                (Operand::Bool(false), Ty::Unit)
+                return (Operand::Bool(false), Ty::Unit);
             }
             Callee::Pop => {
                 let Some(ir::Arg::Mut(vec)) = ir_args.pop() else { return bad() };
-                (self.temp(out, ret.clone(), Rvalue::Pop(vec), span), ret)
+                Rvalue::Pop(vec)
             }
+        };
+        if ret == Ty::Unit {
+            self.push(out, span, ir::StmtKind::Eval(rv));
+            (Operand::Bool(false), Ty::Unit)
+        } else {
+            (self.temp(out, ret.clone(), rv, span), ret)
         }
     }
 

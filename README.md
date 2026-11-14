@@ -201,8 +201,52 @@ print(unwrap_or(nothing, 7))
 
 - Structs, enums and functions can take type parameters. Each use is compiled as its own copy.
 - Type arguments are never written at a call or constructor. They come from the arguments, read left to right, or from the type the context requires.
-- There are no constraints yet, so a function can only copy, pass and return a value of type `T`.
+- Without a bound, a function can only copy, pass and return a value of type `T`. A bound lets it call functions on one; see [Traits and bounds](#traits-and-bounds).
 - `Option<T>`, with variants `Some(T)` and `None`, is declared for every program.
+
+### Traits and bounds
+
+```
+trait Shape {
+    fn area(s: Self): f32
+}
+
+struct Circle { r: f32 }
+struct Square { side: f32 }
+
+// Nothing declares that these types are shapes. Having `area` is enough.
+fn area(c: Circle): f32 { return 3.14159 * c.r * c.r }
+fn area(s: Square): f32 { return s.side * s.side }
+
+fn total<S: Shape>(shapes: Vec<S>): f32 {
+    var sum: f32 = 0
+    for s of shapes {
+        sum += s.area()
+    }
+    return sum
+}
+
+check Circle: Shape
+```
+
+- A trait is a named list of function signatures written with `Self`. The first parameter of each must have the type `Self`.
+- A type satisfies a trait when a function with each signature exists for it. There is nothing to declare, and the function can be generic: `fn eq<T: Eq>(a: Option<T>, b: Option<T>): bool` covers every `Option` whose contents have `eq`.
+- A bound is written on a function's type parameter, as `T: Shape` or `T: Eq + Hash`. Inside the function, a value of type `T` can be passed to the functions its bounds require. Each call is checked against the trait once, and each use of the function is checked against the type it is given.
+- Only the signatures count, not the trait's name. A `T: Key` can be passed where `T: Eq` is wanted if `Key` requires the same `eq`.
+- Structs and enums take no bounds on their type parameters. The functions that need one carry it.
+- `check Type: Trait + Trait` at the top level reports an error if the type does not satisfy the traits. It is optional and produces no code. Without it, the error appears where the type is first used with a bound.
+
+Functions can share a name when their first parameters have different types:
+
+- There is at most one function per name for each of: a primitive type, `String`, `Vec`, arrays of one length, and each struct or enum. A generic one, such as `eq` for `Option<T>`, covers all its type arguments, so `eq` for `Option<i32>` cannot be added beside it.
+- A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
+- When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i32`, and a `[...]` literal there is a fixed array.
+
+Equality goes through the same mechanism:
+
+- `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. Defining `fn eq(a: Point, b: Point): bool` makes `==` work on `Point`.
+- The compiler supplies `eq` for the numeric types, `bool` and `String`, and `hash`, which returns a `u64`, for all of those except the floats.
+- The traits `Eq` (requires `eq`) and `Hash` (requires `hash`) are declared for every program.
 
 ### Type inference
 
@@ -217,6 +261,7 @@ Inference flows from the context into an expression and never from later code:
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
 - `push` and `pop` work on a `Vec`. A program cannot define functions with these names.
+- `eq` and `hash` exist for the built-in types listed under [Traits and bounds](#traits-and-bounds). A program can define them for its own types.
 
 ### Traps
 
@@ -233,8 +278,9 @@ Inference flows from the context into an expression and never from later code:
 
 - The other heap types: `Map`, `Rc`, `Shared`.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
-- Closures, modules, constraints on type parameters, `extern` and `unsafe`.
-- `==` on structs, enums, arrays and `Vec`.
+- Closures, modules, `extern` and `unsafe`.
+- For traits: type parameters on a trait, and `eq` and `hash` generated from a type's fields. Until then `==` needs a hand-written `eq`, including for arrays, `Vec` and `Option`.
+- A way to combine hashes. Arithmetic traps on overflow and there are no bitwise operators, so a `hash` for a struct can only pass on the hash of one field.
 - Changing an enum's payload in place (`match mut`), `if` and `match` as expressions, bitwise operators.
 
 ## Tests
@@ -259,8 +305,8 @@ A file with `// error:` comments must produce exactly those diagnostics and no o
 | --- | --- |
 | `src/lexer.rs` | Source text to tokens, including where statements end. |
 | `src/parser.rs` | Tokens to the syntax tree in `src/ast.rs`. |
-| `src/sema.rs` | Name resolution, type checking, the exclusivity check, and lowering to the IR in `src/ir.rs`. |
-| `src/mono.rs` | One copy of each generic function per set of type arguments. |
+| `src/sema.rs` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. |
+| `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
 | `src/prelude.pithy` | Declarations compiled in front of every program. |
