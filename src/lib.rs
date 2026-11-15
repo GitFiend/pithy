@@ -26,7 +26,7 @@ pub fn compile(file: &str, src: &str) -> Result<String, String> {
     }
     // The prelude's declarations come first, so a program that redeclares one
     // gets the error on its own declaration.
-    let (mut prelude, prelude_diags) = parser::parse(lexer::lex(PRELUDE).expect("the prelude lexes"));
+    let (mut prelude, prelude_diags) = parser::parse_prelude(lexer::lex(PRELUDE).expect("the prelude lexes"));
     assert!(prelude_diags.is_empty(), "the prelude parses");
     prelude.items.append(&mut module.items);
 

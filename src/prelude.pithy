@@ -17,3 +17,13 @@ trait Eq {
 trait Hash {
     fn hash(x: Self): u64
 }
+
+// A function with no body is one the compiler implements. A program can give
+// another type a function of the same name.
+
+fn push<T>(mut v: Vec<T>, value: T)
+fn pop<T>(mut v: Vec<T>): Option<T>
+
+fn get<K: Eq + Hash, V>(m: Map<K, V>, key: K): Option<V>
+fn has<K: Eq + Hash, V>(m: Map<K, V>, key: K): bool
+fn remove<K: Eq + Hash, V>(mut m: Map<K, V>, key: K): Option<V>

@@ -310,8 +310,7 @@ Inference flows from the context into an expression and never from later code:
 ### Built-ins
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
-- `push` and `pop` work on a `Vec`. A program cannot define functions with these names.
-- `get`, `has` and `remove` work on a `Map`. A program can define functions with these names for other types.
+- `push` and `pop` work on a `Vec`, and `get`, `has` and `remove` on a `Map`. They are declared in [`src/prelude.pithy`](src/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
 - `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
 
 ### Traps
@@ -361,6 +360,6 @@ A file with `// error:` comments must produce exactly those diagnostics and no o
 | `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. Writes the derived `eq` and `hash`. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
-| `src/prelude.pithy` | Declarations compiled in front of every program. |
+| `src/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
 | `src/diag.rs` | Source positions and error rendering. |
 | `src/main.rs` | The command line. |

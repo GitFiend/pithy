@@ -74,10 +74,6 @@ enum TypeDef {
 #[derive(Clone, Copy)]
 enum Callee {
     User(ir::FuncId),
-    /// `push(mut v: Vec<T>, value: T)`
-    Push,
-    /// `pop(mut v: Vec<T>): Option<T>`
-    Pop,
     /// A function required by a bound of the caller's type parameter. Which
     /// function that is depends on the type the caller is compiled for.
     Required,
@@ -109,9 +105,6 @@ struct Globals<'a> {
     /// Names that some trait requires. A call to one is always chosen by the
     /// type of its first argument.
     required: HashSet<String>,
-    /// Functions the compiler implements itself. They are checked like any
-    /// other call and differ only in what they lower to.
-    builtins: HashMap<&'static str, (Callee, Sig)>,
 }
 
 pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> {
@@ -127,7 +120,6 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         eq_trait: 0,
         hash_trait: 0,
         required: HashSet::new(),
-        builtins: HashMap::new(),
     };
 
     // Type names first, so declarations can refer to each other in any order.
@@ -215,33 +207,6 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
     let Some(TypeDef::Enum(option)) = g.types.get("Option").copied() else {
         panic!("the prelude must declare the `Option` enum");
     };
-    let elem = || Ty::Param(0, Rc::from("T"));
-    let vec_param = || ParamSig { ty: Ty::Vec(Rc::new(elem())), is_mut: true };
-    g.builtins.insert(
-        "push",
-        (
-            Callee::Push,
-            Sig {
-                type_params: vec!["T".to_string()],
-                bounds: vec![Vec::new()],
-                params: vec![vec_param(), ParamSig { ty: elem(), is_mut: false }],
-                ret: Ty::Unit,
-            },
-        ),
-    );
-    g.builtins.insert(
-        "pop",
-        (
-            Callee::Pop,
-            Sig {
-                type_params: vec!["T".to_string()],
-                bounds: vec![Vec::new()],
-                params: vec![vec_param()],
-                ret: Ty::Enum(option, vec![elem()]),
-            },
-        ),
-    );
-
     // Traits. A trait cannot mention another, so one pass is enough.
     let self_param = ["Self".to_string()];
     for item in &module.items {
@@ -294,7 +259,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
 
     // The compiler's own functions come first, so a program that redefines
     // one gets the error on its own declaration.
-    let mut funcs = builtin_funcs(&mut g, option);
+    let mut funcs = builtin_funcs(&mut g);
     let first_user = funcs.len();
 
     let mut func_decls: Vec<&FuncDecl> = Vec::new();
@@ -318,7 +283,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         let first = params.first().map(|p| &p.ty);
         let head = first.and_then(Ty::head);
         let others = g.overloads.named(name);
-        let clash = if name == "print" || g.builtins.contains_key(name.as_str()) {
+        let clash = if name == "print" {
             Some(String::new())
         } else if head.is_some() && others.iter().any(|(h, _)| *h == head) {
             Some(format!(" for `{}`", head_name(&g.tt, head.unwrap())))
@@ -354,7 +319,10 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
     }
 
     for (i, f) in func_decls.iter().enumerate() {
-        funcs.push(check_func(&g, f, first_user + i, &mut diags));
+        funcs.push(match &f.body {
+            Some(body) => check_func(&g, f, body, first_user + i, &mut diags),
+            None => prelude_func(&g, f, first_user + i),
+        });
     }
 
     let main = match g.overloads.named("main") {
@@ -383,50 +351,14 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
     }
 }
 
-/// The functions the compiler supplies as IR:
-///
-/// - `eq` and `hash` for numbers, `bool` and `String`. A float has no `hash`:
-///   `NaN` is not equal to itself, so a float cannot be looked up by its hash.
-/// - `get`, `has` and `remove` for a `Map`.
-fn builtin_funcs(g: &mut Globals, option: usize) -> Vec<ir::Func> {
+/// The `eq` and `hash` that the compiler supplies for numbers, `bool` and
+/// `String`. A float has no `hash`: `NaN` is not equal to itself, so a float
+/// cannot be looked up by its hash.
+fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
     use IntTy::*;
     let mut tys: Vec<Ty> = [I8, I16, I32, I64, U8, U16, U32, U64, Usize].map(Ty::Int).to_vec();
     tys.extend([Ty::Bool, Ty::Str, Ty::Float(FloatTy::F32), Ty::Float(FloatTy::F64)]);
     let mut funcs = Vec::new();
-
-    let (key, value) = (Ty::Param(0, Rc::from("K")), Ty::Param(1, Rc::from("V")));
-    let map = Ty::Map(Rc::new(key.clone()), Rc::new(value.clone()));
-    let found = Ty::Enum(option, vec![value]);
-    let place = Place { local: 0, proj: Vec::new() };
-    let arg = Operand::Local(1);
-    for (name, is_mut, ret, rv) in [
-        ("get", false, found.clone(), Rvalue::MapGet(place.clone(), arg.clone())),
-        ("has", false, Ty::Bool, Rvalue::MapHas(place.clone(), arg.clone())),
-        ("remove", true, found, Rvalue::MapRemove(place, arg)),
-    ] {
-        let local = |ty: &Ty, by_ref| ir::Local { name: None, ty: ty.clone(), by_ref };
-        let stmt = |kind| ir::Stmt { kind, line: 0 };
-        g.overloads.add(name, Some(Head::Map), g.sigs.len());
-        g.sigs.push(Sig {
-            type_params: vec!["K".to_string(), "V".to_string()],
-            bounds: vec![vec![g.eq_trait, g.hash_trait], Vec::new()],
-            params: vec![ParamSig { ty: map.clone(), is_mut }, ParamSig { ty: key.clone(), is_mut: false }],
-            ret: ret.clone(),
-        });
-        funcs.push(ir::Func {
-            name: name.to_string(),
-            span: Span { start: 0, end: 0 },
-            overloaded: true,
-            builtin: true,
-            type_params: 2,
-            type_args: Vec::new(),
-            params: 2,
-            ret: ret.clone(),
-            locals: vec![local(&map, is_mut), local(&key, false), local(&ret, false)],
-            body: vec![stmt(ir::StmtKind::Let(2, rv)), stmt(ir::StmtKind::Return(Some(Operand::Local(2))))],
-            map_keys: vec![key.clone()],
-        });
-    }
     for ty in &tys {
         for name in ["eq", "hash"] {
             let (arity, ret, rv) = if name == "eq" {
@@ -466,6 +398,53 @@ fn builtin_funcs(g: &mut Globals, option: usize) -> Vec<ir::Func> {
         }
     }
     funcs
+}
+
+/// The body of a function that the prelude declares without one. The
+/// declaration gives the signature, and is checked and called like any other.
+fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
+    let sig = &g.sigs[id];
+    let mut locals: Vec<ir::Local> = f
+        .params
+        .iter()
+        .zip(&sig.params)
+        .map(|(p, ps)| ir::Local { name: Some(p.name.name.clone()), ty: ps.ty.clone(), by_ref: ps.is_mut })
+        .collect();
+    let stmt = |kind| ir::Stmt { kind, line: 0 };
+    let first = Place { local: 0, proj: Vec::new() };
+    let second = Operand::Local(1);
+    let mut map_keys = Vec::new();
+    let body = if f.name.name == "push" {
+        vec![stmt(ir::StmtKind::Push(first, second)), stmt(ir::StmtKind::Return(None))]
+    } else {
+        let rv = match f.name.name.as_str() {
+            "pop" => Rvalue::Pop(first),
+            "get" => Rvalue::MapGet(first, second),
+            "has" => Rvalue::MapHas(first, second),
+            "remove" => Rvalue::MapRemove(first, second),
+            other => panic!("the prelude declares `{other}`, which the compiler does not implement"),
+        };
+        // The three for a `Map` look a key up, of the type of their second parameter.
+        if let Some(key) = sig.params.get(1) {
+            map_keys.push(key.ty.clone());
+        }
+        let result = locals.len();
+        locals.push(ir::Local { name: None, ty: sig.ret.clone(), by_ref: false });
+        vec![stmt(ir::StmtKind::Let(result, rv)), stmt(ir::StmtKind::Return(Some(Operand::Local(result))))]
+    };
+    ir::Func {
+        name: f.name.name.clone(),
+        span: f.name.span,
+        overloaded: g.overloads.named(&f.name.name).len() > 1,
+        builtin: true,
+        type_params: sig.type_params.len(),
+        type_args: Vec::new(),
+        params: f.params.len(),
+        ret: sig.ret.clone(),
+        locals,
+        body,
+        map_keys,
+    }
 }
 
 /// A head as it is named in a diagnostic.
@@ -710,7 +689,7 @@ fn contains_itself(ty: &Ty, tt: &TypeTable, state: &mut HashMap<Ty, u8>, depth: 
     cyclic
 }
 
-fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) -> ir::Func {
+fn check_func(g: &Globals, f: &FuncDecl, block: &Block, id: ir::FuncId, diags: &mut Vec<Diag>) -> ir::Func {
     let sig = &g.sigs[id];
     let mut cx = FnCx {
         g,
@@ -731,8 +710,8 @@ fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) 
         cx.declare(&p.name, ps.ty.clone(), kind);
     }
     let mut body = Vec::new();
-    cx.block(&f.body, &mut body);
-    if sig.ret != Ty::Unit && sig.ret != Ty::Error && !exits(&f.body, false) {
+    cx.block(block, &mut body);
+    if sig.ret != Ty::Unit && sig.ret != Ty::Error && !exits(block, false) {
         let msg = format!(
             "function `{}` must return a value of type `{}` on every path",
             f.name.name,
@@ -2080,9 +2059,7 @@ impl<'a> FnCx<'a> {
         // The first argument, when it had to be lowered to choose the function.
         let mut first: Option<PlaceInfo> = None;
         let derived_sig: Sig;
-        let (target, sig) = if let Some((builtin, sig)) = g.builtins.get(name) {
-            (*builtin, sig)
-        } else if let ([(_, fid)], false) = (fns, by_first_arg) {
+        let (target, sig) = if let ([(_, fid)], false) = (fns, by_first_arg) {
             (Callee::User(*fid), &g.sigs[*fid])
         } else if !by_first_arg {
             self.err(callee.span, format!("unknown function `{name}`"));
@@ -2215,17 +2192,6 @@ impl<'a> FnCx<'a> {
                 ret: ret.clone(),
                 args: ir_args,
             },
-            Callee::Push => {
-                let (Some(ir::Arg::Value(value)), Some(ir::Arg::Mut(vec))) = (ir_args.pop(), ir_args.pop()) else {
-                    return bad();
-                };
-                self.push(out, span, ir::StmtKind::Push(vec, value));
-                return (Operand::Bool(false), Ty::Unit);
-            }
-            Callee::Pop => {
-                let Some(ir::Arg::Mut(vec)) = ir_args.pop() else { return bad() };
-                Rvalue::Pop(vec)
-            }
         };
         if ret == Ty::Unit {
             self.push(out, span, ir::StmtKind::Eval(rv));

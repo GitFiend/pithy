@@ -10,7 +10,17 @@ type PResult<T> = Result<T, Diag>;
 /// Parses a whole file. On a syntax error the parser skips to the next
 /// top-level declaration, so one run can report an error per declaration.
 pub fn parse(toks: Vec<Token>) -> (Module, Vec<Diag>) {
-    let mut p = Parser { toks, pos: 0, no_struct_lit: false };
+    parse_with(toks, false)
+}
+
+/// Parses the prelude, where a function with no body declares one that the
+/// compiler implements.
+pub fn parse_prelude(toks: Vec<Token>) -> (Module, Vec<Diag>) {
+    parse_with(toks, true)
+}
+
+fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
+    let mut p = Parser { toks, pos: 0, no_struct_lit: false, bodiless_fns };
     let mut items = Vec::new();
     let mut diags = Vec::new();
     loop {
@@ -41,6 +51,8 @@ struct Parser {
     /// Set while parsing the head of `if`, `while`, `for` and `match`, where
     /// `name {` starts the body rather than a struct literal.
     no_struct_lit: bool,
+    /// A `fn` may end after its signature.
+    bodiless_fns: bool,
 }
 
 impl Parser {
@@ -170,7 +182,7 @@ impl Parser {
                 let name = self.ident("a function name")?;
                 let type_params = self.type_params()?;
                 let (params, ret) = self.params_and_return()?;
-                let body = self.block()?;
+                let body = if self.bodiless_fns && *self.peek() != Tok::LBrace { None } else { Some(self.block()?) };
                 Ok(Item::Func(FuncDecl { name, type_params, params, ret, body }))
             }
             Tok::Trait => {

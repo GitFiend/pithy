@@ -93,7 +93,8 @@ pub struct FuncDecl {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
-    pub body: Block,
+    /// `None` for a function the prelude declares and the compiler implements.
+    pub body: Option<Block>,
 }
 
 #[derive(Debug)]
