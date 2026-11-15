@@ -88,6 +88,18 @@ pub fn emit(program: &Program, file: &str) -> String {
     for (id, f) in program.funcs.iter().enumerate() {
         let sig = g.signature(id, f);
         writeln!(g.out, "\n{sig} {{").unwrap();
+        // A closure reaches each variable it captured through its address.
+        for (slot, local) in f.captures.iter().flatten().enumerate() {
+            let text = format!(
+                "{} *{} = ((void **)env_)[{slot}];",
+                g.c_type(&f.locals[*local].ty),
+                local_name(f, *local)
+            );
+            g.line(1, &text);
+        }
+        if f.captures.as_ref().is_some_and(Vec::is_empty) {
+            g.line(1, "(void)env_;");
+        }
         g.block(f, &f.body, 1);
         g.out.push_str("}\n");
     }
@@ -162,8 +174,17 @@ fn c_string(text: &str) -> String {
     s
 }
 
-const VEC_HELPERS: [&str; 9] =
-    ["retain", "release", "vec_len", "vec_at", "vec_at_mut", "vec_alloc", "vec_unique", "vec_push", "vec_pop"];
+const VEC_HELPERS: [&str; 9] = [
+    "retain",
+    "release",
+    "vec_len",
+    "vec_at",
+    "vec_at_mut",
+    "vec_alloc",
+    "vec_unique",
+    "vec_push",
+    "vec_pop",
+];
 /// The last eleven look a key up, so they exist only for a key type with a `hash`.
 const MAP_HELPERS: [&str; 18] = [
     "map_len",
@@ -186,7 +207,14 @@ const MAP_HELPERS: [&str; 18] = [
     "map_get_remove",
 ];
 const RC_HELPERS: [&str; 3] = ["rc_new", "rc_mut", "rc_dead"];
-const STRING_HELPERS: [&str; 6] = ["str_lit", "str_append", "str_eq", "str_hash", "str_print", "str_check"];
+const STRING_HELPERS: [&str; 6] = [
+    "str_lit",
+    "str_append",
+    "str_eq",
+    "str_hash",
+    "str_print",
+    "str_check",
+];
 
 fn local_name(f: &Func, id: LocalId) -> String {
     match &f.locals[id].name {
@@ -213,9 +241,14 @@ impl Gen<'_> {
             Ty::Float(FloatTy::F64) => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "void".to_string(),
-            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) => {
-                self.type_names[ty].clone()
-            }
+            Ty::Struct(..)
+            | Ty::Enum(..)
+            | Ty::Array(..)
+            | Ty::Vec(_)
+            | Ty::Str
+            | Ty::Map(..)
+            | Ty::Rc(_)
+            | Ty::Fn(_) => self.type_names[ty].clone(),
             Ty::Param(..) => unreachable!("type parameter reached code generation"),
             Ty::Error => unreachable!("error type reached code generation"),
         }
@@ -238,6 +271,22 @@ impl Gen<'_> {
             Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
             Ty::Map(key, value) => format!("Map_{}_{}", self.mangle(key), self.mangle(value)),
             Ty::Rc(inner) => format!("Rc_{}", self.mangle(inner)),
+            Ty::Fn(f) => {
+                let mut s = "Fn".to_string();
+                for (param, is_mut) in &f.params {
+                    write!(
+                        s,
+                        "_{}{}",
+                        if *is_mut { "mut_" } else { "" },
+                        self.mangle(param)
+                    )
+                    .unwrap();
+                }
+                if f.ret != Ty::Unit {
+                    write!(s, "_to_{}", self.mangle(&f.ret)).unwrap();
+                }
+                s
+            }
             other => self.p.types.name(other),
         }
     }
@@ -263,11 +312,43 @@ impl Gen<'_> {
         if *ty == Ty::Str && !self.type_names.contains_key(ty) {
             let bytes = Ty::bytes();
             self.define(&bytes);
-            self.type_names.insert(Ty::Str, self.type_names[&bytes].clone());
+            self.type_names
+                .insert(Ty::Str, self.type_names[&bytes].clone());
             return;
         }
-        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_))
-            || self.type_names.contains_key(ty)
+        if let Ty::Fn(f) = ty {
+            if self.type_names.contains_key(ty) {
+                return;
+            }
+            // A function value: the code, and the addresses of the variables
+            // it captured, which the code takes as its first argument.
+            for part in f.parts() {
+                self.define(part);
+            }
+            let name = self.unique(self.mangle(ty));
+            let mut params = "void *".to_string();
+            for (param, is_mut) in &f.params {
+                write!(
+                    params,
+                    ", {}{}",
+                    self.c_type(param),
+                    if *is_mut { " *" } else { "" }
+                )
+                .unwrap();
+            }
+            let ret = self.c_type(&f.ret);
+            writeln!(
+                self.out,
+                "typedef struct {{ {ret} (*fn)({params}); void *env; }} {name};"
+            )
+            .unwrap();
+            self.type_names.insert(ty.clone(), name);
+            return;
+        }
+        if !matches!(
+            ty,
+            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_)
+        ) || self.type_names.contains_key(ty)
         {
             return;
         }
@@ -278,7 +359,11 @@ impl Gen<'_> {
         if let Ty::Array(elem, _) = ty {
             self.define(elem);
         }
-        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_)) { "" } else { "P_" };
+        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_)) {
+            ""
+        } else {
+            "P_"
+        };
         let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
         self.type_names.insert(ty.clone(), name.clone());
         self.type_order.push(ty.clone());
@@ -317,7 +402,12 @@ impl Gen<'_> {
                 writeln!(self.out, "}} {name};").unwrap();
             }
             Ty::Array(elem, len) => {
-                writeln!(self.out, "typedef struct {{ {} data[{len}]; }} {name};", self.c_type(elem)).unwrap();
+                writeln!(
+                    self.out,
+                    "typedef struct {{ {} data[{len}]; }} {name};",
+                    self.c_type(elem)
+                )
+                .unwrap();
             }
             _ => {}
         }
@@ -342,14 +432,22 @@ impl Gen<'_> {
                     self.define(value);
                     let name = &self.type_names[&ty];
                     let (key, value) = (self.c_type(key), self.c_type(value));
-                    writeln!(bodies, "struct {name}_slot {{ {key} key; {value} value; }};").unwrap();
+                    writeln!(
+                        bodies,
+                        "struct {name}_slot {{ {key} key; {value} value; }};"
+                    )
+                    .unwrap();
                     writeln!(bodies, "struct {name}_buf {{ {header} uint8_t ctrl[]; }};").unwrap();
                 }
                 Ty::Rc(inner) => {
                     self.define(inner);
                     let name = &self.type_names[&ty];
                     let inner = self.c_type(inner);
-                    writeln!(bodies, "struct {name}_buf {{ size_t count; {inner} value; }};").unwrap();
+                    writeln!(
+                        bodies,
+                        "struct {name}_buf {{ size_t count; {inner} value; }};"
+                    )
+                    .unwrap();
                 }
                 _ => unreachable!(),
             }
@@ -361,7 +459,12 @@ impl Gen<'_> {
     /// and the operations of every `Vec` and `Map` type.
     fn emit_helpers(&mut self) {
         let p = self.p;
-        let managed: Vec<Ty> = self.type_order.iter().filter(|t| p.types.managed(t)).cloned().collect();
+        let managed: Vec<Ty> = self
+            .type_order
+            .iter()
+            .filter(|t| p.types.managed(t))
+            .cloned()
+            .collect();
         for ty in &managed {
             let kinds = match ty {
                 Ty::Vec(_) => &VEC_HELPERS[2..],
@@ -387,19 +490,27 @@ impl Gen<'_> {
         }
         // Boxes whose last owner has gone wait in a list per `Rc` type, and
         // one function frees them all; see `rc_helpers`.
-        let boxes: Vec<Ty> =
-            managed.iter().filter(|t| matches!(t, Ty::Rc(inner) if p.types.managed(inner))).cloned().collect();
+        let boxes: Vec<Ty> = managed
+            .iter()
+            .filter(|t| matches!(t, Ty::Rc(inner) if p.types.managed(inner)))
+            .cloned()
+            .collect();
         if !boxes.is_empty() {
             self.drain = self.unique("pithy_drain".to_string());
             self.draining = self.unique("pithy_draining".to_string());
-            let text = format!("\nstatic bool {};\nstatic void {}(void);\n", self.draining, self.drain);
+            let text = format!(
+                "\nstatic bool {};\nstatic void {}(void);\n",
+                self.draining, self.drain
+            );
             self.out.push_str(&text);
         }
         self.out.push('\n');
         for ty in &managed {
             let name = &self.type_names[ty];
             let (retain, release) = (self.helper("retain", ty), self.helper("release", ty));
-            let protos = format!("static void {retain}(const {name} *v);\nstatic void {release}({name} *v);\n");
+            let protos = format!(
+                "static void {retain}(const {name} *v);\nstatic void {release}({name} *v);\n"
+            );
             self.out.push_str(&protos);
         }
         for ty in &managed {
@@ -438,7 +549,11 @@ impl Gen<'_> {
     /// `retain(&x);` or `release(&x);` for an lvalue of the type, or nothing
     /// if the type holds no heap handle.
     fn count_call(&self, kind: &'static str, ty: &Ty, lvalue: &str) -> String {
-        if self.p.types.managed(ty) { format!("{}(&{lvalue});", self.helper(kind, ty)) } else { String::new() }
+        if self.p.types.managed(ty) {
+            format!("{}(&{lvalue});", self.helper(kind, ty))
+        } else {
+            String::new()
+        }
     }
 
     fn aggregate_helpers(&self, ty: &Ty) -> String {
@@ -446,11 +561,17 @@ impl Gen<'_> {
         let mut text = String::new();
         for kind in ["retain", "release"] {
             let qualifier = if kind == "retain" { "const " } else { "" };
-            writeln!(text, "\nstatic void {}({qualifier}{name} *v) {{", self.helper(kind, ty)).unwrap();
+            writeln!(
+                text,
+                "\nstatic void {}({qualifier}{name} *v) {{",
+                self.helper(kind, ty)
+            )
+            .unwrap();
             match ty {
                 Ty::Struct(sid, args) => {
                     for (fname, fty) in &self.p.types.structs[*sid].fields {
-                        let call = self.count_call(kind, &fty.subst(args), &format!("v->f_{fname}"));
+                        let call =
+                            self.count_call(kind, &fty.subst(args), &format!("v->f_{fname}"));
                         if !call.is_empty() {
                             writeln!(text, "    {call}").unwrap();
                         }
@@ -464,12 +585,17 @@ impl Gen<'_> {
                             .iter()
                             .enumerate()
                             .map(|(i, fty)| {
-                                self.count_call(kind, &fty.subst(args), &format!("v->u.v_{}._{i}", variant.name))
+                                self.count_call(
+                                    kind,
+                                    &fty.subst(args),
+                                    &format!("v->u.v_{}._{i}", variant.name),
+                                )
                             })
                             .filter(|call| !call.is_empty())
                             .collect();
                         if !calls.is_empty() {
-                            writeln!(text, "        case {tag}: {} break;", calls.join(" ")).unwrap();
+                            writeln!(text, "        case {tag}: {} break;", calls.join(" "))
+                                .unwrap();
                         }
                     }
                     text.push_str("        default: break;\n    }\n");
@@ -496,7 +622,13 @@ impl Gen<'_> {
         let n = &self.type_names[rc];
         let t = self.c_type(inner);
         let h = |kind| self.helper(kind, rc);
-        let (retain, release, new, as_mut, dead) = (h("retain"), h("release"), h("rc_new"), h("rc_mut"), h("rc_dead"));
+        let (retain, release, new, as_mut, dead) = (
+            h("retain"),
+            h("release"),
+            h("rc_new"),
+            h("rc_mut"),
+            h("rc_dead"),
+        );
         let retain_copy = self.count_call("retain", inner, "b->value");
         let (drain, draining) = (&self.drain, &self.draining);
         let free_box = if self.p.types.managed(inner) {
@@ -551,8 +683,14 @@ static void {release}({n} *h) {{
         let n = &self.type_names[vec];
         let e = self.c_type(elem);
         let h = |kind| self.helper(kind, vec);
-        let (len, at, at_mut, alloc, unique, push) =
-            (h("vec_len"), h("vec_at"), h("vec_at_mut"), h("vec_alloc"), h("vec_unique"), h("vec_push"));
+        let (len, at, at_mut, alloc, unique, push) = (
+            h("vec_len"),
+            h("vec_at"),
+            h("vec_at_mut"),
+            h("vec_alloc"),
+            h("vec_unique"),
+            h("vec_push"),
+        );
         let (retain, release) = (h("retain"), h("release"));
         let retain_copy = self.count_call("retain", elem, "v->data[i]");
         let release_elem = self.count_call("release", elem, "v->data[i]");
@@ -755,7 +893,9 @@ static void {release}({n} *h) {{
         );
         // The rest look a key up, which takes the `hash` and `eq` of the key
         // type. A map that is never searched may have a key type without them.
-        let Some(fns) = self.p.key_fns.get(key) else { return text };
+        let Some(fns) = self.p.key_fns.get(key) else {
+            return text;
+        };
         let (hash_fn, eq_fn) = (&self.fn_names[fns.hash], &self.fn_names[fns.eq]);
         let (probe, find, at, at_mut, at_or, at_or_insert, claim, entry, set) = (
             h("map_probe"),
@@ -927,8 +1067,14 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     fn string_helpers(&self) -> String {
         let n = &self.type_names[&Ty::Str];
         let h = |kind| self.helper(kind, &Ty::Str);
-        let (alloc, lit, append, eq, print, check) =
-            (h("vec_alloc"), h("str_lit"), h("str_append"), h("str_eq"), h("str_print"), h("str_check"));
+        let (alloc, lit, append, eq, print, check) = (
+            h("vec_alloc"),
+            h("str_lit"),
+            h("str_append"),
+            h("str_eq"),
+            h("str_print"),
+            h("str_check"),
+        );
         let hash = h("str_hash");
         format!(
             r#"
@@ -990,6 +1136,7 @@ static void {check}({n} s, int line) {{
     }
 
     fn signature(&self, id: FuncId, f: &Func) -> String {
+        let env = f.captures.as_ref().map(|_| "void *env_".to_string());
         let params: Vec<String> = (0..f.params)
             .map(|id| {
                 let l = &f.locals[id];
@@ -997,8 +1144,17 @@ static void {check}({n} s, int line) {{
                 format!("{} {star}{}", self.c_type(&l.ty), local_name(f, id))
             })
             .collect();
-        let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
-        format!("static {} {}({params})", self.c_type(&f.ret), self.fn_names[id])
+        let params: Vec<String> = env.into_iter().chain(params).collect();
+        let params = if params.is_empty() {
+            "void".to_string()
+        } else {
+            params.join(", ")
+        };
+        format!(
+            "static {} {}({params})",
+            self.c_type(&f.ret),
+            self.fn_names[id]
+        )
     }
 
     fn line(&mut self, indent: usize, text: &str) {
@@ -1015,7 +1171,11 @@ static void {check}({n} s, int line) {{
     fn place_typed(&self, f: &Func, place: &Place, line: u32, write: bool) -> (String, Ty) {
         let root = &f.locals[place.local];
         let name = local_name(f, place.local);
-        let mut s = if root.by_ref { format!("(*{name})") } else { name };
+        let mut s = if root.by_ref {
+            format!("(*{name})")
+        } else {
+            name
+        };
         let mut ty = root.ty.clone();
         for proj in &place.proj {
             ty = match (proj, &ty) {
@@ -1036,9 +1196,15 @@ static void {check}({n} s, int line) {{
                     };
                     let index = operand(f, index);
                     s = if write {
-                        format!("(*{}(&{s}, (uint64_t){index}, {line}))", self.helper("vec_at_mut", &ty))
+                        format!(
+                            "(*{}(&{s}, (uint64_t){index}, {line}))",
+                            self.helper("vec_at_mut", &ty)
+                        )
                     } else {
-                        format!("(*{}({s}, (uint64_t){index}, {line}))", self.helper("vec_at", &ty))
+                        format!(
+                            "(*{}({s}, (uint64_t){index}, {line}))",
+                            self.helper("vec_at", &ty)
+                        )
                     };
                     elem
                 }
@@ -1055,19 +1221,31 @@ static void {check}({n} s, int line) {{
                     let key = operand(f, key);
                     s = if write {
                         let fallback = operand(f, fallback);
-                        format!("(*{}(&{s}, {key}, {fallback}))", self.helper("map_at_or_insert", &ty))
+                        format!(
+                            "(*{}(&{s}, {key}, {fallback}))",
+                            self.helper("map_at_or_insert", &ty)
+                        )
                     } else {
                         // A read needs somewhere for the fallback to be.
                         let fallback = match fallback {
                             Operand::Local(id) => format!("&{}", local_name(f, *id)),
-                            constant => format!("&({}){{ {} }}", self.c_type(value), operand(f, constant)),
+                            constant => {
+                                format!("&({}){{ {} }}", self.c_type(value), operand(f, constant))
+                            }
                         };
-                        format!("(*{}({s}, {key}, {fallback}))", self.helper("map_at_or", &ty))
+                        format!(
+                            "(*{}({s}, {key}, {fallback}))",
+                            self.helper("map_at_or", &ty)
+                        )
                     };
                     (**value).clone()
                 }
                 (Proj::SlotKey(slot), Ty::Map(key, _)) => {
-                    s = format!("{}({s})[{}].key", self.helper("map_table", &ty), operand(f, slot));
+                    s = format!(
+                        "{}({s})[{}].key",
+                        self.helper("map_table", &ty),
+                        operand(f, slot)
+                    );
                     (**key).clone()
                 }
                 (Proj::SlotValue(slot), Ty::Map(_, value)) => {
@@ -1124,7 +1302,9 @@ static void {check}({n} s, int line) {{
                     // The slot takes over the new value and gives up the old one.
                     let c_ty = self.c_type(&ty);
                     let release = self.helper("release", &ty);
-                    format!("{{ {c_ty} *slot = &{slot}; {c_ty} old = *slot; *slot = {value}; {release}(&old); }}")
+                    format!(
+                        "{{ {c_ty} *slot = &{slot}; {c_ty} old = *slot; *slot = {value}; {release}(&old); }}"
+                    )
                 } else {
                     format!("{slot} = {value};")
                 };
@@ -1132,7 +1312,11 @@ static void {check}({n} s, int line) {{
             }
             StmtKind::Push(place, value) => {
                 let (vec, ty) = self.place_typed(f, place, s.line, true);
-                let text = format!("{}(&{vec}, {});", self.helper("vec_push", &ty), operand(f, value));
+                let text = format!(
+                    "{}(&{vec}, {});",
+                    self.helper("vec_push", &ty),
+                    operand(f, value)
+                );
                 self.line(indent, &text);
             }
             StmtKind::MapSet(place, key, value) => {
@@ -1143,11 +1327,20 @@ static void {check}({n} s, int line) {{
             }
             StmtKind::Append(place, value) => {
                 let (target, ty) = self.place_typed(f, place, s.line, true);
-                let text = format!("{}(&{target}, {});", self.helper("str_append", &ty), operand(f, value));
+                let text = format!(
+                    "{}(&{target}, {});",
+                    self.helper("str_append", &ty),
+                    operand(f, value)
+                );
                 self.line(indent, &text);
             }
             StmtKind::CheckUtf8(value) => {
-                let text = format!("{}({}, {});", self.helper("str_check", &Ty::Str), operand(f, value), s.line);
+                let text = format!(
+                    "{}({}, {});",
+                    self.helper("str_check", &Ty::Str),
+                    operand(f, value),
+                    s.line
+                );
                 self.line(indent, &text);
             }
             StmtKind::Borrow(id, place) => {
@@ -1156,14 +1349,21 @@ static void {check}({n} s, int line) {{
                 self.line(indent, &text);
             }
             StmtKind::Retain(id) | StmtKind::Drop(id) => {
-                let kind = if matches!(s.kind, StmtKind::Retain(_)) { "retain" } else { "release" };
+                let kind = if matches!(s.kind, StmtKind::Retain(_)) {
+                    "retain"
+                } else {
+                    "release"
+                };
                 let text = self.count_call(kind, &f.locals[*id].ty, &local_name(f, *id));
                 self.line(indent, &text);
             }
             StmtKind::Eval(rv) => {
-                let Rvalue::Call(fid, _, args) = rv else { unreachable!("only calls are evaluated for effect") };
-                let text = format!("{};", self.call(f, *fid, args, s.line));
-                self.line(indent, &text);
+                let text = match rv {
+                    Rvalue::Call(fid, _, args) => self.call(f, *fid, args, s.line),
+                    Rvalue::CallValue(place, args) => self.call_value(f, place, args, s.line),
+                    _ => unreachable!("only calls are evaluated for effect"),
+                };
+                self.line(indent, &format!("{text};"));
             }
             StmtKind::If(cond, then, els) => {
                 let cond = operand(f, cond);
@@ -1185,7 +1385,12 @@ static void {check}({n} s, int line) {{
                 self.block(f, body, indent + 1);
                 self.line(indent, "}");
             }
-            StmtKind::ForRange { var, start, end, body } => {
+            StmtKind::ForRange {
+                var,
+                start,
+                end,
+                body,
+            } => {
                 let name = local_name(f, *var);
                 let text = format!(
                     "for ({} {name} = {}; {name} < {}; {name}++) {{",
@@ -1243,15 +1448,29 @@ static void {check}({n} s, int line) {{
         }
     }
 
-    fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: u32) -> String {
-        let args: Vec<String> = args
-            .iter()
+    fn args(&self, f: &Func, args: &[Arg], line: u32) -> Vec<String> {
+        args.iter()
             .map(|a| match a {
                 Arg::Value(op) => operand(f, op),
                 Arg::Mut(place) => format!("&{}", self.place_mut(f, place, line)),
             })
-            .collect();
-        format!("{}({})", self.fn_names[fid], args.join(", "))
+            .collect()
+    }
+
+    fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: u32) -> String {
+        format!(
+            "{}({})",
+            self.fn_names[fid],
+            self.args(f, args, line).join(", ")
+        )
+    }
+
+    /// A call to a function value, which gets its captures first.
+    fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: u32) -> String {
+        let value = self.place(f, place, line);
+        let mut all = vec![format!("{value}.env")];
+        all.extend(self.args(f, args, line));
+        format!("{value}.fn({})", all.join(", "))
     }
 
     fn let_stmt(&mut self, f: &Func, id: LocalId, rv: &Rvalue, line: u32, indent: usize) {
@@ -1282,7 +1501,10 @@ static void {check}({n} s, int line) {{
                         return;
                     }
                     _ => {
-                        self.line(indent, &format!("if ({b} == 0) pithy_trap(\"division by zero\", {line});"));
+                        self.line(
+                            indent,
+                            &format!("if ({b} == 0) pithy_trap(\"division by zero\", {line});"),
+                        );
                         if !t.signed() {
                             format!("{a} {} {b}", bin.symbol())
                         } else if *bin == BinOp::Div {
@@ -1301,7 +1523,12 @@ static void {check}({n} s, int line) {{
             }
             Rvalue::Bin(bin, a, b, Ty::Str) => {
                 let not = if *bin == BinOp::Ne { "!" } else { "" };
-                format!("{not}{}({}, {})", self.helper("str_eq", &Ty::Str), op(a), op(b))
+                format!(
+                    "{not}{}({}, {})",
+                    self.helper("str_eq", &Ty::Str),
+                    op(a),
+                    op(b)
+                )
             }
             Rvalue::Bin(bin, a, b, _) => format!("{} {} {}", op(a), bin.symbol(), op(b)),
             Rvalue::Neg(value, Ty::Int(t)) => {
@@ -1354,12 +1581,41 @@ static void {check}({n} s, int line) {{
                 }
             }
             Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
+            Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
+            Rvalue::Closure(fid, _, captures) => {
+                // The addresses of the captured variables, in an array that
+                // lives as long as the call the closure is passed to.
+                let env = if captures.is_empty() {
+                    "NULL".to_string()
+                } else {
+                    let addrs: Vec<String> = captures
+                        .iter()
+                        .map(|id| {
+                            format!(
+                                "{}{}",
+                                if f.locals[*id].by_ref { "" } else { "&" },
+                                local_name(f, *id)
+                            )
+                        })
+                        .collect();
+                    self.line(
+                        indent,
+                        &format!("void *{name}_env[] = {{ {} }};", addrs.join(", ")),
+                    );
+                    format!("{name}_env")
+                };
+                format!("{{ .fn = {}, .env = {env} }}", self.fn_names[*fid])
+            }
             Rvalue::Required { .. } => unreachable!("a required call reached code generation"),
-            Rvalue::Hash(value, Ty::Str) => format!("{}({})", self.helper("str_hash", &Ty::Str), op(value)),
+            Rvalue::Hash(value, Ty::Str) => {
+                format!("{}({})", self.helper("str_hash", &Ty::Str), op(value))
+            }
             Rvalue::Hash(value, _) => format!("pithy_hash((uint64_t){})", op(value)),
             Rvalue::HashMix(a, b) => format!("pithy_hash_mix({}, {})", op(a), op(b)),
             Rvalue::Struct(fields) => {
-                let Ty::Struct(sid, _) = ty else { unreachable!() };
+                let Ty::Struct(sid, _) = ty else {
+                    unreachable!()
+                };
                 let def = &self.p.types.structs[*sid];
                 let inits: Vec<String> = def
                     .fields
@@ -1367,7 +1623,11 @@ static void {check}({n} s, int line) {{
                     .zip(fields)
                     .map(|((fname, _), value)| format!(".f_{fname} = {}", op(value)))
                     .collect();
-                if inits.is_empty() { "{ 0 }".to_string() } else { format!("{{ {} }}", inits.join(", ")) }
+                if inits.is_empty() {
+                    "{ 0 }".to_string()
+                } else {
+                    format!("{{ {} }}", inits.join(", "))
+                }
             }
             Rvalue::Variant(variant, payload) => {
                 let Ty::Enum(eid, _) = ty else { unreachable!() };
@@ -1376,7 +1636,10 @@ static void {check}({n} s, int line) {{
                     format!("{{ .tag = {variant} }}")
                 } else {
                     let values: Vec<String> = payload.iter().map(op).collect();
-                    format!("{{ .tag = {variant}, .u = {{ .v_{vname} = {{ {} }} }} }}", values.join(", "))
+                    format!(
+                        "{{ .tag = {variant}, .u = {{ .v_{vname} = {{ {} }} }} }}",
+                        values.join(", ")
+                    )
                 }
             }
             Rvalue::Array(elems) => {
@@ -1384,14 +1647,19 @@ static void {check}({n} s, int line) {{
                 format!("{{ {{ {} }} }}", values.join(", "))
             }
             Rvalue::Repeat(value, len) => {
-                let Ty::Array(elem, _) = ty else { unreachable!() };
+                let Ty::Array(elem, _) = ty else {
+                    unreachable!()
+                };
                 let slot = format!("{name}.data[i]");
                 // Each element is one more owner of the value.
                 let retain = self.count_call("retain", elem, &slot);
                 self.line(indent, &format!("{c_ty} {name};"));
                 self.line(
                     indent,
-                    &format!("for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}", op(value)),
+                    &format!(
+                        "for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}",
+                        op(value)
+                    ),
                 );
                 return;
             }
@@ -1400,7 +1668,10 @@ static void {check}({n} s, int line) {{
                     "NULL".to_string()
                 } else {
                     let len = elems.len();
-                    self.line(indent, &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)));
+                    self.line(
+                        indent,
+                        &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
+                    );
                     for (i, elem) in elems.iter().enumerate() {
                         self.line(indent, &format!("{name}->data[{i}] = {};", op(elem)));
                     }
@@ -1415,10 +1686,16 @@ static void {check}({n} s, int line) {{
                     let Ty::Vec(elem) = ty else { unreachable!() };
                     let slot = format!("{name}->data[i]");
                     let retain = self.count_call("retain", elem, &slot);
-                    self.line(indent, &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)));
                     self.line(
                         indent,
-                        &format!("for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}", op(value)),
+                        &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
+                    );
+                    self.line(
+                        indent,
+                        &format!(
+                            "for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}",
+                            op(value)
+                        ),
                     );
                     self.line(indent, &format!("{name}->len = {len};"));
                     return;
@@ -1426,10 +1703,19 @@ static void {check}({n} s, int line) {{
             }
             Rvalue::RcNew(value) => format!("{}({})", self.helper("rc_new", ty), op(value)),
             Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
-            Rvalue::Str(text) => format!("{}({}, {})", self.helper("str_lit", ty), c_string(text), text.len()),
+            Rvalue::Str(text) => format!(
+                "{}({}, {})",
+                self.helper("str_lit", ty),
+                c_string(text),
+                text.len()
+            ),
             Rvalue::Len(place) => {
                 let (vec, vec_ty) = self.place_typed(f, place, line, false);
-                let kind = if matches!(vec_ty, Ty::Map(..)) { "map_len" } else { "vec_len" };
+                let kind = if matches!(vec_ty, Ty::Map(..)) {
+                    "map_len"
+                } else {
+                    "vec_len"
+                };
                 format!("{}({vec})", self.helper(kind, &vec_ty))
             }
             Rvalue::MapNew(entries) => {
@@ -1441,9 +1727,17 @@ static void {check}({n} s, int line) {{
                     while entries.len() > cap - cap / 4 {
                         cap *= 2;
                     }
-                    self.line(indent, &format!("{c_ty} {name} = {}({cap});", self.helper("map_alloc", ty)));
+                    self.line(
+                        indent,
+                        &format!("{c_ty} {name} = {}({cap});", self.helper("map_alloc", ty)),
+                    );
                     for (key, value) in entries {
-                        let text = format!("{}(&{name}, {}, {});", self.helper("map_set", ty), op(key), op(value));
+                        let text = format!(
+                            "{}(&{name}, {}, {});",
+                            self.helper("map_set", ty),
+                            op(key),
+                            op(value)
+                        );
                         self.line(indent, &text);
                     }
                     return;
@@ -1452,11 +1746,19 @@ static void {check}({n} s, int line) {{
             Rvalue::MapGet(place, key) | Rvalue::MapRemove(place, key) => {
                 let remove = matches!(rv, Rvalue::MapRemove(..));
                 let (map, map_ty) = self.place_typed(f, place, line, remove);
-                format!("{}(&{map}, {}, {remove})", self.helper("map_get_remove", &map_ty), op(key))
+                format!(
+                    "{}(&{map}, {}, {remove})",
+                    self.helper("map_get_remove", &map_ty),
+                    op(key)
+                )
             }
             Rvalue::MapHas(place, key) => {
                 let (map, map_ty) = self.place_typed(f, place, line, false);
-                format!("{}({map}, {}) != NULL", self.helper("map_find", &map_ty), op(key))
+                format!(
+                    "{}({map}, {}) != NULL",
+                    self.helper("map_find", &map_ty),
+                    op(key)
+                )
             }
             Rvalue::MapSlots(place) => {
                 let (map, map_ty) = self.place_typed(f, place, line, false);

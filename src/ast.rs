@@ -13,13 +13,16 @@ pub enum TypeExpr {
     /// A named type with its type arguments: `i32`, `Option<i32>`.
     Name(Ident, Vec<TypeExpr>),
     Array(Box<TypeExpr>, u64, Span),
+    /// `fn(A, mut B): R`: the parameter types, each with whether it is `mut`,
+    /// and the return type.
+    Fn(Vec<(TypeExpr, bool)>, Option<Box<TypeExpr>>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
             TypeExpr::Name(id, _) => id.span,
-            TypeExpr::Array(_, _, span) => *span,
+            TypeExpr::Array(_, _, span) | TypeExpr::Fn(_, _, span) => *span,
         }
     }
 }
@@ -119,23 +122,64 @@ pub struct Stmt {
 #[derive(Debug)]
 pub enum StmtKind {
     /// `let name = init`, or `var name = init` when `mutable`.
-    Let { name: Ident, mutable: bool, ty: Option<TypeExpr>, init: Expr },
+    Let {
+        name: Ident,
+        mutable: bool,
+        ty: Option<TypeExpr>,
+        init: Expr,
+    },
     /// `let Enum.Variant(a, b) = init else { ... }`; `var` makes the bindings mutable.
-    LetElse { pat: Pattern, mutable: bool, init: Expr, else_block: Block },
+    LetElse {
+        pat: Pattern,
+        mutable: bool,
+        init: Expr,
+        else_block: Block,
+    },
     /// `target = value`, or `target op= value` when `op` is set.
-    Assign { target: Expr, op: Option<BinOp>, value: Expr },
+    Assign {
+        target: Expr,
+        op: Option<BinOp>,
+        value: Expr,
+    },
     Expr(Expr),
-    If { cond: Expr, then: Block, els: Option<Block> },
-    While { cond: Expr, body: Block },
+    If {
+        cond: Expr,
+        then: Block,
+        els: Option<Block>,
+    },
+    While {
+        cond: Expr,
+        body: Block,
+    },
     /// `for var of start..end { ... }`
-    For { var: Ident, start: Expr, end: Expr, body: Block },
+    For {
+        var: Ident,
+        start: Expr,
+        end: Expr,
+        body: Block,
+    },
     /// `for var of collection { ... }`; with `mut` the variable is the element itself.
-    ForEach { var: Ident, is_mut: bool, iter: Expr, body: Block },
+    ForEach {
+        var: Ident,
+        is_mut: bool,
+        iter: Expr,
+        body: Block,
+    },
     /// `for key, value of map { ... }`; with `mut` the value is the entry's own.
     /// Either name can be `_`.
-    ForMap { key: Ident, value: Ident, is_mut: bool, iter: Expr, body: Block },
+    ForMap {
+        key: Ident,
+        value: Ident,
+        is_mut: bool,
+        iter: Expr,
+        body: Block,
+    },
     /// With `is_mut`, the arm bindings are the payload values themselves.
-    Match { scrutinee: Expr, is_mut: bool, arms: Vec<Arm> },
+    Match {
+        scrutinee: Expr,
+        is_mut: bool,
+        arms: Vec<Arm>,
+    },
     Return(Option<Expr>),
     Break,
     Continue,
@@ -157,7 +201,11 @@ pub struct Pattern {
 pub enum PatKind {
     Wildcard,
     /// `Enum.Variant(a, _, c)`; a `None` binding is `_`.
-    Variant { enum_name: Ident, variant: Ident, bindings: Vec<Option<Ident>> },
+    Variant {
+        enum_name: Ident,
+        variant: Ident,
+        bindings: Vec<Option<Ident>>,
+    },
 }
 
 #[derive(Debug)]
@@ -176,10 +224,20 @@ pub enum ExprKind {
     Field(Box<Expr>, Ident),
     /// `base[index]`, or `base[key else fallback]` on a `Map`.
     Index(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
-    Call { callee: Ident, args: Vec<Arg> },
+    Call {
+        callee: Ident,
+        args: Vec<Arg>,
+    },
     /// `recv.name(args)`: a UFCS call, or an enum constructor when `recv` names an enum.
-    MethodCall { recv: Box<Expr>, name: Ident, args: Vec<Arg> },
-    StructLit { name: Ident, fields: Vec<(Ident, Expr)> },
+    MethodCall {
+        recv: Box<Expr>,
+        name: Ident,
+        args: Vec<Arg>,
+    },
+    StructLit {
+        name: Ident,
+        fields: Vec<(Ident, Expr)>,
+    },
     ArrayLit(Vec<Expr>),
     /// `[key: value, ...]`, with at least one entry.
     MapLit(Vec<(Expr, Expr)>),
@@ -188,6 +246,20 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Cast(Box<Expr>, TypeExpr),
+    /// `fn(a, mut b: T): R { ... }`: a closure. The types can be left out
+    /// where the function it is passed to gives them.
+    Closure {
+        params: Vec<ClosureParam>,
+        ret: Option<TypeExpr>,
+        body: Block,
+    },
+}
+
+#[derive(Debug)]
+pub struct ClosureParam {
+    pub name: Ident,
+    pub is_mut: bool,
+    pub ty: Option<TypeExpr>,
 }
 
 #[derive(Debug)]
@@ -239,10 +311,16 @@ impl BinOp {
     }
 
     pub fn is_arithmetic(self) -> bool {
-        matches!(self, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
+        matches!(
+            self,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+        )
     }
 
     pub fn is_comparison(self) -> bool {
-        matches!(self, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+        matches!(
+            self,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        )
     }
 }

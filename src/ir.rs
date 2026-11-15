@@ -57,6 +57,10 @@ pub struct Func {
     /// The key type of every `Map` the body looks a key up in. Each needs its
     /// `hash` and `eq`, which monomorphization finds.
     pub map_keys: Vec<Ty>,
+    /// For a closure: the locals that stand for variables of the function it
+    /// was written in. Each is `by_ref`, and the closure is handed their
+    /// addresses when it is called.
+    pub captures: Option<Vec<LocalId>>,
 }
 
 #[derive(Clone)]
@@ -86,9 +90,18 @@ pub enum StmtKind {
     If(Operand, Vec<Stmt>, Vec<Stmt>),
     Loop(Vec<Stmt>),
     /// Counts `var` from `start` up to but not including `end`.
-    ForRange { var: LocalId, start: Operand, end: Operand, body: Vec<Stmt> },
+    ForRange {
+        var: LocalId,
+        start: Operand,
+        end: Operand,
+        body: Vec<Stmt>,
+    },
     /// Dispatch on an enum tag. Without a default the arms are exhaustive.
-    Switch { tag: Operand, arms: Vec<(usize, Vec<Stmt>)>, default: Option<Vec<Stmt>> },
+    Switch {
+        tag: Operand,
+        arms: Vec<(usize, Vec<Stmt>)>,
+        default: Option<Vec<Stmt>>,
+    },
     Break,
     Continue,
     Return(Option<Operand>),
@@ -131,7 +144,10 @@ pub enum Proj {
     /// An element of an array or `Vec`, or a byte of a `String`, bounds-checked
     /// each time the place is used.
     Index(Operand),
-    Payload { variant: usize, field: usize },
+    Payload {
+        variant: usize,
+        field: usize,
+    },
     /// The value in the box of an `Rc`.
     Deref,
     /// The value under a key of a `Map`. Using the place traps if the key is
@@ -168,13 +184,27 @@ pub enum Rvalue {
     Bin(BinOp, Operand, Operand, Ty),
     Neg(Operand, Ty),
     Not(Operand),
-    Cast { value: Operand, from: Ty, to: Ty },
+    Cast {
+        value: Operand,
+        from: Ty,
+        to: Ty,
+    },
     /// The callee, its type arguments, and the call arguments.
     Call(FuncId, Vec<Ty>, Vec<Arg>),
+    /// A call to the function value at the place.
+    CallValue(Place, Vec<Arg>),
+    /// A function value for a closure: the function its body became, that
+    /// function's type arguments, and the local each capture points at.
+    Closure(FuncId, Vec<Ty>, Vec<LocalId>),
     /// A call to a function that a trait bound requires. The parameter and
     /// return types say which one, once the type parameters in them are
     /// known; monomorphization replaces this with a `Call`.
-    Required { name: String, params: Vec<Ty>, ret: Ty, args: Vec<Arg> },
+    Required {
+        name: String,
+        params: Vec<Ty>,
+        ret: Ty,
+        args: Vec<Arg>,
+    },
     /// The built-in hash of a number, a `bool` or a `String`, as a `u64`.
     Hash(Operand, Ty),
     /// One hash made from two, where the order matters.

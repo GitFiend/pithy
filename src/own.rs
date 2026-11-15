@@ -23,8 +23,15 @@ use crate::ir::*;
 pub fn insert(program: &mut Program) {
     let types = &program.types;
     for f in &mut program.funcs {
+        let mut closures = HashMap::new();
+        find_closures(&f.body, &mut closures);
         let mut cx = Cx {
-            managed: f.locals.iter().map(|l| !l.by_ref && types.managed(&l.ty)).collect(),
+            closures,
+            managed: f
+                .locals
+                .iter()
+                .map(|l| !l.by_ref && types.managed(&l.ty))
+                .collect(),
             is_var: f.locals.iter().map(|l| l.name.is_some()).collect(),
             frames: Vec::new(),
         };
@@ -41,6 +48,9 @@ struct Frame {
 }
 
 struct Cx {
+    /// The locals each closure value reaches through its captures. A call
+    /// that is handed the closure may read or change them.
+    closures: HashMap<LocalId, Vec<LocalId>>,
     /// Whether each local holds a heap handle directly (not through a pointer).
     managed: Vec<bool>,
     /// Whether each local is a source variable rather than a temporary.
@@ -57,6 +67,17 @@ impl Cx {
             .map(|s| {
                 let mut c = HashMap::new();
                 count_stmt(s, &mut c);
+                // A statement that mentions a closure also uses what the
+                // closure captures, and never as a final use to move from.
+                let captured: Vec<LocalId> = c
+                    .keys()
+                    .filter_map(|id| self.closures.get(id))
+                    .flatten()
+                    .copied()
+                    .collect();
+                for id in captured {
+                    *c.entry(id).or_insert(0) += 2;
+                }
                 c
             })
             .collect();
@@ -67,7 +88,10 @@ impl Cx {
             }
         }
 
-        self.frames.push(Frame { owned: Vec::new(), is_loop });
+        self.frames.push(Frame {
+            owned: Vec::new(),
+            is_loop,
+        });
         let mut out = Vec::with_capacity(stmts.len());
         let mut line = 0;
         let mut ends_in_exit = false;
@@ -96,7 +120,9 @@ impl Cx {
                     *then = self.block(take(then), false);
                     *els = self.block(take(els), false);
                 }
-                StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => *body = self.block(take(body), true),
+                StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => {
+                    *body = self.block(take(body), true)
+                }
                 StmtKind::Switch { arms, default, .. } => {
                     for (_, body) in arms {
                         *body = self.block(take(body), false);
@@ -116,7 +142,8 @@ impl Cx {
                         _ => None,
                     };
                     // Returning a local this function owns hands it to the caller.
-                    let moved = returned.filter(|id| self.frames.iter().any(|f| f.owned.contains(id)));
+                    let moved =
+                        returned.filter(|id| self.frames.iter().any(|f| f.owned.contains(id)));
                     if let Some(id) = returned
                         && moved.is_none()
                     {
@@ -143,7 +170,9 @@ impl Cx {
             ends_in_exit = leaves(&stmt);
 
             let declared = match &stmt.kind {
-                StmtKind::Let(id, rv) if self.managed[*id] => Some((*id, matches!(rv, Rvalue::Read(_)))),
+                StmtKind::Let(id, rv) if self.managed[*id] => {
+                    Some((*id, matches!(rv, Rvalue::Read(_))))
+                }
                 _ => None,
             };
             out.push(stmt);
@@ -173,10 +202,38 @@ impl Cx {
         let frame = self.frames.pop().unwrap();
         if !ends_in_exit {
             for id in frame.owned.iter().rev() {
-                out.push(Stmt { kind: StmtKind::Drop(*id), line });
+                out.push(Stmt {
+                    kind: StmtKind::Drop(*id),
+                    line,
+                });
             }
         }
         out
+    }
+}
+
+/// Records the captures of every closure value made in the statements.
+fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Let(id, Rvalue::Closure(_, _, captures)) => {
+                out.insert(*id, captures.clone());
+            }
+            StmtKind::If(_, then, els) => {
+                find_closures(then, out);
+                find_closures(els, out);
+            }
+            StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => find_closures(body, out),
+            StmtKind::Switch { arms, default, .. } => {
+                for (_, body) in arms {
+                    find_closures(body, out);
+                }
+                if let Some(body) = default {
+                    find_closures(body, out);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -201,14 +258,21 @@ fn leaves(stmt: &Stmt) -> bool {
 /// handled separately, because it may move a local of any enclosing block.
 fn consumed(kind: &StmtKind) -> Vec<LocalId> {
     let ops: Vec<&Operand> = match kind {
-        StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op)) | StmtKind::Assign(_, op) | StmtKind::Push(_, op) => {
+        StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op))
+        | StmtKind::Assign(_, op)
+        | StmtKind::Push(_, op) => {
             vec![op]
         }
         StmtKind::MapSet(_, key, value) => vec![key, value],
-        StmtKind::Let(_, Rvalue::MapNew(entries)) => entries.iter().flat_map(|(k, v)| [k, v]).collect(),
+        StmtKind::Let(_, Rvalue::MapNew(entries)) => {
+            entries.iter().flat_map(|(k, v)| [k, v]).collect()
+        }
         StmtKind::Let(
             _,
-            Rvalue::Struct(ops) | Rvalue::Variant(_, ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops),
+            Rvalue::Struct(ops)
+            | Rvalue::Variant(_, ops)
+            | Rvalue::Array(ops)
+            | Rvalue::VecNew(ops),
         ) => ops.iter().collect(),
         _ => Vec::new(),
     };
@@ -244,9 +308,11 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
         | Rvalue::VecRepeat(op, _)
         | Rvalue::RcNew(op) => count_operand(op, c),
         Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
-        Rvalue::Read(place) | Rvalue::Tag(place) | Rvalue::Len(place) | Rvalue::Pop(place) | Rvalue::MapSlots(place) => {
-            count_place(place, c)
-        }
+        Rvalue::Read(place)
+        | Rvalue::Tag(place)
+        | Rvalue::Len(place)
+        | Rvalue::Pop(place)
+        | Rvalue::MapSlots(place) => count_place(place, c),
         Rvalue::MapGet(place, op)
         | Rvalue::MapHas(place, op)
         | Rvalue::MapRemove(place, op)
@@ -265,7 +331,15 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
             count_operand(b, c);
         }
         Rvalue::Str(_) => {}
-        Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
+        Rvalue::Closure(_, _, captures) => {
+            for id in captures {
+                *c.entry(*id).or_insert(0) += 1;
+            }
+        }
+        Rvalue::CallValue(_, args) | Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
+            if let Rvalue::CallValue(place, _) = rv {
+                count_place(place, c);
+            }
             for arg in args {
                 match arg {
                     Arg::Value(op) => count_operand(op, c),
@@ -273,7 +347,10 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
                 }
             }
         }
-        Rvalue::Struct(ops) | Rvalue::Variant(_, ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops) => {
+        Rvalue::Struct(ops)
+        | Rvalue::Variant(_, ops)
+        | Rvalue::Array(ops)
+        | Rvalue::VecNew(ops) => {
             for op in ops {
                 count_operand(op, c);
             }
@@ -305,7 +382,9 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
             count_block(els, c);
         }
         StmtKind::Loop(body) => count_block(body, c),
-        StmtKind::ForRange { start, end, body, .. } => {
+        StmtKind::ForRange {
+            start, end, body, ..
+        } => {
             count_operand(start, c);
             count_operand(end, c);
             count_block(body, c);
@@ -319,7 +398,9 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
                 count_block(body, c);
             }
         }
-        StmtKind::Return(Some(op)) | StmtKind::Print(op, _) | StmtKind::CheckUtf8(op) => count_operand(op, c),
+        StmtKind::Return(Some(op)) | StmtKind::Print(op, _) | StmtKind::CheckUtf8(op) => {
+            count_operand(op, c)
+        }
         StmtKind::Borrow(_, place) => count_place(place, c),
         StmtKind::Retain(id) | StmtKind::Drop(id) => *c.entry(*id).or_insert(0) += 1,
         StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}

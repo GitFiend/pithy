@@ -1,0 +1,45 @@
+struct Holder { f: fn(i32) }                // error: a function type can only be the type of a parameter
+
+fn each(v: Vec<i32>, f: fn(i32)) {
+    for x of v { f(x) }
+}
+
+fn update(mut v: Vec<i32>, f: fn(mut i32)) {
+    for mut x of v { f(mut x) }
+}
+
+fn pick<T>(f: fn(T): bool, v: Vec<T>): i32 { return 0 }
+
+fn leak(f: fn(i32)): fn(i32) {              // error: a function type can only be the type of a parameter
+    let g = f                               // error: a function value can only be called or passed
+    f(1, 2)                                 // error: `f` takes 1 argument(s), but 2 were given
+    f(true)                                 // error: expected `i32`, found `bool`
+    let r = f(1)                            // error: this call returns no value
+    return f                                // error: a function value can only be called or passed
+}
+
+fn nested(f: fn(fn(i32))) {}                // error: a function type can only be the type of a parameter
+
+fn main() {
+    var v: Vec<i32> = [1, 2, 3]
+    let total = 0
+    let c = fn(x: i32) { }                  // error: a closure can only be written as an argument
+    each(v, fn(x) { total += x })           // error: `total` is declared with `let`
+    each(v, fn(x, y) { })                   // error: this closure takes 2 parameter(s), but it is called with 1
+    each(v, fn(mut x) { })                  // error: this parameter is not `mut` where the closure is called
+    update(mut v, fn(x) { })                // error: this parameter is `mut` where the closure is called
+    each(v, fn(x) { return 1 })             // error: this function has no return type
+    each(v, 5)                              // error: expected `fn(i32)`, found `i32`
+    each(v, fn(x: bool) { })                // error: expected `fn(i32)`, found `fn(bool)`
+    update(mut v, fn(mut x) { x += v.len as i32 })      // error: this `mut` argument is borrowed by the closure passed in the same call, which uses `v`
+    print(pick(fn(x) { return true }, v))   // error: cannot tell the type of `x` from the arguments before the closure
+    print(pick(fn(x: i32) { return true }, v))
+    each(v, fn(x) { break })                // error: `break` outside of a loop
+    for x of v {
+        each([1], fn(y) { v.push(y) })      // error: `v` is borrowed by the enclosing `for`
+    }
+    for mut x of v {
+        each([1], fn(y) { print(v.len) })   // error: `v` cannot be used here: the enclosing `for mut` loop is changing it
+    }
+    let n = pick(fn(x: i32): bool { if x > 0 { return true } }, v)      // error: this closure must return a value of type `bool` on every path
+}

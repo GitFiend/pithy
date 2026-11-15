@@ -31,11 +31,19 @@ impl IntTy {
     }
 
     pub fn min(self) -> i128 {
-        if self.signed() { -(1i128 << (self.bits() - 1)) } else { 0 }
+        if self.signed() {
+            -(1i128 << (self.bits() - 1))
+        } else {
+            0
+        }
     }
 
     pub fn max(self) -> i128 {
-        if self.signed() { (1i128 << (self.bits() - 1)) - 1 } else { (1i128 << self.bits()) - 1 }
+        if self.signed() {
+            (1i128 << (self.bits() - 1)) - 1
+        } else {
+            (1i128 << self.bits()) - 1
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -88,12 +96,38 @@ pub enum Ty {
     Map(Rc<Ty>, Rc<Ty>),
     /// One value stored out of line: a handle to a reference-counted box.
     Rc(Rc<Ty>),
+    /// A function passed as an argument: a pointer to its code and one to
+    /// the variables it uses from where it was written.
+    Fn(Rc<FnTy>),
     /// A type parameter of the enclosing declaration, by position, with its name.
     Param(usize, Rc<str>),
     /// The type of an expression that already produced a diagnostic. The type
     /// of an expression never contains it; a hint may, where it stands for a
     /// part that is not known yet.
     Error,
+}
+
+/// The parameter types of a function type, each with whether it is `mut`,
+/// and the return type.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FnTy {
+    pub params: Vec<(Ty, bool)>,
+    pub ret: Ty,
+}
+
+impl FnTy {
+    /// The function type with `f` applied to each type in it.
+    pub fn map(&self, f: impl Fn(&Ty) -> Ty) -> Ty {
+        Ty::Fn(Rc::new(FnTy {
+            params: self.params.iter().map(|(t, m)| (f(t), *m)).collect(),
+            ret: f(&self.ret),
+        }))
+    }
+
+    /// The parameter types and the return type.
+    pub fn parts(&self) -> impl Iterator<Item = &Ty> {
+        self.params.iter().map(|(t, _)| t).chain([&self.ret])
+    }
 }
 
 /// The outermost shape of a type, ignoring type arguments. Functions that
@@ -127,7 +161,7 @@ impl Ty {
             Ty::Array(_, len) => Head::Array(*len),
             Ty::Struct(id, _) => Head::Struct(*id),
             Ty::Enum(id, _) => Head::Enum(*id),
-            Ty::Unit | Ty::Param(..) | Ty::Error => return None,
+            Ty::Unit | Ty::Fn(_) | Ty::Param(..) | Ty::Error => return None,
         })
     }
 
@@ -157,6 +191,7 @@ impl Ty {
             Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(Ty::has_error),
             Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => elem.has_error(),
             Ty::Map(key, value) => key.has_error() || value.has_error(),
+            Ty::Fn(f) => f.parts().any(Ty::has_error),
             _ => false,
         }
     }
@@ -180,6 +215,7 @@ impl Ty {
             Ty::Vec(elem) => Ty::Vec(Rc::new(elem.subst(args))),
             Ty::Rc(inner) => Ty::Rc(Rc::new(inner.subst(args))),
             Ty::Map(key, value) => Ty::Map(Rc::new(key.subst(args)), Rc::new(value.subst(args))),
+            Ty::Fn(f) => f.map(|t| t.subst(args)),
             _ => self.clone(),
         }
     }
@@ -187,9 +223,12 @@ impl Ty {
     /// How deeply type arguments and array elements are nested.
     pub fn depth(&self) -> usize {
         match self {
-            Ty::Struct(_, args) | Ty::Enum(_, args) => 1 + args.iter().map(Ty::depth).max().unwrap_or(0),
+            Ty::Struct(_, args) | Ty::Enum(_, args) => {
+                1 + args.iter().map(Ty::depth).max().unwrap_or(0)
+            }
             Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => 1 + elem.depth(),
             Ty::Map(key, value) => 1 + key.depth().max(value.depth()),
+            Ty::Fn(f) => 1 + f.parts().map(Ty::depth).max().unwrap_or(0),
             _ => 0,
         }
     }
@@ -213,9 +252,23 @@ pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
         (Ty::Struct(p, pargs), Ty::Struct(a, aargs)) | (Ty::Enum(p, pargs), Ty::Enum(a, aargs)) => {
             p == a && pargs.iter().zip(aargs).all(|(x, y)| bind(x, y, bindings))
         }
-        (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => plen == alen && bind(pelem, aelem, bindings),
-        (Ty::Vec(pelem), Ty::Vec(aelem)) | (Ty::Rc(pelem), Ty::Rc(aelem)) => bind(pelem, aelem, bindings),
-        (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings),
+        (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => {
+            plen == alen && bind(pelem, aelem, bindings)
+        }
+        (Ty::Vec(pelem), Ty::Vec(aelem)) | (Ty::Rc(pelem), Ty::Rc(aelem)) => {
+            bind(pelem, aelem, bindings)
+        }
+        (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => {
+            bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings)
+        }
+        (Ty::Fn(p), Ty::Fn(a)) => {
+            p.params.len() == a.params.len()
+                && p.params
+                    .iter()
+                    .zip(&a.params)
+                    .all(|((x, xm), (y, ym))| xm == ym && bind(x, y, bindings))
+                && bind(&p.ret, &a.ret, bindings)
+        }
         _ => pattern == actual,
     }
 }
@@ -233,7 +286,9 @@ pub fn instantiate<'a>(
         return None;
     }
     let mut bindings = vec![None; type_params];
-    let fits = params.zip(want_params).all(|(have, want)| bind(have, want, &mut bindings));
+    let fits = params
+        .zip(want_params)
+        .all(|(have, want)| bind(have, want, &mut bindings));
     if !fits || !bind(ret, want_ret, &mut bindings) {
         return None;
     }
@@ -250,7 +305,10 @@ pub struct Overloads {
 
 impl Overloads {
     pub fn add(&mut self, name: &str, head: Option<Head>, id: usize) {
-        self.by_name.entry(name.to_string()).or_default().push((head, id));
+        self.by_name
+            .entry(name.to_string())
+            .or_default()
+            .push((head, id));
     }
 
     pub fn named(&self, name: &str) -> &[(Option<Head>, usize)] {
@@ -262,13 +320,19 @@ impl Overloads {
         let fns = self.named(name);
         let head = first.head();
         let exact = fns.iter().find(|(h, _)| h.is_some() && *h == head);
-        exact.or_else(|| fns.iter().find(|(h, _)| h.is_none())).map(|(_, id)| *id)
+        exact
+            .or_else(|| fns.iter().find(|(h, _)| h.is_none()))
+            .map(|(_, id)| *id)
     }
 }
 
 /// The parameters of a declaration as types, for use inside that declaration.
 pub fn own_params(names: &[String]) -> Vec<Ty> {
-    names.iter().enumerate().map(|(i, n)| Ty::Param(i, Rc::from(n.as_str()))).collect()
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Ty::Param(i, Rc::from(n.as_str())))
+        .collect()
 }
 
 /// Field and payload types may mention the declaration's type parameters.
@@ -318,6 +382,19 @@ impl TypeTable {
             Ty::Rc(inner) => format!("Rc<{}>", self.name(inner)),
             Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
             Ty::Str => "String".to_string(),
+            Ty::Fn(f) => {
+                let params: Vec<String> = f
+                    .params
+                    .iter()
+                    .map(|(t, m)| format!("{}{}", if *m { "mut " } else { "" }, self.name(t)))
+                    .collect();
+                let ret = if f.ret == Ty::Unit {
+                    String::new()
+                } else {
+                    format!(": {}", self.name(&f.ret))
+                };
+                format!("fn({}){ret}", params.join(", "))
+            }
             Ty::Param(_, name) => name.to_string(),
             Ty::Error => "<error>".to_string(),
         }
@@ -338,10 +415,17 @@ impl TypeTable {
     /// a `Map` or an `Rc` stores its contents out of line, so it has none.
     pub fn members(&self, ty: &Ty) -> Vec<Ty> {
         match ty {
-            Ty::Struct(id, args) => self.structs[*id].fields.iter().map(|(_, t)| t.subst(args)).collect(),
-            Ty::Enum(id, args) => {
-                self.enums[*id].variants.iter().flat_map(|v| &v.payload).map(|t| t.subst(args)).collect()
-            }
+            Ty::Struct(id, args) => self.structs[*id]
+                .fields
+                .iter()
+                .map(|(_, t)| t.subst(args))
+                .collect(),
+            Ty::Enum(id, args) => self.enums[*id]
+                .variants
+                .iter()
+                .flat_map(|v| &v.payload)
+                .map(|t| t.subst(args))
+                .collect(),
             _ => Vec::new(),
         }
     }

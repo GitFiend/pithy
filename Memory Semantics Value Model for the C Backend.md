@@ -6,7 +6,7 @@ Nov 10, 2026 · @Toby · updated Nov 15, 2026 to match the compiler
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 and 2 of the plan are built, and the examples for them use the compiler's syntax. For what is not built yet (closures, `Shared`, `extern`, threads), syntax and names are still placeholders.
+Phases 1 and 2 of the plan and the non-escaping half of phase 3 are built, and the examples for them use the compiler's syntax. For what is not built yet (escaping closures, `Shared`, `extern`, threads), syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and `Rc` own a reference-counted buffer and copy it on write when it is shared.
@@ -183,11 +183,12 @@ At each call site the compiler computes a path for every borrowed argument: a ro
 | `f(mut p, mut p.x)` | Rejected | `p.x` is inside `p` |
 | `f(mut v[i], mut v[j])` | Rejected in v1 | The indices may be equal; use the built-in `swap` |
 | `push(mut v, v[0])` | Accepted | `v[0]` is copied to a temporary before the borrow starts |
-| `update(mut v, () => v.len)` | Rejected | The closure borrows `v` during the call |
+| `update(mut v, fn() { print(v.len) })` | Rejected | The closure borrows `v` during the call |
 
 - Two `mut` arguments with overlapping paths are an error.
 - An immutable argument that overlaps a `mut` argument is copied to a temporary first. Rejecting it would also be sound; copying keeps `v.push(v[0])` legal at the cost of one copy.
-- A non-escaping closure passed in the same call counts as borrowing everything it captures.
+- A non-escaping closure passed in the same call counts as borrowing everything it captures. The check is per variable: a `mut` argument rooted in a captured variable is rejected, even if the closure uses a different field.
+- An immutable argument that a closure in the same call captures is copied to a temporary first, like one that overlaps a `mut` argument. In `each(v, fn(x) { v.push(x) })` the callee iterates `v` as it was.
 - Arguments that are not places, such as `v.len * 2`, are evaluated to temporaries before any borrow starts. Evaluation is left to right.
 
 ### Scoped borrows
@@ -228,11 +229,17 @@ Function-typed parameters are non-escaping by default. The callee may call the c
 
 ```
 var total = 0
-items.forEach((x) => { total += x })          // borrows total for the call
+items.each(fn(x) { total += x })              // borrows total for the call
 
 let state = Shared.new({ count: 0 })
-button.onClick(() => { state.count += 1 })    // copies the Shared handle
+button.on_click(fn() { state.count += 1 })    // copies the Shared handle
 ```
+
+A closure is written `fn(a, b) { ... }`, and a function type `fn(A, mut B): R`. A closure's parameter and return types come from the parameter it is passed to; when the return type is not fixed there, its first `return` decides it. `return` leaves the closure.
+
+Only the non-escaping column is built. Until the other is, a function type can only be the type of a parameter, a closure can only be written as an argument, and a function type cannot take a function. That last limit is what makes it safe for two closures of one call to capture the same variable: neither can run while the other is running.
+
+A closure's captures are checked against the borrows in force where it is written: inside `for x of v`, a closure cannot change `v`, and inside `for mut x of v` it cannot use `v` at all.
 
 Assigning to a captured local inside an escaping closure is an error. This is the place users coming from TypeScript will hit first, so the diagnostic should name the fix: wrap the variable in `Shared`.
 
@@ -265,7 +272,7 @@ push(mut scene.layers[2].sprites, sprite)
 A user type cannot hand out a reference to its interior in v1. It exposes an update function that takes a non-escaping closure with a `mut` parameter.
 
 ```
-cache.update(key, (mut entry) => { entry.hits += 1 })
+cache.update(key, fn(mut entry) { entry.hits += 1 })
 ```
 
 If this proves too limiting, the later fix is a projection declaration: a function that lends a place to its caller for one expression.
@@ -336,7 +343,7 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | Copy | `memcpy` plus a generated `T_retain`; plain data skips the retain |
 | Drop | A generated `T_release`; plain data skips it |
 | Mutation of a copy-on-write type | `T_make_unique(&handle)`, then the write |
-| Non-escaping closure | Function pointer plus a pointer to a stack struct of captured addresses |
+| Non-escaping closure | Function pointer plus a pointer to a stack array of captured addresses; the body is a C function that takes the array first |
 | Escaping closure | Function pointer plus a reference-counted environment |
 | Trap | Call to a `noreturn` handler with file and line |
 
@@ -390,7 +397,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 
 1. **Value core (done).** Primitives, structs, enums and fixed arrays emitted as C. Borrow and `mut` parameters with the call-site overlap check. No heap.
 2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and `Rc`, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
-3. **Closures.** Non-escaping closures that capture by borrow, then escaping closures that capture by copy.
+3. **Closures.** Non-escaping closures that capture by borrow (done), then escaping closures that capture by copy.
 4. **Shared state.** `Shared`, `Weak`, the runtime borrow state, mutable globals, and resource types with `drop`.
 5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.

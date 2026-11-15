@@ -93,6 +93,7 @@ fn area(s: Shape): f32 { ... }
 | `String` | UTF-8 text on the heap. See [String](#string). |
 | `Map<K, V>` | Hash table on the heap. See [Map](#map). |
 | `Rc<T>` | One `T` in a box on the heap. See [Rc](#rc). |
+| `fn(A, mut B): R` | A function passed as an argument. Only a parameter can have this type. See [Closures](#closures). |
 | Structs and enums | Nominal. A type cannot contain itself, except through an `Rc`, a `Vec` or a `Map`. |
 
 Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
@@ -250,6 +251,36 @@ let plain = a as Big            // a copy of the value in the box
 - `==` and `hash` compare and hash the values in the boxes.
 - Freeing a list of any length uses a fixed amount of stack. The `eq` and `hash` the compiler writes still make one nested call per box, so they can run out of stack on a very long list.
 
+### Closures
+
+```
+fn each<T>(v: Vec<T>, f: fn(T)) {
+    for x of v {
+        f(x)
+    }
+}
+
+fn map<T, U>(v: Vec<T>, f: fn(T): U): Vec<U> { ... }
+
+fn update<T>(mut v: Vec<T>, i: usize, f: fn(mut T)) {
+    f(mut v[i])
+}
+
+var total = 0
+each(nums, fn(x) { total += x })            // changes `total` itself
+let doubled = map(nums, fn(x) { return x * 2 })
+update(mut points, 0, fn(mut p) { p.x += 1 })
+```
+
+- A parameter can have a function type: `fn(A, mut B): R`, with the return type left out when there is none. The function calls it like any other function, with `mut` on the arguments for its `mut` parameters.
+- A closure is written `fn(a, b) { ... }` as the argument for such a parameter. The types of its parameters and its return type come from the parameter it is passed to. Either can be written, as in `fn(x: i32): bool { ... }`, which is needed when the arguments before the closure do not settle them.
+- When the return type is not known from the call, the first `return` in the closure decides it.
+- `return` leaves the closure, not the function around it. `break` and `continue` cannot leave a closure.
+- A closure uses the variables around it directly. It can read any of them, and change those declared with `var` or borrowed as `mut`, just as code written in the same place could.
+- A function value cannot outlive the call it is passed to. A function can call its function-typed parameter or pass it on as an argument, and nothing else: it cannot be stored in a variable, a struct or a collection, or returned. A closure cannot be written anywhere but as an argument.
+- A variable that a closure uses cannot also be a `mut` argument of the same call. Passed as an ordinary argument it is copied first, so in `each(v, fn(x) { v.push(x) })` the function goes through `v` as it was.
+- A function type cannot have a function type as a parameter.
+
 ### Generics
 
 ```
@@ -337,6 +368,7 @@ Inference flows from the context into an expression and never from later code:
 - A `let` or `var` without an annotation takes the type of its initializer.
 - A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i32` and a float literal is `f64`.
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
+- A closure takes its parameter types from the function it is passed to, and its return type from there or from its first `return`.
 - A `[...]` literal becomes a `Vec` when the required type is one, and an empty `[]` becomes a `Map` when the required type is one.
 - A `[key: value]` literal takes the types of its keys and values from the required type, or else from its first entry.
 
@@ -362,7 +394,8 @@ Inference flows from the context into an expression and never from later code:
 
 - `Shared`, the one type whose copies see each other's changes.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
-- Closures, modules, `extern` and `unsafe`.
+- Closures that are stored or returned, and passing a named function where a closure is wanted.
+- Modules, `extern` and `unsafe`.
 - Type parameters on a trait.
 - A way to combine hashes in a hand-written `hash`. Arithmetic traps on overflow and there are no bitwise operators, so it can only pass on one hash, for example that of a field or of an array of fields.
 - `if` and `match` as expressions, bitwise operators.

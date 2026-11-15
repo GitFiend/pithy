@@ -190,7 +190,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
     let mut toks: Vec<Token> = Vec::new();
     let mut delims: Vec<u8> = Vec::new();
     let mut dropped_newline = false;
-    let span = |start: usize, end: usize| Span { start: start as u32, end: end as u32 };
+    let span = |start: usize, end: usize| Span {
+        start: start as u32,
+        end: end as u32,
+    };
 
     while i < b.len() {
         let c = b[i];
@@ -198,7 +201,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
         if c == b'\n' {
             let inside_parens = matches!(delims.last(), Some(b'(' | b'['));
             if !inside_parens && toks.last().is_some_and(|t| t.tok.ends_statement()) {
-                toks.push(Token { tok: Tok::Newline, span: span(i, i + 1), after_break: false });
+                toks.push(Token {
+                    tok: Tok::Newline,
+                    span: span(i, i + 1),
+                    after_break: false,
+                });
             } else if !inside_parens && toks.last().is_some_and(|t| t.tok != Tok::Newline) {
                 dropped_newline = true;
             }
@@ -210,11 +217,21 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                 i += 1;
             }
         } else if c == b'"' {
-            let tok = lex_string(src, &mut i).map_err(|(at, len, msg)| Diag::new(span(at, at + len), msg))?;
-            toks.push(Token { tok, span: span(start, i), after_break: take(&mut dropped_newline) });
+            let tok = lex_string(src, &mut i)
+                .map_err(|(at, len, msg)| Diag::new(span(at, at + len), msg))?;
+            toks.push(Token {
+                tok,
+                span: span(start, i),
+                after_break: take(&mut dropped_newline),
+            });
         } else if c.is_ascii_digit() {
-            let tok = lex_number(src, &mut i).map_err(|msg| Diag::new(span(start, i.max(start + 1)), msg))?;
-            toks.push(Token { tok, span: span(start, i), after_break: take(&mut dropped_newline) });
+            let tok = lex_number(src, &mut i)
+                .map_err(|msg| Diag::new(span(start, i.max(start + 1)), msg))?;
+            toks.push(Token {
+                tok,
+                span: span(start, i),
+                after_break: take(&mut dropped_newline),
+            });
         } else if c == b'_' || c.is_ascii_alphabetic() {
             while i < b.len() && (b[i] == b'_' || b[i].is_ascii_alphanumeric()) {
                 i += 1;
@@ -225,7 +242,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                 .find(|(k, _)| *k == word)
                 .map(|(_, t)| t.clone())
                 .unwrap_or_else(|| Tok::Ident(word.to_string()));
-            toks.push(Token { tok, span: span(start, i), after_break: take(&mut dropped_newline) });
+            toks.push(Token {
+                tok,
+                span: span(start, i),
+                after_break: take(&mut dropped_newline),
+            });
         } else if let Some((text, tok)) = PUNCT.iter().find(|(p, _)| src[i..].starts_with(p)) {
             match c {
                 b'(' | b'[' | b'{' => delims.push(c),
@@ -235,7 +256,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                 _ => {}
             }
             i += text.len();
-            toks.push(Token { tok: tok.clone(), span: span(start, i), after_break: take(&mut dropped_newline) });
+            toks.push(Token {
+                tok: tok.clone(),
+                span: span(start, i),
+                after_break: take(&mut dropped_newline),
+            });
         } else {
             let ch = src[i..].chars().next().unwrap();
             return Err(Diag::new(
@@ -244,7 +269,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             ));
         }
     }
-    toks.push(Token { tok: Tok::Eof, span: span(b.len(), b.len()), after_break: dropped_newline });
+    toks.push(Token {
+        tok: Tok::Eof,
+        span: span(b.len(), b.len()),
+        after_break: dropped_newline,
+    });
     Ok(toks)
 }
 
@@ -323,7 +352,9 @@ fn lex_number(src: &str, i: &mut usize) -> Result<Tok, String> {
             }
         }
     }
-    if b.get(*i).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') {
+    if b.get(*i)
+        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+    {
         while *i < b.len() && (b[*i].is_ascii_alphanumeric() || b[*i] == b'_') {
             *i += 1;
         }

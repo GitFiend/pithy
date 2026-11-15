@@ -20,7 +20,12 @@ pub fn parse_prelude(toks: Vec<Token>) -> (Module, Vec<Diag>) {
 }
 
 fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
-    let mut p = Parser { toks, pos: 0, no_struct_lit: false, bodiless_fns };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        no_struct_lit: false,
+        bodiless_fns,
+    };
     let mut items = Vec::new();
     let mut diags = Vec::new();
     loop {
@@ -36,7 +41,10 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
                 if p.pos == start {
                     p.bump();
                 }
-                while !matches!(p.peek(), Tok::Fn | Tok::Struct | Tok::Enum | Tok::Trait | Tok::Eof) {
+                while !matches!(
+                    p.peek(),
+                    Tok::Fn | Tok::Struct | Tok::Enum | Tok::Trait | Tok::Eof
+                ) {
                     p.bump();
                 }
             }
@@ -73,7 +81,10 @@ impl Parser {
     }
 
     fn span_from(&self, start: Span) -> Span {
-        Span { start: start.start, end: self.prev_end().max(start.end) }
+        Span {
+            start: start.start,
+            end: self.prev_end().max(start.end),
+        }
     }
 
     fn bump(&mut self) -> Token {
@@ -150,7 +161,11 @@ impl Parser {
                     self.expect(Tok::Colon)?;
                     fields.push((field, self.type_expr()?));
                 }
-                Ok(Item::Struct(StructDecl { name, type_params, fields }))
+                Ok(Item::Struct(StructDecl {
+                    name,
+                    type_params,
+                    fields,
+                }))
             }
             Tok::Enum => {
                 self.bump();
@@ -173,17 +188,34 @@ impl Parser {
                             }
                         }
                     }
-                    variants.push(VariantDecl { name: variant, payload });
+                    variants.push(VariantDecl {
+                        name: variant,
+                        payload,
+                    });
                 }
-                Ok(Item::Enum(EnumDecl { name, type_params, variants }))
+                Ok(Item::Enum(EnumDecl {
+                    name,
+                    type_params,
+                    variants,
+                }))
             }
             Tok::Fn => {
                 self.bump();
                 let name = self.ident("a function name")?;
                 let type_params = self.type_params()?;
                 let (params, ret) = self.params_and_return()?;
-                let body = if self.bodiless_fns && *self.peek() != Tok::LBrace { None } else { Some(self.block()?) };
-                Ok(Item::Func(FuncDecl { name, type_params, params, ret, body }))
+                let body = if self.bodiless_fns && *self.peek() != Tok::LBrace {
+                    None
+                } else {
+                    Some(self.block()?)
+                };
+                Ok(Item::Func(FuncDecl {
+                    name,
+                    type_params,
+                    params,
+                    ret,
+                    body,
+                }))
             }
             Tok::Trait => {
                 self.bump();
@@ -201,7 +233,11 @@ impl Parser {
                     if *self.peek() == Tok::LBrace {
                         return Err(Diag::new(self.span(), "a function in a trait has no body"));
                     }
-                    funcs.push(TraitFunc { name: fname, params, ret });
+                    funcs.push(TraitFunc {
+                        name: fname,
+                        params,
+                        ret,
+                    });
                 }
                 Ok(Item::Trait(TraitDecl { name, funcs }))
             }
@@ -234,7 +270,11 @@ impl Parser {
                 self.expect(Tok::Comma)?;
             }
         }
-        let ret = if self.eat(&Tok::Colon) { Some(self.type_expr()?) } else { None };
+        let ret = if self.eat(&Tok::Colon) {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
         Ok((params, ret))
     }
 
@@ -244,7 +284,11 @@ impl Parser {
         if self.eat(&Tok::Lt) {
             while !self.eat(&Tok::Gt) {
                 let name = self.ident("a type parameter name")?;
-                let bounds = if self.eat(&Tok::Colon) { self.bounds()? } else { Vec::new() };
+                let bounds = if self.eat(&Tok::Colon) {
+                    self.bounds()?
+                } else {
+                    Vec::new()
+                };
                 params.push(TypeParam { name, bounds });
                 if *self.peek() != Tok::Gt {
                     self.expect(Tok::Comma)?;
@@ -286,6 +330,23 @@ impl Parser {
             let len = self.array_len()?;
             self.expect(Tok::RBracket)?;
             Ok(TypeExpr::Array(Box::new(elem), len, self.span_from(start)))
+        } else if *self.peek() == Tok::Fn {
+            let start = self.bump().span;
+            self.expect(Tok::LParen)?;
+            let mut params = Vec::new();
+            while !self.eat(&Tok::RParen) {
+                let is_mut = self.eat(&Tok::Mut);
+                params.push((self.type_expr()?, is_mut));
+                if *self.peek() != Tok::RParen {
+                    self.expect(Tok::Comma)?;
+                }
+            }
+            let ret = if self.eat(&Tok::Colon) {
+                Some(Box::new(self.type_expr()?))
+            } else {
+                None
+            };
+            Ok(TypeExpr::Fn(params, ret, self.span_from(start)))
         } else {
             let name = self.ident("a type")?;
             let mut args = Vec::new();
@@ -302,8 +363,18 @@ impl Parser {
                 let next = &mut self.toks[self.pos];
                 if next.after_break {
                     next.after_break = false;
-                    let span = Span { start: next.span.start, end: next.span.start };
-                    self.toks.insert(self.pos, Token { tok: Tok::Newline, span, after_break: false });
+                    let span = Span {
+                        start: next.span.start,
+                        end: next.span.start,
+                    };
+                    self.toks.insert(
+                        self.pos,
+                        Token {
+                            tok: Tok::Newline,
+                            span,
+                            after_break: false,
+                        },
+                    );
                 }
             }
             Ok(TypeExpr::Name(name, args))
@@ -336,7 +407,10 @@ impl Parser {
             }
         }
         self.no_struct_lit = saved;
-        Ok(Block { stmts, span: self.span_from(start) })
+        Ok(Block {
+            stmts,
+            span: self.span_from(start),
+        })
     }
 
     fn stmt(&mut self) -> PResult<Stmt> {
@@ -367,21 +441,43 @@ impl Parser {
                     self.expect(Tok::Of)?;
                     let iter = self.head_expr()?;
                     let body = self.block()?;
-                    let kind = StmtKind::ForMap { key: var, value, is_mut, iter, body };
-                    return Ok(Stmt { kind, span: self.span_from(start) });
+                    let kind = StmtKind::ForMap {
+                        key: var,
+                        value,
+                        is_mut,
+                        iter,
+                        body,
+                    };
+                    return Ok(Stmt {
+                        kind,
+                        span: self.span_from(start),
+                    });
                 }
                 self.expect(Tok::Of)?;
                 let start = self.head_expr()?;
                 if self.eat(&Tok::DotDot) {
                     if is_mut {
-                        return Err(Diag::new(mut_span, "the variable of a range loop cannot be `mut`"));
+                        return Err(Diag::new(
+                            mut_span,
+                            "the variable of a range loop cannot be `mut`",
+                        ));
                     }
                     let end = self.head_expr()?;
                     let body = self.block()?;
-                    StmtKind::For { var, start, end, body }
+                    StmtKind::For {
+                        var,
+                        start,
+                        end,
+                        body,
+                    }
                 } else {
                     let body = self.block()?;
-                    StmtKind::ForEach { var, is_mut, iter: start, body }
+                    StmtKind::ForEach {
+                        var,
+                        is_mut,
+                        iter: start,
+                        body,
+                    }
                 }
             }
             Tok::Match => {
@@ -400,11 +496,18 @@ impl Parser {
                     let body = self.block()?;
                     arms.push(Arm { pat, body });
                 }
-                StmtKind::Match { scrutinee, is_mut, arms }
+                StmtKind::Match {
+                    scrutinee,
+                    is_mut,
+                    arms,
+                }
             }
             Tok::Return => {
                 self.bump();
-                if matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::RBrace | Tok::Eof) {
+                if matches!(
+                    self.peek(),
+                    Tok::Newline | Tok::Semi | Tok::RBrace | Tok::Eof
+                ) {
                     StmtKind::Return(None)
                 } else {
                     StmtKind::Return(Some(self.expr()?))
@@ -439,7 +542,10 @@ impl Parser {
                 }
             }
         };
-        Ok(Stmt { kind, span: self.span_from(start) })
+        Ok(Stmt {
+            kind,
+            span: self.span_from(start),
+        })
     }
 
     fn let_stmt(&mut self) -> PResult<StmtKind> {
@@ -450,17 +556,32 @@ impl Parser {
             self.expect(Tok::Eq)?;
             let init = self.expr()?;
             if *self.peek() != Tok::Else {
-                return self.unexpected("`else` (a pattern in `let` or `var` needs an `else` block)");
+                return self
+                    .unexpected("`else` (a pattern in `let` or `var` needs an `else` block)");
             }
             self.bump();
             let else_block = self.block()?;
-            return Ok(StmtKind::LetElse { pat, mutable, init, else_block });
+            return Ok(StmtKind::LetElse {
+                pat,
+                mutable,
+                init,
+                else_block,
+            });
         }
         let name = self.ident("a variable name")?;
-        let ty = if self.eat(&Tok::Colon) { Some(self.type_expr()?) } else { None };
+        let ty = if self.eat(&Tok::Colon) {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
         self.expect(Tok::Eq)?;
         let init = self.expr()?;
-        Ok(StmtKind::Let { name, mutable, ty, init })
+        Ok(StmtKind::Let {
+            name,
+            mutable,
+            ty,
+            init,
+        })
     }
 
     fn if_stmt(&mut self) -> PResult<StmtKind> {
@@ -478,7 +599,10 @@ impl Parser {
                 let start = self.span();
                 let kind = self.if_stmt()?;
                 let span = self.span_from(start);
-                Some(Block { stmts: vec![Stmt { kind, span }], span })
+                Some(Block {
+                    stmts: vec![Stmt { kind, span }],
+                    span,
+                })
             } else {
                 Some(self.block()?)
             }
@@ -492,7 +616,10 @@ impl Parser {
         let start = self.span();
         let first = self.ident("a pattern")?;
         if first.name == "_" {
-            return Ok(Pattern { kind: PatKind::Wildcard, span: first.span });
+            return Ok(Pattern {
+                kind: PatKind::Wildcard,
+                span: first.span,
+            });
         }
         self.expect(Tok::Dot)?;
         let variant = self.ident("a variant name")?;
@@ -507,7 +634,11 @@ impl Parser {
             }
         }
         Ok(Pattern {
-            kind: PatKind::Variant { enum_name: first, variant, bindings },
+            kind: PatKind::Variant {
+                enum_name: first,
+                variant,
+                bindings,
+            },
             span: self.span_from(start),
         })
     }
@@ -559,9 +690,15 @@ impl Parser {
             let op_span = self.bump().span;
             let rhs = self.binary(prec + 1)?;
             let span = lhs.span.to(rhs.span);
-            lhs = Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span };
+            lhs = Expr {
+                kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
+                span,
+            };
             if op.is_comparison()
-                && matches!(self.peek(), Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge)
+                && matches!(
+                    self.peek(),
+                    Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge
+                )
             {
                 return Err(Diag::new(
                     op_span.to(self.span()),
@@ -579,7 +716,10 @@ impl Parser {
         while self.eat(&Tok::As) {
             let ty = self.type_expr()?;
             let span = self.span_from(e.span);
-            e = Expr { kind: ExprKind::Cast(Box::new(e), ty), span };
+            e = Expr {
+                kind: ExprKind::Cast(Box::new(e), ty),
+                span,
+            };
         }
         Ok(e)
     }
@@ -593,7 +733,10 @@ impl Parser {
         let start = self.bump().span;
         let operand = self.unary()?;
         let span = start.to(operand.span);
-        Ok(Expr { kind: ExprKind::Unary(op, Box::new(operand)), span })
+        Ok(Expr {
+            kind: ExprKind::Unary(op, Box::new(operand)),
+            span,
+        })
     }
 
     fn postfix(&mut self) -> PResult<Expr> {
@@ -604,7 +747,11 @@ impl Parser {
                 let name = self.ident("a field or function name")?;
                 let kind = if *self.peek() == Tok::LParen {
                     let args = self.args()?;
-                    ExprKind::MethodCall { recv: Box::new(e), name, args }
+                    ExprKind::MethodCall {
+                        recv: Box::new(e),
+                        name,
+                        args,
+                    }
                 } else {
                     ExprKind::Field(Box::new(e), name)
                 };
@@ -616,10 +763,17 @@ impl Parser {
                 self.bump();
                 let index = self.nested_expr()?;
                 // `map[key else fallback]`
-                let fallback = if self.eat(&Tok::Else) { Some(Box::new(self.nested_expr()?)) } else { None };
+                let fallback = if self.eat(&Tok::Else) {
+                    Some(Box::new(self.nested_expr()?))
+                } else {
+                    None
+                };
                 self.expect(Tok::RBracket)?;
                 let span = self.span_from(e.span);
-                e = Expr { kind: ExprKind::Index(Box::new(e), Box::new(index), fallback), span };
+                e = Expr {
+                    kind: ExprKind::Index(Box::new(e), Box::new(index), fallback),
+                    span,
+                };
                 continue;
             }
             return Ok(e);
@@ -667,7 +821,10 @@ impl Parser {
                 let span = self.bump().span;
                 if *self.peek() == Tok::LParen {
                     let args = self.args()?;
-                    ExprKind::Call { callee: Ident { name, span }, args }
+                    ExprKind::Call {
+                        callee: Ident { name, span },
+                        args,
+                    }
                 } else if *self.peek() == Tok::LBrace && !self.no_struct_lit {
                     self.bump();
                     let saved = std::mem::replace(&mut self.no_struct_lit, false);
@@ -682,16 +839,53 @@ impl Parser {
                         fields.push((field, self.expr()?));
                     }
                     self.no_struct_lit = saved;
-                    ExprKind::StructLit { name: Ident { name, span }, fields }
+                    ExprKind::StructLit {
+                        name: Ident { name, span },
+                        fields,
+                    }
                 } else {
                     ExprKind::Name(name)
+                }
+            }
+            Tok::Fn => {
+                self.bump();
+                self.expect(Tok::LParen)?;
+                let mut params = Vec::new();
+                while !self.eat(&Tok::RParen) {
+                    let is_mut = self.eat(&Tok::Mut);
+                    let name = self.ident("a parameter name")?;
+                    let ty = if self.eat(&Tok::Colon) {
+                        Some(self.type_expr()?)
+                    } else {
+                        None
+                    };
+                    params.push(ClosureParam { name, is_mut, ty });
+                    if *self.peek() != Tok::RParen {
+                        self.expect(Tok::Comma)?;
+                    }
+                }
+                let ret = if self.eat(&Tok::Colon) {
+                    Some(self.type_expr()?)
+                } else {
+                    None
+                };
+                let saved = std::mem::replace(&mut self.no_struct_lit, false);
+                let body = self.block();
+                self.no_struct_lit = saved;
+                ExprKind::Closure {
+                    params,
+                    ret,
+                    body: body?,
                 }
             }
             Tok::LParen => {
                 self.bump();
                 let inner = self.nested_expr()?;
                 self.expect(Tok::RParen)?;
-                return Ok(Expr { kind: inner.kind, span: self.span_from(start) });
+                return Ok(Expr {
+                    kind: inner.kind,
+                    span: self.span_from(start),
+                });
             }
             Tok::LBracket => {
                 self.bump();
@@ -735,6 +929,9 @@ impl Parser {
             }
             _ => return self.unexpected("an expression"),
         };
-        Ok(Expr { kind, span: self.span_from(start) })
+        Ok(Expr {
+            kind,
+            span: self.span_from(start),
+        })
     }
 }

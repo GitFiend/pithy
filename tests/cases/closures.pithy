@@ -1,0 +1,144 @@
+// Closures passed to function-typed parameters. They use the variables around
+// them directly, for as long as the call lasts.
+struct Point { x: i32, y: i32 }
+
+fn each<T>(v: Vec<T>, f: fn(T)) {
+    for x of v {
+        f(x)
+    }
+}
+
+fn map<T, U>(v: Vec<T>, f: fn(T): U): Vec<U> {
+    var out: Vec<U> = []
+    for x of v {
+        out.push(f(x))
+    }
+    return out
+}
+
+fn filter<T>(v: Vec<T>, keep: fn(T): bool): Vec<T> {
+    var out: Vec<T> = []
+    // The closure is passed on to another function.
+    each(v, fn(x) {
+        if keep(x) { out.push(x) }
+    })
+    return out
+}
+
+fn update<T>(mut v: Vec<T>, i: usize, f: fn(mut T)) {
+    f(mut v[i])
+}
+
+fn twice(f: fn()) {
+    f()
+    f()
+}
+
+fn apply(x: i32, f: fn(i32): i32): i32 {
+    return f(x)
+}
+
+fn fold<T, A>(v: Vec<T>, start: A, f: fn(A, T): A): A {
+    var acc = start
+    for x of v {
+        acc = f(acc, x)
+    }
+    return acc
+}
+
+fn count_where<K: Eq + Hash, V>(m: Map<K, V>, f: fn(K, V): bool): i32 {
+    var n = 0
+    for k, v of m {
+        if f(k, v) { n += 1 }
+    }
+    return n
+}
+
+fn main() {
+    let nums: Vec<i32> = [1, 2, 3, 4]
+
+    // A captured `var` is changed in place.
+    var total = 0
+    each(nums, fn(x) { total += x })
+    print(total)                    // expect: 10
+
+    // The return type comes from the first `return`.
+    let doubled = map(nums, fn(x) { return x * 2 })
+    print(doubled[3])               // expect: 8
+    let big = map(nums, fn(x) { return x as i64 * 1000000000000 })
+    print(big[1])                   // expect: 2000000000000
+    let names = map(nums, fn(x): String {
+        if x % 2 == 0 { return "even" }
+        return "odd"
+    })
+    print(names[0] + names[1])      // expect: oddeven
+
+    let evens = filter(nums, fn(x) { return x % 2 == 0 })
+    print(evens.len)                // expect: 2
+    print(evens[1])                 // expect: 4
+
+    // A `mut` parameter is the value itself.
+    var points: Vec<Point> = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+    let shift = 10
+    update(mut points, 1, fn(mut p) {
+        p.x += shift
+        p = Point { x: p.x, y: 0 }
+    })
+    print(points[1].x)              // expect: 13
+    print(points[1].y)              // expect: 0
+
+    // Captured heap values: read, changed, and replaced.
+    var log: Vec<String> = []
+    var text = "a"
+    twice(fn() {
+        log.push(text)
+        text += "b"
+    })
+    print(log.len)                  // expect: 2
+    print(log[1])                   // expect: ab
+    print(text)                     // expect: abb
+
+    // The function sees the argument as it was, whatever the closure does.
+    var grow: Vec<i32> = [1, 2, 3]
+    each(grow, fn(x) { grow.push(x * 10) })
+    print(grow.len)                 // expect: 6
+    print(grow[5])                  // expect: 30
+
+    // A closure in a closure reaches the outermost variables.
+    var hits = 0
+    twice(fn() {
+        let step = 2
+        twice(fn() { hits += step })
+    })
+    print(hits)                     // expect: 8
+
+    // `return` leaves the closure, not the function around it.
+    print(apply(5, fn(x) {
+        if x > 3 { return x - 3 }
+        return x
+    }))                             // expect: 2
+    print(fold(nums, 100, fn(acc, x) { return acc - x }))       // expect: 90
+    let joined = fold(nums, "", fn(acc: String, x) {
+        if x % 2 == 0 { return acc + "e" }
+        return acc + "o"
+    })
+    print(joined)                   // expect: oeoe
+
+    let ages = ["ann": 31, "bo": 27, "cy": 40]
+    let limit = 30
+    print(count_where(ages, fn(name, age) { return age > limit && name != "cy" }))     // expect: 1
+
+    // Captures inside loops and `match mut`.
+    var grid: Vec<Vec<i32>> = [[1, 2], [3, 4]]
+    for mut row of grid {
+        each([0, 1], fn(i) { row[i] *= 2 })
+    }
+    print(grid[1][1])               // expect: 8
+    var best = Option.Some(3)
+    match mut best {
+        Option.Some(b) => { each(nums, fn(x) { if x > b { b = x } }) }
+        Option.None => {}
+    }
+    let Option.Some(b) = best else { return }
+    print(b)                        // expect: 4
+}

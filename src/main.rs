@@ -49,7 +49,8 @@ fn run() -> Result<ExitCode, String> {
         return Err(USAGE.to_string());
     };
 
-    let src = fs::read_to_string(&input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+    let src =
+        fs::read_to_string(&input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
     let c_source = pithy::compile(&input.to_string_lossy(), &src)?;
 
     match command.as_str() {
@@ -88,7 +89,9 @@ fn cc(c_source: &str, exe: &Path, sanitize: bool) -> Result<(), String> {
     let _ = fs::remove_file(&c_path);
     match status {
         Ok(s) if s.success() => Ok(()),
-        Ok(_) => Err("the C compiler rejected the generated code; this is a bug in pithy".to_string()),
+        Ok(_) => {
+            Err("the C compiler rejected the generated code; this is a bug in pithy".to_string())
+        }
         Err(e) => Err(format!("cannot run the C compiler `{compiler}`: {e}")),
     }
 }

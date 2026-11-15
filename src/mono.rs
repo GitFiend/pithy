@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 use std::mem::take;
 
+use crate::ast::BinOp;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
-use crate::ast::BinOp;
 use crate::types::{IntTy, Overloads, Ty, TypeTable, instantiate};
 
 /// A generic function that calls itself with an ever larger type would need
@@ -47,19 +47,34 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
             if m.key_fns.contains_key(&key) {
                 continue;
             }
-            let (hash, hash_args) = m.required("hash", std::slice::from_ref(&key), &Ty::Int(IntTy::U64));
+            let (hash, hash_args) =
+                m.required("hash", std::slice::from_ref(&key), &Ty::Int(IntTy::U64));
             let (eq, eq_args) = m.required("eq", &[key.clone(), key.clone()], &Ty::Bool);
-            let fns = KeyFns { hash: m.instance(hash, hash_args), eq: m.instance(eq, eq_args) };
+            let fns = KeyFns {
+                hash: m.instance(hash, hash_args),
+                eq: m.instance(eq, eq_args),
+            };
             m.key_fns.insert(key, fns);
         }
         let span = f.span;
         retarget_calls(&mut f.body, &mut |rv| {
-            if let Rvalue::Required { name, params, ret, args: call_args } = rv {
+            if let Rvalue::Required {
+                name,
+                params,
+                ret,
+                args: call_args,
+            } = rv
+            {
                 let params: Vec<Ty> = params.iter().map(|t| t.subst(&args)).collect();
                 let (callee, type_args) = m.required(name, &params, &ret.subst(&args));
                 *rv = Rvalue::Call(callee, type_args, take(call_args));
             }
-            let Rvalue::Call(callee, type_args, _) = rv else { return Ok(()) };
+            // A closure's function is compiled for the same types as the
+            // function it was written in.
+            let (Rvalue::Call(callee, type_args, _) | Rvalue::Closure(callee, type_args, _)) = rv
+            else {
+                return Ok(());
+            };
             let key: Vec<Ty> = type_args.iter().map(|t| t.subst(&args)).collect();
             if key.iter().any(|t| t.depth() > MAX_TYPE_DEPTH) {
                 let msg = format!(
@@ -107,7 +122,10 @@ impl Mono<'_> {
     /// The instance of a source for the type arguments. A new one is made later.
     fn instance(&mut self, source: FuncId, type_args: Vec<Ty>) -> FuncId {
         let next = self.out.len();
-        let id = *self.instances.entry((source, type_args.clone())).or_insert(next);
+        let id = *self
+            .instances
+            .entry((source, type_args.clone()))
+            .or_insert(next);
         if id == next {
             self.out.push(None);
             self.work.push((source, type_args));
@@ -153,23 +171,48 @@ fn type_args_for(f: &Func, params: &[Ty], ret: &Ty) -> Vec<Ty> {
 /// A `Map` gets only `eq`: two are equal when they have the same number of
 /// entries and each key of one has an equal value in the other.
 fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
-    let (u64_ty, usize_ty, tag_ty) = (Ty::Int(IntTy::U64), Ty::Int(IntTy::Usize), Ty::Int(IntTy::U32));
+    let (u64_ty, usize_ty, tag_ty) = (
+        Ty::Int(IntTy::U64),
+        Ty::Int(IntTy::Usize),
+        Ty::Int(IntTy::U32),
+    );
     let arity = if is_hash { 1 } else { 2 };
-    let mut d = Derive { locals: Vec::new(), is_hash, arity, acc: 0 };
+    let mut d = Derive {
+        locals: Vec::new(),
+        is_hash,
+        arity,
+        acc: 0,
+    };
     for _ in 0..arity {
         d.local(ty);
     }
-    let param = |local| Place { local, proj: Vec::new() };
+    let param = |local| Place {
+        local,
+        proj: Vec::new(),
+    };
     let mut body = Vec::new();
     let mut map_keys = Vec::new();
     // Stops comparing when two tags or lengths differ, or starts the hash with one.
     let start = |d: &mut Derive, body: &mut Vec<Stmt>, parts: &[Operand], part_ty: &Ty| {
         if is_hash {
-            d.acc = d.bind(body, &u64_ty, Rvalue::Hash(parts[0].clone(), part_ty.clone()));
+            d.acc = d.bind(
+                body,
+                &u64_ty,
+                Rvalue::Hash(parts[0].clone(), part_ty.clone()),
+            );
         } else {
-            let rv = Rvalue::Bin(BinOp::Ne, parts[0].clone(), parts[1].clone(), part_ty.clone());
+            let rv = Rvalue::Bin(
+                BinOp::Ne,
+                parts[0].clone(),
+                parts[1].clone(),
+                part_ty.clone(),
+            );
             let differ = d.bind(body, &Ty::Bool, rv);
-            body.push(stmt(StmtKind::If(Operand::Local(differ), vec![return_false()], Vec::new())));
+            body.push(stmt(StmtKind::If(
+                Operand::Local(differ),
+                vec![return_false()],
+                Vec::new(),
+            )));
         }
     };
     match ty {
@@ -182,27 +225,38 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
             }
         }
         Ty::Enum(id, args) => {
-            let tags: Vec<Operand> =
-                (0..arity).map(|p| Operand::Local(d.bind(&mut body, &tag_ty, Rvalue::Tag(param(p))))).collect();
+            let tags: Vec<Operand> = (0..arity)
+                .map(|p| Operand::Local(d.bind(&mut body, &tag_ty, Rvalue::Tag(param(p)))))
+                .collect();
             start(&mut d, &mut body, &tags, &tag_ty);
             let mut arms = Vec::new();
             for (variant, def) in types.enums[*id].variants.iter().enumerate() {
                 let mut arm = Vec::new();
                 for (field, payload) in def.payload.iter().enumerate() {
-                    d.member(&mut arm, &payload.subst(args), Proj::Payload { variant, field });
+                    d.member(
+                        &mut arm,
+                        &payload.subst(args),
+                        Proj::Payload { variant, field },
+                    );
                 }
                 if !arm.is_empty() {
                     arms.push((variant, arm));
                 }
             }
             if !arms.is_empty() {
-                body.push(stmt(StmtKind::Switch { tag: tags[0].clone(), arms, default: Some(Vec::new()) }));
+                body.push(stmt(StmtKind::Switch {
+                    tag: tags[0].clone(),
+                    arms,
+                    default: Some(Vec::new()),
+                }));
             }
         }
         Ty::Array(elem, _) | Ty::Vec(elem) => {
             let lens: Vec<Operand> = match ty {
                 Ty::Array(_, len) => vec![Operand::Int(*len as i128, IntTy::Usize); arity],
-                _ => (0..arity).map(|p| Operand::Local(d.bind(&mut body, &usize_ty, Rvalue::Len(param(p))))).collect(),
+                _ => (0..arity)
+                    .map(|p| Operand::Local(d.bind(&mut body, &usize_ty, Rvalue::Len(param(p)))))
+                    .collect(),
             };
             // Arrays of one type always have the same length.
             if is_hash || matches!(ty, Ty::Vec(_)) {
@@ -212,7 +266,12 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
             let mut each = Vec::new();
             d.member(&mut each, elem, Proj::Index(Operand::Local(index)));
             let start = Operand::Int(0, IntTy::Usize);
-            body.push(stmt(StmtKind::ForRange { var: index, start, end: lens[0].clone(), body: each }));
+            body.push(stmt(StmtKind::ForRange {
+                var: index,
+                start,
+                end: lens[0].clone(),
+                body: each,
+            }));
         }
         Ty::Rc(inner) => {
             if is_hash {
@@ -221,31 +280,66 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
             d.member(&mut body, inner, Proj::Deref);
         }
         Ty::Map(key, value) if !is_hash => {
-            let lens: Vec<Operand> =
-                (0..2).map(|p| Operand::Local(d.bind(&mut body, &usize_ty, Rvalue::Len(param(p))))).collect();
+            let lens: Vec<Operand> = (0..2)
+                .map(|p| Operand::Local(d.bind(&mut body, &usize_ty, Rvalue::Len(param(p)))))
+                .collect();
             start(&mut d, &mut body, &lens, &usize_ty);
             let slots = d.bind(&mut body, &usize_ty, Rvalue::MapSlots(param(0)));
             let index = d.local(&usize_ty);
             let slot = Operand::Local(index);
             let mut each = Vec::new();
-            let live = d.bind(&mut each, &Ty::Bool, Rvalue::MapLive(param(0), slot.clone()));
-            each.push(stmt(StmtKind::If(Operand::Local(live), Vec::new(), vec![stmt(StmtKind::Continue)])));
-            let entry_key = Place { local: 0, proj: vec![Proj::SlotKey(slot.clone())] };
+            let live = d.bind(
+                &mut each,
+                &Ty::Bool,
+                Rvalue::MapLive(param(0), slot.clone()),
+            );
+            each.push(stmt(StmtKind::If(
+                Operand::Local(live),
+                Vec::new(),
+                vec![stmt(StmtKind::Continue)],
+            )));
+            let entry_key = Place {
+                local: 0,
+                proj: vec![Proj::SlotKey(slot.clone())],
+            };
             let entry_key = Operand::Local(d.bind(&mut each, key, Rvalue::Read(entry_key)));
-            let has = d.bind(&mut each, &Ty::Bool, Rvalue::MapHas(param(1), entry_key.clone()));
-            each.push(stmt(StmtKind::If(Operand::Local(has), Vec::new(), vec![return_false()])));
+            let has = d.bind(
+                &mut each,
+                &Ty::Bool,
+                Rvalue::MapHas(param(1), entry_key.clone()),
+            );
+            each.push(stmt(StmtKind::If(
+                Operand::Local(has),
+                Vec::new(),
+                vec![return_false()],
+            )));
             let values = vec![
-                Place { local: 0, proj: vec![Proj::SlotValue(slot)] },
-                Place { local: 1, proj: vec![Proj::Key(entry_key)] },
+                Place {
+                    local: 0,
+                    proj: vec![Proj::SlotValue(slot)],
+                },
+                Place {
+                    local: 1,
+                    proj: vec![Proj::Key(entry_key)],
+                },
             ];
             d.compare(&mut each, value, values);
             let start = Operand::Int(0, IntTy::Usize);
-            body.push(stmt(StmtKind::ForRange { var: index, start, end: Operand::Local(slots), body: each }));
+            body.push(stmt(StmtKind::ForRange {
+                var: index,
+                start,
+                end: Operand::Local(slots),
+                body: each,
+            }));
             map_keys.push((**key).clone());
         }
         _ => unreachable!("this type has no derived `eq` or `hash`"),
     }
-    let result = if is_hash { Operand::Local(d.acc) } else { Operand::Bool(true) };
+    let result = if is_hash {
+        Operand::Local(d.acc)
+    } else {
+        Operand::Bool(true)
+    };
     body.push(stmt(StmtKind::Return(Some(result))));
     Func {
         name: if is_hash { "hash" } else { "eq" }.to_string(),
@@ -259,6 +353,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
         locals: d.locals,
         body,
         map_keys,
+        captures: None,
     }
 }
 
@@ -281,7 +376,11 @@ struct Derive {
 
 impl Derive {
     fn local(&mut self, ty: &Ty) -> LocalId {
-        self.locals.push(Local { name: None, ty: ty.clone(), by_ref: false });
+        self.locals.push(Local {
+            name: None,
+            ty: ty.clone(),
+            by_ref: false,
+        });
         self.locals.len() - 1
     }
 
@@ -294,20 +393,33 @@ impl Derive {
     /// Compares the member at `proj` of both parameters and returns `false`
     /// if they differ, or adds the member's hash to the hash so far.
     fn member(&mut self, out: &mut Vec<Stmt>, ty: &Ty, proj: Proj) {
-        let places = (0..self.arity).map(|local| Place { local, proj: vec![proj.clone()] }).collect();
+        let places = (0..self.arity)
+            .map(|local| Place {
+                local,
+                proj: vec![proj.clone()],
+            })
+            .collect();
         self.compare(out, ty, places);
     }
 
     /// The same for a member that is found at one place in each parameter.
     fn compare(&mut self, out: &mut Vec<Stmt>, ty: &Ty, places: Vec<Place>) {
-        let values: Vec<Operand> =
-            places.into_iter().map(|place| Operand::Local(self.bind(out, ty, Rvalue::Read(place)))).collect();
+        let values: Vec<Operand> = places
+            .into_iter()
+            .map(|place| Operand::Local(self.bind(out, ty, Rvalue::Read(place))))
+            .collect();
         // The compiler's own `eq` and `hash` are used directly; any other is
         // found like a function that a bound requires.
         let name = if self.is_hash { "hash" } else { "eq" };
-        let ret = if self.is_hash { Ty::Int(IntTy::U64) } else { Ty::Bool };
+        let ret = if self.is_hash {
+            Ty::Int(IntTy::U64)
+        } else {
+            Ty::Bool
+        };
         let rv = match ty {
-            Ty::Int(_) | Ty::Bool | Ty::Str if self.is_hash => Rvalue::Hash(values[0].clone(), ty.clone()),
+            Ty::Int(_) | Ty::Bool | Ty::Str if self.is_hash => {
+                Rvalue::Hash(values[0].clone(), ty.clone())
+            }
             Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str if !self.is_hash => {
                 Rvalue::Bin(BinOp::Eq, values[0].clone(), values[1].clone(), ty.clone())
             }
@@ -321,7 +433,10 @@ impl Derive {
         let result = Operand::Local(self.bind(out, &ret, rv));
         if self.is_hash {
             let mixed = self.bind(out, &ret, Rvalue::HashMix(Operand::Local(self.acc), result));
-            let acc = Place { local: self.acc, proj: Vec::new() };
+            let acc = Place {
+                local: self.acc,
+                proj: Vec::new(),
+            };
             out.push(stmt(StmtKind::Assign(acc, Operand::Local(mixed))));
         } else {
             out.push(stmt(StmtKind::If(result, Vec::new(), vec![return_false()])));

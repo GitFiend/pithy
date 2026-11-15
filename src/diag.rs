@@ -8,7 +8,10 @@ pub struct Span {
 
 impl Span {
     pub fn to(self, other: Span) -> Span {
-        Span { start: self.start, end: other.end }
+        Span {
+            start: self.start,
+            end: other.end,
+        }
     }
 }
 
@@ -20,7 +23,10 @@ pub struct Diag {
 
 impl Diag {
     pub fn new(span: Span, msg: impl Into<String>) -> Diag {
-        Diag { span, msg: msg.into() }
+        Diag {
+            span,
+            msg: msg.into(),
+        }
     }
 }
 
@@ -38,7 +44,11 @@ impl<'a> SourceMap<'a> {
                 line_starts.push(i as u32 + 1);
             }
         }
-        SourceMap { file, src, line_starts }
+        SourceMap {
+            file,
+            src,
+            line_starts,
+        }
     }
 
     /// 1-based line number of a byte offset.

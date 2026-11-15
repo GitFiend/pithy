@@ -21,7 +21,10 @@ fn run_case(path: &Path) -> Result<(), String> {
     let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let errors = expectations(&src, "// error:");
     let traps = expectations(&src, "// trap:");
-    let expected_out: String = expectations(&src, "// expect:").iter().map(|l| format!("{l}\n")).collect();
+    let expected_out: String = expectations(&src, "// expect:")
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .collect();
 
     let c_source = match pithy::compile(&name, &src) {
         Ok(_) if !errors.is_empty() => return Err("compiled, but errors were expected".to_string()),
@@ -33,13 +36,20 @@ fn run_case(path: &Path) -> Result<(), String> {
             // Only the message lines count: the source line echoed under each
             // one contains the expectation comment itself.
             let reported: Vec<&str> = diags.lines().filter(|l| l.starts_with(&name)).collect();
-            let missing: Vec<&str> =
-                errors.iter().copied().filter(|e| !reported.iter().any(|r| r.contains(e))).collect();
+            let missing: Vec<&str> = errors
+                .iter()
+                .copied()
+                .filter(|e| !reported.iter().any(|r| r.contains(e)))
+                .collect();
             if !missing.is_empty() {
                 return Err(format!("missing diagnostics {missing:?} in:\n{diags}"));
             }
             if reported.len() != errors.len() {
-                return Err(format!("expected {} diagnostics, got {}:\n{diags}", errors.len(), reported.len()));
+                return Err(format!(
+                    "expected {} diagnostics, got {}:\n{diags}",
+                    errors.len(),
+                    reported.len()
+                ));
             }
             return Ok(());
         }
@@ -50,7 +60,12 @@ fn run_case(path: &Path) -> Result<(), String> {
     let exe = dir.join(format!("{name}.bin"));
     fs::write(&c_path, &c_source).map_err(|e| e.to_string())?;
     let cc = Command::new("cc")
-        .args(["-std=c11", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"])
+        .args([
+            "-std=c11",
+            "-g",
+            "-fsanitize=address,undefined",
+            "-fno-sanitize-recover=undefined",
+        ])
         .args(["-Wall", "-Wextra", "-Werror", "-Wno-unused"])
         .arg("-o")
         .arg(&exe)
@@ -58,14 +73,20 @@ fn run_case(path: &Path) -> Result<(), String> {
         .output()
         .map_err(|e| format!("cannot run cc: {e}"))?;
     if !cc.status.success() {
-        return Err(format!("cc failed on {}:\n{}", c_path.display(), String::from_utf8_lossy(&cc.stderr)));
+        return Err(format!(
+            "cc failed on {}:\n{}",
+            c_path.display(),
+            String::from_utf8_lossy(&cc.stderr)
+        ));
     }
 
     let run = Command::new(&exe).output().map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&run.stdout);
     let stderr = String::from_utf8_lossy(&run.stderr);
     if stdout != expected_out {
-        return Err(format!("stdout differs\n--- expected\n{expected_out}--- actual\n{stdout}--- stderr\n{stderr}"));
+        return Err(format!(
+            "stdout differs\n--- expected\n{expected_out}--- actual\n{stdout}--- stderr\n{stderr}"
+        ));
     }
     match traps.as_slice() {
         [] if run.status.success() => Ok(()),
@@ -77,7 +98,10 @@ fn run_case(path: &Path) -> Result<(), String> {
             if run.status.code() == Some(101) && stderr == wanted {
                 Ok(())
             } else {
-                Err(format!("expected {wanted:?} and exit code 101, got {} with:\n{stderr}", run.status))
+                Err(format!(
+                    "expected {wanted:?} and exit code 101, got {} with:\n{stderr}",
+                    run.status
+                ))
             }
         }
         _ => Err("a case can expect at most one trap".to_string()),
@@ -96,7 +120,10 @@ fn golden() {
     assert!(!cases.is_empty(), "no test cases in {}", dir.display());
 
     let results: Vec<_> = thread::scope(|scope| {
-        let handles: Vec<_> = cases.iter().map(|case| scope.spawn(move || run_case(case))).collect();
+        let handles: Vec<_> = cases
+            .iter()
+            .map(|case| scope.spawn(move || run_case(case)))
+            .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
 
