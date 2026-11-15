@@ -134,7 +134,8 @@ pub enum StmtKind {
     /// `for key, value of map { ... }`; with `mut` the value is the entry's own.
     /// Either name can be `_`.
     ForMap { key: Ident, value: Ident, is_mut: bool, iter: Expr, body: Block },
-    Match { scrutinee: Expr, arms: Vec<Arm> },
+    /// With `is_mut`, the arm bindings are the payload values themselves.
+    Match { scrutinee: Expr, is_mut: bool, arms: Vec<Arm> },
     Return(Option<Expr>),
     Break,
     Continue,

@@ -843,25 +843,29 @@ enum VarKind {
     LoopVar,
     /// The variable of a `for mut` loop: the element itself, not a copy.
     ForMut,
+    /// Bound by a `match mut` pattern: the payload value itself.
+    MatchMut,
 }
 
 impl VarKind {
     fn writable(self) -> bool {
-        matches!(self, VarKind::Var | VarKind::MutParam | VarKind::ForMut)
+        matches!(self, VarKind::Var | VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut)
     }
 
     /// Whether the variable is a pointer to a value that lives elsewhere.
     fn by_ref(self) -> bool {
-        matches!(self, VarKind::MutParam | VarKind::ForMut)
+        matches!(self, VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut)
     }
 
     fn why_read_only(self, name: &str) -> String {
         match self {
             VarKind::Let => format!("`{name}` is declared with `let`; declare it with `var` to change it"),
             VarKind::Param => format!("`{name}` is an immutable parameter; declare it `mut {name}` to change it"),
-            VarKind::MatchBinding => format!("`{name}` is bound by a `match` pattern"),
+            VarKind::MatchBinding => {
+                format!("`{name}` is a copy bound by a `match` pattern; use `match mut` to change the value itself")
+            }
             VarKind::LoopVar => format!("`{name}` is a loop variable"),
-            VarKind::Var | VarKind::MutParam | VarKind::ForMut => unreachable!(),
+            VarKind::Var | VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut => unreachable!(),
         }
     }
 }
@@ -908,8 +912,9 @@ struct FnCx<'a> {
     /// Places borrowed immutably by an enclosing `match` or `for`, with the
     /// keyword to name in a diagnostic. Writes to them are rejected.
     frozen: Vec<(Path, &'static str)>,
-    /// Places borrowed mutably by an enclosing `for mut`. Any use is rejected.
-    locked: Vec<Path>,
+    /// Places borrowed mutably by an enclosing `for mut` loop or `match mut`
+    /// arm, with what to call it in a diagnostic. Any use is rejected.
+    locked: Vec<(Path, &'static str)>,
     loop_depth: u32,
     ret: Ty,
     /// The key type of every `Map` the function looks a key up in.
@@ -1181,7 +1186,7 @@ impl<'a> FnCx<'a> {
             StmtKind::ForMap { key, value, is_mut, iter, body } => {
                 self.for_map(key, value, *is_mut, iter, body, s.span, out)
             }
-            StmtKind::Match { scrutinee, arms } => self.match_stmt(scrutinee, arms, s.span, out),
+            StmtKind::Match { scrutinee, is_mut, arms } => self.match_stmt(scrutinee, *is_mut, arms, s.span, out),
             StmtKind::Return(value) => {
                 let ret = self.ret.clone();
                 let op = match value {
@@ -1264,7 +1269,7 @@ impl<'a> FnCx<'a> {
         }
         let borrowed = pi.var.is_some();
         if borrowed && is_mut {
-            self.locked.push(pi.path.clone());
+            self.locked.push((pi.path.clone(), "`for mut` loop"));
         } else if borrowed {
             self.frozen.push((pi.path.clone(), "for"));
         }
@@ -1322,7 +1327,7 @@ impl<'a> FnCx<'a> {
         }
         let borrowed = pi.var.is_some();
         if borrowed && is_mut {
-            self.locked.push(pi.path.clone());
+            self.locked.push((pi.path.clone(), "`for mut` loop"));
         } else if borrowed {
             self.frozen.push((pi.path.clone(), "for"));
         }
@@ -1481,7 +1486,8 @@ impl<'a> FnCx<'a> {
     }
 
     /// Copies the payload fields of `place` into new variables in the current
-    /// scope. `enum_ty` is the type of the place.
+    /// scope, or makes the variables the fields themselves if `kind` is
+    /// `MatchMut`. `enum_ty` is the type of the place.
     fn bind_payload(
         &mut self,
         place: &Place,
@@ -1499,7 +1505,12 @@ impl<'a> FnCx<'a> {
             let id = self.declare(binding, ty, kind);
             let mut src = place.clone();
             src.proj.push(Proj::Payload { variant, field });
-            self.push(out, binding.span, ir::StmtKind::Let(id, Rvalue::Read(src)));
+            let stmt = if kind.by_ref() {
+                ir::StmtKind::Borrow(id, src)
+            } else {
+                ir::StmtKind::Let(id, Rvalue::Read(src))
+            };
+            self.push(out, binding.span, stmt);
         }
     }
 
@@ -1541,7 +1552,12 @@ impl<'a> FnCx<'a> {
         self.bind_payload(&place, &ty, variant, bindings, kind, out);
     }
 
-    fn match_stmt(&mut self, scrutinee: &Expr, arms: &[Arm], span: Span, out: &mut Vec<ir::Stmt>) {
+    /// `match` copies each payload value into its binding and borrows the
+    /// scrutinee for the arms, so they cannot change it. `match mut` makes
+    /// each binding the payload value itself. An arm that binds one borrows
+    /// the scrutinee mutably and cannot use it in any other way; an arm that
+    /// binds nothing can, for example to assign another variant.
+    fn match_stmt(&mut self, scrutinee: &Expr, is_mut: bool, arms: &[Arm], span: Span, out: &mut Vec<ir::Stmt>) {
         let Some(mut pi) = self.lower_place(scrutinee, false, out) else { return };
         unbox(&mut pi);
         let eid = match &pi.ty {
@@ -1553,11 +1569,15 @@ impl<'a> FnCx<'a> {
             }
         };
         // Arm bindings borrow the scrutinee, so it may not change inside the arms.
-        let freezes = pi.var.is_some();
+        if is_mut {
+            self.check_writable(&pi, scrutinee.span, "mutably borrow");
+        }
+        let freezes = pi.var.is_some() && !is_mut;
         if freezes {
             self.frozen.push((pi.path.clone(), "match"));
         }
-        let place = self.steady(&pi, false, scrutinee.span, out);
+        let place = self.steady(&pi, is_mut, scrutinee.span, out);
+        let binding_kind = if is_mut { VarKind::MatchMut } else { VarKind::MatchBinding };
         let tag = self.temp(out, Ty::Int(IntTy::U32), Rvalue::Tag(place.clone()), span);
         let g = self.g;
         let def = &g.tt.enums[eid];
@@ -1571,6 +1591,7 @@ impl<'a> FnCx<'a> {
             let mut body = Vec::new();
             self.scopes.push(HashMap::new());
             let mut variant = None;
+            let mut locks = false;
             if let PatKind::Variant { .. } = arm.pat.kind
                 && let Some((idx, bindings)) = self.variant_pattern(&arm.pat, eid)
             {
@@ -1578,10 +1599,17 @@ impl<'a> FnCx<'a> {
                     self.err(arm.pat.span, "this arm is unreachable: the variant is already matched");
                 }
                 seen[idx] = true;
-                self.bind_payload(&place, &pi.ty, idx, bindings, VarKind::MatchBinding, &mut body);
+                self.bind_payload(&place, &pi.ty, idx, bindings, binding_kind, &mut body);
                 variant = Some(idx);
+                locks = is_mut && pi.var.is_some() && bindings.iter().any(Option::is_some);
+            }
+            if locks {
+                self.locked.push((pi.path.clone(), "`match mut` arm"));
             }
             self.block(&arm.body, &mut body);
+            if locks {
+                self.locked.pop();
+            }
             self.scopes.pop();
             match (&arm.pat.kind, variant) {
                 (PatKind::Wildcard, _) => default = default.or(Some(body)),
@@ -2331,12 +2359,12 @@ impl<'a> FnCx<'a> {
         if self.check_unlocked(&pi, e.span) { Some(pi) } else { None }
     }
 
-    /// Reports an error if an enclosing `for mut` loop has the place borrowed.
+    /// Reports an error if an enclosing `for mut` loop or `match mut` arm has the place borrowed.
     fn check_unlocked(&mut self, pi: &PlaceInfo, span: Span) -> bool {
         if let Some((_, name)) = &pi.var
-            && self.locked.iter().any(|l| overlaps(l, &pi.path))
+            && let Some((_, by)) = self.locked.iter().find(|(l, _)| overlaps(l, &pi.path))
         {
-            let msg = format!("`{name}` cannot be used here: the enclosing `for mut` loop is changing it");
+            let msg = format!("`{name}` cannot be used here: the enclosing {by} is changing it");
             self.err(span, msg);
             return false;
         }

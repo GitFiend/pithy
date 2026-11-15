@@ -386,6 +386,7 @@ impl Parser {
             }
             Tok::Match => {
                 self.bump();
+                let is_mut = self.eat(&Tok::Mut);
                 let scrutinee = self.head_expr()?;
                 self.expect(Tok::LBrace)?;
                 let mut arms = Vec::new();
@@ -399,7 +400,7 @@ impl Parser {
                     let body = self.block()?;
                     arms.push(Arm { pat, body });
                 }
-                StmtKind::Match { scrutinee, arms }
+                StmtKind::Match { scrutinee, is_mut, arms }
             }
             Tok::Return => {
                 self.bump();

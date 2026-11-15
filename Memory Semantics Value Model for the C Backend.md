@@ -140,7 +140,7 @@ Where a graph can be expressed as indices into a `Vec`, prefer that. It stays in
 
 ## References and parameter conventions
 
-References are created only by the compiler, in three places: call arguments, `for` loops, and `match` arms. Users never write a reference type.
+References are created only by the compiler, in three places: call arguments, `for mut` loops, and `match mut` arms. Users never write a reference type.
 
 | Convention | Declaration | Call site | Callee may | Status |
 | --- | --- | --- | --- | --- |
@@ -198,6 +198,7 @@ At each call site the compiler computes a path for every borrowed argument: a ro
 - `for mut x of v` borrows `v` mutably. The body changes elements through `x` and cannot touch `v` otherwise.
 - `for k, v of m` and `for k, mut v of m` do the same for a `Map`. A key is never mutable.
 - `match` arm bindings borrow the scrutinee immutably. Assigning to the scrutinee inside the arm is rejected.
+- `match mut` arm bindings are the payload values themselves. An arm that binds one borrows the scrutinee mutably, so changing the variant while a payload is borrowed is a compile error. An arm that binds nothing holds no borrow and may assign to the scrutinee.
 - `let Pattern = value else { ... }` copies the payload out and holds no borrow.
 
 ### What the static check cannot see
@@ -211,7 +212,6 @@ Two cases are checked at runtime instead, both with the borrow state described u
 
 - Local reference bindings that freeze their root variable for a lexical scope.
 - Two mutable borrows into one `Vec` with a runtime check that the indices differ.
-- `match mut` for in-place mutation of an enum payload.
 
 ## Closures
 
@@ -395,11 +395,11 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
 7. **Threads.** Isolated threads with send by copy or transfer.
-8. **Later.** `own` parameters, `Slice`, local reference bindings, projections, `match mut`, and disjoint-index borrows.
+8. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
 
 Phase 6 changes no program's meaning, so it can move earlier if benchmarks demand it.
 
-Generics, structural traits and derived `eq`/`hash` were built alongside phase 2, because `Map` needs them. `match mut` may also need to come earlier than phase 8: a recursive type always goes through an enum, and without it a value inside a variant can only be changed by copying it out and storing a new variant.
+Generics, structural traits and derived `eq`/`hash` were built alongside phase 2, because `Map` needs them. `match mut` was built right after phase 2 as well: a recursive type always goes through an enum, and without it a value inside a variant could only be changed by copying it out and storing a new variant.
 
 ## Open questions
 

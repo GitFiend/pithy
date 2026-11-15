@@ -136,10 +136,16 @@ match shape {
     _ => { ... }
 }
 
+match mut shape {
+    Shape.Circle(_, r) => { r *= 2 }
+    _ => { shape = Shape.Empty }
+}
+
 let Shape.Circle(centre, r) = shape else { return 0 }
 ```
 
-- `match` works on enums and must cover every variant or have a `_` arm. The matched value cannot be changed inside the arms.
+- `match` works on enums and must cover every variant or have a `_` arm. The names in a pattern are read-only copies of the values the variant holds, and the matched value cannot be changed inside the arms.
+- `match mut` makes each name the value itself, so assigning to it changes the matched value, which must be reachable from a `var` or a `mut` parameter. An arm that names a value cannot use the matched value in any other way. An arm that names none can, for example to assign a different variant.
 - `let Pattern = value else { ... }` binds the payload when the value is that variant. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable.
 - `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
@@ -359,7 +365,6 @@ Inference flows from the context into an expression and never from later code:
 - Closures, modules, `extern` and `unsafe`.
 - Type parameters on a trait.
 - A way to combine hashes in a hand-written `hash`. Arithmetic traps on overflow and there are no bitwise operators, so it can only pass on one hash, for example that of a field or of an array of fields.
-- Changing an enum's payload in place (`match mut`). Until then, a value inside a variant is changed by copying it out with `let ... else`, changing the copy and storing a new variant.
 - `if` and `match` as expressions, bitwise operators.
 
 ## Tests

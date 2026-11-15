@@ -1,0 +1,141 @@
+// `match mut` binds the payload values themselves, so an arm can change them.
+struct Point { x: i32, y: i32 }
+
+enum Shape {
+    Circle(Point, i32)
+    Path(Vec<Point>)
+    Empty
+}
+
+enum Tree { Leaf, Node(Rc<TreeNode>) }
+struct TreeNode { key: i32, left: Tree, right: Tree }
+
+fn insert(mut t: Tree, key: i32) {
+    match mut t {
+        // An arm that binds nothing can replace the whole value.
+        Tree.Leaf => {
+            t = Tree.Node(rc(TreeNode { key: key, left: Tree.Leaf, right: Tree.Leaf }))
+        }
+        Tree.Node(n) => {
+            if key < n.key {
+                insert(mut n.left, key)
+            } else if key > n.key {
+                insert(mut n.right, key)
+            }
+        }
+    }
+}
+
+fn walk(t: Tree, mut keys: Vec<i32>) {
+    match t {
+        Tree.Leaf => {}
+        Tree.Node(n) => {
+            walk(n.left, mut keys)
+            keys.push(n.key)
+            walk(n.right, mut keys)
+        }
+    }
+}
+
+fn grow(mut s: Shape, by: i32) {
+    match mut s {
+        Shape.Circle(_, r) => { r += by }
+        Shape.Path(points) => {
+            for mut p of points {
+                p.x += by
+            }
+            points.push(Point { x: 0, y: 0 })
+        }
+        _ => { s = Shape.Circle(Point { x: 0, y: 0 }, by) }
+    }
+}
+
+fn radius(s: Shape): i32 {
+    let Shape.Circle(_, r) = s else { return -1 }
+    return r
+}
+
+fn main() {
+    var c = Shape.Circle(Point { x: 1, y: 2 }, 3)
+    let before = c
+    grow(mut c, 4)
+    print(radius(c))                // expect: 7
+    print(radius(before))           // expect: 3
+    match mut c {
+        Shape.Circle(centre, _) => {
+            centre.x = 10
+            centre = Point { x: centre.x, y: 20 }
+        }
+        _ => {}
+    }
+    match c {
+        Shape.Circle(centre, _) => {
+            print(centre.x)         // expect: 10
+            print(centre.y)         // expect: 20
+        }
+        _ => {}
+    }
+
+    var e = Shape.Empty
+    grow(mut e, 5)
+    print(radius(e))                // expect: 5
+
+    // The payload shares a buffer with a copy until it is changed.
+    var path = Shape.Path([Point { x: 1, y: 1 }])
+    let old = path
+    grow(mut path, 2)
+    match path {
+        Shape.Path(points) => {
+            print(points.len)       // expect: 2
+            print(points[0].x)      // expect: 3
+        }
+        _ => {}
+    }
+    match old {
+        Shape.Path(points) => {
+            print(points.len)       // expect: 1
+            print(points[0].x)      // expect: 1
+        }
+        _ => {}
+    }
+
+    // Inside a `Vec`, a `Map` and an `Rc`.
+    var shapes: Vec<Shape> = [Shape.Empty, Shape.Circle(Point { x: 0, y: 0 }, 1)]
+    for i of 0..shapes.len {
+        match mut shapes[i] {
+            Shape.Circle(_, r) => { r *= 10 }
+            _ => {}
+        }
+    }
+    print(radius(shapes[1]))        // expect: 10
+    var named = ["a": Shape.Circle(Point { x: 0, y: 0 }, 1)]
+    match mut named["a"] {
+        Shape.Circle(_, r) => { r += 1 }
+        _ => {}
+    }
+    print(radius(named["a"]))       // expect: 2
+    var boxed = rc(Shape.Circle(Point { x: 0, y: 0 }, 1))
+    let shared = boxed
+    match mut boxed {
+        Shape.Circle(_, r) => { r = 8 }
+        _ => {}
+    }
+    print(radius(boxed as Shape))   // expect: 8
+    print(radius(shared as Shape))  // expect: 1
+
+    // A tree changed in place.
+    var tree = Tree.Leaf
+    for key of [5, 2, 8, 1, 9, 3, 5] {
+        insert(mut tree, key)
+    }
+    let snapshot = tree
+    insert(mut tree, 4)
+    var keys: Vec<i32> = []
+    walk(tree, mut keys)
+    print(keys.len)                 // expect: 7
+    print(keys[3])                  // expect: 4
+    var old_keys: Vec<i32> = []
+    walk(snapshot, mut old_keys)
+    print(old_keys.len)             // expect: 6
+    print(old_keys[3])              // expect: 5
+}
