@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
 
-The compiler is written in Rust. It covers the value core of that document and the copy-on-write heap types: `Vec<T>`, `String`, `Map<K, V>` and `Rc<T>`.
+The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String`, `Map<K, V>` and `Rc<T>`, closures, and `Shared<T>`, the one type whose copies see each other's changes.
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -103,8 +103,9 @@ fn area(s: Shape): f32 { ... }
 | `String` | UTF-8 text on the heap. See [String](#string). |
 | `Map<K, V>` | Hash table on the heap. See [Map](#map). |
 | `Rc<T>` | One `T` in a box on the heap. See [Rc](#rc). |
+| `Shared<T>` `Weak<T>` | One `T` that every copy of the handle reaches. See [Shared](#shared). |
 | `fn(A, mut B): R` | A function value. See [Closures](#closures). |
-| Structs and enums | Nominal. A type cannot contain itself, except through an `Rc`, a `Vec` or a `Map`. |
+| Structs and enums | Nominal. A type cannot contain itself, except through an `Rc`, a `Shared`, a `Weak`, a `Vec` or a `Map`. |
 
 Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
 
@@ -261,6 +262,61 @@ let plain = a as Big            // a copy of the value in the box
 - `==` and `hash` compare and hash the values in the boxes.
 - Freeing a list of any length uses a fixed amount of stack. The `eq` and `hash` the compiler writes still make one nested call per box, so they can run out of stack on a very long list.
 
+### Shared
+
+```
+struct State { count: i32, names: Vec<String> }
+
+let state = shared(State { count: 0, names: [] })
+let alias = state               // the same box, not a copy
+alias.value.count += 1
+print(state.value.count)        // 1
+
+let n = shared(0)
+n.value += 1
+state.value.names.push("ann")
+
+let copy = state.value          // a `State` of its own
+```
+
+- A `Shared<T>` is a handle to one `T` in a box on the heap. Copying the handle does not copy the value: every copy reaches the same one. It is the only type like that. Use it for state that several owners change, such as what a stored closure counts, or a graph whose nodes point at each other.
+- `shared(value)` puts a value in a new box.
+- `s.value` is the value, and the only way to it. It is a place like a variable: it can be read, assigned, indexed, looped over, matched, and passed as a `mut` argument. Every use of shared state therefore has `.value` in it.
+- The value can be changed through any handle, including one declared with `let` and one that a stored closure captured. Declaring the handle with `var` only allows pointing it at a different box.
+- Reading `s.value`, or part of it, gives a copy, as reading a variable does. So `for x of s.value.items` and `match s.value.mode` work on the value as it was when they started, and their bodies can change it.
+- A `mut` borrow locks the box until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` for the whole `match`. Any other use of that box's value while it is locked, through any handle, traps with `borrow conflict`. This is the exclusivity rule that is checked at compile time for variables. Two `mut` arguments into the same box trap as well, even for different fields.
+- `==` on two handles says whether they are for the same box. A `Shared` has no `hash`.
+- The value is freed with its last handle. Boxes that hold handles to each other in a ring are never freed; make one direction a `Weak`.
+
+```
+struct Node { name: String, parent: Option<Weak<Node>>, kids: Vec<Shared<Node>> }
+
+let root = shared(Node { name: "root", parent: Option.None, kids: [] })
+let kid = shared(Node { name: "kid", parent: Option.Some(weak(root)), kids: [] })
+root.value.kids.push(kid)
+
+let Option.Some(w) = kid.value.parent else { return }
+let Option.Some(parent) = upgrade(w) else { return }
+print(parent.value.name)        // root
+```
+
+- A `Weak<T>` is a handle to the box of a `Shared<T>` that does not keep the value alive. `weak(s)` makes one.
+- `upgrade(w)` gives `Option.Some` of a `Shared` for the box, or `Option.None` once the last `Shared` is gone. A `Weak` has no `.value`, no `==` and no `hash`.
+
+A stored closure gets a copy of each variable it uses, and a copy of a handle reaches the same box. That is how a stored closure keeps state:
+
+```
+fn counter(): fn(): i32 {
+    let n = shared(0)
+    return fn() {
+        n.value += 1
+        return n.value
+    }
+}
+```
+
+A box that stores a closure which captured a handle to that same box is a ring, and is never freed.
+
 ### Closures
 
 ```
@@ -313,7 +369,7 @@ print(button.on_click(1))
 ```
 
 - A function type anywhere but directly on a parameter, such as in a field, a variable, a return type or a `Vec`, is a function that can be stored. A parameter takes one when its type is written `escaping fn(...)`.
-- A closure written anywhere but as the argument for a plain `fn(...)` parameter is one that can be stored. It gets its own copy of each variable it uses, made when the closure is. It can read the copies and cannot change them, and later changes to the variables do not reach it.
+- A closure written anywhere but as the argument for a plain `fn(...)` parameter is one that can be stored. It gets its own copy of each variable it uses, made when the closure is. It can read the copies and cannot change them, and later changes to the variables do not reach it. For state that it can change, or that it shares with the code outside, capture a [`Shared`](#shared).
 - A stored function is a value like any other: copying it is cheap, and it is freed with its last owner. It has no `eq` or `hash`.
 - A stored function can be passed to a plain `fn(...)` parameter, which borrows it for the call. A function that was lent cannot be stored, so it cannot be passed to an `escaping` parameter or used inside a closure that is stored.
 - `x.f(a)` calls the function in field `f` of `x` when no function or function-typed variable is named `f`. Otherwise it means `f(x, a)` as usual. A function that is an element or the result of a call is given a name first: `let f = table["inc"]`, then `f(1)`.
@@ -426,14 +482,14 @@ Inference flows from the context into an expression and never from later code:
 | `missing key` | `m[key]` on a `Map` that does not have the key |
 | `conversion out of range` | `as` on a value the target type cannot hold |
 | `invalid UTF-8` | `as String` on bytes that are not UTF-8 |
+| `borrow conflict` | Using the value of a `Shared` while a `mut` borrow of it is in progress |
 | `out of memory` | An allocation failed |
 
 ### Not implemented yet
 
-- `Shared`, the one type whose copies see each other's changes.
+- Mutable globals, and types with a `drop` function that runs when the last handle goes.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
-- A stored closure with state it can change, which needs `Shared`.
 - Modules, `extern` and `unsafe`.
 - Type parameters on a trait.
 - A way to combine hashes in a hand-written `hash`. Arithmetic traps on overflow and there are no bitwise operators, so it can only pass on one hash, for example that of a field or of an array of fields.

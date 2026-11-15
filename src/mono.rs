@@ -169,7 +169,8 @@ fn type_args_for(f: &Func, params: &[Ty], ret: &Ty) -> Vec<Ty> {
 /// - The hash combines the variant or length with every member's hash, in order.
 ///
 /// A `Map` gets only `eq`: two are equal when they have the same number of
-/// entries and each key of one has an equal value in the other.
+/// entries and each key of one has an equal value in the other. So does a
+/// `Shared`, which is equal only to a handle for the same box.
 fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
     let (u64_ty, usize_ty, tag_ty) = (
         Ty::Int(IntTy::U64),
@@ -279,6 +280,11 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
             }
             d.member(&mut body, inner, Proj::Deref);
         }
+        // Two handles are equal when they are for the same box.
+        Ty::Shared(_) => {
+            let handles = [Operand::Local(0), Operand::Local(1)];
+            start(&mut d, &mut body, &handles, ty);
+        }
         Ty::Map(key, value) if !is_hash => {
             let lens: Vec<Operand> = (0..2)
                 .map(|p| Operand::Local(d.bind(&mut body, &usize_ty, Rvalue::Len(param(p)))))
@@ -381,6 +387,7 @@ impl Derive {
             name: None,
             ty: ty.clone(),
             by_ref: false,
+            guard: false,
         });
         self.locals.len() - 1
     }

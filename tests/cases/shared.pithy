@@ -1,0 +1,192 @@
+// `Shared<T>` is one value that every copy of the handle reaches.
+struct State { count: i32, names: Vec<String>, stock: Map<String, i32> }
+
+enum Mode {
+    Idle
+    Running(i32)
+}
+
+struct Machine { mode: Mode, ticks: i32 }
+
+struct Button { label: String, on_click: fn() }
+
+struct Slot { run: fn(): i32 }
+
+fn bump(mut n: i32) {
+    n += 1
+}
+
+fn total(v: Vec<i32>): i32 {
+    var sum = 0
+    for x of v { sum += x }
+    return sum
+}
+
+fn counter(): fn(): i32 {
+    let n = shared(0)
+    return fn() {
+        n.value += 1
+        return n.value
+    }
+}
+
+fn press(b: Button) {
+    b.on_click()
+}
+
+fn tick(m: Shared<Machine>) {
+    m.value.ticks += 1
+}
+
+fn first_big(list: Shared<Vec<i32>>, limit: i32): i32 {
+    for mut x of list.value {
+        if x > limit {
+            x = 0
+            return 1
+        }
+    }
+    return 0
+}
+
+fn apply(f: fn(i32), x: i32) {
+    f(x)
+}
+
+fn set<T>(s: Shared<T>, value: T) {
+    s.value = value
+}
+
+fn main() {
+    // A change through one handle is seen through the other, and a `let`
+    // handle can change the value.
+    let state = shared(State { count: 0, names: [], stock: [] })
+    let alias = state
+    alias.value.count += 1
+    print(state.value.count)                // expect: 1
+    print(state == alias)                   // expect: true
+    print(state == shared(State { count: 1, names: [], stock: [] }))    // expect: false
+
+    // The whole value is a place too.
+    let n = shared(41)
+    n.value += 1
+    bump(mut n.value)
+    print(n.value)                          // expect: 43
+    let list: Shared<Vec<i32>> = shared([1, 2])
+    list.value.push(3)
+    print(total(list.value))                // expect: 6
+    print(list.value.len)                   // expect: 3
+
+    // A copy taken out is a value of its own.
+    var copy = list.value
+    copy.push(4)
+    print(list.value.len)                   // expect: 3
+    print(copy.len)                         // expect: 4
+
+    // A loop reads the value as it was when the loop started.
+    for x of list.value {
+        if x == 1 { list.value.push(10) }
+    }
+    print(total(list.value))                // expect: 16
+    for mut x of list.value { x *= 2 }
+    print(total(list.value))                // expect: 32
+
+    // Maps and strings in the box.
+    state.value.names.push("ann")
+    state.value.names[0] += "e"
+    print(state.value.names[0])             // expect: anne
+    state.value.stock["nails"] = 2
+    state.value.stock["nails"] += state.value.stock["nails"]
+    alias.value.stock["glue" else 0] += 1
+    print(state.value.stock["nails"])       // expect: 4
+    print(alias.value.stock["glue"])        // expect: 1
+    for _, mut v of state.value.stock { v += 1 }
+    print(state.value.stock["nails"] + state.value.stock["glue"])    // expect: 7
+
+    // `match` works on a copy, so an arm can store a new variant.
+    let m = shared(Machine { mode: Mode.Idle, ticks: 0 })
+    match m.value.mode {
+        Mode.Idle => { m.value.mode = Mode.Running(1) }
+        Mode.Running(_) => {}
+    }
+    match mut m.value.mode {
+        Mode.Running(speed) => { speed += 1 }
+        Mode.Idle => {}
+    }
+    let Mode.Running(speed) = m.value.mode else { return }
+    print(speed)                            // expect: 2
+    tick(m)
+    tick(m)
+    print(m.value.ticks)                    // expect: 2
+
+    // A stored closure keeps the handle, so it can keep state.
+    let next = counter()
+    next()
+    print(next())                           // expect: 2
+    let clicks = shared(0)
+    let button = Button { label: "ok", on_click: fn() { clicks.value += 1 } }
+    press(button)
+    press(button)
+    print(clicks.value)                     // expect: 2
+
+    // A stored function that replaces itself while it runs.
+    let slot = shared(Slot { run: fn() { return 0 } })
+    slot.value.run = fn() {
+        slot.value.run = fn() { return 2 }
+        return 1
+    }
+    print(slot.value.run())                 // expect: 1
+    print(slot.value.run())                 // expect: 2
+    // The closure above holds `slot`, which holds the closure: a cycle.
+    // Storing a closure that does not ends it.
+    slot.value.run = fn() { return 0 }
+
+    // Handles in collections.
+    var all: Vec<Shared<i32>> = []
+    for i of 0..3 { all.push(shared(i)) }
+    let first = all[0]
+    all[0].value = 7
+    print(first.value)                      // expect: 7
+    for s of all { s.value += 1 }
+    print(all[0].value + all[1].value + all[2].value)    // expect: 13
+
+    // Leaving a loop early ends its borrow.
+    let big: Shared<Vec<i32>> = shared([1, 50, 3])
+    print(first_big(big, 10))               // expect: 1
+    print(big.value[1])                     // expect: 0
+    for mut x of big.value {
+        if x == 0 { break }
+        x += 1
+    }
+    print(big.value[0])                     // expect: 2
+
+    // A closure lent to a call can use the element a loop is changing.
+    for mut x of big.value {
+        apply(fn(by) { x += by }, 10)
+    }
+    print(big.value[0] + big.value[1] + big.value[2])    // expect: 35
+
+    // A `mut` borrow of a value under a key, and of a variant's payload.
+    bump(mut state.value.stock["nails"])
+    print(state.value.stock["nails"])       // expect: 6
+    let modes: Shared<Map<String, Mode>> = shared(["a": Mode.Running(1)])
+    match mut modes.value["a"] {
+        Mode.Running(speed) => { speed += 5 }
+        Mode.Idle => {}
+    }
+    let Mode.Running(now) = modes.value["a"] else { return }
+    print(now)                              // expect: 6
+
+    // Generic code, and boxes in boxes.
+    set(n, 100)
+    print(n.value)                          // expect: 100
+    let outer = shared(shared(1))
+    let inner = outer.value
+    outer.value.value += 1
+    print(inner.value)                      // expect: 2
+    outer.value = shared(9)
+    print(inner.value + outer.value.value)  // expect: 11
+    var boxed = rc(shared(1))
+    let other = boxed
+    boxed.value += 1
+    print(other.value)                      // expect: 2
+}

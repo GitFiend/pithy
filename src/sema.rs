@@ -140,7 +140,10 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             }
         };
         let built_in = Ty::primitive(&name.name).is_some()
-            || matches!(name.name.as_str(), "Vec" | "String" | "Map" | "Rc");
+            || matches!(
+                name.name.as_str(),
+                "Vec" | "String" | "Map" | "Rc" | "Shared" | "Weak"
+            );
         if built_in || g.types.contains_key(&name.name) {
             diags.push(Diag::new(
                 name.span,
@@ -477,6 +480,7 @@ fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
                 name: None,
                 ty: ty.clone(),
                 by_ref: false,
+                guard: false,
             };
             let mut locals = vec![local(ty); arity];
             locals.push(local(&ret));
@@ -529,6 +533,7 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
             name: Some(p.name.name.clone()),
             ty: ps.ty.clone(),
             by_ref: ps.is_mut,
+            guard: false,
         })
         .collect();
     let stmt = |kind| ir::Stmt { kind, line: 0 };
@@ -546,6 +551,9 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
     } else {
         let rv = match f.name.name.as_str() {
             "rc" => Rvalue::RcNew(Operand::Local(0)),
+            "shared" => Rvalue::SharedNew(Operand::Local(0)),
+            "weak" => Rvalue::WeakNew(Operand::Local(0)),
+            "upgrade" => Rvalue::Upgrade(Operand::Local(0)),
             "pop" => Rvalue::Pop(first),
             "get" => Rvalue::MapGet(first, second),
             "has" => Rvalue::MapHas(first, second),
@@ -563,6 +571,7 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
             name: None,
             ty: sig.ret.clone(),
             by_ref: false,
+            guard: false,
         });
         vec![
             stmt(ir::StmtKind::Let(result, rv)),
@@ -596,6 +605,8 @@ fn head_name(tt: &TypeTable, head: Head) -> String {
         Head::Vec => "Vec".to_string(),
         Head::Map => "Map".to_string(),
         Head::Rc => "Rc".to_string(),
+        Head::Shared => "Shared".to_string(),
+        Head::Weak => "Weak".to_string(),
         Head::Array(len) => format!("arrays of length {len}"),
         Head::Struct(id) => tt.structs[id].name.clone(),
         Head::Enum(id) => tt.enums[id].name.clone(),
@@ -631,8 +642,9 @@ fn find_fn<'g>(g: &'g Globals, bounds: &[Vec<usize>], name: &str, first: &Ty) ->
         Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Rc(_) => {
             name == "eq" || name == "hash"
         }
-        // The entries of a map have no order to hash them in.
-        Ty::Map(..) => name == "eq",
+        // The entries of a map have no order to hash them in. A `Shared` is
+        // equal only to itself, and where its box lies is not a stable hash.
+        Ty::Map(..) | Ty::Shared(_) => name == "eq",
         _ => false,
     };
     derived.then_some(Found::Derived)
@@ -666,6 +678,8 @@ fn derivable(
     }
     let members = match ty {
         Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => vec![(**elem).clone()],
+        // Two handles are compared, not the values they reach.
+        Ty::Shared(_) => Vec::new(),
         _ => g.tt.members(ty),
     };
     members
@@ -821,6 +835,18 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                     1,
                     args.first()
                         .map_or(Ty::Error, |inner| Ty::Rc(Rc::new(inner.clone()))),
+                )
+            } else if id.name == "Shared" {
+                (
+                    1,
+                    args.first()
+                        .map_or(Ty::Error, |inner| Ty::Shared(Rc::new(inner.clone()))),
+                )
+            } else if id.name == "Weak" {
+                (
+                    1,
+                    args.first()
+                        .map_or(Ty::Error, |inner| Ty::Weak(Rc::new(inner.clone()))),
                 )
             } else if id.name == "Map" {
                 let ty = match &args[..] {
@@ -1194,6 +1220,8 @@ fn fill(pattern: &Ty, bindings: &[Option<Ty>], blank_unknown: bool) -> Ty {
         Ty::Array(elem, len) => Ty::Array(Rc::new(sub(elem)), *len),
         Ty::Vec(elem) => Ty::Vec(Rc::new(sub(elem))),
         Ty::Rc(inner) => Ty::Rc(Rc::new(sub(inner))),
+        Ty::Shared(inner) => Ty::Shared(Rc::new(sub(inner))),
+        Ty::Weak(inner) => Ty::Weak(Rc::new(sub(inner))),
         Ty::Map(key, value) => Ty::Map(Rc::new(sub(key)), Rc::new(sub(value))),
         Ty::Fn(f) => f.map(sub),
         _ => pattern.clone(),
@@ -1281,7 +1309,7 @@ impl VarKind {
                 )
             }
             VarKind::Captured => format!(
-                "`{name}` is the closure's own copy, made when the closure was; a change would not reach the variable outside"
+                "`{name}` is the closure's own copy, made when the closure was; a change would not reach the variable outside. Keep the value in a `Shared` to change it from both"
             ),
             VarKind::LoopVar => format!("`{name}` is a loop variable"),
             VarKind::Var | VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut => {
@@ -1318,6 +1346,10 @@ struct PlaceInfo {
     path: Path,
     /// The place is a byte of a `String`, which can be read but not written.
     string_byte: bool,
+    /// The place lies in the box of a `Shared`. It is then rooted in a
+    /// temporary that holds the handle, and what the static rules say about
+    /// a variable is checked when the program runs instead.
+    shared: bool,
 }
 
 /// The state of a function whose body is set aside while a closure written
@@ -1410,6 +1442,7 @@ impl<'a> FnCx<'a> {
             name: name.map(str::to_string),
             ty,
             by_ref: var.is_some_and(VarKind::by_ref),
+            guard: false,
         });
         self.vars.push(var);
         self.locals.len() - 1
@@ -1562,6 +1595,17 @@ impl<'a> FnCx<'a> {
         }
     }
 
+    /// Locks the box that a place lies in, if it lies in one, from here until
+    /// the last use of the place: no other handle can read or change the
+    /// value meanwhile. Needed wherever a pointer into the box is kept while
+    /// other code runs.
+    fn lock(&mut self, pi: &PlaceInfo, span: Span, out: &mut Vec<ir::Stmt>) {
+        if pi.shared {
+            self.locals[pi.place.local].guard = true;
+            self.push(out, span, ir::StmtKind::Lock(pi.place.local));
+        }
+    }
+
     /// The place to use for the length of a loop or a `match`. A place reached
     /// through a `Map` key would look the key up at every use, so it is found
     /// once: borrowed if the loop changes it, and copied otherwise, which is
@@ -1573,12 +1617,17 @@ impl<'a> FnCx<'a> {
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) -> Place {
-        if !pi
+        if is_mut {
+            self.lock(pi, span, out);
+        }
+        let keyed = pi
             .place
             .proj
             .iter()
-            .any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)))
-        {
+            .any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)));
+        // In a `Shared`, the body can change the place through another
+        // handle, so it too works on a copy unless the box is locked.
+        if !keyed && (is_mut || !pi.shared) {
             return pi.place.clone();
         }
         if is_mut {
@@ -2112,7 +2161,12 @@ impl<'a> FnCx<'a> {
                 let v = self.pin(v, &vty, same_root, value.span, out);
                 match pi.place.proj.pop() {
                     // `m[k] = v` adds the key if the map does not have it.
-                    Some(Proj::Key(key)) => self.push(out, span, ir::StmtKind::MapSet(pi.place, key, v)),
+                    // Storing runs the key's `hash` and `eq`, which must
+                    // not reach the map through another handle.
+                    Some(Proj::Key(key)) => {
+                        self.lock(&pi, span, out);
+                        self.push(out, span, ir::StmtKind::MapSet(pi.place, key, v))
+                    }
                     Some(Proj::KeyOr(..)) => self.err(
                         target.span,
                         "the value after `else` is never used, because the assignment replaces it; remove it",
@@ -2142,7 +2196,9 @@ impl<'a> FnCx<'a> {
                     .proj
                     .iter()
                     .any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)));
-                let place = if keyed && !has_call(value) {
+                // In a `Shared`, an `==` or a key in the value can run code
+                // that changes the map, so there too it is looked up again.
+                let place = if keyed && !has_call(value) && !pi.shared {
                     self.borrow(pi.place, pi.ty.clone(), span, out)
                 } else {
                     pi.place
@@ -3048,6 +3104,8 @@ impl<'a> FnCx<'a> {
         let later_calls = args.iter().any(|a| has_call(&a.expr));
         let mut recv = recv;
         let mut value: Option<(Place, Rc<FnTy>)> = None;
+        // The function is stored in a `Shared`, where it can replace itself.
+        let mut value_shared = false;
         if let Some(local) = self.lookup(name)
             && let Ty::Fn(f) = &self.locals[local].ty
         {
@@ -3074,6 +3132,7 @@ impl<'a> FnCx<'a> {
                 && let Ty::Fn(f) = g.tt.structs[*sid].fields[idx].1.subst(type_args)
             {
                 pi.place.proj.push(Proj::Field(idx));
+                value_shared = pi.shared;
                 value = Some((pi.place, f));
                 recv = None;
             } else {
@@ -3096,7 +3155,9 @@ impl<'a> FnCx<'a> {
         let (target, sig) = if let Some((mut place, f)) = value {
             // A stored function is copied first if the arguments could
             // replace it, so that the call runs the one that was there.
-            if f.escaping && (later_calls || f.params.iter().any(|(_, is_mut)| *is_mut)) {
+            if f.escaping
+                && (later_calls || value_shared || f.params.iter().any(|(_, is_mut)| *is_mut))
+            {
                 let ty = Ty::Fn(f.clone());
                 let Operand::Local(local) = self.temp(out, ty, Rvalue::Read(place), span) else {
                     unreachable!()
@@ -3238,6 +3299,8 @@ impl<'a> FnCx<'a> {
         let mut inf = Infer::new(sig.type_params.len(), &sig.ret, hint);
         let mut ir_args = Vec::new();
         let mut mut_paths: Vec<Path> = Vec::new();
+        // The handles of the `Shared` boxes that `mut` arguments point into.
+        let mut locks: Vec<(LocalId, Span)> = Vec::new();
         for (i, ((marker, arg), param)) in all.iter().zip(&sig.params).enumerate() {
             let later_calls = all[i + 1..].iter().any(|(_, e)| has_call(e));
             let lowered = if i == 0 { first.take() } else { None };
@@ -3323,7 +3386,10 @@ impl<'a> FnCx<'a> {
                     );
                 }
                 mut_args.push((pi.path.root, arg.span));
-                mut_paths.push(pi.path);
+                mut_paths.push(pi.path.clone());
+            }
+            if pi.shared {
+                locks.push((pi.place.local, arg.span));
             }
             ir_args.push(ir::Arg::Mut(pi.place));
         }
@@ -3346,6 +3412,12 @@ impl<'a> FnCx<'a> {
         } else {
             sig.ret.subst(&type_args)
         };
+        // A borrow starts once every argument is evaluated. Two into one
+        // box trap here, even if they name different fields.
+        for (handle, arg_span) in locks {
+            self.locals[handle].guard = true;
+            self.push(out, arg_span, ir::StmtKind::Lock(handle));
+        }
         let rv = match target {
             Callee::User(fid) => {
                 self.check_bounds(sig, &type_args, span);
@@ -3570,6 +3642,7 @@ impl<'a> FnCx<'a> {
                         steps: Vec::new(),
                     },
                     string_byte: false,
+                    shared: false,
                 };
                 if !self.check_unlocked(&pi, e.span) {
                     ok = false;
@@ -3798,6 +3871,7 @@ impl<'a> FnCx<'a> {
                         steps: Vec::new(),
                     },
                     string_byte: false,
+                    shared: false,
                 })
             }
             ExprKind::Field(base, field) => {
@@ -3808,6 +3882,50 @@ impl<'a> FnCx<'a> {
                 let mut pi = self.place_steps(base, pin_indices, out)?;
                 unbox(&mut pi);
                 match &pi.ty {
+                    Ty::Shared(inner) if field.name == "value" => {
+                        // The handle is copied here, which keeps the box
+                        // alive for as long as the place is in use, whatever
+                        // happens to the variable. The place starts again
+                        // from the copy: it can be written whatever the
+                        // variable is, and no static borrow reaches it.
+                        if !self.check_unlocked(&pi, e.span) {
+                            return None;
+                        }
+                        let inner = (**inner).clone();
+                        let name = pi.var.map_or("value".to_string(), |(_, name)| name);
+                        let handle = self.new_local(None, pi.ty, None);
+                        let read = Rvalue::Read(pi.place);
+                        self.push(out, e.span, ir::StmtKind::Let(handle, read));
+                        Some(PlaceInfo {
+                            place: Place {
+                                local: handle,
+                                proj: vec![Proj::Deref],
+                            },
+                            ty: inner,
+                            var: Some((VarKind::Var, name)),
+                            path: Path {
+                                root: handle,
+                                steps: Vec::new(),
+                            },
+                            string_byte: false,
+                            shared: true,
+                        })
+                    }
+                    Ty::Shared(_) | Ty::Weak(_) => {
+                        let msg = if matches!(pi.ty, Ty::Shared(_)) {
+                            format!(
+                                "a `Shared` has no field `{0}`; its value is `.value`, as in `s.value.{0}`",
+                                field.name
+                            )
+                        } else {
+                            format!(
+                                "a `Weak` has no field `{}`; `upgrade` gives its `Shared`, if the value still exists",
+                                field.name
+                            )
+                        };
+                        self.err(field.span, msg);
+                        None
+                    }
                     Ty::Struct(sid, args) => {
                         let def = &g.tt.structs[*sid];
                         let Some(idx) = def.fields.iter().position(|(n, _)| *n == field.name)
@@ -3962,6 +4080,7 @@ impl<'a> FnCx<'a> {
                 steps: Vec::new(),
             },
             string_byte: false,
+            shared: false,
         })
     }
 }

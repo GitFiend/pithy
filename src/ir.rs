@@ -74,6 +74,9 @@ pub struct Local {
     /// A `mut` parameter, a `for mut` variable or a borrowed place: the local
     /// is a pointer to a `ty`.
     pub by_ref: bool,
+    /// A `Shared` handle that a `Lock` statement locks. Places rooted in it
+    /// need no check, and dropping it unlocks the box.
+    pub guard: bool,
 }
 
 #[derive(Clone)]
@@ -120,6 +123,10 @@ pub enum StmtKind {
     CheckUtf8(Operand),
     /// Declares a `by_ref` local that points at the place.
     Borrow(LocalId, Place),
+    /// Marks the box of the `Shared` in the local as being changed, and traps
+    /// if it already is. The local is a `guard`; the mark lasts until it is
+    /// dropped, and until then every other use of the box traps.
+    Lock(LocalId),
     /// Added by the ownership pass: one more owner of the local's heap data.
     Retain(LocalId),
     /// Added by the ownership pass: the local gives up its heap data.
@@ -151,7 +158,9 @@ pub enum Proj {
         variant: usize,
         field: usize,
     },
-    /// The value in the box of an `Rc`.
+    /// The value in the box of an `Rc` or a `Shared`. Through a `Shared` it
+    /// is the first step from a local, and using the place traps while the
+    /// box is locked, unless the local is the `guard` that locked it.
     Deref,
     /// The value under a key of a `Map`. Using the place traps if the key is
     /// missing.
@@ -226,6 +235,12 @@ pub enum Rvalue {
     VecRepeat(Operand, u64),
     /// A new `Rc` whose box holds the value.
     RcNew(Operand),
+    /// A new `Shared` whose box holds the value.
+    SharedNew(Operand),
+    /// A `Weak` for the box of the `Shared`.
+    WeakNew(Operand),
+    /// The `Shared` of a `Weak` as an `Option`: `None` once the value is gone.
+    Upgrade(Operand),
     /// A new `String` holding the text of a literal.
     Str(String),
     /// The number of elements of the `Vec`, `String` or `Map` at the place.

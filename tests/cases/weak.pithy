@@ -1,0 +1,72 @@
+// `Weak<T>` reaches the box of a `Shared<T>` without keeping its value alive.
+struct Node { name: String, parent: Option<Weak<Node>>, kids: Vec<Shared<Node>> }
+
+struct Link { value: i32, next: Option<Shared<Link>> }
+
+struct Cache { last: Weak<i32> }
+
+fn add_kid(parent: Shared<Node>, name: String): Shared<Node> {
+    let kid = shared(Node { name: name, parent: Option.Some(weak(parent)), kids: [] })
+    parent.value.kids.push(kid)
+    return kid
+}
+
+fn parent_name(n: Shared<Node>): String {
+    let Option.Some(w) = n.value.parent else { return "none" }
+    let Option.Some(p) = upgrade(w) else { return "gone" }
+    return p.value.name
+}
+
+fn orphan(): Shared<Node> {
+    let root = shared(Node { name: "temp", parent: Option.None, kids: [] })
+    return add_kid(root, "kid")
+}
+
+fn alive(w: Weak<i32>): bool {
+    match upgrade(w) {
+        Option.Some(_) => { return true }
+        Option.None => { return false }
+    }
+}
+
+fn main() {
+    // A tree whose children point back at their parent. The back pointers
+    // are weak, so dropping the root frees the whole tree.
+    let root = shared(Node { name: "root", parent: Option.None, kids: [] })
+    let a = add_kid(root, "a")
+    let b = add_kid(a, "b")
+    print(parent_name(root))                // expect: none
+    print(parent_name(a))                   // expect: root
+    print(parent_name(b))                   // expect: a
+    root.value.name = "top"
+    print(parent_name(a))                   // expect: top
+    print(root.value.kids[0] == a)          // expect: true
+
+    // The parent is gone once its last `Shared` is.
+    let kid = orphan()
+    print(parent_name(kid))                 // expect: gone
+
+    // `upgrade` gives a handle that keeps the value alive.
+    var w = weak(shared(1))
+    print(alive(w))                         // expect: false
+    let kept = shared(5)
+    w = weak(kept)
+    let Option.Some(again) = upgrade(w) else { return }
+    again.value += 1
+    print(kept.value)                       // expect: 6
+    print(again == kept)                    // expect: true
+    let cache = Cache { last: w }
+    print(alive(cache.last))                // expect: true
+
+    // A box that holds a `Weak` to itself.
+    let me = shared(Node { name: "me", parent: Option.None, kids: [] })
+    me.value.parent = Option.Some(weak(me))
+    print(parent_name(me))                  // expect: me
+
+    // A long chain is freed without one C call per box.
+    var head = shared(Link { value: 0, next: Option.None })
+    for i of 1..200000 {
+        head = shared(Link { value: i, next: Option.Some(head) })
+    }
+    print(head.value.value)                 // expect: 199999
+}

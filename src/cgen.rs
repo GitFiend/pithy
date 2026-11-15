@@ -14,6 +14,13 @@
 //!
 //! An `Rc<T>` is a pointer to a box `{ count, value }`, never null.
 //!
+//! A `Shared<T>` is a pointer to a box `{ count, weak, busy, value }`, never
+//! null, and a `Weak<T>` is a pointer to the same box. `count` is the number
+//! of `Shared` handles and `weak` the number of `Weak` ones, plus one while
+//! any `Shared` is left. The value is released when `count` reaches zero and
+//! the box is freed when `weak` does. `busy` is set while a `mut` borrow
+//! points into the value, and every other use of the value then traps.
+//!
 //! A `Map<K, V>` is a pointer to one allocation, null when empty: a header
 //! `{ count, len, cap }`, then one control byte per slot, then `cap` slots of
 //! `{ key, value }`. `cap` is a power of two. A control byte is zero for an
@@ -238,6 +245,14 @@ const MAP_HELPERS: [&str; 18] = [
     "map_get_remove",
 ];
 const RC_HELPERS: [&str; 3] = ["rc_new", "rc_mut", "rc_dead"];
+const SHARED_HELPERS: [&str; 5] = [
+    "shared_new",
+    "shared_at",
+    "shared_lock",
+    "shared_enter",
+    "shared_dead",
+];
+const WEAK_HELPERS: [&str; 1] = ["weak_upgrade"];
 const STRING_HELPERS: [&str; 6] = [
     "str_lit",
     "str_append",
@@ -279,6 +294,8 @@ impl Gen<'_> {
             | Ty::Str
             | Ty::Map(..)
             | Ty::Rc(_)
+            | Ty::Shared(_)
+            | Ty::Weak(_)
             | Ty::Fn(_) => self.type_names[ty].clone(),
             Ty::Param(..) => unreachable!("type parameter reached code generation"),
             Ty::Error => unreachable!("error type reached code generation"),
@@ -302,6 +319,8 @@ impl Gen<'_> {
             Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
             Ty::Map(key, value) => format!("Map_{}_{}", self.mangle(key), self.mangle(value)),
             Ty::Rc(inner) => format!("Rc_{}", self.mangle(inner)),
+            Ty::Shared(inner) => format!("Shared_{}", self.mangle(inner)),
+            Ty::Weak(inner) => format!("Weak_{}", self.mangle(inner)),
             Ty::Fn(f) => {
                 let mut s = "Fn".to_string();
                 for (param, is_mut) in &f.params {
@@ -388,7 +407,14 @@ impl Gen<'_> {
         }
         if !matches!(
             ty,
-            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_)
+            Ty::Struct(..)
+                | Ty::Enum(..)
+                | Ty::Array(..)
+                | Ty::Vec(_)
+                | Ty::Map(..)
+                | Ty::Rc(_)
+                | Ty::Shared(_)
+                | Ty::Weak(_)
         ) || self.type_names.contains_key(ty)
         {
             return;
@@ -400,20 +426,28 @@ impl Gen<'_> {
         if let Ty::Array(elem, _) = ty {
             self.define(elem);
         }
-        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_)) {
-            ""
-        } else {
+        let prefix = if matches!(ty, Ty::Struct(..) | Ty::Enum(..)) {
             "P_"
+        } else {
+            ""
         };
+        if let Ty::Weak(inner) = ty {
+            self.define(&Ty::Shared(inner.clone()));
+        }
         let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
         self.type_names.insert(ty.clone(), name.clone());
         self.type_order.push(ty.clone());
         match ty {
-            Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_) => {
+            Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) => {
                 // The element types may contain this type, so only the pointer
                 // is declared here.
                 writeln!(self.out, "typedef struct {name}_buf *{name};").unwrap();
                 self.pending.push(ty.clone());
+            }
+            Ty::Weak(inner) => {
+                // A pointer to the box of the `Shared`.
+                let shared = &self.type_names[&Ty::Shared(inner.clone())];
+                writeln!(self.out, "typedef struct {shared}_buf *{name};").unwrap();
             }
             Ty::Struct(i, args) => {
                 let def = &p.types.structs[*i];
@@ -490,6 +524,16 @@ impl Gen<'_> {
                     )
                     .unwrap();
                 }
+                Ty::Shared(inner) => {
+                    self.define(inner);
+                    let name = &self.type_names[&ty];
+                    let inner = self.c_type(inner);
+                    writeln!(
+                        bodies,
+                        "struct {name}_buf {{ size_t count; size_t weak; size_t busy; {inner} value; }};"
+                    )
+                    .unwrap();
+                }
                 _ => unreachable!(),
             }
         }
@@ -511,6 +555,8 @@ impl Gen<'_> {
                 Ty::Vec(_) => &VEC_HELPERS[2..],
                 Ty::Map(..) => &MAP_HELPERS[..],
                 Ty::Rc(_) => &RC_HELPERS[..],
+                Ty::Shared(_) => &SHARED_HELPERS[..],
+                Ty::Weak(_) => &WEAK_HELPERS[..],
                 _ => &[],
             };
             for kind in VEC_HELPERS[..2].iter().chain(kinds) {
@@ -529,11 +575,11 @@ impl Gen<'_> {
                 self.helpers.insert((kind, Ty::Str), name);
             }
         }
-        // Boxes whose last owner has gone wait in a list per `Rc` type, and
-        // one function frees them all; see `rc_helpers`.
+        // Boxes whose last owner has gone wait in a list per `Rc` or `Shared`
+        // type, and one function frees them all; see `rc_helpers`.
         let boxes: Vec<Ty> = managed
             .iter()
-            .filter(|t| matches!(t, Ty::Rc(inner) if p.types.managed(inner)))
+            .filter(|t| matches!(t, Ty::Rc(inner) | Ty::Shared(inner) if p.types.managed(inner)))
             .cloned()
             .collect();
         if !boxes.is_empty() {
@@ -559,6 +605,8 @@ impl Gen<'_> {
                 Ty::Vec(elem) => self.vec_helpers(ty, elem),
                 Ty::Map(key, value) => self.map_helpers(ty, key, value),
                 Ty::Rc(inner) => self.rc_helpers(ty, inner),
+                Ty::Shared(inner) => self.shared_helpers(ty, inner),
+                Ty::Weak(inner) => self.weak_helpers(ty, inner),
                 _ => self.aggregate_helpers(ty),
             };
             self.out.push_str(&text);
@@ -569,12 +617,19 @@ impl Gen<'_> {
                 self.drain
             );
             for ty in &boxes {
-                let Ty::Rc(inner) = ty else { unreachable!() };
-                let (n, dead) = (&self.type_names[ty], self.helper("rc_dead", ty));
+                // A dead `Shared` box stays while a `Weak` points at it.
+                let (inner, kind, link, free) = match ty {
+                    Ty::Rc(inner) => (inner, "rc_dead", "count", "free(b);"),
+                    Ty::Shared(inner) => {
+                        (inner, "shared_dead", "busy", "if (--b->weak == 0) free(b);")
+                    }
+                    _ => unreachable!(),
+                };
+                let (n, dead) = (&self.type_names[ty], self.helper(kind, ty));
                 let release = self.count_call("release", inner, "b->value");
                 writeln!(
                     text,
-                    "        while ({dead}) {{\n            {n} b = {dead};\n            {dead} = ({n})(uintptr_t)b->count;\n            {release}\n            free(b);\n            more = true;\n        }}"
+                    "        while ({dead}) {{\n            {n} b = {dead};\n            {dead} = ({n})(uintptr_t)b->{link};\n            {release}\n            {free}\n            more = true;\n        }}"
                 )
                 .unwrap();
             }
@@ -725,6 +780,118 @@ static void {release}({n} *h) {{
 }}
 "#
         )
+    }
+
+    /// A `Shared<T>` is a pointer to a box `{ count, weak, busy, value }`,
+    /// never null. A dead box waits in a list like that of an `Rc`, linked
+    /// through `busy`, because `count` must stay zero for any `Weak` left.
+    fn shared_helpers(&self, shared: &Ty, inner: &Ty) -> String {
+        let n = &self.type_names[shared];
+        let t = self.c_type(inner);
+        let h = |kind| self.helper(kind, shared);
+        let (retain, release, new, at, lock, enter, dead) = (
+            h("retain"),
+            h("release"),
+            h("shared_new"),
+            h("shared_at"),
+            h("shared_lock"),
+            h("shared_enter"),
+            h("shared_dead"),
+        );
+        let (drain, draining) = (&self.drain, &self.draining);
+        let free_box = if self.p.types.managed(inner) {
+            format!(
+                "b->busy = (size_t)(uintptr_t){dead};
+    {dead} = b;
+    if ({draining}) return;
+    {draining} = true;
+    {drain}();
+    {draining} = false;"
+            )
+        } else {
+            "if (--b->weak == 0) free(b);".to_string()
+        };
+        format!(
+            r#"
+static {n} {dead};
+
+static {n} {new}({t} value) {{
+    {n} b = pithy_alloc(NULL, sizeof *b, 0, 0);
+    b->count = 1;
+    b->weak = 1;
+    b->busy = 0;
+    b->value = value;
+    return b;
+}}
+
+// The value, for one read or write. Traps while a borrow has the box locked.
+static inline {t} *{at}({n} b, int line) {{
+    if (b->busy) pithy_trap("borrow conflict", line);
+    return &b->value;
+}}
+
+// Locks the box for a borrow. Clearing `busy` unlocks it.
+static inline void {lock}({n} b, int line) {{
+    if (b->busy) pithy_trap("borrow conflict", line);
+    b->busy = 1;
+}}
+
+// The value, locked until `pithy_leave`.
+static inline {t} *{enter}({n} b, int line) {{
+    {lock}(b, line);
+    return &b->value;
+}}
+
+static void {retain}(const {n} *h) {{
+    (*h)->count++;
+}}
+
+static void {release}({n} *h) {{
+    {n} b = *h;
+    if (--b->count > 0) return;
+    {free_box}
+}}
+"#
+        )
+    }
+
+    /// A `Weak<T>` is a pointer to the box of a `Shared<T>`.
+    fn weak_helpers(&self, weak: &Ty, inner: &Ty) -> String {
+        let n = &self.type_names[weak];
+        let h = |kind| self.helper(kind, weak);
+        let (retain, release, upgrade) = (h("retain"), h("release"), h("weak_upgrade"));
+        let mut text = format!(
+            r#"
+static void {retain}(const {n} *h) {{
+    (*h)->weak++;
+}}
+
+static void {release}({n} *h) {{
+    {n} b = *h;
+    if (--b->weak == 0) free(b);
+}}
+"#
+        );
+        // `upgrade` returns an `Option`, which exists only if the program uses it.
+        let option = Ty::Enum(self.p.option, vec![Ty::Shared(Rc::new(inner.clone()))]);
+        if let Some(opt) = self.type_names.get(&option) {
+            let variants = &self.p.types.enums[self.p.option].variants;
+            let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+            let (some, none) = (tag("Some"), tag("None"));
+            write!(
+                text,
+                r#"
+// The `Shared` of the box, while its value exists.
+static {opt} {upgrade}({n} b) {{
+    if (b->count == 0) return ({opt}){{ .tag = {none} }};
+    b->count++;
+    return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ b }} }} }};
+}}
+"#
+            )
+            .unwrap();
+        }
+        text
     }
 
     fn vec_helpers(&self, vec: &Ty, elem: &Ty) -> String {
@@ -1225,8 +1392,27 @@ static void {check}({n} s, int line) {{
             name
         };
         let mut ty = root.ty.clone();
+        // The handle of a `Shared` box that the place locks while it is found.
+        let mut entered = None;
         for proj in &place.proj {
             ty = match (proj, &ty) {
+                (Proj::Deref, Ty::Shared(inner)) => {
+                    // Looking a `Map` key up runs the key's `hash` and `eq`,
+                    // which could reach the box through another handle.
+                    let keyed = place
+                        .proj
+                        .iter()
+                        .any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)));
+                    s = if root.guard {
+                        format!("{s}->value")
+                    } else if keyed {
+                        entered = Some(s.clone());
+                        format!("(*{}({s}, {line}))", self.helper("shared_enter", &ty))
+                    } else {
+                        format!("(*{}({s}, {line}))", self.helper("shared_at", &ty))
+                    };
+                    (**inner).clone()
+                }
                 (Proj::Field(i), Ty::Struct(sid, args)) => {
                     let (fname, fty) = &self.p.types.structs[*sid].fields[*i];
                     write!(s, ".f_{fname}").unwrap();
@@ -1321,6 +1507,12 @@ static void {check}({n} s, int line) {{
                 _ => unreachable!("projection does not match the type"),
             };
         }
+        if let Some(handle) = entered {
+            s = format!(
+                "(*({} *)pithy_leave(&{handle}->busy, &{s}))",
+                self.c_type(&ty)
+            );
+        }
         (s, ty)
     }
 
@@ -1396,10 +1588,19 @@ static void {check}({n} s, int line) {{
                 let text = format!("{} *{} = &{target};", self.c_type(&ty), local_name(f, *id));
                 self.line(indent, &text);
             }
+            StmtKind::Lock(id) => {
+                let (name, ty) = (local_name(f, *id), &f.locals[*id].ty);
+                let text = format!("{}({name}, {});", self.helper("shared_lock", ty), s.line);
+                self.line(indent, &text);
+            }
             StmtKind::Retain(id) | StmtKind::Drop(id) => {
                 let kind = if matches!(s.kind, StmtKind::Retain(_)) {
                     "retain"
                 } else {
+                    // The borrow that locked the box ends here.
+                    if f.locals[*id].guard {
+                        self.line(indent, &format!("{}->busy = 0;", local_name(f, *id)));
+                    }
                     "release"
                 };
                 let text = self.count_call(kind, &f.locals[*id].ty, &local_name(f, *id));
@@ -1767,6 +1968,17 @@ static void {check}({n} s, int line) {{
                 }
             }
             Rvalue::RcNew(value) => format!("{}({})", self.helper("rc_new", ty), op(value)),
+            Rvalue::SharedNew(value) => {
+                format!("{}({})", self.helper("shared_new", ty), op(value))
+            }
+            Rvalue::WeakNew(value) => format!("({0}->weak++, {0})", op(value)),
+            Rvalue::Upgrade(value) => {
+                let Operand::Local(weak) = value else {
+                    unreachable!("a `Weak` is always in a local")
+                };
+                let upgrade = self.helper("weak_upgrade", &f.locals[*weak].ty);
+                format!("{upgrade}({})", op(value))
+            }
             Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
             Rvalue::Str(text) => format!(
                 "{}({}, {})",

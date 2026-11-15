@@ -96,6 +96,11 @@ pub enum Ty {
     Map(Rc<Ty>, Rc<Ty>),
     /// One value stored out of line: a handle to a reference-counted box.
     Rc(Rc<Ty>),
+    /// One value that every copy of the handle reaches: a handle to a
+    /// reference-counted box that also records whether it is being changed.
+    Shared(Rc<Ty>),
+    /// A handle to the box of a `Shared` that does not keep its value alive.
+    Weak(Rc<Ty>),
     /// A function passed as an argument: a pointer to its code and one to
     /// the variables it uses from where it was written.
     Fn(Rc<FnTy>),
@@ -146,6 +151,8 @@ pub enum Head {
     Vec,
     Map,
     Rc,
+    Shared,
+    Weak,
     /// Arrays of one length; there is no way to be generic over the length.
     Array(u64),
     Struct(usize),
@@ -163,6 +170,8 @@ impl Ty {
             Ty::Vec(_) => Head::Vec,
             Ty::Map(..) => Head::Map,
             Ty::Rc(_) => Head::Rc,
+            Ty::Shared(_) => Head::Shared,
+            Ty::Weak(_) => Head::Weak,
             Ty::Array(_, len) => Head::Array(*len),
             Ty::Struct(id, _) => Head::Struct(*id),
             Ty::Enum(id, _) => Head::Enum(*id),
@@ -194,7 +203,11 @@ impl Ty {
         match self {
             Ty::Error => true,
             Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(Ty::has_error),
-            Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => elem.has_error(),
+            Ty::Array(elem, _)
+            | Ty::Vec(elem)
+            | Ty::Rc(elem)
+            | Ty::Shared(elem)
+            | Ty::Weak(elem) => elem.has_error(),
             Ty::Map(key, value) => key.has_error() || value.has_error(),
             Ty::Fn(f) => f.parts().any(Ty::has_error),
             _ => false,
@@ -219,6 +232,8 @@ impl Ty {
             Ty::Array(elem, len) => Ty::Array(Rc::new(elem.subst(args)), *len),
             Ty::Vec(elem) => Ty::Vec(Rc::new(elem.subst(args))),
             Ty::Rc(inner) => Ty::Rc(Rc::new(inner.subst(args))),
+            Ty::Shared(inner) => Ty::Shared(Rc::new(inner.subst(args))),
+            Ty::Weak(inner) => Ty::Weak(Rc::new(inner.subst(args))),
             Ty::Map(key, value) => Ty::Map(Rc::new(key.subst(args)), Rc::new(value.subst(args))),
             Ty::Fn(f) => f.map(|t| t.subst(args)),
             _ => self.clone(),
@@ -231,7 +246,11 @@ impl Ty {
             Ty::Struct(_, args) | Ty::Enum(_, args) => {
                 1 + args.iter().map(Ty::depth).max().unwrap_or(0)
             }
-            Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => 1 + elem.depth(),
+            Ty::Array(elem, _)
+            | Ty::Vec(elem)
+            | Ty::Rc(elem)
+            | Ty::Shared(elem)
+            | Ty::Weak(elem) => 1 + elem.depth(),
             Ty::Map(key, value) => 1 + key.depth().max(value.depth()),
             Ty::Fn(f) => 1 + f.parts().map(Ty::depth).max().unwrap_or(0),
             _ => 0,
@@ -260,9 +279,10 @@ pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
         (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => {
             plen == alen && bind(pelem, aelem, bindings)
         }
-        (Ty::Vec(pelem), Ty::Vec(aelem)) | (Ty::Rc(pelem), Ty::Rc(aelem)) => {
-            bind(pelem, aelem, bindings)
-        }
+        (Ty::Vec(pelem), Ty::Vec(aelem))
+        | (Ty::Rc(pelem), Ty::Rc(aelem))
+        | (Ty::Shared(pelem), Ty::Shared(aelem))
+        | (Ty::Weak(pelem), Ty::Weak(aelem)) => bind(pelem, aelem, bindings),
         (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => {
             bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings)
         }
@@ -386,6 +406,8 @@ impl TypeTable {
             Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
             Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
             Ty::Rc(inner) => format!("Rc<{}>", self.name(inner)),
+            Ty::Shared(inner) => format!("Shared<{}>", self.name(inner)),
+            Ty::Weak(inner) => format!("Weak<{}>", self.name(inner)),
             Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
             Ty::Str => "String".to_string(),
             Ty::Fn(f) => {
@@ -414,7 +436,7 @@ impl TypeTable {
     /// must retain and dropping it must release.
     pub fn managed(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) => true,
+            Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) | Ty::Weak(_) => true,
             Ty::Fn(f) => f.escaping,
             Ty::Array(elem, _) => self.managed(elem),
             Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
@@ -423,7 +445,7 @@ impl TypeTable {
     }
 
     /// The types stored inline in a struct or enum type. A `Vec`, a `String`,
-    /// a `Map` or an `Rc` stores its contents out of line, so it has none.
+    /// a `Map`, an `Rc` or a `Shared` stores its contents out of line, so it has none.
     pub fn members(&self, ty: &Ty) -> Vec<Ty> {
         match ty {
             Ty::Struct(id, args) => self.structs[*id]

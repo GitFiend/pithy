@@ -6,7 +6,7 @@
 //! - A local declared by `Let` owns its value. Parameters are borrowed from
 //!   the caller and are never dropped here.
 //! - Storing a local somewhere (a variable, an aggregate, a place, a `Vec`,
-//!   a `Map`, an `Rc`, the return value) takes ownership of it. If that is the local's final
+//!   a `Map`, an `Rc`, a `Shared`, the return value) takes ownership of it. If that is the local's final
 //!   use, in the block that declares it, the value is moved. Otherwise the
 //!   local is retained first, so there are two owners.
 //! - Passing a local as a call argument lends it and changes nothing. The
@@ -14,6 +14,9 @@
 //!   and for a key that is looked up in a `Map`.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
+//! - A pointer into a place counts as a use of the local the place starts
+//!   from. That local can be a temporary holding a `Shared`, which is then
+//!   kept, and its box stays locked, until the pointer's last use.
 
 use std::collections::HashMap;
 use std::mem::take;
@@ -48,8 +51,9 @@ struct Frame {
 }
 
 struct Cx {
-    /// The locals each closure value reaches through its captures. A call
-    /// that is handed the closure may read or change them.
+    /// The locals each closure value reaches through its captures, and the
+    /// local each pointer points into. A statement that uses the closure or
+    /// the pointer may read or change them.
     closures: HashMap<LocalId, Vec<LocalId>>,
     /// Whether each local holds a heap handle directly (not through a pointer).
     managed: Vec<bool>,
@@ -67,8 +71,8 @@ impl Cx {
             .map(|s| {
                 let mut c = HashMap::new();
                 count_stmt(s, &mut c);
-                // A statement that mentions a closure also uses what the
-                // closure captures, and never as a final use to move from.
+                // A statement that mentions a closure or a pointer also uses
+                // what it reaches, and never as a final use to move from.
                 let captured: Vec<LocalId> = c
                     .keys()
                     .filter_map(|id| self.closures.get(id))
@@ -212,13 +216,25 @@ impl Cx {
     }
 }
 
-/// Records the captures of every closure value made in the statements.
+/// Records the captures of every closure value made in the statements, and
+/// the local behind every pointer.
 fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
     for stmt in stmts {
         match &stmt.kind {
             // One that owns copies of its captures reaches nothing.
             StmtKind::Let(id, Rvalue::Closure(_, _, captures, false)) => {
-                out.insert(*id, captures.clone());
+                let mut reached = captures.clone();
+                for capture in captures {
+                    reached.extend(out.get(capture).into_iter().flatten());
+                }
+                out.insert(*id, reached);
+            }
+            // A pointer into a place uses the local the place starts from,
+            // which must own its value for as long as the pointer is used.
+            StmtKind::Borrow(id, place) => {
+                let mut reached = vec![place.local];
+                reached.extend(out.get(&place.local).into_iter().flatten());
+                out.insert(*id, reached);
             }
             StmtKind::If(_, then, els) => {
                 find_closures(then, out);
@@ -263,7 +279,7 @@ fn consumed(kind: &StmtKind) -> Vec<LocalId> {
         return captures.clone();
     }
     let ops: Vec<&Operand> = match kind {
-        StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op))
+        StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op) | Rvalue::SharedNew(op))
         | StmtKind::Assign(_, op)
         | StmtKind::Push(_, op) => {
             vec![op]
@@ -311,7 +327,10 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
         | Rvalue::Not(op)
         | Rvalue::Repeat(op, _)
         | Rvalue::VecRepeat(op, _)
-        | Rvalue::RcNew(op) => count_operand(op, c),
+        | Rvalue::RcNew(op)
+        | Rvalue::SharedNew(op)
+        | Rvalue::WeakNew(op)
+        | Rvalue::Upgrade(op) => count_operand(op, c),
         Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
         Rvalue::Read(place)
         | Rvalue::Tag(place)
@@ -407,7 +426,9 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
             count_operand(op, c)
         }
         StmtKind::Borrow(_, place) => count_place(place, c),
-        StmtKind::Retain(id) | StmtKind::Drop(id) => *c.entry(*id).or_insert(0) += 1,
+        StmtKind::Retain(id) | StmtKind::Drop(id) | StmtKind::Lock(id) => {
+            *c.entry(*id).or_insert(0) += 1
+        }
         StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
     }
 }

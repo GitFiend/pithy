@@ -145,3 +145,9 @@ static inline void pithy_fn_release(void *env) {
     struct pithy_env *box = pithy_env_of(env);
     if (--box->count == 0) box->drop(box);
 }
+
+// Ends the lock that a `Shared` box was under while a place in it was found.
+static inline void *pithy_leave(size_t *busy, void *place) {
+    *busy = 0;
+    return place;
+}

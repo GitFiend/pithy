@@ -31,3 +31,12 @@ fn rc<T>(value: T): Rc<T>
 fn get<K: Eq + Hash, V>(m: Map<K, V>, key: K): Option<V>
 fn has<K: Eq + Hash, V>(m: Map<K, V>, key: K): bool
 fn remove<K: Eq + Hash, V>(mut m: Map<K, V>, key: K): Option<V>
+
+// Puts a value in a box that every copy of the handle reaches: a change made
+// through one copy is seen through the others. `s.value` is the value.
+fn shared<T>(value: T): Shared<T>
+
+// A handle that does not keep the value alive. `upgrade` gives the `Shared`
+// back, or `None` once every `Shared` for the box is gone.
+fn weak<T>(s: Shared<T>): Weak<T>
+fn upgrade<T>(w: Weak<T>): Option<Shared<T>>

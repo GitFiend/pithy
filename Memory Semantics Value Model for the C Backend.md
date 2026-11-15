@@ -6,7 +6,7 @@ Nov 10, 2026 · @Toby · updated Nov 15, 2026 to match the compiler
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 3 of the plan are built, and the examples for them use the compiler's syntax. For what is not built yet (`Shared`, `extern`, threads), syntax and names are still placeholders.
+Phases 1 to 3 of the plan are built, and so are `Shared` and `Weak` from phase 4. The examples for them use the compiler's syntax. For what is not built yet (mutable globals, `drop`, `extern`, threads), syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and `Rc` own a reference-counted buffer and copy it on write when it is shared.
@@ -122,17 +122,19 @@ A `String` is a `Vec<u8>` with its own type: the same buffer, the same copy-on-w
 `Shared<T>` is the one type where two handles see each other's mutations. It is the escape hatch for graphs, UI trees, observers, caches, and state captured by stored callbacks.
 
 ```
-let state = Shared.new({ count: 0 })
-let alias = state      // same object, count = 2
-alias.count += 1
-print(state.count)     // 1
+let state = shared(State { count: 0 })
+let alias = state            // same object, count = 2
+alias.value.count += 1
+print(state.value.count)     // 1
 ```
 
-- **Identity.** Copying a `Shared` copies the handle, not the object. Equality on `Shared` compares identity.
-- **Runtime borrow state.** Each box carries a reader count and a writer flag. Reading takes a read access and writing takes a write access, for the duration of the expression or call. A conflicting access traps.
-- **Kept alive while borrowed.** The compiler retains the box for the duration of any borrow into it, so it cannot be freed mid-call.
-- **Cycles are possible.** `Weak<T>` breaks them; upgrading a `Weak` returns the `Shared` as an `Option`. There is no cycle collector, so a cycle without a `Weak` leaks.
-- **Resource types live here.** A type with a `drop` function (a file, a GPU texture) must be held in `Shared`. Its `drop` runs once, when the count reaches zero.
+- **Identity.** Copying a `Shared` copies the handle, not the object. Equality on `Shared` compares identity, and there is no `hash`, because an address is not stable from run to run.
+- **Access is explicit.** `s.value` is the value and the only way to it. Every line that touches shared state shows it, and the whole value is a place, so a `Shared<i32>` can be assigned and a `Shared<Vec<T>>` pushed to. `Rc` stays transparent because it behaves as a plain value. The value can be written through any handle, whether or not the variable holding it is a `var`.
+- **Reads are copies.** Reading `s.value` or part of it copies the value out at that moment, like reading a variable. `for` and `match` on a place in a box therefore work on a copy, and their bodies may change the box. No read lasts, so there is no reader count.
+- **Runtime borrow state.** Each box carries one flag. A `mut` borrow into the box sets it for as long as the borrow lasts: a `mut` argument for the call, `for mut` for the loop, `match mut` for the statement. While it is set, any other read or write of the value traps, and so does a second `mut` borrow, even of a different field. Looking a key up in a `Map` in the box sets the flag for the lookup too, because the key's `hash` and `eq` are user code.
+- **Kept alive while borrowed.** Every use of `s.value` first copies the handle to a temporary, which holds a count until the use ends, so the box cannot be freed mid-call whatever happens to the variable.
+- **Cycles are possible.** `Weak<T>` breaks them: `weak(s)` makes one and `upgrade(w)` returns the `Shared` as an `Option`. There is no cycle collector, so a cycle without a `Weak` leaks.
+- **Resource types live here (not built).** A type with a `drop` function (a file, a GPU texture) must be held in `Shared`. Its `drop` runs once, when the count reaches zero. Releasing a value will then run user code, which the places that release one while they hold a pointer into a box must allow for.
 
 Mutable globals use the same runtime borrow state, so the language has one dynamic mechanism.
 
@@ -231,8 +233,8 @@ Function-typed parameters are non-escaping by default. The callee may call the c
 var total = 0
 items.each(fn(x) { total += x })              // borrows total for the call
 
-let state = Shared.new({ count: 0 })
-button.on_click(fn() { state.count += 1 })    // copies the Shared handle
+let state = shared(State { count: 0 })
+button.on_click(fn() { state.value.count += 1 })    // copies the Shared handle
 ```
 
 A closure is written `fn(a, b) { ... }`, and a function type `fn(A, mut B): R`. A closure's parameter and return types come from the parameter it is passed to; when the return type is not fixed there, its first `return` decides it. `return` leaves the closure.
@@ -246,7 +248,7 @@ Both columns are built. A function type directly on a parameter is non-escaping 
 
 A closure's captures are checked against the borrows in force where it is written: inside `for x of v`, a closure cannot change `v`, and inside `for mut x of v` it cannot use `v` at all.
 
-Assigning to a captured local inside an escaping closure is an error. This is the place users coming from TypeScript will hit first, so the diagnostic should name the fix: wrap the variable in `Shared`. Until `Shared` exists, the diagnostic only says that the closure has its own copy.
+Assigning to a captured local inside an escaping closure is an error. This is the place users coming from TypeScript will hit first, so the diagnostic names the fix: keep the value in a `Shared`.
 
 ## Places and iteration
 
@@ -261,7 +263,7 @@ A place is a chain of these steps starting from a `var` local or a `mut` paramet
 - `[key]` on a `Map`; reading a missing key traps, and a plain assignment inserts
 - `[key else fallback]` on a `Map`; a read gives the fallback for a missing key, and a write stores it first
 - A step through `Rc`, which is not written and makes the box unique first
-- A step through `Shared`, which takes a runtime access
+- `.value` on a `Shared`, which is checked against the box's borrow flag when the program runs
 
 A whole chain mutates in place. The compiler makes each copy-on-write buffer along the path unique, outermost first, then writes through a pointer.
 
@@ -344,7 +346,8 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | `String` | The same buffer as a `Vec<u8>` |
 | `Map<K, V>` | One pointer to `{ count, len, cap, control bytes, slots[] }`; `NULL` when empty |
 | `Rc<T>` | One pointer to `{ count, value }`; never `NULL` |
-| `Shared<T>` | One pointer to `{ count, weak_count, borrow_state, value }` |
+| `Shared<T>` | One pointer to `{ count, weak, busy, value }`; never `NULL`. `weak` counts the `Weak` handles, plus one while any `Shared` is left, and the box is freed when it reaches zero |
+| `Weak<T>` | One pointer to the same box |
 | Copy | `memcpy` plus a generated `T_retain`; plain data skips the retain |
 | Drop | A generated `T_release`; plain data skips it |
 | Mutation of a copy-on-write type | `T_make_unique(&handle)`, then the write |
@@ -370,7 +373,7 @@ world.entities->data[i].pos.x += 1;
 - **Evaluation order.** C leaves argument order unspecified. Emit explicit temporaries to get left-to-right evaluation.
 - **Signed overflow.** It is undefined in C. Overflow traps, so emit checked arithmetic.
 - **Aliasing.** Emit `restrict` only on `mut` borrows, where exclusivity proves it. Compile with `-fno-strict-aliasing` if `unsafe` allows pointer casts.
-- **Deep release.** Releasing a long `Rc` chain would recurse once per node. A box whose count reaches zero goes on a list, linked through its count field, and the outermost release frees the list in a loop. This needs no memory and a fixed amount of stack. The derived `eq` and `hash` still recurse once per box.
+- **Deep release.** Releasing a long `Rc` or `Shared` chain would recurse once per node. A box whose count reaches zero goes on a list, linked through its count field (through the borrow flag for a `Shared`, whose count must stay zero for any `Weak` left), and the outermost release frees the list in a loop. This needs no memory and a fixed amount of stack. The derived `eq` and `hash` still recurse once per box.
 - **Sanitizers.** Run the compiler's test suite under ASan and UBSan from the first phase.
 
 ## Runtime traps
@@ -385,7 +388,7 @@ Safe code can trap in eight ways. Apart from running out of memory, none of them
 | Division by zero | Integer division or remainder |
 | Conversion out of range | `as` on a value the target type cannot hold |
 | Invalid UTF-8 | `as String` on bytes that are not UTF-8 |
-| Borrow conflict | A write that overlaps any other access to a `Shared` or a mutable global (phase 4) |
+| Borrow conflict | Any use of the value of a `Shared` while a `mut` borrow of it is in progress. The same for a mutable global, once those exist |
 | Out of memory | Allocation failure |
 
 There is no null, so there is no null unwrap: an `Option` is taken apart with `match` or `let ... else`.
@@ -403,7 +406,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 1. **Value core (done).** Primitives, structs, enums and fixed arrays emitted as C. Borrow and `mut` parameters with the call-site overlap check. No heap.
 2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and `Rc`, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
 3. **Closures (done).** Non-escaping closures that capture by borrow, then escaping closures that capture by copy.
-4. **Shared state.** `Shared`, `Weak`, the runtime borrow state, mutable globals, and resource types with `drop`.
+4. **Shared state.** `Shared`, `Weak` and the runtime borrow state (done). Mutable globals and resource types with `drop` are still to do.
 5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
 7. **Threads.** Isolated threads with send by copy or transfer.
@@ -416,9 +419,9 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 ## Open questions
 
 - [ ] **Shared-memory threads.** Does a job system for rendering or simulation need to share data across threads? If so, atomic counts for a sendable subset should be designed before phase 2 fixes the buffer header.
-- [ ] **`Shared` access syntax.** Transparent field access (`state.count`) or an explicit step (`state.value.count`)? Transparent reads better; explicit shows where runtime checks happen.
+- [x] **`Shared` access syntax.** An explicit step, `state.value.count` (decided Nov 15, 2026). It shows where aliasing and runtime checks happen, and transparent access would leave no way to name the whole value.
 - [x] **Integer overflow.** Traps (decided Nov 10, 2026). This adds a seventh trap and a branch per operation.
 - [x] **String mutability.** Copy-on-write like `Vec` (decided Nov 13, 2026). A `String` is a `Vec<u8>` with its own type.
 - [x] **Map iteration order.** Unspecified (decided Nov 15, 2026). The table is laid out for lookups, and insertion order would cost memory per entry.
 - [x] **Method syntax.** `x.f(a)` means `f(x, a)`, and the receiver takes its mutability from the declaration with no marker (decided Nov 10, 2026).
-- [ ] **Names.** `Shared`, `Weak` and `own` are placeholders. `escaping` is in use, as a word that is special only in front of `fn`. `Rc` and `rc(value)` are in use.
+- [ ] **Names.** `own` is a placeholder. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. `Rc` and `rc(value)` are in use.

@@ -1,0 +1,18 @@
+enum Mode {
+    Idle
+    Running(i32)
+}
+
+struct Machine { mode: Mode }
+
+fn main() {
+    let m = shared(Machine { mode: Mode.Running(1) })
+    match mut m.value.mode {
+        Mode.Running(speed) => {
+            speed += 1
+            print(speed)            // expect: 2
+            m.value.mode = Mode.Idle        // trap: borrow conflict at
+        }
+        Mode.Idle => {}
+    }
+}

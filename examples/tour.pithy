@@ -146,4 +146,13 @@ fn main() {
         total += n
     }
     print(total)                    // 4
+
+    // A `Shared` is the one type that is not a value: every copy of the
+    // handle reaches the same box, and `.value` is what is in it.
+    let seen = shared(0)
+    let also = seen
+    for s of shapes {
+        also.value += 1
+    }
+    print(seen.value)               // 3
 }

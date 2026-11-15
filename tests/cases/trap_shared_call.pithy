@@ -1,0 +1,14 @@
+struct Counter { n: i32 }
+
+fn add_other(mut n: i32, other: Shared<Counter>) {
+    n += other.value.n              // trap: borrow conflict at
+}
+
+fn main() {
+    let a = shared(Counter { n: 1 })
+    let b = shared(Counter { n: 2 })
+    add_other(mut a.value.n, b)
+    print(a.value.n)                // expect: 3
+    // The callee reads the box that the first argument points into.
+    add_other(mut a.value.n, a)
+}

@@ -1,0 +1,21 @@
+// A key whose `hash` reaches the map it is looked up in.
+struct Key { id: i32, owner: Shared<Table> }
+
+struct Table { entries: Map<Key, i32>, lookups: i32 }
+
+fn eq(a: Key, b: Key): bool {
+    return a.id == b.id
+}
+
+fn hash(k: Key): u64 {
+    k.owner.value.lookups += 1      // trap: borrow conflict at
+    return hash(k.id)
+}
+
+fn main() {
+    let t = shared(Table { entries: [], lookups: 0 })
+    var plain: Map<Key, i32> = []
+    plain[Key { id: 1, owner: t }] = 1
+    print(t.value.lookups)          // expect: 1
+    t.value.entries[Key { id: 1, owner: t }] = 1
+}
