@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
 
-The compiler is written in Rust. It covers the value core of that document and the first two heap types, `Vec<T>` and `String`.
+The compiler is written in Rust. It covers the value core of that document and the first three heap types: `Vec<T>`, `String` and `Map<K, V>`.
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -91,7 +91,8 @@ fn area(s: Shape): f32 { ... }
 | `[T; N]` | Fixed array, stored inline. `xs.len` is its length; indexing is bounds-checked. |
 | `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
 | `String` | UTF-8 text on the heap. See [String](#string). |
-| Structs and enums | Nominal. A type cannot contain itself, except through a `Vec`. |
+| `Map<K, V>` | Hash table on the heap. See [Map](#map). |
+| Structs and enums | Nominal. A type cannot contain itself, except through a `Vec` or a `Map`. |
 
 Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
 
@@ -126,6 +127,7 @@ while i < 10 { ... }
 for i of 0..xs.len { ... }
 for x of xs { ... }
 for mut x of xs { ... }
+for key, value of map { ... }
 
 match shape {
     Shape.Circle(_, r) => { ... }
@@ -140,6 +142,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 - `let Pattern = value else { ... }` binds the payload when the value is that variant. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable.
 - `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
+- `for key, value of map` goes through a `Map`; see [Map](#map).
 - `break` and `continue` work in `while` and `for`.
 
 ### Vec
@@ -183,6 +186,36 @@ let again = bytes as String     // checked to be UTF-8
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, and `==` and `!=` compare the bytes.
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s as Vec<u8>` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
+
+### Map
+
+```
+var ages = ["ann": 31, "bo": 27]    // Map<String, i32>
+ages["cy"] = 40                     // adds the key, or replaces its value
+print(ages["ann"])                  // 31
+ages["ann"] += 1                    // changes the value in place
+
+let Option.Some(age) = ages.get("dee") else { return }
+let gone = ages.remove("bo")        // Option<i32>
+print(ages.has("cy"))               // true
+print(ages.len)                     // 2
+
+var counts: Map<String, i32> = []
+for word of words {
+    counts[word else 0] += 1        // a missing word starts at 0
+}
+
+for name, age of ages { ... }
+for name, mut age of ages { age += 1 }
+```
+
+- A `Map<K, V>` is a hash table from keys to values. Looking a key up needs the key type to have `eq` and `hash`, which most types do; see [Equality and hashing](#equality-and-hashing).
+- A `[key: value, ...]` literal is always a `Map`. The required type, or else the first entry, gives the types of the keys and values, and a later entry replaces an earlier one with an equal key. The empty map is `[]`, where the context gives its type.
+- `m[key]` is the value under a key, and traps if the key is missing. `m[key] = value` adds the key or replaces its value, and is the only form that adds one: `m[key] += 1` and `m[key].field = x` change the value in place and trap on a missing key.
+- `m[key else fallback]` uses the fallback for a missing key. Reading it leaves the map as it is, so it works on a read-only map. Changing it in place, as in `m[key else 0] += 1` or `m[key else []].push(x)`, first stores the fallback under the key. The fallback is evaluated whether or not the key is there.
+- `get(m, key)` returns the value as an `Option`, `has(m, key)` says whether the key is there, and `remove(mut m, key)` takes the entry out and returns its value as an `Option`. `m.len` is the number of entries.
+- `for key, value of m` visits every entry once, with `key` and `value` read-only copies. The order is not specified and can change when the map does. With `mut value`, the value is the one in the map and can be changed; a key cannot. Either name can be `_`. The body cannot change `m`, as in a loop over a `Vec`.
+- A `Map` is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 
 ### Generics
 
@@ -238,7 +271,7 @@ check Circle: Shape
 
 Functions can share a name when their first parameters have different types:
 
-- There is at most one function per name for each of: a primitive type, `String`, `Vec`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option<T>`, covers all its type arguments, so `show` for `Option<i32>` cannot be added beside it.
+- There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option<T>`, covers all its type arguments, so `show` for `Option<i32>` cannot be added beside it.
 - A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
 - When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i32`, and a `[...]` literal there is a fixed array.
 
@@ -259,7 +292,8 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 - `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. `hash(x)` returns a `u64`.
 - The compiler supplies `eq` for the numeric types, `bool` and `String`, and `hash` for all of those except the floats.
 - A struct, an enum, an array or a `Vec` gets `eq` when each of its fields, payloads or elements has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
-- A type with a float inside has `eq` but no `hash`, so it cannot be a key.
+- A `Map` gets `eq` when its keys can be looked up and its values have `eq`. Two maps are equal when they hold equal values under the same keys. A `Map` has no `hash`.
+- A type with a float or a `Map` inside has `eq` but no `hash`, so it cannot be a key.
 - A function the program defines replaces the one the compiler would write. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this.
 - The traits `Eq` (requires `eq`) and `Hash` (requires `hash`) are declared for every program.
 
@@ -270,12 +304,14 @@ Inference flows from the context into an expression and never from later code:
 - A `let` or `var` without an annotation takes the type of its initializer.
 - A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i32` and a float literal is `f64`.
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
-- A `[...]` literal becomes a `Vec` when the required type is one.
+- A `[...]` literal becomes a `Vec` when the required type is one, and an empty `[]` becomes a `Map` when the required type is one.
+- A `[key: value]` literal takes the types of its keys and values from the required type, or else from its first entry.
 
 ### Built-ins
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
 - `push` and `pop` work on a `Vec`. A program cannot define functions with these names.
+- `get`, `has` and `remove` work on a `Map`. A program can define functions with these names for other types.
 - `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
 
 ### Traps
@@ -285,13 +321,14 @@ Inference flows from the context into an expression and never from later code:
 | `integer overflow` | `+`, `-`, `*`, `/` or negation with a result outside the type's range |
 | `division by zero` | Integer `/` or `%` by zero |
 | `index out of bounds` | Indexing an array, `Vec` or `String` outside its length |
+| `missing key` | `m[key]` on a `Map` that does not have the key |
 | `conversion out of range` | `as` on a value the target type cannot hold |
 | `invalid UTF-8` | `as String` on bytes that are not UTF-8 |
 | `out of memory` | An allocation failed |
 
 ### Not implemented yet
 
-- The other heap types: `Map`, `Rc`, `Shared`.
+- The other heap types: `Rc`, `Shared`.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Closures, modules, `extern` and `unsafe`.
 - Type parameters on a trait.

@@ -343,6 +343,21 @@ impl Parser {
                 let mut_span = self.span();
                 let is_mut = self.eat(&Tok::Mut);
                 let var = self.ident("a loop variable")?;
+                if self.eat(&Tok::Comma) {
+                    if is_mut {
+                        return Err(Diag::new(
+                            mut_span,
+                            "the key of a `Map` cannot be changed; mark the value instead: `for key, mut value of map`",
+                        ));
+                    }
+                    let is_mut = self.eat(&Tok::Mut);
+                    let value = self.ident("a loop variable for the value")?;
+                    self.expect(Tok::Of)?;
+                    let iter = self.head_expr()?;
+                    let body = self.block()?;
+                    let kind = StmtKind::ForMap { key: var, value, is_mut, iter, body };
+                    return Ok(Stmt { kind, span: self.span_from(start) });
+                }
                 self.expect(Tok::Of)?;
                 let start = self.head_expr()?;
                 if self.eat(&Tok::DotDot) {
@@ -587,9 +602,11 @@ impl Parser {
             if *self.peek() == Tok::LBracket {
                 self.bump();
                 let index = self.nested_expr()?;
+                // `map[key else fallback]`
+                let fallback = if self.eat(&Tok::Else) { Some(Box::new(self.nested_expr()?)) } else { None };
                 self.expect(Tok::RBracket)?;
                 let span = self.span_from(e.span);
-                e = Expr { kind: ExprKind::Index(Box::new(e), Box::new(index)), span };
+                e = Expr { kind: ExprKind::Index(Box::new(e), Box::new(index), fallback), span };
                 continue;
             }
             return Ok(e);
@@ -667,12 +684,29 @@ impl Parser {
                 self.bump();
                 if self.eat(&Tok::RBracket) {
                     ExprKind::ArrayLit(Vec::new())
+                } else if *self.peek() == Tok::Colon {
+                    return Err(Diag::new(
+                        self.span(),
+                        "an empty `Map` is written `[]`, where the context gives its type",
+                    ));
                 } else {
                     let first = self.nested_expr()?;
                     if self.eat(&Tok::Semi) {
                         let len = self.array_len()?;
                         self.expect(Tok::RBracket)?;
                         ExprKind::ArrayRepeat(Box::new(first), len)
+                    } else if self.eat(&Tok::Colon) {
+                        let mut entries = vec![(first, self.nested_expr()?)];
+                        while !self.eat(&Tok::RBracket) {
+                            self.expect(Tok::Comma)?;
+                            if self.eat(&Tok::RBracket) {
+                                break;
+                            }
+                            let key = self.nested_expr()?;
+                            self.expect(Tok::Colon)?;
+                            entries.push((key, self.nested_expr()?));
+                        }
+                        ExprKind::MapLit(entries)
                     } else {
                         let mut elems = vec![first];
                         while !self.eat(&Tok::RBracket) {

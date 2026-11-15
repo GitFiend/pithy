@@ -1,0 +1,10 @@
+struct Stock { count: i32 }
+
+fn main() {
+    var shop: Map<String, Stock> = []
+    shop["nails"] = Stock { count: 1 }
+    shop["nails"].count += 1
+    print(shop["nails"].count)      // expect: 2
+    // Only a plain assignment adds a key.
+    shop["glue"].count += 1         // trap: missing key at
+}

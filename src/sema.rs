@@ -87,9 +87,9 @@ enum Callee {
 enum Found<'g> {
     Func(ir::FuncId),
     Required(&'g Requirement),
-    /// The `eq` or `hash` of a struct, an enum, an array or a `Vec` for which
-    /// the program defines none. The compiler writes it from the members,
-    /// provided each member has one.
+    /// The `eq` or `hash` of a struct, an enum, an array or a `Vec`, or the
+    /// `eq` of a `Map`, for which the program defines none. The compiler
+    /// writes it from the members, provided each member has one.
     Derived,
 }
 
@@ -141,7 +141,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
                 continue;
             }
         };
-        let built_in = Ty::primitive(&name.name).is_some() || name.name == "Vec" || name.name == "String";
+        let built_in = Ty::primitive(&name.name).is_some() || matches!(name.name.as_str(), "Vec" | "String" | "Map");
         if built_in || g.types.contains_key(&name.name) {
             diags.push(Diag::new(name.span, format!("type `{}` is already defined", name.name)));
             declared.push(None);
@@ -294,7 +294,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
 
     // The compiler's own functions come first, so a program that redefines
     // one gets the error on its own declaration.
-    let mut funcs = builtin_funcs(&mut g);
+    let mut funcs = builtin_funcs(&mut g, option);
     let first_user = funcs.len();
 
     let mut func_decls: Vec<&FuncDecl> = Vec::new();
@@ -376,21 +376,57 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
     };
 
     if diags.is_empty() {
-        Ok(ir::Program { types: g.tt, funcs, main, option, overloads: g.overloads })
+        Ok(ir::Program { types: g.tt, funcs, main, option, overloads: g.overloads, key_fns: HashMap::new() })
     } else {
         diags.sort_by_key(|d| d.span.start);
         Err(diags)
     }
 }
 
-/// The `eq` and `hash` that the compiler supplies for numbers, `bool` and
-/// `String`. A float has no `hash`: `NaN` is not equal to itself, so a float
-/// cannot be looked up by its hash.
-fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
+/// The functions the compiler supplies as IR:
+///
+/// - `eq` and `hash` for numbers, `bool` and `String`. A float has no `hash`:
+///   `NaN` is not equal to itself, so a float cannot be looked up by its hash.
+/// - `get`, `has` and `remove` for a `Map`.
+fn builtin_funcs(g: &mut Globals, option: usize) -> Vec<ir::Func> {
     use IntTy::*;
     let mut tys: Vec<Ty> = [I8, I16, I32, I64, U8, U16, U32, U64, Usize].map(Ty::Int).to_vec();
     tys.extend([Ty::Bool, Ty::Str, Ty::Float(FloatTy::F32), Ty::Float(FloatTy::F64)]);
     let mut funcs = Vec::new();
+
+    let (key, value) = (Ty::Param(0, Rc::from("K")), Ty::Param(1, Rc::from("V")));
+    let map = Ty::Map(Rc::new(key.clone()), Rc::new(value.clone()));
+    let found = Ty::Enum(option, vec![value]);
+    let place = Place { local: 0, proj: Vec::new() };
+    let arg = Operand::Local(1);
+    for (name, is_mut, ret, rv) in [
+        ("get", false, found.clone(), Rvalue::MapGet(place.clone(), arg.clone())),
+        ("has", false, Ty::Bool, Rvalue::MapHas(place.clone(), arg.clone())),
+        ("remove", true, found, Rvalue::MapRemove(place, arg)),
+    ] {
+        let local = |ty: &Ty, by_ref| ir::Local { name: None, ty: ty.clone(), by_ref };
+        let stmt = |kind| ir::Stmt { kind, line: 0 };
+        g.overloads.add(name, Some(Head::Map), g.sigs.len());
+        g.sigs.push(Sig {
+            type_params: vec!["K".to_string(), "V".to_string()],
+            bounds: vec![vec![g.eq_trait, g.hash_trait], Vec::new()],
+            params: vec![ParamSig { ty: map.clone(), is_mut }, ParamSig { ty: key.clone(), is_mut: false }],
+            ret: ret.clone(),
+        });
+        funcs.push(ir::Func {
+            name: name.to_string(),
+            span: Span { start: 0, end: 0 },
+            overloaded: true,
+            builtin: true,
+            type_params: 2,
+            type_args: Vec::new(),
+            params: 2,
+            ret: ret.clone(),
+            locals: vec![local(&map, is_mut), local(&key, false), local(&ret, false)],
+            body: vec![stmt(ir::StmtKind::Let(2, rv)), stmt(ir::StmtKind::Return(Some(Operand::Local(2))))],
+            map_keys: vec![key.clone()],
+        });
+    }
     for ty in &tys {
         for name in ["eq", "hash"] {
             let (arity, ret, rv) = if name == "eq" {
@@ -425,6 +461,7 @@ fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
                     stmt(ir::StmtKind::Let(arity, rv)),
                     stmt(ir::StmtKind::Return(Some(Operand::Local(arity)))),
                 ],
+                map_keys: Vec::new(),
             });
         }
     }
@@ -439,6 +476,7 @@ fn head_name(tt: &TypeTable, head: Head) -> String {
         Head::Bool => "bool".to_string(),
         Head::Str => "String".to_string(),
         Head::Vec => "Vec".to_string(),
+        Head::Map => "Map".to_string(),
         Head::Array(len) => format!("arrays of length {len}"),
         Head::Struct(id) => tt.structs[id].name.clone(),
         Head::Enum(id) => tt.enums[id].name.clone(),
@@ -464,8 +502,13 @@ fn find_fn<'g>(g: &'g Globals, bounds: &[Vec<usize>], name: &str, first: &Ty) ->
     if let Some(fid) = g.overloads.find(name, first) {
         return Some(Found::Func(fid));
     }
-    let compound = matches!(first, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_));
-    (compound && (name == "eq" || name == "hash")).then_some(Found::Derived)
+    let derived = match first {
+        Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) => name == "eq" || name == "hash",
+        // The entries of a map have no order to hash them in.
+        Ty::Map(..) => name == "eq",
+        _ => false,
+    };
+    derived.then_some(Found::Derived)
 }
 
 /// The requirement whose signature a derived `eq` or `hash` has.
@@ -484,6 +527,12 @@ fn derivable(
     open: &mut Vec<(Ty, usize)>,
 ) -> Result<(), String> {
     let (trait_id, _) = derived_req(g, name);
+    if let Ty::Map(key, value) = ty {
+        // Comparing two maps looks each key of one up in the other.
+        satisfies(g, bounds, key, g.eq_trait, open)?;
+        satisfies(g, bounds, key, g.hash_trait, open)?;
+        return satisfies(g, bounds, value, trait_id, open);
+    }
     let members = match ty {
         Ty::Array(elem, _) | Ty::Vec(elem) => vec![(**elem).clone()],
         _ => g.tt.members(ty),
@@ -592,6 +641,12 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                 (0, Ty::Str)
             } else if id.name == "Vec" {
                 (1, args.first().map_or(Ty::Error, |elem| Ty::Vec(Rc::new(elem.clone()))))
+            } else if id.name == "Map" {
+                let ty = match &args[..] {
+                    [key, value] => Ty::Map(Rc::new(key.clone()), Rc::new(value.clone())),
+                    _ => Ty::Error,
+                };
+                (2, ty)
             } else {
                 match g.types.get(&id.name) {
                     Some(TypeDef::Struct(sid)) => (g.tt.structs[*sid].params.len(), Ty::Struct(*sid, args.clone())),
@@ -669,6 +724,7 @@ fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) 
         locked: Vec::new(),
         loop_depth: 0,
         ret: sig.ret.clone(),
+        map_keys: Vec::new(),
     };
     for (p, ps) in f.params.iter().zip(&sig.params) {
         let kind = if ps.is_mut { VarKind::MutParam } else { VarKind::Param };
@@ -695,6 +751,7 @@ fn check_func(g: &Globals, f: &FuncDecl, id: ir::FuncId, diags: &mut Vec<Diag>) 
         ret: sig.ret.clone(),
         locals: cx.locals,
         body,
+        map_keys: cx.map_keys,
     }
 }
 
@@ -731,9 +788,11 @@ fn has_call(e: &Expr) -> bool {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Name(_) => false,
         ExprKind::Field(base, _) | ExprKind::Unary(_, base) | ExprKind::Cast(base, _) => has_call(base),
         ExprKind::ArrayRepeat(value, _) => has_call(value),
-        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
+        ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
+        ExprKind::Index(a, b, fallback) => has_call(a) || has_call(b) || fallback.as_deref().is_some_and(has_call),
         ExprKind::StructLit { fields, .. } => fields.iter().any(|(_, v)| has_call(v)),
         ExprKind::ArrayLit(elems) => elems.iter().any(has_call),
+        ExprKind::MapLit(entries) => entries.iter().any(|(k, v)| has_call(k) || has_call(v)),
     }
 }
 
@@ -753,6 +812,7 @@ fn fill(pattern: &Ty, bindings: &[Option<Ty>], blank_unknown: bool) -> Ty {
         Ty::Enum(id, args) => Ty::Enum(*id, args.iter().map(sub).collect()),
         Ty::Array(elem, len) => Ty::Array(Rc::new(sub(elem)), *len),
         Ty::Vec(elem) => Ty::Vec(Rc::new(sub(elem))),
+        Ty::Map(key, value) => Ty::Map(Rc::new(sub(key)), Rc::new(sub(value))),
         _ => pattern.clone(),
     }
 }
@@ -825,7 +885,7 @@ impl VarKind {
 #[derive(Clone, PartialEq)]
 enum Step {
     Field(usize),
-    /// Any index: two elements of one array are assumed to overlap.
+    /// Any index or key: two elements of one array or `Map` are assumed to overlap.
     Index,
 }
 
@@ -868,6 +928,8 @@ struct FnCx<'a> {
     locked: Vec<Path>,
     loop_depth: u32,
     ret: Ty,
+    /// The key type of every `Map` the function looks a key up in.
+    map_keys: Vec<Ty>,
 }
 
 fn bad() -> (Operand, Ty) {
@@ -926,6 +988,48 @@ impl<'a> FnCx<'a> {
             }
             _ => op,
         }
+    }
+
+    /// A temporary that points at a place, so that the place is found once
+    /// and then both read and written.
+    fn borrow(&mut self, place: Place, ty: Ty, span: Span, out: &mut Vec<ir::Stmt>) -> Place {
+        let local = self.new_local(None, ty, None);
+        self.locals[local].by_ref = true;
+        self.push(out, span, ir::StmtKind::Borrow(local, place));
+        Place { local, proj: Vec::new() }
+    }
+
+    /// The place to use for the length of a loop or a `match`. A place reached
+    /// through a `Map` key would look the key up at every use, so it is found
+    /// once: borrowed if the loop changes it, and copied otherwise, which is
+    /// the same value because nothing can change the place meanwhile.
+    fn steady(&mut self, pi: &PlaceInfo, is_mut: bool, span: Span, out: &mut Vec<ir::Stmt>) -> Place {
+        if !pi.place.proj.iter().any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..))) {
+            return pi.place.clone();
+        }
+        if is_mut {
+            return self.borrow(pi.place.clone(), pi.ty.clone(), span, out);
+        }
+        let Operand::Local(local) = self.temp(out, pi.ty.clone(), Rvalue::Read(pi.place.clone()), span) else {
+            unreachable!()
+        };
+        Place { local, proj: Vec::new() }
+    }
+
+    /// Checks that a type can be the key of a `Map` that is searched: it
+    /// needs `eq` and `hash`. Notes the type, so that both get compiled.
+    fn map_key(&mut self, key: &Ty, span: Span) -> bool {
+        let g = self.g;
+        for trait_id in [g.eq_trait, g.hash_trait] {
+            if let Err(why) = satisfies(g, self.bounds, key, trait_id, &mut Vec::new()) {
+                self.err(span, format!("a `Map` key needs `eq` and `hash`, but {why}"));
+                return false;
+            }
+        }
+        if !self.map_keys.contains(key) {
+            self.map_keys.push(key.clone());
+        }
+        true
     }
 
     fn mismatch(&mut self, want: &Ty, got: &Ty, span: Span) {
@@ -1079,6 +1183,9 @@ impl<'a> FnCx<'a> {
                 self.push(out, s.span, kind);
             }
             StmtKind::ForEach { var, is_mut, iter, body } => self.for_each(var, *is_mut, iter, body, s.span, out),
+            StmtKind::ForMap { key, value, is_mut, iter, body } => {
+                self.for_map(key, value, *is_mut, iter, body, s.span, out)
+            }
             StmtKind::Match { scrutinee, arms } => self.match_stmt(scrutinee, arms, s.span, out),
             StmtKind::Return(value) => {
                 let ret = self.ret.clone();
@@ -1128,6 +1235,7 @@ impl<'a> FnCx<'a> {
         out: &mut Vec<ir::Stmt>,
     ) {
         let Some(pi) = self.lower_place(iter, false, out) else { return };
+        let place = self.steady(&pi, is_mut, iter.span, out);
         let usize_ty = Ty::Int(IntTy::Usize);
         let (elem, len) = match &pi.ty {
             Ty::Array(elem, len) => ((**elem).clone(), Operand::Int(*len as i128, IntTy::Usize)),
@@ -1136,8 +1244,12 @@ impl<'a> FnCx<'a> {
                     Ty::Vec(elem) => (**elem).clone(),
                     _ => Ty::Int(IntTy::U8),
                 };
-                let len = self.temp(out, usize_ty.clone(), Rvalue::Len(pi.place.clone()), iter.span);
+                let len = self.temp(out, usize_ty.clone(), Rvalue::Len(place.clone()), iter.span);
                 (elem, len)
+            }
+            Ty::Map(..) => {
+                self.err(var.span, "a loop over a `Map` needs two variables: `for key, value of map`");
+                return;
             }
             other => {
                 let msg =
@@ -1162,7 +1274,7 @@ impl<'a> FnCx<'a> {
         }
 
         let index = self.new_local(None, usize_ty, None);
-        let mut elem_place = pi.place.clone();
+        let mut elem_place = place;
         elem_place.proj.push(Proj::Index(Operand::Local(index)));
         let mut body_ir = Vec::new();
         self.scopes.push(HashMap::new());
@@ -1187,8 +1299,82 @@ impl<'a> FnCx<'a> {
         self.push(out, span, ir::StmtKind::ForRange { var: index, start, end: len, body: body_ir });
     }
 
+    /// `for k, v of m` visits the entries of a `Map` in no particular order,
+    /// with `k` and `v` read-only copies. `for k, mut v of m` makes `v` the
+    /// value in the map. The map is borrowed as in `for_each`.
+    #[allow(clippy::too_many_arguments)]
+    fn for_map(
+        &mut self,
+        key: &Ident,
+        value: &Ident,
+        is_mut: bool,
+        iter: &Expr,
+        body: &Block,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) {
+        let Some(pi) = self.lower_place(iter, false, out) else { return };
+        let Ty::Map(key_ty, value_ty) = &pi.ty else {
+            let msg = format!("a loop with two variables needs a `Map`, found `{}`", self.name(&pi.ty));
+            self.err(iter.span, msg);
+            return;
+        };
+        let (key_ty, value_ty) = ((**key_ty).clone(), (**value_ty).clone());
+        if is_mut {
+            self.check_writable(&pi, iter.span, "mutably borrow");
+        }
+        let borrowed = pi.var.is_some();
+        if borrowed && is_mut {
+            self.locked.push(pi.path.clone());
+        } else if borrowed {
+            self.frozen.push((pi.path.clone(), "for"));
+        }
+
+        // The loop goes through the slots of the table and skips the empty ones.
+        let map = self.steady(&pi, is_mut, iter.span, out);
+        let usize_ty = Ty::Int(IntTy::Usize);
+        let slots = self.temp(out, usize_ty.clone(), Rvalue::MapSlots(map.clone()), iter.span);
+        let index = self.new_local(None, usize_ty, None);
+        let slot = |proj: Proj| {
+            let mut place = map.clone();
+            place.proj.push(proj);
+            place
+        };
+        let mut body_ir = Vec::new();
+        let live = Rvalue::MapLive(map.clone(), Operand::Local(index));
+        let live = self.temp(&mut body_ir, Ty::Bool, live, span);
+        let skip = vec![ir::Stmt { kind: ir::StmtKind::Continue, line: self.g.sm.line(span.start) }];
+        self.push(&mut body_ir, span, ir::StmtKind::If(live, Vec::new(), skip));
+        self.scopes.push(HashMap::new());
+        if key.name != "_" {
+            let id = self.declare(key, key_ty, VarKind::LoopVar);
+            let read = Rvalue::Read(slot(Proj::SlotKey(Operand::Local(index))));
+            self.push(&mut body_ir, key.span, ir::StmtKind::Let(id, read));
+        }
+        let value_place = slot(Proj::SlotValue(Operand::Local(index)));
+        if value.name != "_" && is_mut {
+            let id = self.declare(value, value_ty, VarKind::ForMut);
+            self.push(&mut body_ir, value.span, ir::StmtKind::Borrow(id, value_place));
+        } else if value.name != "_" {
+            let id = self.declare(value, value_ty, VarKind::LoopVar);
+            self.push(&mut body_ir, value.span, ir::StmtKind::Let(id, Rvalue::Read(value_place)));
+        }
+        self.loop_depth += 1;
+        self.block(body, &mut body_ir);
+        self.loop_depth -= 1;
+        self.scopes.pop();
+
+        if borrowed && is_mut {
+            self.locked.pop();
+        } else if borrowed {
+            self.frozen.pop();
+        }
+        let start = Operand::Int(0, IntTy::Usize);
+        self.push(out, span, ir::StmtKind::ForRange { var: index, start, end: slots, body: body_ir });
+    }
+
     fn assign(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr, span: Span, out: &mut Vec<ir::Stmt>) {
-        let Some(pi) = self.lower_place(target, has_call(value), out) else {
+        let Some(mut pi) = self.lower_place(target, has_call(value), out) else {
             self.expr(value, None, out);
             return;
         };
@@ -1200,7 +1386,18 @@ impl<'a> FnCx<'a> {
                 // `t.kids[0] = t` stores the value `t` had before the write began.
                 let same_root = matches!(v, Operand::Local(id) if id == pi.path.root);
                 let v = self.pin(v, &vty, same_root, value.span, out);
-                self.push(out, span, ir::StmtKind::Assign(pi.place, v));
+                match pi.place.proj.pop() {
+                    // `m[k] = v` adds the key if the map does not have it.
+                    Some(Proj::Key(key)) => self.push(out, span, ir::StmtKind::MapSet(pi.place, key, v)),
+                    Some(Proj::KeyOr(..)) => self.err(
+                        target.span,
+                        "the value after `else` is never used, because the assignment replaces it; remove it",
+                    ),
+                    last => {
+                        pi.place.proj.extend(last);
+                        self.push(out, span, ir::StmtKind::Assign(pi.place, v));
+                    }
+                }
             }
             // `s += t` on a `String` grows the buffer in place when `s` is its
             // only owner. If `t` calls a function, the general form below is
@@ -1213,10 +1410,19 @@ impl<'a> FnCx<'a> {
                 }
             }
             Some(op) => {
-                let current = self.temp(out, pi.ty.clone(), Rvalue::Read(pi.place.clone()), span);
+                // A key is looked up once for both the read and the write.
+                // If the value calls a function, the map may change before
+                // the write, so the key is looked up again then.
+                let keyed = pi.place.proj.iter().any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)));
+                let place = if keyed && !has_call(value) {
+                    self.borrow(pi.place, pi.ty.clone(), span, out)
+                } else {
+                    pi.place
+                };
+                let current = self.temp(out, pi.ty.clone(), Rvalue::Read(place.clone()), span);
                 let (v, vty) = self.expr(value, Some(&pi.ty), out);
                 let (result, _) = self.bin_result(op, current, &pi.ty, v, &vty, span, out);
-                self.push(out, span, ir::StmtKind::Assign(pi.place, result));
+                self.push(out, span, ir::StmtKind::Assign(place, result));
             }
         }
     }
@@ -1354,7 +1560,8 @@ impl<'a> FnCx<'a> {
         if freezes {
             self.frozen.push((pi.path.clone(), "match"));
         }
-        let tag = self.temp(out, Ty::Int(IntTy::U32), Rvalue::Tag(pi.place.clone()), span);
+        let place = self.steady(&pi, false, scrutinee.span, out);
+        let tag = self.temp(out, Ty::Int(IntTy::U32), Rvalue::Tag(place.clone()), span);
         let g = self.g;
         let def = &g.tt.enums[eid];
         let mut seen = vec![false; def.variants.len()];
@@ -1374,7 +1581,7 @@ impl<'a> FnCx<'a> {
                     self.err(arm.pat.span, "this arm is unreachable: the variant is already matched");
                 }
                 seen[idx] = true;
-                self.bind_payload(&pi.place, &pi.ty, idx, bindings, VarKind::MatchBinding, &mut body);
+                self.bind_payload(&place, &pi.ty, idx, bindings, VarKind::MatchBinding, &mut body);
                 variant = Some(idx);
             }
             self.block(&arm.body, &mut body);
@@ -1424,6 +1631,7 @@ impl<'a> FnCx<'a> {
                 let Some(pi) = self.lower_place(e, false, out) else { return bad() };
                 self.read(pi, e.span, out)
             }
+            ExprKind::MapLit(entries) => self.map_literal(entries, hint, e.span, out),
             ExprKind::Unary(UnOp::Neg, inner) => {
                 if let ExprKind::Int(v) = inner.kind {
                     return self.int_literal(-(v as i128), hint, e.span);
@@ -1515,6 +1723,11 @@ impl<'a> FnCx<'a> {
                     _ => (None, false),
                 };
                 let Some((first, rest)) = elems.split_first() else {
+                    if let Some(map @ Ty::Map(..)) = hint
+                        && !map.has_error()
+                    {
+                        return (self.temp(out, map.clone(), Rvalue::MapNew(Vec::new()), e.span), map.clone());
+                    }
                     return match elem_hint {
                         Some(elem) if as_vec && !elem.has_error() => {
                             let ty = Ty::Vec(Rc::new(elem));
@@ -1560,6 +1773,54 @@ impl<'a> FnCx<'a> {
                 }
             }
         }
+    }
+
+    /// `[k: v, ...]` is always a `Map`. The required type, or else the first
+    /// entry, gives the types of the keys and values.
+    fn map_literal(
+        &mut self,
+        entries: &[(Expr, Expr)],
+        hint: Option<&Ty>,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> (Operand, Ty) {
+        let mut hints = match hint {
+            Some(Ty::Map(key, value)) => (Some((**key).clone()), Some((**value).clone())),
+            _ => (None, None),
+        };
+        let mut types: Option<(Ty, Ty)> = None;
+        let mut pairs = Vec::new();
+        for (i, (key, value)) in entries.iter().enumerate() {
+            let rest_calls = entries[i + 1..].iter().any(|(k, v)| has_call(k) || has_call(v));
+            let (k, kty) = self.expr(key, hints.0.as_ref(), out);
+            let k = self.pin(k, &kty, rest_calls || has_call(value), key.span, out);
+            let (v, vty) = self.expr(value, hints.1.as_ref(), out);
+            let v = self.pin(v, &vty, rest_calls, value.span, out);
+            match &types {
+                Some((first_key, first_value)) => {
+                    self.expect(&kty, first_key, key.span);
+                    self.expect(&vty, first_value, value.span);
+                }
+                None => {
+                    hints = (Some(kty.clone()), Some(vty.clone()));
+                    types = Some((kty, vty));
+                }
+            }
+            pairs.push((k, v));
+        }
+        let (key_ty, value_ty) = types.expect("a map literal has an entry");
+        if key_ty == Ty::Error || value_ty == Ty::Error {
+            return bad();
+        }
+        if key_ty == Ty::Unit || value_ty == Ty::Unit {
+            self.err(span, "map keys and values must be values, but this call returns no value");
+            return bad();
+        }
+        if !self.map_key(&key_ty, entries[0].0.span) {
+            return bad();
+        }
+        let ty = Ty::Map(Rc::new(key_ty), Rc::new(value_ty));
+        (self.temp(out, ty.clone(), Rvalue::MapNew(pairs), span), ty)
     }
 
     /// The value of an array literal: a fixed array of `len` elements, or a
@@ -1699,7 +1960,7 @@ impl<'a> FnCx<'a> {
     fn root_var(&self, e: &Expr) -> Option<LocalId> {
         match &e.kind {
             ExprKind::Name(n) => self.lookup(n),
-            ExprKind::Field(base, _) | ExprKind::Index(base, _) => self.root_var(base),
+            ExprKind::Field(base, _) | ExprKind::Index(base, ..) => self.root_var(base),
             _ => None,
         }
     }
@@ -2144,7 +2405,7 @@ impl<'a> FnCx<'a> {
                         let len = Operand::Int(*len as i128, IntTy::Usize);
                         self.temp_place(len, Ty::Int(IntTy::Usize), e.span, out)
                     }
-                    Ty::Vec(_) | Ty::Str if field.name == "len" => {
+                    Ty::Vec(_) | Ty::Str | Ty::Map(..) if field.name == "len" => {
                         // The length is read here, so the borrow check cannot
                         // be left to the caller, which only sees the result.
                         if !self.check_unlocked(&pi, e.span) {
@@ -2161,8 +2422,42 @@ impl<'a> FnCx<'a> {
                     }
                 }
             }
-            ExprKind::Index(base, index) => {
+            ExprKind::Index(base, index, fallback) => {
                 let mut pi = self.place_steps(base, pin_indices, out)?;
+                if let Ty::Map(key_ty, value_ty) = &pi.ty {
+                    let (key_ty, value_ty) = ((**key_ty).clone(), (**value_ty).clone());
+                    let (key, got) = self.expr(index, Some(&key_ty), out);
+                    self.expect(&got, &key_ty, index.span);
+                    let ok = got == key_ty && self.map_key(&key_ty, index.span);
+                    // The fallback is evaluated whether or not the key is there.
+                    let proj = match fallback {
+                        Some(fallback) => {
+                            let key = self.pin(key, &key_ty, pin_indices || has_call(fallback), index.span, out);
+                            let (value, got) = self.expr(fallback, Some(&value_ty), out);
+                            self.expect(&got, &value_ty, fallback.span);
+                            if got != value_ty {
+                                return None;
+                            }
+                            Proj::KeyOr(key, self.pin(value, &value_ty, pin_indices, fallback.span, out))
+                        }
+                        None => Proj::Key(self.pin(key, &key_ty, pin_indices, index.span, out)),
+                    };
+                    if !ok {
+                        return None;
+                    }
+                    pi.place.proj.push(proj);
+                    pi.path.steps.push(Step::Index);
+                    pi.ty = value_ty;
+                    return Some(pi);
+                }
+                if let Some(fallback) = fallback {
+                    let msg = format!(
+                        "`else` in an index gives the value for a missing `Map` key, but this is a `{}`",
+                        self.name(&pi.ty)
+                    );
+                    self.err(fallback.span, msg);
+                    return None;
+                }
                 let elem = match &pi.ty {
                     Ty::Array(elem, _) | Ty::Vec(elem) => (**elem).clone(),
                     Ty::Str => Ty::Int(IntTy::U8),

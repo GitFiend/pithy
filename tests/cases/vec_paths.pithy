@@ -110,4 +110,20 @@ fn main() {
         print(s[0])                         // expect: 20
     }
     let unused = s
+
+    print(matched([[1, 2], [3]]))           // expect: 2
+    print(matched([]))                      // expect: 0
+}
+
+// Every arm leaves the function while the matched temporary is still owned.
+fn matched(lists: Vec<Vec<i32>>): usize {
+    match lists.first_or_none() {
+        Option.Some(list) => { return list.len }
+        Option.None => { return 0 }
+    }
+}
+
+fn first_or_none(lists: Vec<Vec<i32>>): Option<Vec<i32>> {
+    if lists.len == 0 { return Option.None }
+    return Option.Some(lists[0])
 }

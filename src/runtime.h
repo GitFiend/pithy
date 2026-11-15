@@ -97,6 +97,20 @@ static inline uint64_t pithy_hash_mix(uint64_t seed, uint64_t h) {
     return pithy_hash(seed ^ (h + 0x9E3779B97F4A7C15ULL + (seed << 6) + (seed >> 2)));
 }
 
+// What a `Map` uses of a key's `hash`: the low bits choose the slot and the
+// top bits go into the control byte. A program can write a `hash` whose
+// results differ only in a few bits, so this spreads them over all bits.
+static inline uint64_t pithy_map_hash(uint64_t hash) {
+    hash *= 0x9E3779B97F4A7C15ULL;
+    return hash ^ (hash >> 32);
+}
+
+// The control byte of a slot that holds a key with this hash: never zero,
+// which marks an empty slot.
+static inline uint8_t pithy_map_tag(uint64_t hash) {
+    return (uint8_t)(0x80 | (hash >> 57));
+}
+
 // The hash of a run of bytes (FNV-1a, then mixed).
 static inline uint64_t pithy_hash_bytes(const uint8_t *p, size_t len) {
     uint64_t h = 0xCBF29CE484222325ULL;

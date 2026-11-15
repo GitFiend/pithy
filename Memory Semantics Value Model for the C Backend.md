@@ -385,6 +385,6 @@ Phase 6 changes no program's meaning, so it can move earlier if benchmarks deman
 - [ ] **`Shared` access syntax.** Transparent field access (`state.count`) or an explicit step (`state.value.count`)? Transparent reads better; explicit shows where runtime checks happen.
 - [ ] **Integer overflow.** Wrap or trap? Trapping adds a seventh trap and a branch per operation.
 - [ ] **String mutability.** Strictly immutable with a builder type, or copy-on-write like `Vec`?
-- [ ] **Map iteration order.** Insertion order, as in JavaScript, or unspecified? Insertion order costs memory per entry.
+- [x] **Map iteration order.** Unspecified (decided Nov 15, 2026). The table is laid out for lookups, and insertion order would cost memory per entry.
 - [ ] **Method syntax.** If `v.push(x)` exists, does the receiver need a `mut` marker, or is mutability taken from the declaration?
 - [ ] **Names.** `Rc`, `Shared`, `Weak`, `own` and `escaping` are placeholders.

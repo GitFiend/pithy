@@ -6,11 +6,12 @@
 //! - A local declared by `Let` owns its value. Parameters are borrowed from
 //!   the caller and are never dropped here.
 //! - Storing a local somewhere (a variable, an aggregate, a place, a `Vec`,
-//!   the return value) takes ownership of it. If that is the local's final
+//!   a `Map`, the return value) takes ownership of it. If that is the local's final
 //!   use, in the block that declares it, the value is moved. Otherwise the
 //!   local is retained first, so there are two owners.
 //! - Passing a local as a call argument lends it and changes nothing. The
-//!   same goes for the `String` appended to another, whose bytes are copied.
+//!   same goes for the `String` appended to another, whose bytes are copied,
+//!   and for a key that is looked up in a `Map`.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
 
@@ -139,7 +140,7 @@ impl Cx {
                 }
                 _ => {}
             }
-            ends_in_exit = matches!(stmt.kind, StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue);
+            ends_in_exit = leaves(&stmt);
 
             let declared = match &stmt.kind {
                 StmtKind::Let(id, rv) if self.managed[*id] => Some((*id, matches!(rv, Rvalue::Read(_)))),
@@ -179,11 +180,30 @@ impl Cx {
     }
 }
 
+/// Whether control never reaches the statement after this one. Every path
+/// through it has then dropped what was owned.
+fn leaves(stmt: &Stmt) -> bool {
+    let block = |stmts: &Vec<Stmt>| stmts.last().is_some_and(leaves);
+    match &stmt.kind {
+        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
+        StmtKind::If(_, then, els) => block(then) && block(els),
+        // Without a default the arms cover every variant.
+        StmtKind::Switch { arms, default, .. } => {
+            (default.is_some() || !arms.is_empty())
+                && arms.iter().all(|(_, body)| block(body))
+                && default.as_ref().is_none_or(block)
+        }
+        _ => false,
+    }
+}
+
 /// The locals whose value the statement stores somewhere. `Return` is
 /// handled separately, because it may move a local of any enclosing block.
 fn consumed(kind: &StmtKind) -> Vec<LocalId> {
     let ops: Vec<&Operand> = match kind {
         StmtKind::Let(_, Rvalue::Use(op)) | StmtKind::Assign(_, op) | StmtKind::Push(_, op) => vec![op],
+        StmtKind::MapSet(_, key, value) => vec![key, value],
+        StmtKind::Let(_, Rvalue::MapNew(entries)) => entries.iter().flat_map(|(k, v)| [k, v]).collect(),
         StmtKind::Let(
             _,
             Rvalue::Struct(ops) | Rvalue::Variant(_, ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops),
@@ -208,10 +228,8 @@ fn count_operand(op: &Operand, c: &mut Counts) {
 
 fn count_place(place: &Place, c: &mut Counts) {
     *c.entry(place.local).or_insert(0) += 1;
-    for proj in &place.proj {
-        if let Proj::Index(index) = proj {
-            count_operand(index, c);
-        }
+    for op in place.proj.iter().flat_map(Proj::operands) {
+        count_operand(op, c);
     }
 }
 
@@ -221,7 +239,22 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
             count_operand(op, c)
         }
         Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
-        Rvalue::Read(place) | Rvalue::Tag(place) | Rvalue::Len(place) | Rvalue::Pop(place) => count_place(place, c),
+        Rvalue::Read(place) | Rvalue::Tag(place) | Rvalue::Len(place) | Rvalue::Pop(place) | Rvalue::MapSlots(place) => {
+            count_place(place, c)
+        }
+        Rvalue::MapGet(place, op)
+        | Rvalue::MapHas(place, op)
+        | Rvalue::MapRemove(place, op)
+        | Rvalue::MapLive(place, op) => {
+            count_place(place, c);
+            count_operand(op, c);
+        }
+        Rvalue::MapNew(entries) => {
+            for (key, value) in entries {
+                count_operand(key, c);
+                count_operand(value, c);
+            }
+        }
         Rvalue::Bin(_, a, b, _) | Rvalue::HashMix(a, b) => {
             count_operand(a, c);
             count_operand(b, c);
@@ -255,6 +288,11 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
         StmtKind::Assign(place, op) | StmtKind::Push(place, op) | StmtKind::Append(place, op) => {
             count_place(place, c);
             count_operand(op, c);
+        }
+        StmtKind::MapSet(place, key, value) => {
+            count_place(place, c);
+            count_operand(key, c);
+            count_operand(value, c);
         }
         StmtKind::If(cond, then, els) => {
             count_operand(cond, c);

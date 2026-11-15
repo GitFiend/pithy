@@ -59,6 +59,16 @@ fn describe(s: Shape): String {
     }
 }
 
+// A `Map` finds a value by its key. After `else` comes the value to use for
+// a key that is missing, which is stored when the entry is changed in place.
+fn count_kinds(shapes: Vec<Shape>): Map<String, i32> {
+    var counts: Map<String, i32> = []
+    for s of shapes {
+        counts[describe(s) else 0] += 1
+    }
+    return counts
+}
+
 fn unwrap_or<T>(o: Option<T>, fallback: T): T {
     // A pattern that might not match needs an `else` that leaves the block.
     let Option.Some(value) = o else { return fallback }
@@ -123,4 +133,17 @@ fn main() {
     print(list)                     // shapes: a circle, a rectangle, a circle,
     print(title)                    // shapes:
     print(list.len)                 // 40
+
+    // A `Map` is a value as well. `m[key]` traps on a missing key, and `get`
+    // gives an `Option` instead.
+    var kinds = count_kinds(shapes)
+    let counted = kinds
+    kinds["a square"] = 1
+    print(kinds["a circle"])        // 2
+    print(counted.get("a square").unwrap_or(0))     // 0
+    var total = 0
+    for kind, n of kinds {
+        total += n
+    }
+    print(total)                    // 4
 }

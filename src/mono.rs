@@ -7,56 +7,56 @@ use std::mem::take;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
 use crate::ast::BinOp;
-use crate::types::{IntTy, Ty, TypeTable, instantiate};
+use crate::types::{IntTy, Overloads, Ty, TypeTable, instantiate};
 
 /// A generic function that calls itself with an ever larger type would need
 /// infinitely many instances; past this nesting depth it is reported instead.
 const MAX_TYPE_DEPTH: usize = 32;
 
 pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
-    // The functions to make instances of. Derived functions are added as
-    // they are first needed.
-    let mut sources = take(&mut program.funcs);
-    let mut derived: HashMap<(bool, Ty), FuncId> = HashMap::new();
-    let mut instances: HashMap<(FuncId, Vec<Ty>), FuncId> = HashMap::new();
-    let mut work: Vec<(FuncId, Vec<Ty>)> = Vec::new();
-    let mut out: Vec<Option<Func>> = Vec::new();
+    let mut m = Mono {
+        types: &program.types,
+        overloads: &program.overloads,
+        sources: take(&mut program.funcs),
+        derived: HashMap::new(),
+        instances: HashMap::new(),
+        work: Vec::new(),
+        out: Vec::new(),
+        key_fns: HashMap::new(),
+    };
 
     // Every non-generic function the program declares is emitted, called or not.
-    for (id, f) in sources.iter().enumerate() {
-        if f.type_params == 0 && !f.builtin {
-            instances.insert((id, Vec::new()), out.len());
-            out.push(None);
-            work.push((id, Vec::new()));
+    for id in 0..m.sources.len() {
+        if m.sources[id].type_params == 0 && !m.sources[id].builtin {
+            m.instance(id, Vec::new());
         }
     }
-    let main = instances[&(program.main, Vec::new())];
+    let main = m.instances[&(program.main, Vec::new())];
 
-    while let Some((src, args)) = work.pop() {
-        let dst = instances[&(src, args.clone())];
-        let mut f = sources[src].clone();
+    while let Some((src, args)) = m.work.pop() {
+        let dst = m.instances[&(src, args.clone())];
+        let mut f = m.sources[src].clone();
         for local in &mut f.locals {
             local.ty = local.ty.subst(&args);
         }
         f.ret = f.ret.subst(&args);
         f.type_params = 0;
+        // A map that is searched needs the `hash` and `eq` of its key type.
+        for key in take(&mut f.map_keys) {
+            let key = key.subst(&args);
+            if m.key_fns.contains_key(&key) {
+                continue;
+            }
+            let (hash, hash_args) = m.required("hash", std::slice::from_ref(&key), &Ty::Int(IntTy::U64));
+            let (eq, eq_args) = m.required("eq", &[key.clone(), key.clone()], &Ty::Bool);
+            let fns = KeyFns { hash: m.instance(hash, hash_args), eq: m.instance(eq, eq_args) };
+            m.key_fns.insert(key, fns);
+        }
         let span = f.span;
         retarget_calls(&mut f.body, &mut |rv| {
             if let Rvalue::Required { name, params, ret, args: call_args } = rv {
                 let params: Vec<Ty> = params.iter().map(|t| t.subst(&args)).collect();
-                let ret = ret.subst(&args);
-                let (callee, type_args) = match program.overloads.find(name, &params[0]) {
-                    Some(id) => (id, type_args_for(&sources[id], &params, &ret)),
-                    // The checker allowed the call, so the function is one to derive.
-                    None => {
-                        let is_hash = name == "hash";
-                        let id = *derived.entry((is_hash, params[0].clone())).or_insert_with(|| {
-                            sources.push(derive(&program.types, is_hash, &params[0]));
-                            sources.len() - 1
-                        });
-                        (id, Vec::new())
-                    }
-                };
+                let (callee, type_args) = m.required(name, &params, &ret.subst(&args));
                 *rv = Rvalue::Call(callee, type_args, take(call_args));
             }
             let Rvalue::Call(callee, type_args, _) = rv else { return Ok(()) };
@@ -64,31 +64,75 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
             if key.iter().any(|t| t.depth() > MAX_TYPE_DEPTH) {
                 let msg = format!(
                     "calls from `{}` to `{}` need an endless series of ever larger types",
-                    sources[src].name, sources[*callee].name
+                    m.sources[src].name, m.sources[*callee].name
                 );
                 return Err(Diag::new(span, msg));
             }
-            let next = out.len();
-            let id = *instances.entry((*callee, key.clone())).or_insert(next);
-            if id == next {
-                out.push(None);
-                work.push((*callee, key));
-            }
-            *callee = id;
+            *callee = m.instance(*callee, key);
             type_args.clear();
             Ok(())
         })?;
         f.type_args = args;
-        out[dst] = Some(f);
+        m.out[dst] = Some(f);
     }
 
+    let (funcs, key_fns) = (m.out.into_iter().flatten().collect(), m.key_fns);
     Ok(Program {
         types: program.types,
-        funcs: out.into_iter().flatten().collect(),
+        funcs,
         main,
         option: program.option,
         overloads: program.overloads,
+        key_fns,
     })
+}
+
+struct Mono<'a> {
+    types: &'a TypeTable,
+    overloads: &'a Overloads,
+    /// The functions to make instances of. Derived functions are added as
+    /// they are first needed.
+    sources: Vec<Func>,
+    /// The derived `hash` (if `true`) or `eq` of a type, as a source.
+    derived: HashMap<(bool, Ty), FuncId>,
+    /// The instance made of a source for each set of type arguments.
+    instances: HashMap<(FuncId, Vec<Ty>), FuncId>,
+    /// The instances still to be made.
+    work: Vec<(FuncId, Vec<Ty>)>,
+    out: Vec<Option<Func>>,
+    key_fns: HashMap<Ty, KeyFns>,
+}
+
+impl Mono<'_> {
+    /// The instance of a source for the type arguments. A new one is made later.
+    fn instance(&mut self, source: FuncId, type_args: Vec<Ty>) -> FuncId {
+        let next = self.out.len();
+        let id = *self.instances.entry((source, type_args.clone())).or_insert(next);
+        if id == next {
+            self.out.push(None);
+            self.work.push((source, type_args));
+        }
+        id
+    }
+
+    /// The source of the function with this name that takes these parameter
+    /// types, and the type arguments that give it them.
+    fn required(&mut self, name: &str, params: &[Ty], ret: &Ty) -> (FuncId, Vec<Ty>) {
+        if let Some(id) = self.overloads.find(name, &params[0]) {
+            return (id, type_args_for(&self.sources[id], params, ret));
+        }
+        // The checker allowed the call, so the function is one to derive.
+        let key = (name == "hash", params[0].clone());
+        let id = match self.derived.get(&key) {
+            Some(id) => *id,
+            None => {
+                self.sources.push(derive(self.types, key.0, &params[0]));
+                self.derived.insert(key, self.sources.len() - 1);
+                self.sources.len() - 1
+            }
+        };
+        (id, Vec::new())
+    }
 }
 
 /// The type arguments with which a function has the parameter and return
@@ -105,6 +149,9 @@ fn type_args_for(f: &Func, params: &[Ty], ret: &Ty) -> Vec<Ty> {
 /// - Two values are equal when they are the same variant, have the same
 ///   length, and every member is equal.
 /// - The hash combines the variant or length with every member's hash, in order.
+///
+/// A `Map` gets only `eq`: two are equal when they have the same number of
+/// entries and each key of one has an equal value in the other.
 fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
     let (u64_ty, usize_ty, tag_ty) = (Ty::Int(IntTy::U64), Ty::Int(IntTy::Usize), Ty::Int(IntTy::U32));
     let arity = if is_hash { 1 } else { 2 };
@@ -114,6 +161,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
     }
     let param = |local| Place { local, proj: Vec::new() };
     let mut body = Vec::new();
+    let mut map_keys = Vec::new();
     // Stops comparing when two tags or lengths differ, or starts the hash with one.
     let start = |d: &mut Derive, body: &mut Vec<Stmt>, parts: &[Operand], part_ty: &Ty| {
         if is_hash {
@@ -166,7 +214,30 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
             let start = Operand::Int(0, IntTy::Usize);
             body.push(stmt(StmtKind::ForRange { var: index, start, end: lens[0].clone(), body: each }));
         }
-        _ => unreachable!("only structs, enums, arrays and `Vec`s have a derived `eq` or `hash`"),
+        Ty::Map(key, value) if !is_hash => {
+            let lens: Vec<Operand> =
+                (0..2).map(|p| Operand::Local(d.bind(&mut body, &usize_ty, Rvalue::Len(param(p))))).collect();
+            start(&mut d, &mut body, &lens, &usize_ty);
+            let slots = d.bind(&mut body, &usize_ty, Rvalue::MapSlots(param(0)));
+            let index = d.local(&usize_ty);
+            let slot = Operand::Local(index);
+            let mut each = Vec::new();
+            let live = d.bind(&mut each, &Ty::Bool, Rvalue::MapLive(param(0), slot.clone()));
+            each.push(stmt(StmtKind::If(Operand::Local(live), Vec::new(), vec![stmt(StmtKind::Continue)])));
+            let entry_key = Place { local: 0, proj: vec![Proj::SlotKey(slot.clone())] };
+            let entry_key = Operand::Local(d.bind(&mut each, key, Rvalue::Read(entry_key)));
+            let has = d.bind(&mut each, &Ty::Bool, Rvalue::MapHas(param(1), entry_key.clone()));
+            each.push(stmt(StmtKind::If(Operand::Local(has), Vec::new(), vec![return_false()])));
+            let values = vec![
+                Place { local: 0, proj: vec![Proj::SlotValue(slot)] },
+                Place { local: 1, proj: vec![Proj::Key(entry_key)] },
+            ];
+            d.compare(&mut each, value, values);
+            let start = Operand::Int(0, IntTy::Usize);
+            body.push(stmt(StmtKind::ForRange { var: index, start, end: Operand::Local(slots), body: each }));
+            map_keys.push((**key).clone());
+        }
+        _ => unreachable!("this type has no derived `eq` or `hash`"),
     }
     let result = if is_hash { Operand::Local(d.acc) } else { Operand::Bool(true) };
     body.push(stmt(StmtKind::Return(Some(result))));
@@ -181,6 +252,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
         ret: if is_hash { u64_ty } else { Ty::Bool },
         locals: d.locals,
         body,
+        map_keys,
     }
 }
 
@@ -216,9 +288,14 @@ impl Derive {
     /// Compares the member at `proj` of both parameters and returns `false`
     /// if they differ, or adds the member's hash to the hash so far.
     fn member(&mut self, out: &mut Vec<Stmt>, ty: &Ty, proj: Proj) {
-        let values: Vec<Operand> = (0..self.arity)
-            .map(|local| Operand::Local(self.bind(out, ty, Rvalue::Read(Place { local, proj: vec![proj.clone()] }))))
-            .collect();
+        let places = (0..self.arity).map(|local| Place { local, proj: vec![proj.clone()] }).collect();
+        self.compare(out, ty, places);
+    }
+
+    /// The same for a member that is found at one place in each parameter.
+    fn compare(&mut self, out: &mut Vec<Stmt>, ty: &Ty, places: Vec<Place>) {
+        let values: Vec<Operand> =
+            places.into_iter().map(|place| Operand::Local(self.bind(out, ty, Rvalue::Read(place)))).collect();
         // The compiler's own `eq` and `hash` are used directly; any other is
         // found like a function that a bound requires.
         let name = if self.is_hash { "hash" } else { "eq" };

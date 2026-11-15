@@ -130,6 +130,9 @@ pub enum StmtKind {
     For { var: Ident, start: Expr, end: Expr, body: Block },
     /// `for var of collection { ... }`; with `mut` the variable is the element itself.
     ForEach { var: Ident, is_mut: bool, iter: Expr, body: Block },
+    /// `for key, value of map { ... }`; with `mut` the value is the entry's own.
+    /// Either name can be `_`.
+    ForMap { key: Ident, value: Ident, is_mut: bool, iter: Expr, body: Block },
     Match { scrutinee: Expr, arms: Vec<Arm> },
     Return(Option<Expr>),
     Break,
@@ -169,12 +172,15 @@ pub enum ExprKind {
     Str(String),
     Name(String),
     Field(Box<Expr>, Ident),
-    Index(Box<Expr>, Box<Expr>),
+    /// `base[index]`, or `base[key else fallback]` on a `Map`.
+    Index(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
     Call { callee: Ident, args: Vec<Arg> },
     /// `recv.name(args)`: a UFCS call, or an enum constructor when `recv` names an enum.
     MethodCall { recv: Box<Expr>, name: Ident, args: Vec<Arg> },
     StructLit { name: Ident, fields: Vec<(Ident, Expr)> },
     ArrayLit(Vec<Expr>),
+    /// `[key: value, ...]`, with at least one entry.
+    MapLit(Vec<(Expr, Expr)>),
     /// `[value; count]`
     ArrayRepeat(Box<Expr>, u64),
     Unary(UnOp, Box<Expr>),

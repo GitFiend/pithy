@@ -1,0 +1,53 @@
+struct Map { x: i32 }                   // error: type `Map` is already defined
+struct Wave { height: f32 }
+fn get(m: Map<i32, i32>, k: i32): i32 { return 0 }     // error: function `get` is already defined for `Map`
+fn get(v: Vec<i32>, i: i32): i32 { return v[i] }
+fn lookup<K, V>(m: Map<K, V>, key: K): V { return m[key] }     // error: a `Map` key needs `eq` and `hash`, but `K` does not satisfy `Eq`
+fn two(mut a: i32, mut b: i32) {}
+
+fn main() {
+    var m = ["a": 1]
+    let frozen = ["a": 1]
+    let floats = [1.5: 1]               // error: a `Map` key needs `eq` and `hash`, but `f64` does not satisfy `Hash`
+    var waves: Map<Wave, i32> = []
+    waves[Wave { height: 1 }] = 2       // error: `Wave` does not satisfy `Hash`: `f32` does not satisfy `Hash`
+    print(waves.has(Wave { height: 1 }))    // error: `Wave` does not satisfy `Hash`
+    print(waves == waves)               // error: `==` cannot be applied to `Map<Wave, i32>`
+    print(hash(m))                      // error: there is no function `hash` for a first argument of type `Map<String, i32>`
+
+    m[1] = 2                            // error: expected `String`, found `i32`
+    m["b"] = true                       // error: expected `i32`, found `bool`
+    m["b" else 0] = 1                   // error: the value after `else` is never used
+    m["b" else "c"] += 1                // error: expected `i32`, found `String`
+    frozen["b"] = 2                     // error: cannot assign to this place: `frozen` is declared with `let`
+    frozen["b" else 0] += 1             // error: cannot assign to this place: `frozen` is declared with `let`
+    frozen.remove("a")                  // error: cannot mutably borrow this place: `frozen` is declared with `let`
+    print(frozen["b" else 0])
+    let n: i32 = m.get("a")             // error: expected `i32`, found `Option<i32>`
+    m.get(5)                            // error: expected `String`, found `i32`
+    two(mut m["a"], mut m["b"])         // error: this `mut` argument overlaps another `mut` argument
+
+    let one: Map<String> = ["a": 1]     // error: `Map` takes 2 type argument(s), but 1 were given
+    let mixed = ["a": 1, 2: 3]          // error: expected `String`, found `i32`
+    let mixed2 = ["a": 1, "b": "c"]     // error: expected `i32`, found `String`
+    let w: Map<i32, i32> = [1, 2]       // error: expected `Map<i32, i32>`, found `[i32; 2]`
+    let z: Map<String, bool> = ["a": 1] // error: expected `Map<String, bool>`, found `Map<String, i32>`
+    let v: Vec<i32> = [1, 2]
+    print(v[0 else 1])                  // error: `else` in an index gives the value for a missing `Map` key, but this is a `Vec<i32>`
+
+    for k of m {}                       // error: a loop over a `Map` needs two variables: `for key, value of map`
+    for k, x of v {}                    // error: a loop with two variables needs a `Map`, found `Vec<i32>`
+    for k, x of m {
+        m["c"] = 1                      // error: cannot assign to this place: `m` is borrowed by the enclosing `for`
+        m["a" else 0] += 1              // error: cannot assign to this place: `m` is borrowed by the enclosing `for`
+        x += 1                          // error: cannot assign to this place: `x` is a loop variable
+        m.remove("a")                   // error: cannot mutably borrow this place: `m` is borrowed by the enclosing `for`
+        print(m["a" else 0])
+    }
+    for k, mut x of m {
+        k = "z"                         // error: cannot assign to this place: `k` is a loop variable
+        print(m.len)                    // error: `m` cannot be used here: the enclosing `for mut` loop is changing it
+        x += 1
+    }
+    for k, mut x of frozen {}           // error: cannot mutably borrow this place: `frozen` is declared with `let`
+}

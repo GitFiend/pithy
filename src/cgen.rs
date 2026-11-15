@@ -11,6 +11,15 @@
 //! `retain` and a `release` function, and for every `Vec` type its operations.
 //! A `String` is a `Vec<u8>` in C: it has the same C type and shares those
 //! functions, and adds a few of its own.
+//!
+//! A `Map<K, V>` is a pointer to one allocation, null when empty: a header
+//! `{ count, len, cap }`, then one control byte per slot, then `cap` slots of
+//! `{ key, value }`. `cap` is a power of two. A control byte is zero for an
+//! empty slot and otherwise holds seven bits of the key's hash, so a lookup
+//! reads the control bytes and compares a key only where those bits match.
+//! An entry sits in the first free slot at or after the one its hash points
+//! to, and removing an entry moves later ones back, so a lookup can stop at
+//! the first empty slot.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -27,7 +36,7 @@ pub fn emit(program: &Program, file: &str) -> String {
         out: String::new(),
         type_names: HashMap::new(),
         type_order: Vec::new(),
-        pending_vecs: Vec::new(),
+        pending: Vec::new(),
         helpers: HashMap::new(),
         fn_names: Vec::new(),
         used: HashSet::new(),
@@ -49,8 +58,7 @@ pub fn emit(program: &Program, file: &str) -> String {
             g.define(&l.ty);
         }
     }
-    g.finish_vecs();
-    g.emit_helpers();
+    g.finish_buffers();
 
     for f in &program.funcs {
         let mut name = format!("p_{}", f.name);
@@ -70,6 +78,9 @@ pub fn emit(program: &Program, file: &str) -> String {
         let sig = g.signature(id, f);
         writeln!(g.out, "{sig};").unwrap();
     }
+    // The helpers of a `Map` call the `hash` and `eq` of its key type, so
+    // they come after the declarations above.
+    g.emit_helpers();
     for (id, f) in program.funcs.iter().enumerate() {
         let sig = g.signature(id, f);
         writeln!(g.out, "\n{sig} {{").unwrap();
@@ -89,9 +100,9 @@ struct Gen<'a> {
     type_names: HashMap<Ty, String>,
     /// The same types in the order they were defined.
     type_order: Vec<Ty>,
-    /// `Vec` types that are declared but whose buffer struct is not yet
-    /// defined, because it needs the complete element type.
-    pending_vecs: Vec<Ty>,
+    /// `Vec` and `Map` types that are declared but whose buffer struct is not
+    /// yet defined, because it needs the complete element types.
+    pending: Vec<Ty>,
     /// C name of each generated helper function, by kind and type.
     helpers: HashMap<(&'static str, Ty), String>,
     /// C name of every function, by id.
@@ -145,6 +156,27 @@ fn c_string(text: &str) -> String {
 
 const VEC_HELPERS: [&str; 9] =
     ["retain", "release", "vec_len", "vec_at", "vec_at_mut", "vec_alloc", "vec_unique", "vec_push", "vec_pop"];
+/// The last eleven look a key up, so they exist only for a key type with a `hash`.
+const MAP_HELPERS: [&str; 18] = [
+    "map_len",
+    "map_cap",
+    "map_live",
+    "map_offset",
+    "map_table",
+    "map_table_mut",
+    "map_alloc",
+    "map_unique",
+    "map_probe",
+    "map_find",
+    "map_at",
+    "map_at_mut",
+    "map_at_or",
+    "map_at_or_insert",
+    "map_claim",
+    "map_entry",
+    "map_set",
+    "map_get_remove",
+];
 const STRING_HELPERS: [&str; 6] = ["str_lit", "str_append", "str_eq", "str_hash", "str_print", "str_check"];
 
 fn local_name(f: &Func, id: LocalId) -> String {
@@ -172,7 +204,9 @@ impl Gen<'_> {
             Ty::Float(FloatTy::F64) => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "void".to_string(),
-            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Str => self.type_names[ty].clone(),
+            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Str | Ty::Map(..) => {
+                self.type_names[ty].clone()
+            }
             Ty::Param(..) => unreachable!("type parameter reached code generation"),
             Ty::Error => unreachable!("error type reached code generation"),
         }
@@ -193,6 +227,7 @@ impl Gen<'_> {
             Ty::Enum(i, args) => generic(&self.p.types.enums[*i].name, args),
             Ty::Array(elem, len) => format!("Arr_{}_{len}", self.mangle(elem)),
             Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
+            Ty::Map(key, value) => format!("Map_{}_{}", self.mangle(key), self.mangle(value)),
             other => self.p.types.name(other),
         }
     }
@@ -221,7 +256,7 @@ impl Gen<'_> {
             self.type_names.insert(Ty::Str, self.type_names[&bytes].clone());
             return;
         }
-        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_))
+        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Map(..))
             || self.type_names.contains_key(ty)
         {
             return;
@@ -233,16 +268,16 @@ impl Gen<'_> {
         if let Ty::Array(elem, _) = ty {
             self.define(elem);
         }
-        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_)) { "" } else { "P_" };
+        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_) | Ty::Map(..)) { "" } else { "P_" };
         let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
         self.type_names.insert(ty.clone(), name.clone());
         self.type_order.push(ty.clone());
         match ty {
-            Ty::Vec(_) => {
-                // The element type may contain this `Vec`, so only the pointer
+            Ty::Vec(_) | Ty::Map(..) => {
+                // The element types may contain this type, so only the pointer
                 // is declared here.
                 writeln!(self.out, "typedef struct {name}_buf *{name};").unwrap();
-                self.pending_vecs.push(ty.clone());
+                self.pending.push(ty.clone());
             }
             Ty::Struct(i, args) => {
                 let def = &p.types.structs[*i];
@@ -278,28 +313,46 @@ impl Gen<'_> {
         }
     }
 
-    /// Defines the buffer struct of every `Vec` type, once its element type
-    /// is complete. Defining an element type can reveal further `Vec` types.
-    fn finish_vecs(&mut self) {
+    /// Defines the buffer struct of every `Vec` and `Map` type, once its
+    /// element types are complete. Defining an element type can reveal
+    /// further such types.
+    fn finish_buffers(&mut self) {
         let mut bodies = String::new();
-        while let Some(vec) = self.pending_vecs.pop() {
-            let Ty::Vec(elem) = &vec else { unreachable!() };
-            self.define(elem);
-            let name = &self.type_names[&vec];
-            let elem = self.c_type(elem);
-            writeln!(bodies, "struct {name}_buf {{ size_t count; size_t len; size_t cap; {elem} data[]; }};").unwrap();
+        while let Some(ty) = self.pending.pop() {
+            let header = "size_t count; size_t len; size_t cap;";
+            match &ty {
+                Ty::Vec(elem) => {
+                    self.define(elem);
+                    let name = &self.type_names[&ty];
+                    let elem = self.c_type(elem);
+                    writeln!(bodies, "struct {name}_buf {{ {header} {elem} data[]; }};").unwrap();
+                }
+                Ty::Map(key, value) => {
+                    self.define(key);
+                    self.define(value);
+                    let name = &self.type_names[&ty];
+                    let (key, value) = (self.c_type(key), self.c_type(value));
+                    writeln!(bodies, "struct {name}_slot {{ {key} key; {value} value; }};").unwrap();
+                    writeln!(bodies, "struct {name}_buf {{ {header} uint8_t ctrl[]; }};").unwrap();
+                }
+                _ => unreachable!(),
+            }
         }
         self.out.push_str(&bodies);
     }
 
     /// Emits `retain` and `release` for every type that holds a heap handle,
-    /// and the operations of every `Vec` type.
+    /// and the operations of every `Vec` and `Map` type.
     fn emit_helpers(&mut self) {
         let p = self.p;
         let managed: Vec<Ty> = self.type_order.iter().filter(|t| p.types.managed(t)).cloned().collect();
         for ty in &managed {
-            let kinds = if matches!(ty, Ty::Vec(_)) { &VEC_HELPERS[..] } else { &VEC_HELPERS[..2] };
-            for kind in kinds {
+            let kinds = match ty {
+                Ty::Vec(_) => &VEC_HELPERS[2..],
+                Ty::Map(..) => &MAP_HELPERS[..],
+                _ => &[],
+            };
+            for kind in VEC_HELPERS[..2].iter().chain(kinds) {
                 let name = self.unique(format!("{kind}_{}", self.type_names[ty]));
                 self.helpers.insert((kind, ty.clone()), name);
             }
@@ -325,6 +378,7 @@ impl Gen<'_> {
         for ty in &managed {
             let text = match ty {
                 Ty::Vec(elem) => self.vec_helpers(ty, elem),
+                Ty::Map(key, value) => self.map_helpers(ty, key, value),
                 _ => self.aggregate_helpers(ty),
             };
             self.out.push_str(&text);
@@ -486,6 +540,282 @@ static {opt} {pop}({n} *h) {{
         text
     }
 
+    fn map_helpers(&self, map: &Ty, key: &Ty, value: &Ty) -> String {
+        let n = &self.type_names[map];
+        let s = format!("struct {n}_slot");
+        let (k, v) = (self.c_type(key), self.c_type(value));
+        let h = |kind| self.helper(kind, map);
+        let (len, cap, live, offset, table, table_mut, alloc, unique) = (
+            h("map_len"),
+            h("map_cap"),
+            h("map_live"),
+            h("map_offset"),
+            h("map_table"),
+            h("map_table_mut"),
+            h("map_alloc"),
+            h("map_unique"),
+        );
+        let (retain, release) = (h("retain"), h("release"));
+        let count_entry = |kind, slot: &str| {
+            let calls = [
+                self.count_call(kind, key, &format!("{slot}.key")),
+                self.count_call(kind, value, &format!("{slot}.value")),
+            ];
+            calls.join(" ").trim().to_string()
+        };
+        let retain_copy = count_entry("retain", "to[i]");
+        let release_entry = count_entry("release", "slots[i]");
+        let release_entries = if release_entry.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "
+    {s} *slots = {table}(m);
+    for (size_t i = 0; i < m->cap; i++) {{
+        if (m->ctrl[i]) {{ {release_entry} }}
+    }}"
+            )
+        };
+        let mut text = format!(
+            r#"
+static inline size_t {len}({n} m) {{
+    return m ? m->len : 0;
+}}
+
+static inline size_t {cap}({n} m) {{
+    return m ? m->cap : 0;
+}}
+
+static inline bool {live}({n} m, size_t i) {{
+    return m && i < m->cap && m->ctrl[i];
+}}
+
+// Where the slots start: after the control bytes, at the next address a slot can have.
+static inline size_t {offset}(size_t cap) {{
+    return (sizeof(struct {n}_buf) + cap + _Alignof({s}) - 1) & ~(_Alignof({s}) - 1);
+}}
+
+static inline {s} *{table}({n} m) {{
+    return ({s} *)((char *)m + {offset}(m->cap));
+}}
+
+static {n} {alloc}(size_t cap) {{
+    {n} m = pithy_alloc(NULL, {offset}(cap), cap, sizeof({s}));
+    m->count = 1;
+    m->len = 0;
+    m->cap = cap;
+    memset(m->ctrl, 0, cap);
+    return m;
+}}
+
+// Gives the handle its own table before a write, if the table is shared.
+// Every entry keeps its slot.
+static void {unique}({n} *h) {{
+    {n} old = *h;
+    if (!old || old->count == 1) return;
+    {n} m = NULL;
+    if (old->len > 0) {{
+        m = {alloc}(old->cap);
+        m->len = old->len;
+        memcpy(m->ctrl, old->ctrl, old->cap);
+        {s} *from = {table}(old), *to = {table}(m);
+        for (size_t i = 0; i < old->cap; i++) {{
+            if (!old->ctrl[i]) continue;
+            to[i] = from[i];
+            {retain_copy}
+        }}
+    }}
+    old->count--;
+    *h = m;
+}}
+
+static inline {s} *{table_mut}({n} *h) {{
+    {unique}(h);
+    return {table}(*h);
+}}
+
+static void {retain}(const {n} *h) {{
+    if (*h) (*h)->count++;
+}}
+
+static void {release}({n} *h) {{
+    {n} m = *h;
+    if (!m || --m->count > 0) return;{release_entries}
+    free(m);
+}}
+"#
+        );
+        // The rest look a key up, which takes the `hash` and `eq` of the key
+        // type. A map that is never searched may have a key type without them.
+        let Some(fns) = self.p.key_fns.get(key) else { return text };
+        let (hash_fn, eq_fn) = (&self.fn_names[fns.hash], &self.fn_names[fns.eq]);
+        let (probe, find, at, at_mut, at_or, at_or_insert, claim, entry, set) = (
+            h("map_probe"),
+            h("map_find"),
+            h("map_at"),
+            h("map_at_mut"),
+            h("map_at_or"),
+            h("map_at_or_insert"),
+            h("map_claim"),
+            h("map_entry"),
+            h("map_set"),
+        );
+        let retain_new = count_entry("retain", "(*slot)");
+        let release_key = self.count_call("release", key, "key");
+        let release_old = self.count_call("release", value, "old");
+        write!(
+            text,
+            r#"
+// The slot that holds the key, or NULL. Stops at the first empty slot, and
+// the table always has one.
+static {s} *{probe}({n} m, {k} key, uint64_t hash) {{
+    uint8_t tag = pithy_map_tag(hash);
+    size_t mask = m->cap - 1;
+    {s} *slots = {table}(m);
+    for (size_t i = (size_t)hash & mask;; i = (i + 1) & mask) {{
+        uint8_t c = m->ctrl[i];
+        if (c == tag && {eq_fn}(slots[i].key, key)) return &slots[i];
+        if (c == 0) return NULL;
+    }}
+}}
+
+static inline {s} *{find}({n} m, {k} key) {{
+    return m ? {probe}(m, key, pithy_map_hash({hash_fn}(key))) : NULL;
+}}
+
+static inline {v} *{at}({n} m, {k} key, int line) {{
+    {s} *slot = {find}(m, key);
+    if (!slot) pithy_trap("missing key", line);
+    return &slot->value;
+}}
+
+static inline {v} *{at_mut}({n} *h, {k} key, int line) {{
+    {unique}(h);
+    return {at}(*h, key, line);
+}}
+
+static inline {v} *{at_or}({n} m, {k} key, {v} *fallback) {{
+    {s} *slot = {find}(m, key);
+    return slot ? &slot->value : fallback;
+}}
+
+// Takes the first free slot at or after the one the hash points to, for a
+// key that the table does not hold.
+static {s} *{claim}({n} m, uint64_t hash) {{
+    size_t mask = m->cap - 1;
+    size_t i = (size_t)hash & mask;
+    while (m->ctrl[i]) i = (i + 1) & mask;
+    m->ctrl[i] = pithy_map_tag(hash);
+    m->len++;
+    return &{table}(m)[i];
+}}
+
+// The slot of the key, in a table that the handle owns alone. If the key is
+// new it gets a slot, `*added` is set, and the caller fills in the slot.
+static {s} *{entry}({n} *h, {k} key, bool *added) {{
+    {unique}(h);
+    {n} m = *h;
+    uint64_t hash = pithy_map_hash({hash_fn}(key));
+    {s} *slot = m ? {probe}(m, key, hash) : NULL;
+    *added = !slot;
+    if (slot) return slot;
+    // At most three quarters of the slots are used, which keeps the runs of
+    // entries short.
+    if (!m || m->len >= m->cap - m->cap / 4) {{
+        {n} grown = {alloc}(m ? pithy_double(m->cap) : 8);
+        if (m) {{
+            {s} *from = {table}(m);
+            for (size_t i = 0; i < m->cap; i++) {{
+                if (m->ctrl[i]) *{claim}(grown, pithy_map_hash({hash_fn}(from[i].key))) = from[i];
+            }}
+            free(m);
+        }}
+        *h = m = grown;
+    }}
+    return {claim}(m, hash);
+}}
+
+// Stores the value under the key. The map takes over both.
+static void {set}({n} *h, {k} key, {v} value) {{
+    bool added;
+    {s} *slot = {entry}(h, key, &added);
+    if (added) {{
+        slot->key = key;
+        slot->value = value;
+        return;
+    }}
+    // The map keeps the key it already has.
+    {v} old = slot->value;
+    slot->value = value;
+    {release_key} {release_old}
+}}
+
+// The value under the key, which is first stored as a copy of `fallback` if
+// the key is new.
+static {v} *{at_or_insert}({n} *h, {k} key, {v} fallback) {{
+    bool added;
+    {s} *slot = {entry}(h, key, &added);
+    if (added) {{
+        slot->key = key;
+        slot->value = fallback;
+        {retain_new}
+    }}
+    return &slot->value;
+}}
+"#
+        )
+        .unwrap();
+        // `get` and `remove` return an `Option`, which exists only if the
+        // program uses it.
+        let option = Ty::Enum(self.p.option, vec![value.clone()]);
+        if let Some(opt) = self.type_names.get(&option) {
+            let variants = &self.p.types.enums[self.p.option].variants;
+            let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+            let (some, none) = (tag("Some"), tag("None"));
+            let get_remove = h("map_get_remove");
+            let retain_value = self.count_call("retain", value, "slot->value");
+            let release_removed = self.count_call("release", key, "slots[gap].key");
+            write!(
+                text,
+                r#"
+// The value under the key, as an `Option`. With `remove`, the entry is taken
+// out of the map and its value handed over.
+static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
+    {s} *slot = {find}(*h, key);
+    if (!slot) return ({opt}){{ .tag = {none} }};
+    if (!remove) {{
+        {retain_value}
+        return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ slot->value }} }} }};
+    }}
+    // A copy made of a shared table has every entry in the same slot.
+    size_t gap = (size_t)(slot - {table}(*h));
+    {unique}(h);
+    {n} m = *h;
+    {s} *slots = {table}(m);
+    {opt} found = {{ .tag = {some}, .u = {{ .v_Some = {{ slots[gap].value }} }} }};
+    {release_removed}
+    // Close the gap, so that a lookup can still stop at the first empty
+    // slot: each later entry of the run moves back into the gap, unless
+    // that would put it before the slot its hash points to.
+    size_t mask = m->cap - 1;
+    for (size_t i = (gap + 1) & mask; m->ctrl[i]; i = (i + 1) & mask) {{
+        size_t home = (size_t)pithy_map_hash({hash_fn}(slots[i].key)) & mask;
+        if (((i - home) & mask) < ((i - gap) & mask)) continue;
+        slots[gap] = slots[i];
+        m->ctrl[gap] = m->ctrl[i];
+        gap = i;
+    }}
+    m->ctrl[gap] = 0;
+    m->len--;
+    return found;
+}}
+"#
+            )
+            .unwrap();
+        }
+        text
+    }
+
     fn string_helpers(&self) -> String {
         let n = &self.type_names[&Ty::Str];
         let h = |kind| self.helper(kind, &Ty::Str);
@@ -572,7 +902,8 @@ static void {check}({n} s, int line) {{
     }
 
     /// The C lvalue for a place and its type. With `write`, every shared
-    /// `Vec` buffer on the way is made unique first, outermost first.
+    /// `Vec` buffer and `Map` table on the way is made unique first,
+    /// outermost first, and a `Map` key with a fallback is added if missing.
     fn place_typed(&self, f: &Func, place: &Place, line: u32, write: bool) -> (String, Ty) {
         let root = &f.locals[place.local];
         let name = local_name(f, place.local);
@@ -602,6 +933,43 @@ static void {check}({n} s, int line) {{
                         format!("(*{}({s}, (uint64_t){index}, {line}))", self.helper("vec_at", &ty))
                     };
                     elem
+                }
+                (Proj::Key(key), Ty::Map(_, value)) => {
+                    let key = operand(f, key);
+                    s = if write {
+                        format!("(*{}(&{s}, {key}, {line}))", self.helper("map_at_mut", &ty))
+                    } else {
+                        format!("(*{}({s}, {key}, {line}))", self.helper("map_at", &ty))
+                    };
+                    (**value).clone()
+                }
+                (Proj::KeyOr(key, fallback), Ty::Map(_, value)) => {
+                    let key = operand(f, key);
+                    s = if write {
+                        let fallback = operand(f, fallback);
+                        format!("(*{}(&{s}, {key}, {fallback}))", self.helper("map_at_or_insert", &ty))
+                    } else {
+                        // A read needs somewhere for the fallback to be.
+                        let fallback = match fallback {
+                            Operand::Local(id) => format!("&{}", local_name(f, *id)),
+                            constant => format!("&({}){{ {} }}", self.c_type(value), operand(f, constant)),
+                        };
+                        format!("(*{}({s}, {key}, {fallback}))", self.helper("map_at_or", &ty))
+                    };
+                    (**value).clone()
+                }
+                (Proj::SlotKey(slot), Ty::Map(key, _)) => {
+                    s = format!("{}({s})[{}].key", self.helper("map_table", &ty), operand(f, slot));
+                    (**key).clone()
+                }
+                (Proj::SlotValue(slot), Ty::Map(_, value)) => {
+                    let slot = operand(f, slot);
+                    s = if write {
+                        format!("{}(&{s})[{slot}].value", self.helper("map_table_mut", &ty))
+                    } else {
+                        format!("{}({s})[{slot}].value", self.helper("map_table", &ty))
+                    };
+                    (**value).clone()
                 }
                 (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
                     let v = &self.p.types.enums[*eid].variants[*variant];
@@ -649,6 +1017,12 @@ static void {check}({n} s, int line) {{
             StmtKind::Push(place, value) => {
                 let (vec, ty) = self.place_typed(f, place, s.line, true);
                 let text = format!("{}(&{vec}, {});", self.helper("vec_push", &ty), operand(f, value));
+                self.line(indent, &text);
+            }
+            StmtKind::MapSet(place, key, value) => {
+                let (map, ty) = self.place_typed(f, place, s.line, true);
+                let (key, value) = (operand(f, key), operand(f, value));
+                let text = format!("{}(&{map}, {key}, {value});", self.helper("map_set", &ty));
                 self.line(indent, &text);
             }
             StmtKind::Append(place, value) => {
@@ -938,7 +1312,42 @@ static void {check}({n} s, int line) {{
             Rvalue::Str(text) => format!("{}({}, {})", self.helper("str_lit", ty), c_string(text), text.len()),
             Rvalue::Len(place) => {
                 let (vec, vec_ty) = self.place_typed(f, place, line, false);
-                format!("{}({vec})", self.helper("vec_len", &vec_ty))
+                let kind = if matches!(vec_ty, Ty::Map(..)) { "map_len" } else { "vec_len" };
+                format!("{}({vec})", self.helper(kind, &vec_ty))
+            }
+            Rvalue::MapNew(entries) => {
+                if entries.is_empty() {
+                    "NULL".to_string()
+                } else {
+                    // Room for every entry, so the table is not grown while it is filled.
+                    let mut cap = 8;
+                    while entries.len() > cap - cap / 4 {
+                        cap *= 2;
+                    }
+                    self.line(indent, &format!("{c_ty} {name} = {}({cap});", self.helper("map_alloc", ty)));
+                    for (key, value) in entries {
+                        let text = format!("{}(&{name}, {}, {});", self.helper("map_set", ty), op(key), op(value));
+                        self.line(indent, &text);
+                    }
+                    return;
+                }
+            }
+            Rvalue::MapGet(place, key) | Rvalue::MapRemove(place, key) => {
+                let remove = matches!(rv, Rvalue::MapRemove(..));
+                let (map, map_ty) = self.place_typed(f, place, line, remove);
+                format!("{}(&{map}, {}, {remove})", self.helper("map_get_remove", &map_ty), op(key))
+            }
+            Rvalue::MapHas(place, key) => {
+                let (map, map_ty) = self.place_typed(f, place, line, false);
+                format!("{}({map}, {}) != NULL", self.helper("map_find", &map_ty), op(key))
+            }
+            Rvalue::MapSlots(place) => {
+                let (map, map_ty) = self.place_typed(f, place, line, false);
+                format!("{}({map})", self.helper("map_cap", &map_ty))
+            }
+            Rvalue::MapLive(place, slot) => {
+                let (map, map_ty) = self.place_typed(f, place, line, false);
+                format!("{}({map}, {})", self.helper("map_live", &map_ty), op(slot))
             }
             Rvalue::Pop(place) => {
                 let (vec, vec_ty) = self.place_typed(f, place, line, true);

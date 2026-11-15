@@ -1,0 +1,166 @@
+// Maps are values: copies share a table until one is changed, and every key
+// and value is released exactly once. The test run fails on a leak, a double
+// free or a use of freed memory.
+struct Shelf { label: String, books: Map<String, Vec<String>> }
+
+enum Slot {
+    Full(Vec<i32>)
+    Free
+}
+
+fn make(n: i32): Map<String, Vec<i32>> {
+    return ["a": [n], "b": [n, n]]
+}
+
+fn keep(m: Map<String, Vec<i32>>): Map<String, Vec<i32>> {
+    return m
+}
+
+fn add(mut m: Map<String, Vec<i32>>, key: String, x: i32) {
+    m[key else []].push(x)
+}
+
+fn first(m: Map<String, Vec<i32>>, key: String): Option<i32> {
+    let Option.Some(list) = m.get(key) else { return Option.None }
+    if list.len == 0 { return Option.None }
+    return Option.Some(list[0])
+}
+
+fn drain(mut m: Map<i32, String>): usize {
+    var bytes: usize = 0
+    for i of 0..100 {
+        let Option.Some(text) = m.remove(i) else { continue }
+        bytes += text.len
+    }
+    return bytes
+}
+
+fn sides(m: Map<i32, Slot>, key: i32): usize {
+    match m[key else Slot.Free] {
+        Slot.Full(points) => { return points.len }
+        Slot.Free => { return 0 }
+    }
+}
+
+fn main() {
+    // A copy shares the table. Changing one side gives it a table of its own.
+    var a = make(1)
+    let b = a
+    a["a"].push(5)
+    a["c"] = [9]
+    print(a["a"].len)                   // expect: 2
+    print(b["a"].len)                   // expect: 1
+    print(a.len)                        // expect: 3
+    print(b.len)                        // expect: 2
+
+    // The last use of a variable moves its table.
+    let c = make(2)
+    var d = c
+    d["b"][0] = 7
+    print(d["b"][0])                    // expect: 7
+    let e = keep(d)
+    print(e["b"][1])                    // expect: 2
+
+    // A value read out of a map is a copy of it.
+    var list = a["a"]
+    list.push(6)
+    print(list.len)                     // expect: 3
+    print(a["a"].len)                   // expect: 2
+    let x = a["a" else []]
+    let y = a["nope" else [1, 2, 3]]
+    print(x.len + y.len)                // expect: 5
+
+    // Through `mut` parameters and receivers.
+    add(mut a, "a", 1)
+    a.add("z", 2)
+    print(a["a"].len)                   // expect: 3
+    print(a["z"][0])                    // expect: 2
+    let Option.Some(n) = first(a, "c") else { return }
+    print(n)                            // expect: 9
+    let Option.Some(m) = first(a, "q") else {
+        print(0)                        // expect: 0
+        more()
+        return
+    }
+    print(m)
+}
+
+fn more() {
+    // Replacing a value releases the old one; an equal key is dropped.
+    var names: Map<String, String> = []
+    for i of 0..20 {
+        names["key"] = "value " + "x"
+        names["other" + ""] = "y"
+    }
+    print(names.len)                    // expect: 2
+    names["key"] += "!"
+    print(names["key"])                 // expect: value x!
+    names["new" else "start"] += "ed"
+    print(names["new"])                 // expect: started
+
+    // Removing from a shared map leaves the other side whole.
+    var texts: Map<i32, String> = []
+    for i of 0..40 {
+        texts[i] = "text"
+    }
+    let before = texts
+    print(drain(mut texts))             // expect: 160
+    print(texts.len)                    // expect: 0
+    print(before.len)                   // expect: 40
+    print(before[39])                   // expect: text
+    texts[1] = "again"
+    print(texts[1])                     // expect: again
+    let none = texts.remove(5)
+    let gone = texts.remove(1)
+
+    // Maps inside structs, enums and other collections.
+    var shelf = Shelf { label: "top", books: [] }
+    shelf.books["sf" else []].push("Dune")
+    shelf.books["sf"].push("Solaris")
+    let copy = shelf
+    shelf.books["crime"] = ["Maigret"]
+    shelf.books.remove("sf")
+    print(copy.books["sf"][1])          // expect: Solaris
+    print(copy.books.len)               // expect: 1
+    print(shelf.books.has("sf"))        // expect: false
+    var shelves: Vec<Shelf> = [shelf, copy]
+    shelves[0].books["sf"] = []
+    print(shelves[1].books["sf"].len)   // expect: 2
+    var slots: Map<i32, Slot> = [1: Slot.Full([1, 2, 3])]
+    print(sides(slots, 1))              // expect: 3
+    print(sides(slots, 2))              // expect: 0
+    slots[1] = Slot.Free
+    print(sides(slots, 1))              // expect: 0
+
+    // Loops: copies of the entries, or the values themselves.
+    var lists: Map<String, Vec<i32>> = ["a": [1], "b": [2, 3]]
+    let saved = lists
+    var total = 0
+    for key, value of lists {
+        let kept = value
+        if key == "zzz" { break }
+        total += kept.len as i32
+    }
+    for _, mut value of lists {
+        value.push(0)
+        if value.len > 100 { return }
+    }
+    print(total)                        // expect: 3
+    print(lists["b"].len)               // expect: 3
+    print(saved["b"].len)               // expect: 2
+    for mut x of lists["b"] {
+        x += 10
+    }
+    for mut x of lists["c" else [1, 2]] {
+        x += 1
+    }
+    print(lists["b"][0])                // expect: 12
+    print(lists["c"][1])                // expect: 3
+    print(saved.has("c"))               // expect: false
+
+    // A loop that stops early while it holds an entry.
+    for key, value of saved {
+        if value.len > 0 { break }
+    }
+    let unused: Map<String, Vec<i32>> = ["k": []]
+}

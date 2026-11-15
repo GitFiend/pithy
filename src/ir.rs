@@ -9,6 +9,8 @@
 
 use crate::ast::BinOp;
 use crate::diag::Span;
+use std::collections::HashMap;
+
 use crate::types::{FloatTy, IntTy, Overloads, Ty, TypeTable};
 
 pub type LocalId = usize;
@@ -23,6 +25,15 @@ pub struct Program {
     /// Every function by name, for finding the functions that trait bounds
     /// require. Not used after monomorphization.
     pub overloads: Overloads,
+    /// The `hash` and `eq` functions of every type used as a `Map` key, filled
+    /// in by monomorphization.
+    pub key_fns: HashMap<Ty, KeyFns>,
+}
+
+#[derive(Clone, Copy)]
+pub struct KeyFns {
+    pub hash: FuncId,
+    pub eq: FuncId,
 }
 
 #[derive(Clone)]
@@ -43,6 +54,9 @@ pub struct Func {
     pub ret: Ty,
     pub locals: Vec<Local>,
     pub body: Vec<Stmt>,
+    /// The key type of every `Map` the body looks a key up in. Each needs its
+    /// `hash` and `eq`, which monomorphization finds.
+    pub map_keys: Vec<Ty>,
 }
 
 #[derive(Clone)]
@@ -50,7 +64,8 @@ pub struct Local {
     /// Source name; `None` for a compiler temporary.
     pub name: Option<String>,
     pub ty: Ty,
-    /// A `mut` parameter or `for mut` variable: the local is a pointer to a `ty`.
+    /// A `mut` parameter, a `for mut` variable or a borrowed place: the local
+    /// is a pointer to a `ty`.
     pub by_ref: bool,
 }
 
@@ -80,6 +95,9 @@ pub enum StmtKind {
     Print(Operand, Ty),
     /// Appends the value to the `Vec` at the place.
     Push(Place, Operand),
+    /// Stores the value under the key in the `Map` at the place, replacing the
+    /// value of an equal key.
+    MapSet(Place, Operand, Operand),
     /// Appends the bytes of the `String` operand to the `String` at the place.
     Append(Place, Operand),
     /// Traps unless the `Vec<u8>` operand holds valid UTF-8.
@@ -114,6 +132,28 @@ pub enum Proj {
     /// each time the place is used.
     Index(Operand),
     Payload { variant: usize, field: usize },
+    /// The value under a key of a `Map`. Using the place traps if the key is
+    /// missing.
+    Key(Operand),
+    /// The value under a key of a `Map`, with a fallback for a missing key.
+    /// Reading the place gives the fallback; writing to it or borrowing it
+    /// first stores the fallback under the key.
+    KeyOr(Operand, Operand),
+    /// The key in a slot of a `Map`'s table. The slot must hold an entry.
+    SlotKey(Operand),
+    /// The value in a slot of a `Map`'s table. The slot must hold an entry.
+    SlotValue(Operand),
+}
+
+impl Proj {
+    /// The operands the step evaluates.
+    pub fn operands(&self) -> Vec<&Operand> {
+        match self {
+            Proj::Field(_) | Proj::Payload { .. } => Vec::new(),
+            Proj::Index(a) | Proj::Key(a) | Proj::SlotKey(a) | Proj::SlotValue(a) => vec![a],
+            Proj::KeyOr(a, b) => vec![a, b],
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -149,10 +189,23 @@ pub enum Rvalue {
     VecRepeat(Operand, u64),
     /// A new `String` holding the text of a literal.
     Str(String),
-    /// The length of the `Vec` or `String` at the place.
+    /// The number of elements of the `Vec`, `String` or `Map` at the place.
     Len(Place),
     /// Removes the last element of the `Vec` at the place, as an `Option`.
     Pop(Place),
+    /// A new `Map` holding the keys and values. A later entry replaces an
+    /// earlier one with an equal key.
+    MapNew(Vec<(Operand, Operand)>),
+    /// The value under the key in the `Map` at the place, as an `Option`.
+    MapGet(Place, Operand),
+    /// Whether the `Map` at the place holds the key.
+    MapHas(Place, Operand),
+    /// Removes the key from the `Map` at the place and gives its value, as an `Option`.
+    MapRemove(Place, Operand),
+    /// The number of slots in the table of the `Map` at the place.
+    MapSlots(Place),
+    /// Whether a slot of the `Map` at the place holds an entry.
+    MapLive(Place, Operand),
 }
 
 #[derive(Clone)]
