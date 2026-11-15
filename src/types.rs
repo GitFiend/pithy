@@ -113,6 +113,10 @@ pub enum Ty {
 pub struct FnTy {
     pub params: Vec<(Ty, bool)>,
     pub ret: Ty,
+    /// The value owns copies of what it captured, so it can be stored and
+    /// returned. Otherwise it points at variables of the function that made
+    /// it and is valid only during the call it was passed to.
+    pub escaping: bool,
 }
 
 impl FnTy {
@@ -121,6 +125,7 @@ impl FnTy {
         Ty::Fn(Rc::new(FnTy {
             params: self.params.iter().map(|(t, m)| (f(t), *m)).collect(),
             ret: f(&self.ret),
+            escaping: self.escaping,
         }))
     }
 
@@ -262,7 +267,8 @@ pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
             bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings)
         }
         (Ty::Fn(p), Ty::Fn(a)) => {
-            p.params.len() == a.params.len()
+            p.escaping == a.escaping
+                && p.params.len() == a.params.len()
                 && p.params
                     .iter()
                     .zip(&a.params)
@@ -393,7 +399,11 @@ impl TypeTable {
                 } else {
                     format!(": {}", self.name(&f.ret))
                 };
-                format!("fn({}){ret}", params.join(", "))
+                format!(
+                    "{}fn({}){ret}",
+                    if f.escaping { "escaping " } else { "" },
+                    params.join(", ")
+                )
             }
             Ty::Param(_, name) => name.to_string(),
             Ty::Error => "<error>".to_string(),
@@ -405,6 +415,7 @@ impl TypeTable {
     pub fn managed(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) => true,
+            Ty::Fn(f) => f.escaping,
             Ty::Array(elem, _) => self.managed(elem),
             Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
             _ => false,

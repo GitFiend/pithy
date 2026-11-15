@@ -75,14 +75,14 @@ enum TypeDef {
 }
 
 /// What a call resolves to.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Callee {
     User(ir::FuncId),
     /// A function required by a bound of the caller's type parameter. Which
     /// function that is depends on the type the caller is compiled for.
     Required,
-    /// The function value held in a local: a function-typed parameter.
-    Value(LocalId),
+    /// The function value at a place: a function-typed variable or field.
+    Value(Place),
 }
 
 /// What a function name means for one type of first argument.
@@ -510,6 +510,7 @@ fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
                 ],
                 map_keys: Vec::new(),
                 captures: None,
+                boxed: false,
             });
         }
     }
@@ -581,6 +582,7 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
         body,
         map_keys,
         captures: None,
+        boxed: false,
     }
 }
 
@@ -863,13 +865,8 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                 ty
             }
         }
-        TypeExpr::Fn(_, _, span) => {
-            diags.push(Diag::new(
-                *span,
-                "a function type can only be the type of a parameter; a function value cannot be stored or returned",
-            ));
-            Ty::Error
-        }
+        // Outside a parameter, a function value is always one that can be stored.
+        TypeExpr::Fn(..) => resolve_fn_type(g, params, t, true, diags),
         TypeExpr::Array(elem, len, span) => {
             let elem = resolve_type(g, params, elem, diags);
             if *len == 0 {
@@ -885,14 +882,42 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
     }
 }
 
-/// Resolves the type of a parameter, the one place a function type can be.
+/// Resolves the type of a parameter. A function type there is a function
+/// lent for the call, unless it is written `escaping fn(...)`.
 fn resolve_param_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
-    let TypeExpr::Fn(fn_params, ret, _) = t else {
-        return resolve_type(g, params, t, diags);
+    match t {
+        TypeExpr::Fn(_, _, escaping, _) => resolve_fn_type(g, params, t, *escaping, diags),
+        _ => resolve_type(g, params, t, diags),
+    }
+}
+
+fn resolve_fn_type(
+    g: &Globals,
+    params: &[String],
+    t: &TypeExpr,
+    escaping: bool,
+    diags: &mut Vec<Diag>,
+) -> Ty {
+    let TypeExpr::Fn(fn_params, ret, _, _) = t else {
+        unreachable!()
     };
     let fn_params: Vec<(Ty, bool)> = fn_params
         .iter()
-        .map(|(p, is_mut)| (resolve_type(g, params, p, diags), *is_mut))
+        .map(|(p, is_mut)| {
+            let ty = match p {
+                // A closure lent to one closure could run inside another
+                // closure of the same call, which may hold the same variables.
+                TypeExpr::Fn(_, _, false, span) => {
+                    diags.push(Diag::new(
+                        *span,
+                        "a function type can only take a function that is `escaping`; write `escaping fn(...)`",
+                    ));
+                    Ty::Error
+                }
+                _ => resolve_type(g, params, p, diags),
+            };
+            (ty, *is_mut)
+        })
         .collect();
     let ret = ret
         .as_ref()
@@ -903,6 +928,7 @@ fn resolve_param_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut 
     Ty::Fn(Rc::new(FnTy {
         params: fn_params,
         ret,
+        escaping,
     }))
 }
 
@@ -955,6 +981,7 @@ fn check_func(
         enclosing: Vec::new(),
         captures: Vec::new(),
         infer_ret: false,
+        boxed: false,
         type_params: &sig.type_params,
         bounds: &sig.bounds,
         locals: Vec::new(),
@@ -997,6 +1024,7 @@ fn check_func(
         body,
         map_keys: cx.map_keys,
         captures: None,
+        boxed: false,
     }
 }
 
@@ -1219,6 +1247,8 @@ enum VarKind {
     ForMut,
     /// Bound by a `match mut` pattern: the payload value itself.
     MatchMut,
+    /// In a closure that can be stored: its own copy of a variable.
+    Captured,
 }
 
 impl VarKind {
@@ -1250,6 +1280,9 @@ impl VarKind {
                     "`{name}` is a copy bound by a `match` pattern; use `match mut` to change the value itself"
                 )
             }
+            VarKind::Captured => format!(
+                "`{name}` is the closure's own copy, made when the closure was; a change would not reach the variable outside"
+            ),
             VarKind::LoopVar => format!("`{name}` is a loop variable"),
             VarKind::Var | VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut => {
                 unreachable!()
@@ -1300,6 +1333,7 @@ struct Enclosing {
     map_keys: Vec<Ty>,
     captures: Vec<(LocalId, LocalId)>,
     infer_ret: bool,
+    boxed: bool,
 }
 
 struct FnCx<'a> {
@@ -1319,6 +1353,8 @@ struct FnCx<'a> {
     captures: Vec<(LocalId, LocalId)>,
     /// In a closure with no stated return type: the first `return` decides it.
     infer_ret: bool,
+    /// In a closure that can be stored: it holds copies of its captures.
+    boxed: bool,
     type_params: &'a [String],
     /// The traits that bound each type parameter.
     bounds: &'a [Vec<usize>],
@@ -1444,11 +1480,13 @@ impl<'a> FnCx<'a> {
         swap(&mut self.map_keys, &mut f.map_keys);
         swap(&mut self.captures, &mut f.captures);
         swap(&mut self.infer_ret, &mut f.infer_ret);
+        swap(&mut self.boxed, &mut f.boxed);
     }
 
-    /// The local of the current function that points at local `outer` of the
-    /// function at `parent`. It can be written if the variable can, and the
-    /// borrows that `for` and `match` hold on the variable apply to it.
+    /// The local of the current function that stands for local `outer` of the
+    /// function at `parent`. In a closure that is lent to a call it points at
+    /// the variable: it can be written if the variable can, and the borrows
+    /// that `for` and `match` hold on the variable apply to it.
     fn capture(&mut self, parent: usize, outer: LocalId, name: &str) -> LocalId {
         if let Some((_, id)) = self.captures.iter().find(|(o, _)| *o == outer) {
             return *id;
@@ -1463,6 +1501,17 @@ impl<'a> FnCx<'a> {
                 .collect()
         };
         let (mut frozen, mut locked) = (held(&p.frozen), held(&p.locked));
+        // A closure that can be stored has a copy, which it cannot change
+        // and which no borrow of the variable concerns.
+        let kind = if self.boxed {
+            kind.map(|_| VarKind::Captured)
+        } else {
+            kind
+        };
+        if self.boxed {
+            frozen.clear();
+            locked.clear();
+        }
         let id = self.new_local(Some(name), ty, kind);
         self.locals[id].by_ref = true;
         self.captures.push((outer, id));
@@ -2377,12 +2426,14 @@ impl<'a> FnCx<'a> {
     /// Lowers an expression to a value. `hint` is the type the context requires.
     fn expr(&mut self, e: &Expr, hint: Option<&Ty>, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
         let (op, ty) = self.expr_inner(e, hint, out);
-        // A function value points at variables of the function that made
-        // it, so it must not outlive the call it was passed to.
-        if let Ty::Fn(_) = ty {
+        // A function lent for a call points at variables of the function
+        // that made it, so it must not outlive the call.
+        if let Ty::Fn(f) = &ty
+            && !f.escaping
+        {
             self.err(
                 e.span,
-                "a function value can only be called or passed to a function-typed parameter; it cannot be stored or returned",
+                "this function is lent for the call and can only be called or passed on; declare the parameter `escaping fn(...)` to store or return it",
             );
             return bad();
         }
@@ -2396,12 +2447,22 @@ impl<'a> FnCx<'a> {
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
         match &e.kind {
-            ExprKind::Closure { .. } => {
-                self.err(
-                    e.span,
-                    "a closure can only be written as an argument for a function-typed parameter",
-                );
-                bad()
+            // A closure written anywhere but as an argument is one that can be stored.
+            ExprKind::Closure { params, ret, body } => {
+                let want = match hint {
+                    Some(Ty::Fn(f)) => Some(f.clone()),
+                    _ => None,
+                };
+                self.closure(
+                    e,
+                    params,
+                    ret.as_ref(),
+                    body,
+                    want.as_deref(),
+                    true,
+                    &mut Vec::new(),
+                    out,
+                )
             }
             ExprKind::Int(v) => self.int_literal(*v as i128, hint, e.span),
             ExprKind::Float(v) => {
@@ -2979,6 +3040,48 @@ impl<'a> FnCx<'a> {
         let g = self.g;
         let name = callee.name.as_str();
 
+        let fns = g.overloads.named(name);
+        let by_first_arg = fns.len() > 1 || g.required.contains(name);
+        // A function-typed variable of this name is what the call reaches.
+        // Failing that, and any function of the name, `x.f(a)` calls the
+        // function stored in field `f` of `x`.
+        let later_calls = args.iter().any(|a| has_call(&a.expr));
+        let mut recv = recv;
+        let mut value: Option<(Place, Rc<FnTy>)> = None;
+        if let Some(local) = self.lookup(name)
+            && let Ty::Fn(f) = &self.locals[local].ty
+        {
+            value = Some((
+                Place {
+                    local,
+                    proj: Vec::new(),
+                },
+                f.clone(),
+            ));
+        } else if let Some(base) = recv
+            && fns.is_empty()
+            && !by_first_arg
+        {
+            let Some(mut pi) = self.lower_place(base, later_calls, out) else {
+                return bad();
+            };
+            unbox(&mut pi);
+            if let Ty::Struct(sid, type_args) = &pi.ty
+                && let Some(idx) = g.tt.structs[*sid]
+                    .fields
+                    .iter()
+                    .position(|(n, _)| n == name)
+                && let Ty::Fn(f) = g.tt.structs[*sid].fields[idx].1.subst(type_args)
+            {
+                pi.place.proj.push(Proj::Field(idx));
+                value = Some((pi.place, f));
+                recv = None;
+            } else {
+                self.err(callee.span, format!("unknown function `{name}`"));
+                return bad();
+            }
+        }
+
         // `None` marks the receiver, which borrows mutably without a marker.
         let mut all: Vec<(Option<bool>, &Expr)> = Vec::new();
         if let Some(recv) = recv {
@@ -2986,20 +3089,23 @@ impl<'a> FnCx<'a> {
         }
         all.extend(args.iter().map(|a| (Some(a.is_mut), &a.expr)));
 
-        let fns = g.overloads.named(name);
-        let by_first_arg = fns.len() > 1 || g.required.contains(name);
         // The first argument, when it had to be lowered to choose the function.
         let mut first: Option<PlaceInfo> = None;
         let derived_sig: Sig;
-        // A function-typed variable of this name is what the call reaches.
         let local_sig: Sig;
-        let value = self
-            .lookup(name)
-            .filter(|id| matches!(self.locals[*id].ty, Ty::Fn(_)));
-        let (target, sig) = if let Some(local) = value {
-            let Ty::Fn(f) = &self.locals[local].ty else {
-                unreachable!()
-            };
+        let (target, sig) = if let Some((mut place, f)) = value {
+            // A stored function is copied first if the arguments could
+            // replace it, so that the call runs the one that was there.
+            if f.escaping && (later_calls || f.params.iter().any(|(_, is_mut)| *is_mut)) {
+                let ty = Ty::Fn(f.clone());
+                let Operand::Local(local) = self.temp(out, ty, Rvalue::Read(place), span) else {
+                    unreachable!()
+                };
+                place = Place {
+                    local,
+                    proj: Vec::new(),
+                };
+            }
             local_sig = Sig {
                 type_params: Vec::new(),
                 bounds: Vec::new(),
@@ -3013,7 +3119,7 @@ impl<'a> FnCx<'a> {
                     .collect(),
                 ret: f.ret.clone(),
             };
-            (Callee::Value(local), &local_sig)
+            (Callee::Value(place), &local_sig)
         } else if let ([(_, fid)], false) = (fns, by_first_arg) {
             (Callee::User(*fid), &g.sigs[*fid])
         } else if !by_first_arg {
@@ -3113,7 +3219,9 @@ impl<'a> FnCx<'a> {
         for ((_, arg), param) in all.iter().zip(&sig.params) {
             if param.is_mut {
                 mut_roots.extend(self.root_var(arg));
-            } else if let ExprKind::Closure { body, .. } = &arg.kind {
+            } else if let ExprKind::Closure { body, .. } = &arg.kind
+                && matches!(&param.ty, Ty::Fn(f) if !f.escaping)
+            {
                 block_names(body, &mut closure_names);
             }
         }
@@ -3243,13 +3351,7 @@ impl<'a> FnCx<'a> {
                 self.check_bounds(sig, &type_args, span);
                 Rvalue::Call(fid, type_args, ir_args)
             }
-            Callee::Value(local) => Rvalue::CallValue(
-                Place {
-                    local,
-                    proj: Vec::new(),
-                },
-                ir_args,
-            ),
+            Callee::Value(place) => Rvalue::CallValue(place, ir_args),
             Callee::Required => Rvalue::Required {
                 name: name.to_string(),
                 params: sig.params.iter().map(|p| p.ty.subst(&type_args)).collect(),
@@ -3265,9 +3367,9 @@ impl<'a> FnCx<'a> {
         }
     }
 
-    /// Lowers the argument for a function-typed parameter: a closure, or a
-    /// function-typed parameter of this function passed on. `want` is the
-    /// parameter's type as far as it is known.
+    /// Lowers the argument for a function-typed parameter. `want` is the
+    /// parameter's type as far as it is known. A parameter that lends takes
+    /// a closure, a function-typed parameter passed on, or a stored function.
     fn fn_arg(
         &mut self,
         arg: &Expr,
@@ -3275,24 +3377,51 @@ impl<'a> FnCx<'a> {
         captured: &mut Vec<LocalId>,
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
-        match (&arg.kind, want) {
-            (ExprKind::Closure { params, ret, body }, Ty::Fn(want)) => {
-                self.closure(arg, params, ret.as_ref(), body, want, captured, out)
-            }
-            (ExprKind::Name(_), _) => {
-                let Some(pi) = self.lower_place(arg, false, out) else {
-                    return bad();
-                };
-                self.read(pi, arg.span, out)
-            }
-            _ => self.expr(arg, None, out),
+        let Ty::Fn(want_fn) = want else {
+            return self.expr(arg, Some(want), out);
+        };
+        if let ExprKind::Closure { params, ret, body } = &arg.kind {
+            return self.closure(
+                arg,
+                params,
+                ret.as_ref(),
+                body,
+                Some(want_fn),
+                want_fn.escaping,
+                captured,
+                out,
+            );
+        }
+        if want_fn.escaping {
+            return self.expr(arg, Some(want), out);
+        }
+        let stored = Ty::Fn(Rc::new(FnTy {
+            escaping: true,
+            ..(**want_fn).clone()
+        }));
+        let (op, ty) = self.expr_inner(arg, Some(&stored), out);
+        match ty {
+            // A stored function is lent like any other argument.
+            Ty::Fn(f) if f.escaping => (
+                op,
+                Ty::Fn(Rc::new(FnTy {
+                    escaping: false,
+                    ..(*f).clone()
+                })),
+            ),
+            ty => (op, ty),
         }
     }
 
     /// Lowers a closure. Its body becomes a function of its own, which
     /// reaches the variables it uses from the functions around it through
-    /// their addresses. The closure cannot outlive the call it is passed to,
-    /// so those stay valid. The captured locals are added to `captured`.
+    /// their addresses. `want` is the function type the context requires, as
+    /// far as it is known.
+    ///
+    /// A closure that is not `boxed` cannot outlive the call it is passed
+    /// to, so the addresses are those of the variables themselves, which are
+    /// added to `captured`. A `boxed` one can be stored, and gets a copy of
+    /// each variable as it is now.
     #[allow(clippy::too_many_arguments)]
     fn closure(
         &mut self,
@@ -3300,13 +3429,16 @@ impl<'a> FnCx<'a> {
         params: &[ClosureParam],
         ret: Option<&TypeExpr>,
         body: &Block,
-        want: &FnTy,
+        want: Option<&FnTy>,
+        boxed: bool,
         captured: &mut Vec<LocalId>,
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
         use std::mem::{replace, take};
         let mut ok = true;
-        if params.len() != want.params.len() {
+        if let Some(want) = want
+            && params.len() != want.params.len()
+        {
             let msg = format!(
                 "this closure takes {} parameter(s), but it is called with {}",
                 params.len(),
@@ -3317,7 +3449,7 @@ impl<'a> FnCx<'a> {
         }
         let mut sig: Vec<(Ty, bool)> = Vec::new();
         for (i, p) in params.iter().enumerate() {
-            let wanted = want.params.get(i);
+            let wanted = want.and_then(|w| w.params.get(i));
             let ty = match (&p.ty, wanted) {
                 (Some(t), _) => self.resolve(t),
                 (None, Some((t, _))) if !t.has_error() => t.clone(),
@@ -3329,7 +3461,16 @@ impl<'a> FnCx<'a> {
                     self.err(p.name.span, msg);
                     Ty::Error
                 }
-                (None, None) => Ty::Error,
+                (None, None) => {
+                    if want.is_none() {
+                        let msg = format!(
+                            "nothing here says what type `{0}` is; write it, as in `{0}: i32`",
+                            p.name.name
+                        );
+                        self.err(p.name.span, msg);
+                    }
+                    Ty::Error
+                }
             };
             if let Some((_, is_mut)) = wanted
                 && *is_mut != p.is_mut
@@ -3349,15 +3490,16 @@ impl<'a> FnCx<'a> {
             ok &= ty != Ty::Error;
             sig.push((ty, p.is_mut));
         }
+        let wanted_ret = want.map_or(Ty::Error, |w| w.ret.clone());
         let known = match ret {
             Some(t) => Some(self.resolve(t)),
-            None if !want.ret.has_error() => Some(want.ret.clone()),
+            None if !wanted_ret.has_error() => Some(wanted_ret.clone()),
             None => None,
         };
 
         // Set the function around the closure aside and check the body as a
         // function of its own.
-        let ret = known.clone().unwrap_or_else(|| want.ret.clone());
+        let ret = known.clone().unwrap_or(wanted_ret);
         let outer = Enclosing {
             locals: take(&mut self.locals),
             vars: take(&mut self.vars),
@@ -3369,6 +3511,7 @@ impl<'a> FnCx<'a> {
             map_keys: take(&mut self.map_keys),
             captures: take(&mut self.captures),
             infer_ret: replace(&mut self.infer_ret, known.is_none()),
+            boxed: replace(&mut self.boxed, boxed),
         };
         self.enclosing.push(outer);
         for (p, (ty, is_mut)) in params.iter().zip(&sig) {
@@ -3396,12 +3539,57 @@ impl<'a> FnCx<'a> {
         self.swap_state(last);
         let done = self.enclosing.pop().unwrap();
 
+        // What the closure captured, as locals of this function.
+        let mut outer_ids: Vec<LocalId> = done.captures.iter().map(|(outer, _)| *outer).collect();
+        if boxed {
+            for outer in &mut outer_ids {
+                let (ty, name) = (
+                    self.locals[*outer].ty.clone(),
+                    self.locals[*outer].name.clone().unwrap_or_default(),
+                );
+                if let Ty::Fn(f) = &ty
+                    && !f.escaping
+                {
+                    let msg = format!(
+                        "this closure can be stored, so it cannot use `{name}`, a function that is lent only for this call; declare that parameter `escaping fn(...)`"
+                    );
+                    self.err(e.span, msg);
+                    ok = false;
+                    continue;
+                }
+                // The closure gets the value the variable has now.
+                let pi = PlaceInfo {
+                    place: Place {
+                        local: *outer,
+                        proj: Vec::new(),
+                    },
+                    ty,
+                    var: self.vars[*outer].map(|kind| (kind, name)),
+                    path: Path {
+                        root: *outer,
+                        steps: Vec::new(),
+                    },
+                    string_byte: false,
+                };
+                if !self.check_unlocked(&pi, e.span) {
+                    ok = false;
+                    continue;
+                }
+                let (Operand::Local(copy), _) = self.read(pi, e.span, out) else {
+                    unreachable!()
+                };
+                *outer = copy;
+            }
+        } else {
+            captured.extend(&outer_ids);
+        }
         if !ok || done.ret == Ty::Error {
             return bad();
         }
         let ty = Ty::Fn(Rc::new(FnTy {
             params: sig,
             ret: done.ret.clone(),
+            escaping: boxed,
         }));
         let func = self.closure_base + self.closures.len();
         self.closures.push(ir::Func {
@@ -3417,10 +3605,9 @@ impl<'a> FnCx<'a> {
             body: body_ir,
             map_keys: done.map_keys,
             captures: Some(done.captures.iter().map(|(_, inner)| *inner).collect()),
+            boxed,
         });
-        let outer_ids: Vec<LocalId> = done.captures.iter().map(|(outer, _)| *outer).collect();
-        captured.extend(&outer_ids);
-        let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids);
+        let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids, boxed);
         (self.temp(out, ty.clone(), rv, e.span), ty)
     }
 

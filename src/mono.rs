@@ -71,7 +71,7 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
             }
             // A closure's function is compiled for the same types as the
             // function it was written in.
-            let (Rvalue::Call(callee, type_args, _) | Rvalue::Closure(callee, type_args, _)) = rv
+            let (Rvalue::Call(callee, type_args, _) | Rvalue::Closure(callee, type_args, ..)) = rv
             else {
                 return Ok(());
             };
@@ -354,6 +354,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
         body,
         map_keys,
         captures: None,
+        boxed: false,
     }
 }
 

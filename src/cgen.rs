@@ -25,6 +25,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::rc::Rc;
 
 use crate::ast::BinOp;
 use crate::ir::*;
@@ -42,6 +43,7 @@ pub fn emit(program: &Program, file: &str) -> String {
         helpers: HashMap::new(),
         fn_names: Vec::new(),
         used: HashSet::new(),
+        boxes: HashMap::new(),
         drain: String::new(),
         draining: String::new(),
     };
@@ -85,6 +87,32 @@ pub fn emit(program: &Program, file: &str) -> String {
     // The helpers of a `Map` call the `hash` and `eq` of its key type, so
     // they come after the declarations above.
     g.emit_helpers();
+    // The box of each closure that can be stored, and the function that
+    // frees it. The box starts like a `struct pithy_env`.
+    for (id, f) in program.funcs.iter().enumerate() {
+        let Some(captures) = f.captures.as_ref().filter(|c| f.boxed && !c.is_empty()) else {
+            continue;
+        };
+        let name = g.unique(format!("{}_env", g.fn_names[id]));
+        let drop = g.unique(format!("{}_drop", g.fn_names[id]));
+        let mut fields = String::new();
+        let mut releases = String::new();
+        for (slot, local) in captures.iter().enumerate() {
+            let ty = &f.locals[*local].ty;
+            write!(fields, " {} c{slot};", g.c_type(ty)).unwrap();
+            let release = g.count_call("release", ty, &format!("box->c{slot}"));
+            if !release.is_empty() {
+                write!(releases, "\n    {release}").unwrap();
+            }
+        }
+        let count = captures.len();
+        write!(
+            g.out,
+            "\nstruct {name} {{ size_t count; void (*drop)(void *); void *slots[{count}];{fields} }};\n\nstatic void {drop}(void *p) {{\n    struct {name} *box = p;{releases}\n    free(box);\n}}\n"
+        )
+        .unwrap();
+        g.boxes.insert(id, (name, drop));
+    }
     for (id, f) in program.funcs.iter().enumerate() {
         let sig = g.signature(id, f);
         writeln!(g.out, "\n{sig} {{").unwrap();
@@ -124,6 +152,9 @@ struct Gen<'a> {
     /// C name of every function, by id.
     fn_names: Vec<String>,
     used: HashSet<String>,
+    /// C names of the box of each closure that can be stored and of the
+    /// function that frees it.
+    boxes: HashMap<FuncId, (String, String)>,
     /// C names of the function that frees dead `Rc` boxes and of the flag
     /// that says it is running.
     drain: String,
@@ -318,6 +349,16 @@ impl Gen<'_> {
         }
         if let Ty::Fn(f) = ty {
             if self.type_names.contains_key(ty) {
+                return;
+            }
+            // A function value is the same in C whether or not it can be
+            // stored, so one that can is lent to a call as it is.
+            let other = Ty::Fn(Rc::new(FnTy {
+                escaping: !f.escaping,
+                ..(**f).clone()
+            }));
+            if let Some(name) = self.type_names.get(&other).cloned() {
+                self.type_names.insert(ty.clone(), name);
                 return;
             }
             // A function value: the code, and the addresses of the variables
@@ -549,7 +590,14 @@ impl Gen<'_> {
     /// `retain(&x);` or `release(&x);` for an lvalue of the type, or nothing
     /// if the type holds no heap handle.
     fn count_call(&self, kind: &'static str, ty: &Ty, lvalue: &str) -> String {
-        if self.p.types.managed(ty) {
+        if let Ty::Fn(f) = ty {
+            // Every function type keeps its captures in the same kind of box.
+            if f.escaping {
+                format!("pithy_fn_{kind}({lvalue}.env);")
+            } else {
+                String::new()
+            }
+        } else if self.p.types.managed(ty) {
             format!("{}(&{lvalue});", self.helper(kind, ty))
         } else {
             String::new()
@@ -1301,9 +1349,9 @@ static void {check}({n} s, int line) {{
                 let text = if self.p.types.managed(&ty) {
                     // The slot takes over the new value and gives up the old one.
                     let c_ty = self.c_type(&ty);
-                    let release = self.helper("release", &ty);
+                    let release = self.count_call("release", &ty, "old");
                     format!(
-                        "{{ {c_ty} *slot = &{slot}; {c_ty} old = *slot; *slot = {value}; {release}(&old); }}"
+                        "{{ {c_ty} *slot = &{slot}; {c_ty} old = *slot; *slot = {value}; {release} }}"
                     )
                 } else {
                     format!("{slot} = {value};")
@@ -1582,7 +1630,24 @@ static void {check}({n} s, int line) {{
             }
             Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
             Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
-            Rvalue::Closure(fid, _, captures) => {
+            Rvalue::Closure(fid, _, captures, true) if !captures.is_empty() => {
+                // A box that holds a copy of each captured value.
+                let (env, drop) = self.boxes[fid].clone();
+                let b = format!("{name}_env");
+                self.line(
+                    indent,
+                    &format!("struct {env} *{b} = pithy_alloc(NULL, sizeof *{b}, 0, 0);"),
+                );
+                self.line(indent, &format!("{b}->count = 1;"));
+                self.line(indent, &format!("{b}->drop = {drop};"));
+                for (slot, id) in captures.iter().enumerate() {
+                    let value = local_name(f, *id);
+                    self.line(indent, &format!("{b}->c{slot} = {value};"));
+                    self.line(indent, &format!("{b}->slots[{slot}] = &{b}->c{slot};"));
+                }
+                format!("{{ .fn = {}, .env = {b}->slots }}", self.fn_names[*fid])
+            }
+            Rvalue::Closure(fid, _, captures, _) => {
                 // The addresses of the captured variables, in an array that
                 // lives as long as the call the closure is passed to.
                 let env = if captures.is_empty() {

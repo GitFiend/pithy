@@ -41,10 +41,11 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
                 if p.pos == start {
                     p.bump();
                 }
-                while !matches!(
-                    p.peek(),
-                    Tok::Fn | Tok::Struct | Tok::Enum | Tok::Trait | Tok::Eof
-                ) {
+                // Skip to the next declaration. A `fn` with no name after it
+                // is a closure or a function type, not one.
+                while !matches!(p.peek(), Tok::Struct | Tok::Enum | Tok::Trait | Tok::Eof)
+                    && !(*p.peek() == Tok::Fn && matches!(p.peek2(), Tok::Ident(_)))
+                {
                     p.bump();
                 }
             }
@@ -330,8 +331,17 @@ impl Parser {
             let len = self.array_len()?;
             self.expect(Tok::RBracket)?;
             Ok(TypeExpr::Array(Box::new(elem), len, self.span_from(start)))
-        } else if *self.peek() == Tok::Fn {
-            let start = self.bump().span;
+        } else if *self.peek() == Tok::Fn
+            || (matches!(self.peek(), Tok::Ident(word) if word == "escaping")
+                && *self.peek2() == Tok::Fn)
+        {
+            let start = self.span();
+            // `escaping` is a word only here, in front of `fn`.
+            let escaping = *self.peek() != Tok::Fn;
+            if escaping {
+                self.bump();
+            }
+            self.bump();
             self.expect(Tok::LParen)?;
             let mut params = Vec::new();
             while !self.eat(&Tok::RParen) {
@@ -346,7 +356,7 @@ impl Parser {
             } else {
                 None
             };
-            Ok(TypeExpr::Fn(params, ret, self.span_from(start)))
+            Ok(TypeExpr::Fn(params, ret, escaping, self.span_from(start)))
         } else {
             let name = self.ident("a type")?;
             let mut args = Vec::new();

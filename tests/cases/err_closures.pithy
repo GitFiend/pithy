@@ -1,4 +1,4 @@
-struct Holder { f: fn(i32) }                // error: a function type can only be the type of a parameter
+struct Holder { f: fn(i32) }
 
 fn each(v: Vec<i32>, f: fn(i32)) {
     for x of v { f(x) }
@@ -10,20 +10,38 @@ fn update(mut v: Vec<i32>, f: fn(mut i32)) {
 
 fn pick<T>(f: fn(T): bool, v: Vec<T>): i32 { return 0 }
 
-fn leak(f: fn(i32)): fn(i32) {              // error: a function type can only be the type of a parameter
-    let g = f                               // error: a function value can only be called or passed
+fn store(f: fn(i32)): fn(i32) {
+    return fn(x) { f(x) }                   // error: this closure can be stored, so it cannot use `f`
+}
+
+fn wrong(f: fn(i32)) {
+    let h = Holder { f: f }                 // error: this function is lent for the call
+    let k = keep(f)                         // error: this function is lent for the call
+}
+
+fn leak(f: fn(i32)): fn(i32) {
+    let g = f                               // error: this function is lent for the call and can only be called or passed on
     f(1, 2)                                 // error: `f` takes 1 argument(s), but 2 were given
     f(true)                                 // error: expected `i32`, found `bool`
     let r = f(1)                            // error: this call returns no value
-    return f                                // error: a function value can only be called or passed
+    return f                                // error: this function is lent for the call and can only be called or passed on
 }
 
-fn nested(f: fn(fn(i32))) {}                // error: a function type can only be the type of a parameter
+fn nested(f: fn(fn(i32))) {}                // error: a function type can only take a function that is `escaping`
+
+fn keep(f: escaping fn(i32)): fn(i32) { return f }
 
 fn main() {
     var v: Vec<i32> = [1, 2, 3]
     let total = 0
-    let c = fn(x: i32) { }                  // error: a closure can only be written as an argument
+    let c = fn(x) { }                       // error: nothing here says what type `x` is
+    var count = 0
+    let stored = fn() { count += 1 }        // error: `count` is the closure's own copy
+    let kept = keep(fn(x) { count += x })   // error: `count` is the closure's own copy
+    let h = Holder { f: fn(x) { print(x) } }
+    h.f(true)                               // error: expected `i32`, found `bool`
+    h.g(1)                                  // error: unknown function `g`
+    print(h == h)                           // error: `==` cannot be applied to `Holder`
     each(v, fn(x) { total += x })           // error: `total` is declared with `let`
     each(v, fn(x, y) { })                   // error: this closure takes 2 parameter(s), but it is called with 1
     each(v, fn(mut x) { })                  // error: this parameter is not `mut` where the closure is called

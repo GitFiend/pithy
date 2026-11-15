@@ -216,7 +216,8 @@ impl Cx {
 fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
     for stmt in stmts {
         match &stmt.kind {
-            StmtKind::Let(id, Rvalue::Closure(_, _, captures)) => {
+            // One that owns copies of its captures reaches nothing.
+            StmtKind::Let(id, Rvalue::Closure(_, _, captures, false)) => {
                 out.insert(*id, captures.clone());
             }
             StmtKind::If(_, then, els) => {
@@ -257,6 +258,10 @@ fn leaves(stmt: &Stmt) -> bool {
 /// The locals whose value the statement stores somewhere. `Return` is
 /// handled separately, because it may move a local of any enclosing block.
 fn consumed(kind: &StmtKind) -> Vec<LocalId> {
+    // A closure that can be stored takes a copy of each capture.
+    if let StmtKind::Let(_, Rvalue::Closure(_, _, captures, true)) = kind {
+        return captures.clone();
+    }
     let ops: Vec<&Operand> = match kind {
         StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op))
         | StmtKind::Assign(_, op)
@@ -331,7 +336,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
             count_operand(b, c);
         }
         Rvalue::Str(_) => {}
-        Rvalue::Closure(_, _, captures) => {
+        Rvalue::Closure(_, _, captures, _) => {
             for id in captures {
                 *c.entry(*id).or_insert(0) += 1;
             }

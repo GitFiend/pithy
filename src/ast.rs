@@ -15,14 +15,15 @@ pub enum TypeExpr {
     Array(Box<TypeExpr>, u64, Span),
     /// `fn(A, mut B): R`: the parameter types, each with whether it is `mut`,
     /// and the return type.
-    Fn(Vec<(TypeExpr, bool)>, Option<Box<TypeExpr>>, Span),
+    /// The flag says the type was written `escaping fn(...)`.
+    Fn(Vec<(TypeExpr, bool)>, Option<Box<TypeExpr>>, bool, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
             TypeExpr::Name(id, _) => id.span,
-            TypeExpr::Array(_, _, span) | TypeExpr::Fn(_, _, span) => *span,
+            TypeExpr::Array(_, _, span) | TypeExpr::Fn(_, _, _, span) => *span,
         }
     }
 }

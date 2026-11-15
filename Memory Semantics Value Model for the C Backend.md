@@ -6,7 +6,7 @@ Nov 10, 2026 · @Toby · updated Nov 15, 2026 to match the compiler
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 and 2 of the plan and the non-escaping half of phase 3 are built, and the examples for them use the compiler's syntax. For what is not built yet (escaping closures, `Shared`, `extern`, threads), syntax and names are still placeholders.
+Phases 1 to 3 of the plan are built, and the examples for them use the compiler's syntax. For what is not built yet (`Shared`, `extern`, threads), syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and `Rc` own a reference-counted buffer and copy it on write when it is shared.
@@ -237,11 +237,16 @@ button.on_click(fn() { state.count += 1 })    // copies the Shared handle
 
 A closure is written `fn(a, b) { ... }`, and a function type `fn(A, mut B): R`. A closure's parameter and return types come from the parameter it is passed to; when the return type is not fixed there, its first `return` decides it. `return` leaves the closure.
 
-Only the non-escaping column is built. Until the other is, a function type can only be the type of a parameter, a closure can only be written as an argument, and a function type cannot take a function. That last limit is what makes it safe for two closures of one call to capture the same variable: neither can run while the other is running.
+Both columns are built. A function type directly on a parameter is non-escaping unless it is written `escaping fn(...)`; a function type anywhere else (a field, a variable, a return type, a type argument) is escaping. A closure written as the argument for a non-escaping parameter captures by borrow, and any other closure captures by copy.
+
+- **Escaping to non-escaping is free.** A stored function can be passed to a non-escaping parameter, which borrows it for the call. The reverse is an error, and an escaping closure cannot capture a non-escaping function.
+- **A function type takes only escaping functions.** A non-escaping closure handed to another closure could run while a second closure of the same call is running. Ruling that out is what makes it safe for two closures of one call to capture the same variable.
+- **Calls through a field.** `x.f(a)` calls the function in field `f` when no function or function-typed variable is named `f`.
+- **No cycles.** An escaping closure holds copies, so a struct captured by a closure stored in that same struct is the struct as it was.
 
 A closure's captures are checked against the borrows in force where it is written: inside `for x of v`, a closure cannot change `v`, and inside `for mut x of v` it cannot use `v` at all.
 
-Assigning to a captured local inside an escaping closure is an error. This is the place users coming from TypeScript will hit first, so the diagnostic should name the fix: wrap the variable in `Shared`.
+Assigning to a captured local inside an escaping closure is an error. This is the place users coming from TypeScript will hit first, so the diagnostic should name the fix: wrap the variable in `Shared`. Until `Shared` exists, the diagnostic only says that the closure has its own copy.
 
 ## Places and iteration
 
@@ -344,7 +349,7 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | Drop | A generated `T_release`; plain data skips it |
 | Mutation of a copy-on-write type | `T_make_unique(&handle)`, then the write |
 | Non-escaping closure | Function pointer plus a pointer to a stack array of captured addresses; the body is a C function that takes the array first |
-| Escaping closure | Function pointer plus a reference-counted environment |
+| Escaping closure | The same pair, with the pointer into a reference-counted box that holds a copy of each captured value and a function to free it; `NULL` when nothing is captured |
 | Trap | Call to a `noreturn` handler with file and line |
 
 ```c
@@ -397,7 +402,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 
 1. **Value core (done).** Primitives, structs, enums and fixed arrays emitted as C. Borrow and `mut` parameters with the call-site overlap check. No heap.
 2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and `Rc`, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
-3. **Closures.** Non-escaping closures that capture by borrow (done), then escaping closures that capture by copy.
+3. **Closures (done).** Non-escaping closures that capture by borrow, then escaping closures that capture by copy.
 4. **Shared state.** `Shared`, `Weak`, the runtime borrow state, mutable globals, and resource types with `drop`.
 5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
@@ -416,4 +421,4 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **String mutability.** Copy-on-write like `Vec` (decided Nov 13, 2026). A `String` is a `Vec<u8>` with its own type.
 - [x] **Map iteration order.** Unspecified (decided Nov 15, 2026). The table is laid out for lookups, and insertion order would cost memory per entry.
 - [x] **Method syntax.** `x.f(a)` means `f(x, a)`, and the receiver takes its mutability from the declaration with no marker (decided Nov 10, 2026).
-- [ ] **Names.** `Shared`, `Weak`, `own` and `escaping` are placeholders. `Rc` and `rc(value)` are in use.
+- [ ] **Names.** `Shared`, `Weak` and `own` are placeholders. `escaping` is in use, as a word that is special only in front of `fn`. `Rc` and `rc(value)` are in use.

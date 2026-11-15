@@ -61,6 +61,9 @@ pub struct Func {
     /// was written in. Each is `by_ref`, and the closure is handed their
     /// addresses when it is called.
     pub captures: Option<Vec<LocalId>>,
+    /// For a closure that can be stored: the captures point into a box on
+    /// the heap that holds a copy of each captured value.
+    pub boxed: bool,
 }
 
 #[derive(Clone)]
@@ -195,7 +198,9 @@ pub enum Rvalue {
     CallValue(Place, Vec<Arg>),
     /// A function value for a closure: the function its body became, that
     /// function's type arguments, and the local each capture points at.
-    Closure(FuncId, Vec<Ty>, Vec<LocalId>),
+    /// With the flag, the closure can be stored: each capture is copied
+    /// into a reference-counted box, and the local must not be `by_ref`.
+    Closure(FuncId, Vec<Ty>, Vec<LocalId>, bool),
     /// A call to a function that a trait bound requires. The parameter and
     /// return types say which one, once the type parameters in them are
     /// known; monomorphization replaces this with a `Call`.

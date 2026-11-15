@@ -93,7 +93,7 @@ fn area(s: Shape): f32 { ... }
 | `String` | UTF-8 text on the heap. See [String](#string). |
 | `Map<K, V>` | Hash table on the heap. See [Map](#map). |
 | `Rc<T>` | One `T` in a box on the heap. See [Rc](#rc). |
-| `fn(A, mut B): R` | A function passed as an argument. Only a parameter can have this type. See [Closures](#closures). |
+| `fn(A, mut B): R` | A function value. See [Closures](#closures). |
 | Structs and enums | Nominal. A type cannot contain itself, except through an `Rc`, a `Vec` or a `Map`. |
 
 Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
@@ -273,13 +273,41 @@ update(mut points, 0, fn(mut p) { p.x += 1 })
 ```
 
 - A parameter can have a function type: `fn(A, mut B): R`, with the return type left out when there is none. The function calls it like any other function, with `mut` on the arguments for its `mut` parameters.
-- A closure is written `fn(a, b) { ... }` as the argument for such a parameter. The types of its parameters and its return type come from the parameter it is passed to. Either can be written, as in `fn(x: i32): bool { ... }`, which is needed when the arguments before the closure do not settle them.
-- When the return type is not known from the call, the first `return` in the closure decides it.
+- A closure is written `fn(a, b) { ... }`. The types of its parameters and its return type come from the type its context requires: the parameter it is passed to, a field, an annotation or a return type. Either can be written, as in `fn(x: i32): bool { ... }`, which is needed when the context does not settle them.
+- When the return type is not known from the context, the first `return` in the closure decides it.
 - `return` leaves the closure, not the function around it. `break` and `continue` cannot leave a closure.
-- A closure uses the variables around it directly. It can read any of them, and change those declared with `var` or borrowed as `mut`, just as code written in the same place could.
-- A function value cannot outlive the call it is passed to. A function can call its function-typed parameter or pass it on as an argument, and nothing else: it cannot be stored in a variable, a struct or a collection, or returned. A closure cannot be written anywhere but as an argument.
-- A variable that a closure uses cannot also be a `mut` argument of the same call. Passed as an ordinary argument it is copied first, so in `each(v, fn(x) { v.push(x) })` the function goes through `v` as it was.
-- A function type cannot have a function type as a parameter.
+- A closure passed to a function uses the variables around it directly. It can read any of them, and change those declared with `var` or borrowed as `mut`, just as code written in the same place could.
+- A closure passed to a parameter of type `fn(...)` is lent for the call. The function can call it or pass it on as an argument, and nothing else: it cannot be stored in a variable, a struct or a collection, or returned.
+- A variable that such a closure uses cannot also be a `mut` argument of the same call. Passed as an ordinary argument it is copied first, so in `each(v, fn(x) { v.push(x) })` the function goes through `v` as it was.
+
+A closure can also be stored and returned:
+
+```
+struct Button { label: String, on_click: fn(i32): String }
+
+fn adder(n: i32): fn(i32): i32 {
+    return fn(x) { return x + n }
+}
+
+fn compose(f: escaping fn(i32): i32, g: escaping fn(i32): i32): fn(i32): i32 {
+    return fn(x) { return g(f(x)) }
+}
+
+var base = 10
+let add = fn(x: i32): i32 { return x + base }
+base = 100
+print(add(1))                               // 11: `add` has its own `base`
+
+let button = Button { label: "ok", on_click: fn(n) { return "clicked" } }
+print(button.on_click(1))
+```
+
+- A function type anywhere but directly on a parameter, such as in a field, a variable, a return type or a `Vec`, is a function that can be stored. A parameter takes one when its type is written `escaping fn(...)`.
+- A closure written anywhere but as the argument for a plain `fn(...)` parameter is one that can be stored. It gets its own copy of each variable it uses, made when the closure is. It can read the copies and cannot change them, and later changes to the variables do not reach it.
+- A stored function is a value like any other: copying it is cheap, and it is freed with its last owner. It has no `eq` or `hash`.
+- A stored function can be passed to a plain `fn(...)` parameter, which borrows it for the call. A function that was lent cannot be stored, so it cannot be passed to an `escaping` parameter or used inside a closure that is stored.
+- `x.f(a)` calls the function in field `f` of `x` when no function or function-typed variable is named `f`. Otherwise it means `f(x, a)` as usual. A function that is an element or the result of a call is given a name first: `let f = table["inc"]`, then `f(1)`.
+- A function type can take a function only if that one is `escaping`.
 
 ### Generics
 
@@ -368,7 +396,7 @@ Inference flows from the context into an expression and never from later code:
 - A `let` or `var` without an annotation takes the type of its initializer.
 - A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i32` and a float literal is `f64`.
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
-- A closure takes its parameter types from the function it is passed to, and its return type from there or from its first `return`.
+- A closure takes its parameter types from the type its context requires, and its return type from there or from its first `return`.
 - A `[...]` literal becomes a `Vec` when the required type is one, and an empty `[]` becomes a `Map` when the required type is one.
 - A `[key: value]` literal takes the types of its keys and values from the required type, or else from its first entry.
 
@@ -394,7 +422,8 @@ Inference flows from the context into an expression and never from later code:
 
 - `Shared`, the one type whose copies see each other's changes.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
-- Closures that are stored or returned, and passing a named function where a closure is wanted.
+- Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
+- A stored closure with state it can change, which needs `Shared`.
 - Modules, `extern` and `unsafe`.
 - Type parameters on a trait.
 - A way to combine hashes in a hand-written `hash`. Arithmetic traps on overflow and there are no bitwise operators, so it can only pass on one hash, for example that of a field or of an array of fields.

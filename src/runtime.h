@@ -120,3 +120,28 @@ static inline uint64_t pithy_hash_bytes(const uint8_t *p, size_t len) {
     }
     return pithy_hash(h);
 }
+
+// What a closure that can be stored has captured: a reference-counted box
+// that starts with this header. `slots` holds the address of each captured
+// value, which is stored after it, and a function value points at `slots`.
+// A closure that captured nothing has no box.
+struct pithy_env {
+    size_t count;
+    // Releases the captured values and frees the box.
+    void (*drop)(void *box);
+    void *slots[];
+};
+
+static inline struct pithy_env *pithy_env_of(void *env) {
+    return (struct pithy_env *)((char *)env - offsetof(struct pithy_env, slots));
+}
+
+static inline void pithy_fn_retain(void *env) {
+    if (env) pithy_env_of(env)->count++;
+}
+
+static inline void pithy_fn_release(void *env) {
+    if (!env) return;
+    struct pithy_env *box = pithy_env_of(env);
+    if (--box->count == 0) box->drop(box);
+}
