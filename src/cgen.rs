@@ -12,6 +12,8 @@
 //! A `String` is a `Vec<u8>` in C: it has the same C type and shares those
 //! functions, and adds a few of its own.
 //!
+//! An `Rc<T>` is a pointer to a box `{ count, value }`, never null.
+//!
 //! A `Map<K, V>` is a pointer to one allocation, null when empty: a header
 //! `{ count, len, cap }`, then one control byte per slot, then `cap` slots of
 //! `{ key, value }`. `cap` is a power of two. A control byte is zero for an
@@ -40,6 +42,8 @@ pub fn emit(program: &Program, file: &str) -> String {
         helpers: HashMap::new(),
         fn_names: Vec::new(),
         used: HashSet::new(),
+        drain: String::new(),
+        draining: String::new(),
     };
     let escaped = file.replace('\\', "\\\\").replace('"', "\\\"");
     writeln!(g.out, "#define PITHY_FILE \"{escaped}\"\n{RUNTIME}").unwrap();
@@ -108,6 +112,10 @@ struct Gen<'a> {
     /// C name of every function, by id.
     fn_names: Vec<String>,
     used: HashSet<String>,
+    /// C names of the function that frees dead `Rc` boxes and of the flag
+    /// that says it is running.
+    drain: String,
+    draining: String,
 }
 
 fn int_c_name(t: IntTy) -> &'static str {
@@ -177,6 +185,7 @@ const MAP_HELPERS: [&str; 18] = [
     "map_set",
     "map_get_remove",
 ];
+const RC_HELPERS: [&str; 3] = ["rc_new", "rc_mut", "rc_dead"];
 const STRING_HELPERS: [&str; 6] = ["str_lit", "str_append", "str_eq", "str_hash", "str_print", "str_check"];
 
 fn local_name(f: &Func, id: LocalId) -> String {
@@ -204,7 +213,7 @@ impl Gen<'_> {
             Ty::Float(FloatTy::F64) => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "void".to_string(),
-            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Str | Ty::Map(..) => {
+            Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) => {
                 self.type_names[ty].clone()
             }
             Ty::Param(..) => unreachable!("type parameter reached code generation"),
@@ -228,6 +237,7 @@ impl Gen<'_> {
             Ty::Array(elem, len) => format!("Arr_{}_{len}", self.mangle(elem)),
             Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
             Ty::Map(key, value) => format!("Map_{}_{}", self.mangle(key), self.mangle(value)),
+            Ty::Rc(inner) => format!("Rc_{}", self.mangle(inner)),
             other => self.p.types.name(other),
         }
     }
@@ -256,7 +266,7 @@ impl Gen<'_> {
             self.type_names.insert(Ty::Str, self.type_names[&bytes].clone());
             return;
         }
-        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Map(..))
+        if !matches!(ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_))
             || self.type_names.contains_key(ty)
         {
             return;
@@ -268,12 +278,12 @@ impl Gen<'_> {
         if let Ty::Array(elem, _) = ty {
             self.define(elem);
         }
-        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_) | Ty::Map(..)) { "" } else { "P_" };
+        let prefix = if matches!(ty, Ty::Array(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_)) { "" } else { "P_" };
         let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
         self.type_names.insert(ty.clone(), name.clone());
         self.type_order.push(ty.clone());
         match ty {
-            Ty::Vec(_) | Ty::Map(..) => {
+            Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_) => {
                 // The element types may contain this type, so only the pointer
                 // is declared here.
                 writeln!(self.out, "typedef struct {name}_buf *{name};").unwrap();
@@ -335,6 +345,12 @@ impl Gen<'_> {
                     writeln!(bodies, "struct {name}_slot {{ {key} key; {value} value; }};").unwrap();
                     writeln!(bodies, "struct {name}_buf {{ {header} uint8_t ctrl[]; }};").unwrap();
                 }
+                Ty::Rc(inner) => {
+                    self.define(inner);
+                    let name = &self.type_names[&ty];
+                    let inner = self.c_type(inner);
+                    writeln!(bodies, "struct {name}_buf {{ size_t count; {inner} value; }};").unwrap();
+                }
                 _ => unreachable!(),
             }
         }
@@ -350,6 +366,7 @@ impl Gen<'_> {
             let kinds = match ty {
                 Ty::Vec(_) => &VEC_HELPERS[2..],
                 Ty::Map(..) => &MAP_HELPERS[..],
+                Ty::Rc(_) => &RC_HELPERS[..],
                 _ => &[],
             };
             for kind in VEC_HELPERS[..2].iter().chain(kinds) {
@@ -368,6 +385,16 @@ impl Gen<'_> {
                 self.helpers.insert((kind, Ty::Str), name);
             }
         }
+        // Boxes whose last owner has gone wait in a list per `Rc` type, and
+        // one function frees them all; see `rc_helpers`.
+        let boxes: Vec<Ty> =
+            managed.iter().filter(|t| matches!(t, Ty::Rc(inner) if p.types.managed(inner))).cloned().collect();
+        if !boxes.is_empty() {
+            self.drain = self.unique("pithy_drain".to_string());
+            self.draining = self.unique("pithy_draining".to_string());
+            let text = format!("\nstatic bool {};\nstatic void {}(void);\n", self.draining, self.drain);
+            self.out.push_str(&text);
+        }
         self.out.push('\n');
         for ty in &managed {
             let name = &self.type_names[ty];
@@ -379,8 +406,27 @@ impl Gen<'_> {
             let text = match ty {
                 Ty::Vec(elem) => self.vec_helpers(ty, elem),
                 Ty::Map(key, value) => self.map_helpers(ty, key, value),
+                Ty::Rc(inner) => self.rc_helpers(ty, inner),
                 _ => self.aggregate_helpers(ty),
             };
+            self.out.push_str(&text);
+        }
+        if !boxes.is_empty() {
+            let mut text = format!(
+                "\n// Frees every box that waits in a list. Freeing one can add more.\nstatic void {}(void) {{\n    for (bool more = true; more;) {{\n        more = false;\n",
+                self.drain
+            );
+            for ty in &boxes {
+                let Ty::Rc(inner) = ty else { unreachable!() };
+                let (n, dead) = (&self.type_names[ty], self.helper("rc_dead", ty));
+                let release = self.count_call("release", inner, "b->value");
+                writeln!(
+                    text,
+                    "        while ({dead}) {{\n            {n} b = {dead};\n            {dead} = ({n})(uintptr_t)b->count;\n            {release}\n            free(b);\n            more = true;\n        }}"
+                )
+                .unwrap();
+            }
+            text.push_str("    }\n}\n");
             self.out.push_str(&text);
         }
         if strings {
@@ -437,6 +483,68 @@ impl Gen<'_> {
             text.push_str("}\n");
         }
         text
+    }
+
+    /// An `Rc<T>` is a pointer to a box `{ count, value }`, never null.
+    ///
+    /// Releasing the last owner of a box must release the value in it, which
+    /// can hold the last owner of another box, and so on down a list of any
+    /// length. To keep that from being one C call per box, a dead box is put
+    /// in a list instead, linked through its `count`, and the outermost
+    /// `release` frees the boxes of the list until none are left.
+    fn rc_helpers(&self, rc: &Ty, inner: &Ty) -> String {
+        let n = &self.type_names[rc];
+        let t = self.c_type(inner);
+        let h = |kind| self.helper(kind, rc);
+        let (retain, release, new, as_mut, dead) = (h("retain"), h("release"), h("rc_new"), h("rc_mut"), h("rc_dead"));
+        let retain_copy = self.count_call("retain", inner, "b->value");
+        let (drain, draining) = (&self.drain, &self.draining);
+        let free_box = if self.p.types.managed(inner) {
+            format!(
+                "b->count = (size_t)(uintptr_t){dead};
+    {dead} = b;
+    if ({draining}) return;
+    {draining} = true;
+    {drain}();
+    {draining} = false;"
+            )
+        } else {
+            "free(b);".to_string()
+        };
+        format!(
+            r#"
+static {n} {dead};
+
+static {n} {new}({t} value) {{
+    {n} b = pithy_alloc(NULL, sizeof *b, 0, 0);
+    b->count = 1;
+    b->value = value;
+    return b;
+}}
+
+// The value, for a write. A shared box is copied first.
+static inline {t} *{as_mut}({n} *h) {{
+    {n} old = *h;
+    if (old->count > 1) {{
+        {n} b = {new}(old->value);
+        {retain_copy}
+        old->count--;
+        *h = b;
+    }}
+    return &(*h)->value;
+}}
+
+static void {retain}(const {n} *h) {{
+    (*h)->count++;
+}}
+
+static void {release}({n} *h) {{
+    {n} b = *h;
+    if (--b->count > 0) return;
+    {free_box}
+}}
+"#
+        )
     }
 
     fn vec_helpers(&self, vec: &Ty, elem: &Ty) -> String {
@@ -971,6 +1079,14 @@ static void {check}({n} s, int line) {{
                     };
                     (**value).clone()
                 }
+                (Proj::Deref, Ty::Rc(inner)) => {
+                    s = if write {
+                        format!("(*{}(&{s}))", self.helper("rc_mut", &ty))
+                    } else {
+                        format!("{s}->value")
+                    };
+                    (**inner).clone()
+                }
                 (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
                     let v = &self.p.types.enums[*eid].variants[*variant];
                     write!(s, ".u.v_{}._{field}", v.name).unwrap();
@@ -1308,6 +1424,7 @@ static void {check}({n} s, int line) {{
                     return;
                 }
             }
+            Rvalue::RcNew(value) => format!("{}({})", self.helper("rc_new", ty), op(value)),
             Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
             Rvalue::Str(text) => format!("{}({}, {})", self.helper("str_lit", ty), c_string(text), text.len()),
             Rvalue::Len(place) => {

@@ -86,6 +86,8 @@ pub enum Ty {
     Str,
     /// A hash table from keys to values: a handle to a reference-counted table.
     Map(Rc<Ty>, Rc<Ty>),
+    /// One value stored out of line: a handle to a reference-counted box.
+    Rc(Rc<Ty>),
     /// A type parameter of the enclosing declaration, by position, with its name.
     Param(usize, Rc<str>),
     /// The type of an expression that already produced a diagnostic. The type
@@ -104,6 +106,7 @@ pub enum Head {
     Str,
     Vec,
     Map,
+    Rc,
     /// Arrays of one length; there is no way to be generic over the length.
     Array(u64),
     Struct(usize),
@@ -120,6 +123,7 @@ impl Ty {
             Ty::Str => Head::Str,
             Ty::Vec(_) => Head::Vec,
             Ty::Map(..) => Head::Map,
+            Ty::Rc(_) => Head::Rc,
             Ty::Array(_, len) => Head::Array(*len),
             Ty::Struct(id, _) => Head::Struct(*id),
             Ty::Enum(id, _) => Head::Enum(*id),
@@ -151,7 +155,7 @@ impl Ty {
         match self {
             Ty::Error => true,
             Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(Ty::has_error),
-            Ty::Array(elem, _) | Ty::Vec(elem) => elem.has_error(),
+            Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => elem.has_error(),
             Ty::Map(key, value) => key.has_error() || value.has_error(),
             _ => false,
         }
@@ -174,6 +178,7 @@ impl Ty {
             Ty::Enum(id, a) => Ty::Enum(*id, a.iter().map(|t| t.subst(args)).collect()),
             Ty::Array(elem, len) => Ty::Array(Rc::new(elem.subst(args)), *len),
             Ty::Vec(elem) => Ty::Vec(Rc::new(elem.subst(args))),
+            Ty::Rc(inner) => Ty::Rc(Rc::new(inner.subst(args))),
             Ty::Map(key, value) => Ty::Map(Rc::new(key.subst(args)), Rc::new(value.subst(args))),
             _ => self.clone(),
         }
@@ -183,7 +188,7 @@ impl Ty {
     pub fn depth(&self) -> usize {
         match self {
             Ty::Struct(_, args) | Ty::Enum(_, args) => 1 + args.iter().map(Ty::depth).max().unwrap_or(0),
-            Ty::Array(elem, _) | Ty::Vec(elem) => 1 + elem.depth(),
+            Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => 1 + elem.depth(),
             Ty::Map(key, value) => 1 + key.depth().max(value.depth()),
             _ => 0,
         }
@@ -209,7 +214,7 @@ pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
             p == a && pargs.iter().zip(aargs).all(|(x, y)| bind(x, y, bindings))
         }
         (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => plen == alen && bind(pelem, aelem, bindings),
-        (Ty::Vec(pelem), Ty::Vec(aelem)) => bind(pelem, aelem, bindings),
+        (Ty::Vec(pelem), Ty::Vec(aelem)) | (Ty::Rc(pelem), Ty::Rc(aelem)) => bind(pelem, aelem, bindings),
         (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings),
         _ => pattern == actual,
     }
@@ -310,6 +315,7 @@ impl TypeTable {
             Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
             Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
             Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
+            Ty::Rc(inner) => format!("Rc<{}>", self.name(inner)),
             Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
             Ty::Str => "String".to_string(),
             Ty::Param(_, name) => name.to_string(),
@@ -321,15 +327,15 @@ impl TypeTable {
     /// must retain and dropping it must release.
     pub fn managed(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Vec(_) | Ty::Str | Ty::Map(..) => true,
+            Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) => true,
             Ty::Array(elem, _) => self.managed(elem),
             Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
             _ => false,
         }
     }
 
-    /// The types stored inline in a struct or enum type. A `Vec`, a `String`
-    /// or a `Map` stores its contents out of line, so it has none.
+    /// The types stored inline in a struct or enum type. A `Vec`, a `String`,
+    /// a `Map` or an `Rc` stores its contents out of line, so it has none.
     pub fn members(&self, ty: &Ty) -> Vec<Ty> {
         match ty {
             Ty::Struct(id, args) => self.structs[*id].fields.iter().map(|(_, t)| t.subst(args)).collect(),

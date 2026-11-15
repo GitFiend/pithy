@@ -7,7 +7,7 @@ enum Option<T> {
 
 // `a == b` means `eq(a, b)`. The compiler supplies `eq` for numbers, `bool`
 // and `String`, and `hash` for all of those but floats. It writes both for a
-// struct, an enum, an array or a `Vec` whose members have them, unless the
+// struct, an enum, an array, a `Vec` or an `Rc` whose members have them, unless the
 // program defines its own.
 
 trait Eq {
@@ -23,6 +23,10 @@ trait Hash {
 
 fn push<T>(mut v: Vec<T>, value: T)
 fn pop<T>(mut v: Vec<T>): Option<T>
+
+// Puts a value in a box of its own. Copying an `Rc` shares the box, and
+// changing one that is shared gives it its own box first.
+fn rc<T>(value: T): Rc<T>
 
 fn get<K: Eq + Hash, V>(m: Map<K, V>, key: K): Option<V>
 fn has<K: Eq + Hash, V>(m: Map<K, V>, key: K): bool

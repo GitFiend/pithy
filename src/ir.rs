@@ -132,6 +132,8 @@ pub enum Proj {
     /// each time the place is used.
     Index(Operand),
     Payload { variant: usize, field: usize },
+    /// The value in the box of an `Rc`.
+    Deref,
     /// The value under a key of a `Map`. Using the place traps if the key is
     /// missing.
     Key(Operand),
@@ -149,7 +151,7 @@ impl Proj {
     /// The operands the step evaluates.
     pub fn operands(&self) -> Vec<&Operand> {
         match self {
-            Proj::Field(_) | Proj::Payload { .. } => Vec::new(),
+            Proj::Field(_) | Proj::Payload { .. } | Proj::Deref => Vec::new(),
             Proj::Index(a) | Proj::Key(a) | Proj::SlotKey(a) | Proj::SlotValue(a) => vec![a],
             Proj::KeyOr(a, b) => vec![a, b],
         }
@@ -187,6 +189,8 @@ pub enum Rvalue {
     VecNew(Vec<Operand>),
     /// A new `Vec` of copies of the value.
     VecRepeat(Operand, u64),
+    /// A new `Rc` whose box holds the value.
+    RcNew(Operand),
     /// A new `String` holding the text of a literal.
     Str(String),
     /// The number of elements of the `Vec`, `String` or `Map` at the place.

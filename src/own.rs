@@ -6,7 +6,7 @@
 //! - A local declared by `Let` owns its value. Parameters are borrowed from
 //!   the caller and are never dropped here.
 //! - Storing a local somewhere (a variable, an aggregate, a place, a `Vec`,
-//!   a `Map`, the return value) takes ownership of it. If that is the local's final
+//!   a `Map`, an `Rc`, the return value) takes ownership of it. If that is the local's final
 //!   use, in the block that declares it, the value is moved. Otherwise the
 //!   local is retained first, so there are two owners.
 //! - Passing a local as a call argument lends it and changes nothing. The
@@ -201,7 +201,9 @@ fn leaves(stmt: &Stmt) -> bool {
 /// handled separately, because it may move a local of any enclosing block.
 fn consumed(kind: &StmtKind) -> Vec<LocalId> {
     let ops: Vec<&Operand> = match kind {
-        StmtKind::Let(_, Rvalue::Use(op)) | StmtKind::Assign(_, op) | StmtKind::Push(_, op) => vec![op],
+        StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op)) | StmtKind::Assign(_, op) | StmtKind::Push(_, op) => {
+            vec![op]
+        }
         StmtKind::MapSet(_, key, value) => vec![key, value],
         StmtKind::Let(_, Rvalue::MapNew(entries)) => entries.iter().flat_map(|(k, v)| [k, v]).collect(),
         StmtKind::Let(
@@ -235,9 +237,12 @@ fn count_place(place: &Place, c: &mut Counts) {
 
 fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
     match rv {
-        Rvalue::Use(op) | Rvalue::Neg(op, _) | Rvalue::Not(op) | Rvalue::Repeat(op, _) | Rvalue::VecRepeat(op, _) => {
-            count_operand(op, c)
-        }
+        Rvalue::Use(op)
+        | Rvalue::Neg(op, _)
+        | Rvalue::Not(op)
+        | Rvalue::Repeat(op, _)
+        | Rvalue::VecRepeat(op, _)
+        | Rvalue::RcNew(op) => count_operand(op, c),
         Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
         Rvalue::Read(place) | Rvalue::Tag(place) | Rvalue::Len(place) | Rvalue::Pop(place) | Rvalue::MapSlots(place) => {
             count_place(place, c)

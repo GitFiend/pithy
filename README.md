@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
 
-The compiler is written in Rust. It covers the value core of that document and the first three heap types: `Vec<T>`, `String` and `Map<K, V>`.
+The compiler is written in Rust. It covers the value core of that document and the copy-on-write heap types: `Vec<T>`, `String`, `Map<K, V>` and `Rc<T>`.
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -92,7 +92,8 @@ fn area(s: Shape): f32 { ... }
 | `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
 | `String` | UTF-8 text on the heap. See [String](#string). |
 | `Map<K, V>` | Hash table on the heap. See [Map](#map). |
-| Structs and enums | Nominal. A type cannot contain itself, except through a `Vec` or a `Map`. |
+| `Rc<T>` | One `T` in a box on the heap. See [Rc](#rc). |
+| Structs and enums | Nominal. A type cannot contain itself, except through an `Rc`, a `Vec` or a `Map`. |
 
 Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
 
@@ -217,6 +218,32 @@ for name, mut age of ages { age += 1 }
 - `for key, value of m` visits every entry once, with `key` and `value` read-only copies. The order is not specified and can change when the map does. With `mut value`, the value is the one in the map and can be changed; a key cannot. Either name can be `_`. The body cannot change `m`, as in a loop over a `Vec`.
 - A `Map` is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 
+### Rc
+
+```
+enum List {
+    Cons(i32, Rc<List>)
+    Nil
+}
+
+struct Big { id: i32, items: Vec<i32> }
+
+var a = rc(Big { id: 1, items: [1, 2, 3] })
+var b = a                       // shares a's box
+b.id = 2                        // b gets its own box first; a.id is still 1
+b.items.push(4)
+
+let plain = a as Big            // a copy of the value in the box
+```
+
+- An `Rc<T>` is a `T` stored in a box on the heap. Use it for a type that contains itself, and to make copies of a large value cheap.
+- `rc(value)` puts a value in a new box.
+- An `Rc` is a value, like a `Vec`. Copying one shares the box, and changing one that is shared copies the box first. Two `Rc`s never see each other's changes, so a value cannot end up inside itself.
+- Fields, indexing, `.len`, `for`, `match` and `let ... else` look through the box: with `r: Rc<Point>`, `r.x` is the field and `r.x = 1` changes it. A box in a box is looked through as well.
+- A function call does not look through the box. `r as T` gives a copy of the value, to pass where a `T` is wanted. Passing an `Rc<Vec<i32>>` to `push` is therefore not possible; `r[i] = x` is.
+- `==` and `hash` compare and hash the values in the boxes.
+- Freeing a list of any length uses a fixed amount of stack. The `eq` and `hash` the compiler writes still make one nested call per box, so they can run out of stack on a very long list.
+
 ### Generics
 
 ```
@@ -291,7 +318,7 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 
 - `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. `hash(x)` returns a `u64`.
 - The compiler supplies `eq` for the numeric types, `bool` and `String`, and `hash` for all of those except the floats.
-- A struct, an enum, an array or a `Vec` gets `eq` when each of its fields, payloads or elements has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
+- A struct, an enum, an array, a `Vec` or an `Rc` gets `eq` when each of its fields, payloads or elements, or the value in its box, has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
 - A `Map` gets `eq` when its keys can be looked up and its values have `eq`. Two maps are equal when they hold equal values under the same keys. A `Map` has no `hash`.
 - A type with a float or a `Map` inside has `eq` but no `hash`, so it cannot be a key.
 - A function the program defines replaces the one the compiler would write. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this.
@@ -310,7 +337,7 @@ Inference flows from the context into an expression and never from later code:
 ### Built-ins
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
-- `push` and `pop` work on a `Vec`, and `get`, `has` and `remove` on a `Map`. They are declared in [`src/prelude.pithy`](src/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
+- `push` and `pop` work on a `Vec`, `get`, `has` and `remove` on a `Map`, and `rc` makes an `Rc`. They are declared in [`src/prelude.pithy`](src/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
 - `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
 
 ### Traps
@@ -327,12 +354,13 @@ Inference flows from the context into an expression and never from later code:
 
 ### Not implemented yet
 
-- The other heap types: `Rc`, `Shared`.
+- `Shared`, the one type whose copies see each other's changes.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Closures, modules, `extern` and `unsafe`.
 - Type parameters on a trait.
 - A way to combine hashes in a hand-written `hash`. Arithmetic traps on overflow and there are no bitwise operators, so it can only pass on one hash, for example that of a field or of an array of fields.
-- Changing an enum's payload in place (`match mut`), `if` and `match` as expressions, bitwise operators.
+- Changing an enum's payload in place (`match mut`). Until then, a value inside a variant is changed by copying it out with `let ... else`, changing the copy and storing a new variant.
+- `if` and `match` as expressions, bitwise operators.
 
 ## Tests
 

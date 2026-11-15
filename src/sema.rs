@@ -133,7 +133,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
                 continue;
             }
         };
-        let built_in = Ty::primitive(&name.name).is_some() || matches!(name.name.as_str(), "Vec" | "String" | "Map");
+        let built_in = Ty::primitive(&name.name).is_some() || matches!(name.name.as_str(), "Vec" | "String" | "Map" | "Rc");
         if built_in || g.types.contains_key(&name.name) {
             diags.push(Diag::new(name.span, format!("type `{}` is already defined", name.name)));
             declared.push(None);
@@ -199,7 +199,7 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         if contains_itself(&ty, &g.tt, &mut state, 0) {
             diags.push(Diag::new(
                 name.span,
-                format!("type `{}` contains itself by value; recursive types are not supported yet", name.name),
+                format!("type `{}` contains itself by value; put the inner one in an `Rc`", name.name),
             ));
         }
     }
@@ -418,6 +418,7 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
         vec![stmt(ir::StmtKind::Push(first, second)), stmt(ir::StmtKind::Return(None))]
     } else {
         let rv = match f.name.name.as_str() {
+            "rc" => Rvalue::RcNew(Operand::Local(0)),
             "pop" => Rvalue::Pop(first),
             "get" => Rvalue::MapGet(first, second),
             "has" => Rvalue::MapHas(first, second),
@@ -425,7 +426,7 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
             other => panic!("the prelude declares `{other}`, which the compiler does not implement"),
         };
         // The three for a `Map` look a key up, of the type of their second parameter.
-        if let Some(key) = sig.params.get(1) {
+        if let (Ty::Map(..), Some(key)) = (&sig.params[0].ty, sig.params.get(1)) {
             map_keys.push(key.ty.clone());
         }
         let result = locals.len();
@@ -456,6 +457,7 @@ fn head_name(tt: &TypeTable, head: Head) -> String {
         Head::Str => "String".to_string(),
         Head::Vec => "Vec".to_string(),
         Head::Map => "Map".to_string(),
+        Head::Rc => "Rc".to_string(),
         Head::Array(len) => format!("arrays of length {len}"),
         Head::Struct(id) => tt.structs[id].name.clone(),
         Head::Enum(id) => tt.enums[id].name.clone(),
@@ -482,7 +484,7 @@ fn find_fn<'g>(g: &'g Globals, bounds: &[Vec<usize>], name: &str, first: &Ty) ->
         return Some(Found::Func(fid));
     }
     let derived = match first {
-        Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) => name == "eq" || name == "hash",
+        Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Rc(_) => name == "eq" || name == "hash",
         // The entries of a map have no order to hash them in.
         Ty::Map(..) => name == "eq",
         _ => false,
@@ -513,7 +515,7 @@ fn derivable(
         return satisfies(g, bounds, value, trait_id, open);
     }
     let members = match ty {
-        Ty::Array(elem, _) | Ty::Vec(elem) => vec![(**elem).clone()],
+        Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => vec![(**elem).clone()],
         _ => g.tt.members(ty),
     };
     members.iter().try_for_each(|member| satisfies(g, bounds, member, trait_id, open))
@@ -620,6 +622,8 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                 (0, Ty::Str)
             } else if id.name == "Vec" {
                 (1, args.first().map_or(Ty::Error, |elem| Ty::Vec(Rc::new(elem.clone()))))
+            } else if id.name == "Rc" {
+                (1, args.first().map_or(Ty::Error, |inner| Ty::Rc(Rc::new(inner.clone()))))
             } else if id.name == "Map" {
                 let ty = match &args[..] {
                     [key, value] => Ty::Map(Rc::new(key.clone()), Rc::new(value.clone())),
@@ -791,6 +795,7 @@ fn fill(pattern: &Ty, bindings: &[Option<Ty>], blank_unknown: bool) -> Ty {
         Ty::Enum(id, args) => Ty::Enum(*id, args.iter().map(sub).collect()),
         Ty::Array(elem, len) => Ty::Array(Rc::new(sub(elem)), *len),
         Ty::Vec(elem) => Ty::Vec(Rc::new(sub(elem))),
+        Ty::Rc(inner) => Ty::Rc(Rc::new(sub(inner))),
         Ty::Map(key, value) => Ty::Map(Rc::new(sub(key)), Rc::new(sub(value))),
         _ => pattern.clone(),
     }
@@ -909,6 +914,17 @@ struct FnCx<'a> {
     ret: Ty,
     /// The key type of every `Map` the function looks a key up in.
     map_keys: Vec<Ty>,
+}
+
+/// Steps through any `Rc` to the value in its box. A field, an element, a
+/// loop or a pattern needs the value itself, so each of them looks through.
+/// The path stays the same: the box counts as part of the variable.
+fn unbox(pi: &mut PlaceInfo) {
+    while let Ty::Rc(inner) = &pi.ty {
+        let inner = (**inner).clone();
+        pi.place.proj.push(Proj::Deref);
+        pi.ty = inner;
+    }
 }
 
 fn bad() -> (Operand, Ty) {
@@ -1213,7 +1229,8 @@ impl<'a> FnCx<'a> {
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) {
-        let Some(pi) = self.lower_place(iter, false, out) else { return };
+        let Some(mut pi) = self.lower_place(iter, false, out) else { return };
+        unbox(&mut pi);
         let place = self.steady(&pi, is_mut, iter.span, out);
         let usize_ty = Ty::Int(IntTy::Usize);
         let (elem, len) = match &pi.ty {
@@ -1292,7 +1309,8 @@ impl<'a> FnCx<'a> {
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) {
-        let Some(pi) = self.lower_place(iter, false, out) else { return };
+        let Some(mut pi) = self.lower_place(iter, false, out) else { return };
+        unbox(&mut pi);
         let Ty::Map(key_ty, value_ty) = &pi.ty else {
             let msg = format!("a loop with two variables needs a `Map`, found `{}`", self.name(&pi.ty));
             self.err(iter.span, msg);
@@ -1503,17 +1521,16 @@ impl<'a> FnCx<'a> {
                 "the `else` block of a pattern binding must end with `return`, `break` or `continue`",
             );
         }
-        let (eid, local) = match (&ty, &op) {
-            (Ty::Enum(eid, _), Operand::Local(local)) => (*eid, *local),
-            (Ty::Error, _) => return,
-            _ => {
-                let msg = format!("a pattern binding needs an enum value, found `{}`", self.name(&ty));
-                self.err(init.span, msg);
-                return;
-            }
+        // The pattern looks through an `Rc` at the enum in its box.
+        let Some(mut pi) = self.temp_place(op, ty, init.span, out) else { return };
+        unbox(&mut pi);
+        let (place, ty) = (pi.place, pi.ty);
+        let Ty::Enum(eid, _) = &ty else {
+            let msg = format!("a pattern binding needs an enum value, found `{}`", self.name(&ty));
+            self.err(init.span, msg);
+            return;
         };
-        let Some((variant, bindings)) = self.variant_pattern(pat, eid) else { return };
-        let place = Place { local, proj: Vec::new() };
+        let Some((variant, bindings)) = self.variant_pattern(pat, *eid) else { return };
         let tag_ty = Ty::Int(IntTy::U32);
         let tag = self.temp(out, tag_ty.clone(), Rvalue::Tag(place.clone()), span);
         let wanted = Operand::Int(variant as i128, IntTy::U32);
@@ -1525,7 +1542,8 @@ impl<'a> FnCx<'a> {
     }
 
     fn match_stmt(&mut self, scrutinee: &Expr, arms: &[Arm], span: Span, out: &mut Vec<ir::Stmt>) {
-        let Some(pi) = self.lower_place(scrutinee, false, out) else { return };
+        let Some(mut pi) = self.lower_place(scrutinee, false, out) else { return };
+        unbox(&mut pi);
         let eid = match &pi.ty {
             Ty::Enum(eid, _) => *eid,
             other => {
@@ -1663,6 +1681,12 @@ impl<'a> FnCx<'a> {
                 let (op, from) = self.expr(inner, if to == Ty::Str { Some(&bytes) } else { None }, out);
                 if from == Ty::Error || to == Ty::Error {
                     bad()
+                } else if let (Ty::Rc(inner), Operand::Local(local)) = (&from, &op)
+                    && **inner == to
+                {
+                    // A copy of the value in the box.
+                    let place = Place { local: *local, proj: vec![Proj::Deref] };
+                    (self.temp(out, to.clone(), Rvalue::Read(place), e.span), to)
                 } else if (from == Ty::Str && to == bytes) || (from == bytes && to == Ty::Str) {
                     // Both share one representation, so the buffer is handed
                     // over or shared, never copied.
@@ -2353,6 +2377,7 @@ impl<'a> FnCx<'a> {
                     return self.temp_place(op, ty, e.span, out);
                 }
                 let mut pi = self.place_steps(base, pin_indices, out)?;
+                unbox(&mut pi);
                 match &pi.ty {
                     Ty::Struct(sid, args) => {
                         let def = &g.tt.structs[*sid];
@@ -2390,6 +2415,7 @@ impl<'a> FnCx<'a> {
             }
             ExprKind::Index(base, index, fallback) => {
                 let mut pi = self.place_steps(base, pin_indices, out)?;
+                unbox(&mut pi);
                 if let Ty::Map(key_ty, value_ty) = &pi.ty {
                     let (key_ty, value_ty) = ((**key_ty).clone(), (**value_ty).clone());
                     let (key, got) = self.expr(index, Some(&key_ty), out);

@@ -144,7 +144,7 @@ fn type_args_for(f: &Func, params: &[Ty], ret: &Ty) -> Vec<Ty> {
 }
 
 /// Writes `eq(a: T, b: T): bool` or `hash(x: T): u64` for a struct, an enum,
-/// an array or a `Vec`, from the `eq` or `hash` of its members:
+/// an array, a `Vec` or an `Rc`, from the `eq` or `hash` of its members:
 ///
 /// - Two values are equal when they are the same variant, have the same
 ///   length, and every member is equal.
@@ -213,6 +213,12 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
             d.member(&mut each, elem, Proj::Index(Operand::Local(index)));
             let start = Operand::Int(0, IntTy::Usize);
             body.push(stmt(StmtKind::ForRange { var: index, start, end: lens[0].clone(), body: each }));
+        }
+        Ty::Rc(inner) => {
+            if is_hash {
+                d.acc = d.bind(&mut body, &u64_ty, Rvalue::Use(Operand::Int(0, IntTy::U64)));
+            }
+            d.member(&mut body, inner, Proj::Deref);
         }
         Ty::Map(key, value) if !is_hash => {
             let lens: Vec<Operand> =
