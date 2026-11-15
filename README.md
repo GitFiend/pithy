@@ -17,6 +17,16 @@ fn main() {
 }
 ```
 
+## Goals
+
+In priority order:
+
+1. **Small.** The whole language fits in a model's context window with room to spare, and one person can hold it in their head. A feature that does not earn its size is left out.
+2. **Safe.** No undefined behaviour in safe code. Overflow, out-of-range indexing and lossy conversions trap instead of continuing.
+3. **Easy to review.** A reader can tell what a line does without looking elsewhere: values copy, mutation is marked with `mut` at the call, and function signatures are always written.
+4. **Compatible with C.** The compiler emits C, and calling C and being called from C should take no glue code. This is not implemented yet.
+5. **Fast.** Performance should be good, but it gives way to the goals above whenever they conflict.
+
 ## Requirements
 
 - Rust 1.88 or later, with Cargo.
