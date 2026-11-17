@@ -6,7 +6,7 @@ Nov 10, 2026 · @Toby · updated Nov 17, 2026 to match the compiler
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 3 of the plan are built, and so are `Shared`, `Weak` and mutable globals from phase 4. The examples for them use the compiler's syntax. For what is not built yet (`drop`, `extern`, threads), syntax and names are still placeholders.
+Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. For what is not built yet (`extern`, threads), syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and `Rc` own a reference-counted buffer and copy it on write when it is shared.
@@ -45,7 +45,7 @@ The design trades some peak performance for a small surface: one annotation (`mu
 - Zero overhead everywhere. Reference counts and uniqueness checks are accepted costs.
 - First-class references, lifetimes, or views stored in structs.
 - Shared-memory threading in v1.
-- Non-copyable types in v1, apart from resource types held in `Shared`.
+- Non-copyable types in v1. A resource type is copyable too: its `drop` belongs to the `Shared` box that holds it.
 
 ## Values and copying
 
@@ -134,7 +134,10 @@ print(state.value.count)     // 1
 - **Runtime borrow state.** Each box carries one flag. A `mut` borrow into the box sets it for as long as the borrow lasts: a `mut` argument for the call, `for mut` for the loop, `match mut` for the statement. While it is set, any other read or write of the value traps, and so does a second `mut` borrow, even of a different field. Looking a key up in a `Map` in the box sets the flag for the lookup too, because the key's `hash` and `eq` are user code.
 - **Kept alive while borrowed.** Every use of `s.value` first copies the handle to a temporary, which holds a count until the use ends, so the box cannot be freed mid-call whatever happens to the variable.
 - **Cycles are possible.** `Weak<T>` breaks them: `weak(s)` makes one and `upgrade(w)` returns the `Shared` as an `Option`. There is no cycle collector, so a cycle without a `Weak` leaks.
-- **Resource types live here (not built).** A type with a `drop` function (a file, a GPU texture) must be held in `Shared`. Its `drop` runs once, when the count reaches zero. Releasing a value will then run user code, which the places that release one while they hold a pointer into a box must allow for.
+- **Resource types live here.** A type with a function `fn drop(mut x: T)` (a file, a GPU texture) has it called on the value of a `Shared<T>` box, once, when the count reaches zero and before the value's fields are released. `drop` belongs to the box, not to the type: `T` stays an ordinary copyable value, a copy read out of the box is plain data, and a `T` that is never put in a `Shared` is never dropped. So there is still no non-copyable type.
+- **`drop` is found by name.** Like a hand-written `eq`, it is whichever function named `drop` takes the type. Its type parameters cannot have bounds, because it must exist for every instance of the type. The prelude's `Drop` trait lets a program `check` for one.
+- **A release can run user code.** The compiler's own code therefore never uses a pointer into a value after releasing something: an assignment stores the new value before it releases the old one, and a `Map` releases a removed key last. What `drop` can reach is its own value, the globals, and other boxes; the stack of the code that triggered it is out of reach. A box or global that is `mut`-borrowed at that moment is locked, so a `drop` that touches it traps instead of invalidating the borrow.
+- **Dead boxes still queue.** A box with a `drop` goes on the same list as any other dead box, and `drop` runs as the list is worked through, so a long chain needs no C stack. A `drop` that kills more boxes while the list is being worked through adds them to it.
 
 ### Mutable globals
 
@@ -424,7 +427,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 1. **Value core (done).** Primitives, structs, enums and fixed arrays emitted as C. Borrow and `mut` parameters with the call-site overlap check. No heap.
 2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and `Rc`, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
 3. **Closures (done).** Non-escaping closures that capture by borrow, then escaping closures that capture by copy.
-4. **Shared state.** `Shared`, `Weak`, the runtime borrow state and mutable globals (done). Resource types with `drop` are still to do.
+4. **Shared state (done).** `Shared`, `Weak`, the runtime borrow state, mutable globals, and resource types with `drop`.
 5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
 7. **Threads.** Isolated threads with send by copy or transfer.

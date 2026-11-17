@@ -23,6 +23,7 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
         work: Vec::new(),
         out: Vec::new(),
         key_fns: HashMap::new(),
+        drops: HashMap::new(),
     };
 
     // Every non-generic function the program declares is emitted, called or not.
@@ -42,6 +43,13 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
         }
         f.ret = f.ret.subst(&args);
         f.type_params = 0;
+        // Every box is made by `shared`, whose result is a local, so these
+        // are all the types whose `drop` a box could need.
+        for local in &f.locals {
+            if let Ty::Shared(inner) = &local.ty {
+                m.drop_of(inner);
+            }
+        }
         // A map that is searched needs the `hash` and `eq` of its key type.
         for key in take(&mut f.map_keys) {
             let key = key.subst(&args);
@@ -92,6 +100,11 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
         m.out[dst] = Some(f);
     }
 
+    let drops = m
+        .drops
+        .iter()
+        .filter_map(|(ty, id)| id.map(|id| (ty.clone(), id)))
+        .collect();
     let (funcs, key_fns) = (m.out.into_iter().flatten().collect(), m.key_fns);
     Ok(Program {
         types: program.types,
@@ -102,6 +115,7 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
         option: program.option,
         overloads: program.overloads,
         key_fns,
+        drops,
     })
 }
 
@@ -119,6 +133,8 @@ struct Mono<'a> {
     work: Vec<(FuncId, Vec<Ty>)>,
     out: Vec<Option<Func>>,
     key_fns: HashMap<Ty, KeyFns>,
+    /// For every type that some `Shared` holds: its `drop`, if it has one.
+    drops: HashMap<Ty, Option<FuncId>>,
 }
 
 impl Mono<'_> {
@@ -134,6 +150,27 @@ impl Mono<'_> {
             self.work.push((source, type_args));
         }
         id
+    }
+
+    /// Finds the program's `drop` for a type that a `Shared` holds, if it
+    /// has one, and has it compiled.
+    fn drop_of(&mut self, ty: &Ty) {
+        if self.drops.contains_key(ty) {
+            return;
+        }
+        let found = self.overloads.find("drop", ty).and_then(|id| {
+            let f = &self.sources[id];
+            let own = f.locals[..f.params].iter().map(|l| &l.ty);
+            let args = instantiate(
+                f.type_params,
+                own,
+                &f.ret,
+                std::slice::from_ref(ty),
+                &Ty::Unit,
+            )?;
+            Some(self.instance(id, args))
+        });
+        self.drops.insert(ty.clone(), found);
     }
 
     /// The source of the function with this name that takes these parameter

@@ -657,6 +657,12 @@ impl Gen<'_> {
                 };
                 let (n, dead) = (&self.type_names[ty], self.helper(kind, ty));
                 let release = self.count_call("release", inner, "b->value");
+                // The program's `drop` sees the value whole, before any of
+                // it is released.
+                let release = match ty {
+                    Ty::Shared(_) => format!("{}{release}", self.drop_call(inner)),
+                    _ => release,
+                };
                 writeln!(
                     text,
                     "        while ({dead}) {{\n            {n} b = {dead};\n            {dead} = ({n})(uintptr_t)b->{link};\n            {release}\n            {free}\n            more = true;\n        }}"
@@ -839,7 +845,7 @@ static void {release}({n} *h) {{
     {draining} = false;"
             )
         } else {
-            "if (--b->weak == 0) free(b);".to_string()
+            format!("{}if (--b->weak == 0) free(b);", self.drop_call(inner))
         };
         format!(
             r#"
@@ -883,6 +889,17 @@ static void {release}({n} *h) {{
 }}
 "#
         )
+    }
+
+    /// The call that runs the program's `drop` on the value of a dead box
+    /// `b`, or nothing if the type has none. No handle is left by then, so
+    /// nothing else can reach the value while it runs, and an `upgrade` of
+    /// a `Weak` for the box already gives `None`.
+    fn drop_call(&self, inner: &Ty) -> String {
+        match self.p.drops.get(inner) {
+            Some(id) => format!("{}(&b->value); ", self.fn_names[*id]),
+            None => String::new(),
+        }
     }
 
     /// A `Weak<T>` is a pointer to the box of a `Shared<T>`.
@@ -1267,7 +1284,7 @@ static {v} *{at_or_insert}({n} *h, {k} key, {v} fallback) {{
             let (some, none) = (tag("Some"), tag("None"));
             let get_remove = h("map_get_remove");
             let retain_value = self.count_call("retain", value, "slot->value");
-            let release_removed = self.count_call("release", key, "slots[gap].key");
+            let release_removed = self.count_call("release", key, "removed");
             write!(
                 text,
                 r#"
@@ -1286,7 +1303,7 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     {n} m = *h;
     {s} *slots = {table}(m);
     {opt} found = {{ .tag = {some}, .u = {{ .v_Some = {{ slots[gap].value }} }} }};
-    {release_removed}
+    {k} removed = slots[gap].key;
     // Close the gap, so that a lookup can still stop at the first empty
     // slot: each later entry of the run moves back into the gap, unless
     // that would put it before the slot its hash points to.
@@ -1300,6 +1317,8 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     }}
     m->ctrl[gap] = 0;
     m->len--;
+    // Last, because releasing a key can run a `drop`, which can do anything.
+    {release_removed}
     return found;
 }}
 "#

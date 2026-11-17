@@ -1,0 +1,23 @@
+struct Texture { id: i32 }
+
+var textures: Vec<Shared<Texture>> = []
+var count: i32 = 0
+
+fn drop(mut t: Texture) {
+    count += 1
+    // A `drop` runs wherever the last handle goes: here, inside a call
+    // that has `textures` borrowed.
+    print(textures.len)             // trap: borrow conflict at
+}
+
+fn clear(mut v: Vec<Shared<Texture>>) {
+    v = []
+}
+
+fn main() {
+    textures.push(shared(Texture { id: 1 }))
+    textures = []                   // expect: 0
+    print(count)                    // expect: 1
+    textures.push(shared(Texture { id: 2 }))
+    clear(mut textures)
+}

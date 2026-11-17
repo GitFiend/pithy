@@ -343,6 +343,27 @@ fn counter(): fn(): i32 {
 
 A box that stores a closure which captured a handle to that same box is a ring, and is never freed.
 
+A type can have a `drop` function, which releases what the value stands for: a file, a socket, a GPU texture.
+
+```
+struct File { fd: i32 }
+
+fn drop(mut f: File) {
+    close(f.fd)
+}
+
+let f = shared(File { fd: 3 })
+let g = f                       // the same box
+let copy = f.value              // a plain copy: no `drop` runs for it
+```
+
+- `drop` runs once on the value of a `Shared` box, when the last handle to the box goes: at the end of a scope, when a variable or a field is given another handle, when a collection lets go of it, and for a global when `main` returns. It runs before the value's own fields are released.
+- It is an ordinary function named `drop`, with the value as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop<T>(mut p: Pair<T>)`, cannot have bounds. `check File: Drop` confirms that a type has one.
+- Only a box runs it. A value that was never put in a `Shared`, or was copied out of one, is plain data and is never dropped, so keep a resource in its box and pass the handle around.
+- While it runs, no handle to the box is left: an `upgrade` of a `Weak` for it gives `Option.None`.
+- It can run in the middle of other code, wherever the last handle goes. If that is inside a `mut` borrow of a `Shared` or a global, such as a call that has it as a `mut` argument, then `drop` cannot use that value: doing so traps with `borrow conflict`, as it would for any other code.
+- Nothing runs when the program traps.
+
 ### Closures
 
 ```
@@ -537,7 +558,6 @@ Inference flows from the context into an expression and never from later code:
 
 ### Not implemented yet
 
-- Types with a `drop` function that runs when the last handle goes.
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
 - Bitwise operators.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.

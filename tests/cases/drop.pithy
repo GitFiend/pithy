@@ -1,0 +1,128 @@
+// A type with a `drop` function has it called on the value of a `Shared`
+// box when the last handle to the box goes.
+struct File { fd: i32, name: String }
+
+struct Texture { id: i32 }
+
+struct Node { id: i32, next: Option<Shared<Node>> }
+
+struct Pair<T> { a: T, b: T }
+
+struct Tracked { id: i32, home: Option<Weak<Tracked>> }
+
+struct Key { id: i32, res: Shared<Texture> }
+
+check File: Drop
+check Pair<String>: Drop
+
+var closed: Vec<i32> = []
+var dropped: i32 = 0
+var live: Map<Key, i32> = []
+var kept: Option<Shared<File>> = Option.None
+var last: Option<File> = Option.None
+
+fn drop(mut f: File) {
+    closed.push(f.fd)
+    print("close " + f.name)
+}
+
+fn drop(mut t: Texture) {
+    dropped += 1
+}
+
+fn drop(mut n: Node) {
+    dropped += 1
+}
+
+fn drop<T>(mut p: Pair<T>) {
+    print("pair")
+}
+
+fn drop(mut t: Tracked) {
+    // No handle is left, so the box cannot be reached again.
+    let Option.Some(w) = t.home else { return }
+    let Option.Some(s) = upgrade(w) else {
+        print("gone")
+        return
+    }
+    print(s.value.id)
+}
+
+fn eq(a: Key, b: Key): bool { return a.id == b.id }
+fn hash(k: Key): u64 { return hash(k.id) }
+
+fn unwrap_or<T>(o: Option<T>, fallback: T): T {
+    let Option.Some(value) = o else { return fallback }
+    return value
+}
+
+fn open(fd: i32, name: String): Shared<File> {
+    return shared(File { fd: fd, name: name })
+}
+
+fn scope() {
+    let a = open(1, "a")
+    let b = open(2, "b")
+    let also = a
+    // `also` took over the box of `a`, which is not used again.
+    print("end of scope")           // expect: end of scope
+}                                   // expect: close a
+                                    // expect: close b
+
+fn main() {
+    scope()
+    print(closed.len)               // expect: 2
+
+    // Reassigning the last handle drops the old box, after the new value is stored.
+    var f = open(3, "c")
+    f = open(4, "d")                // expect: close c
+    print(f.value.name)             // expect: d
+
+    // A copy of the value is plain data: no `drop` runs for it, and none
+    // runs for a value that was never in a `Shared`.
+    let copy = f.value
+    let loose = File { fd: 9, name: "loose" }
+    last = Option.Some(copy)
+    print(copy.fd + loose.fd)       // expect: 13
+
+    // In a collection, and in a closure.
+    var files: Vec<Shared<File>> = [open(5, "e"), open(6, "f")]
+    let popped = files.pop()
+    files = []                      // expect: close e
+    print("cleared")                // expect: cleared
+    let name = fn(): String { return popped.unwrap_or(f).value.name }
+    print(name())                   // expect: f
+
+    // A long chain is dropped without a call per box on the C stack.
+    var head: Option<Shared<Node>> = Option.None
+    for i of 0..200000 {
+        head = Option.Some(shared(Node { id: i, next: head }))
+    }
+    head = Option.None
+    print(dropped)                  // expect: 200000
+
+    let p = shared(Pair { a: 1, b: 2 })
+    let q = shared(Pair { a: "x", b: "y" })
+    print(p.value.a)                // expect: 1
+    print(q.value.b)                // expect: y
+
+    let t = shared(Tracked { id: 7, home: Option.None })
+    t.value.home = Option.Some(weak(t))
+
+    // The `drop` of a key runs when its entry is removed.
+    dropped = 0
+    live[Key { id: 1, res: shared(Texture { id: 1 }) }] = 10
+    live[Key { id: 2, res: shared(Texture { id: 2 }) }] = 20
+    let probe = Key { id: 1, res: shared(Texture { id: 0 }) }
+    print(live.remove(probe).unwrap_or(0))      // expect: 10
+    print(dropped)                  // expect: 1
+    print(live.len)                 // expect: 1
+
+    kept = Option.Some(open(7, "kept"))
+    print("end of main")            // expect: end of main
+}                                   // expect: gone
+                                    // expect: pair
+                                    // expect: pair
+                                    // expect: close f
+                                    // expect: close d
+                                    // expect: close kept

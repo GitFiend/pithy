@@ -18,6 +18,13 @@ trait Hash {
     fn hash(x: Self): u64
 }
 
+// A type with a `drop` has it called on the value of a `Shared` box when the
+// last handle to the box goes.
+
+trait Drop {
+    fn drop(mut x: Self)
+}
+
 // A function with no body is one the compiler implements. A program can give
 // another type a function of the same name.
 

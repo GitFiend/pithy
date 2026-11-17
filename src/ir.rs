@@ -33,6 +33,10 @@ pub struct Program {
     /// The `hash` and `eq` functions of every type used as a `Map` key, filled
     /// in by monomorphization.
     pub key_fns: HashMap<Ty, KeyFns>,
+    /// The `drop` function of every type that has one and is put in a
+    /// `Shared`, filled in by monomorphization. It runs when the last
+    /// handle to a box goes, before the value is released.
+    pub drops: HashMap<Ty, FuncId>,
 }
 
 /// A global variable. It lives in a box like that of a `Shared`, which is

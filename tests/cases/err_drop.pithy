@@ -1,0 +1,14 @@
+struct File { fd: i32 }
+struct Sock { fd: i32 }
+struct Pipe { fd: i32 }
+struct Wrap<T> { inner: T }
+struct Plain { n: i32 }
+
+fn drop(f: File) {}                 // error: a `drop` function takes the value as its one parameter and returns nothing
+fn drop(mut s: Sock): i32 { return 0 }  // error: 8:4: error: a `drop` function takes the value as its one parameter
+fn drop(mut p: Pipe, n: i32) {}     // error: 9:4: error: a `drop` function takes the value as its one parameter
+fn drop<T: Eq>(mut w: Wrap<T>) {}   // error: its type parameters cannot have bounds
+
+check Plain: Drop                   // error: `Plain` does not satisfy `Drop`: there is no `fn drop(mut x: Plain)`
+
+fn main() {}

@@ -387,6 +387,26 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
 
         // Functions may share a name when the first parameter tells them apart.
         let name = &f.name.name;
+        // A `drop` is called by the compiler, for every value of its type.
+        if name == "drop" {
+            let fits = matches!(&params[..], [p] if p.is_mut && !matches!(p.ty, Ty::Param(..)))
+                && ret == Ty::Unit;
+            let why = if !fits {
+                Some(
+                    "a `drop` function takes the value as its one parameter and returns nothing: `fn drop(mut x: Type)`",
+                )
+            } else if bounds.iter().any(|b| !b.is_empty()) {
+                Some(
+                    "a `drop` function runs for every value of its type, so its type parameters cannot have bounds",
+                )
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                diags.push(Diag::new(f.name.span, why));
+                continue;
+            }
+        }
         let first = params.first().map(|p| &p.ty);
         let head = first.and_then(Ty::head);
         let others = g.overloads.named(name);
@@ -537,6 +557,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             option,
             overloads: g.overloads,
             key_fns: HashMap::new(),
+            drops: HashMap::new(),
         })
     } else {
         diags.sort_by_key(|d| d.span.start);
