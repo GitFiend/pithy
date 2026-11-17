@@ -67,6 +67,8 @@ fn run_case(path: &Path) -> Result<(), String> {
             "-fno-sanitize-recover=undefined",
         ])
         .args(["-Wall", "-Wextra", "-Werror", "-Wno-unused"])
+        // Clang's -Wunused group excludes -Wunused-parameter (GCC's includes it).
+        .arg("-Wno-unused-parameter")
         .arg("-o")
         .arg(&exe)
         .arg(&c_path)
