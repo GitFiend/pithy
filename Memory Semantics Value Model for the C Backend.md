@@ -1,12 +1,12 @@
 # Memory Semantics: Value Model for the C Backend
 
-Nov 10, 2026 · @Toby · updated Nov 15, 2026 to match the compiler
+Nov 10, 2026 · @Toby · updated Nov 17, 2026 to match the compiler
 
 ## Summary
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 3 of the plan are built, and so are `Shared` and `Weak` from phase 4. The examples for them use the compiler's syntax. For what is not built yet (mutable globals, `drop`, `extern`, threads), syntax and names are still placeholders.
+Phases 1 to 3 of the plan are built, and so are `Shared`, `Weak` and mutable globals from phase 4. The examples for them use the compiler's syntax. For what is not built yet (`drop`, `extern`, threads), syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and `Rc` own a reference-counted buffer and copy it on write when it is shared.
@@ -136,7 +136,25 @@ print(state.value.count)     // 1
 - **Cycles are possible.** `Weak<T>` breaks them: `weak(s)` makes one and `upgrade(w)` returns the `Shared` as an `Option`. There is no cycle collector, so a cycle without a `Weak` leaks.
 - **Resource types live here (not built).** A type with a `drop` function (a file, a GPU texture) must be held in `Shared`. Its `drop` runs once, when the count reaches zero. Releasing a value will then run user code, which the places that release one while they hold a pointer into a box must allow for.
 
+### Mutable globals
+
 Mutable globals use the same runtime borrow state, so the language has one dynamic mechanism.
+
+```
+var frames: i32 = 0
+var log: Vec<String> = []
+
+fn tick() {
+    frames += 1
+}
+```
+
+- **A global is a box that is never freed.** It is a static box with the layout of a `Shared` box, and every use goes through a temporary handle to it, exactly as `s.value` does. Reads are copies, a `mut` borrow sets the flag, and a use while it is set traps. Nothing new was added to the checker's rules or to the runtime.
+- **No static paths.** A callee can reach a global without it being an argument, so none of the compile-time overlap checks apply to one. `f(mut g.a, mut g.b)` traps, as it does for two fields of one `Shared`.
+- **Not captured.** A closure uses a global directly, so a stored closure can change one.
+- **Constant first values.** The first value is a literal, a closure, or a struct, enum, array or `Vec` of constants; a `Map` starts empty, because filling one runs the `hash` of its keys. No user code runs before `main`, so there is no initialization order to define. The type is always written.
+- **Set up and torn down around `main`.** A generated function stores the first values before `main` runs, and the values are released after it returns, last declared first.
+- **Cost.** Each use increments and decrements the count of the static box, which a later pass can drop: the box cannot die.
 
 Where a graph can be expressed as indices into a `Vec`, prefer that. It stays in the statically checked part of the language and is friendlier to caches.
 
@@ -388,7 +406,7 @@ Safe code can trap in eight ways. Apart from running out of memory, none of them
 | Division by zero | Integer division or remainder |
 | Conversion out of range | `as` on a value the target type cannot hold |
 | Invalid UTF-8 | `as String` on bytes that are not UTF-8 |
-| Borrow conflict | Any use of the value of a `Shared` while a `mut` borrow of it is in progress. The same for a mutable global, once those exist |
+| Borrow conflict | Any use of the value of a `Shared`, or of a mutable global, while a `mut` borrow of it is in progress |
 | Out of memory | Allocation failure |
 
 There is no null, so there is no null unwrap: an `Option` is taken apart with `match` or `let ... else`.
@@ -406,7 +424,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 1. **Value core (done).** Primitives, structs, enums and fixed arrays emitted as C. Borrow and `mut` parameters with the call-site overlap check. No heap.
 2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and `Rc`, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
 3. **Closures (done).** Non-escaping closures that capture by borrow, then escaping closures that capture by copy.
-4. **Shared state.** `Shared`, `Weak` and the runtime borrow state (done). Mutable globals and resource types with `drop` are still to do.
+4. **Shared state.** `Shared`, `Weak`, the runtime borrow state and mutable globals (done). Resource types with `drop` are still to do.
 5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
 7. **Threads.** Isolated threads with send by copy or transfer.

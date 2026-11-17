@@ -175,14 +175,15 @@ impl Cx {
 
             let declared = match &stmt.kind {
                 StmtKind::Let(id, rv) if self.managed[*id] => {
-                    Some((*id, matches!(rv, Rvalue::Read(_))))
+                    Some((*id, matches!(rv, Rvalue::Read(_) | Rvalue::Global(_))))
                 }
                 _ => None,
             };
             out.push(stmt);
             let frame = self.frames.last_mut().unwrap();
             if let Some((id, is_copy)) = declared {
-                // Reading a place copies the value out of it.
+                // Reading a place copies the value out of it, and a handle
+                // to a global is one more owner of its box.
                 if is_copy {
                     emit(&mut out, StmtKind::Retain(id));
                 }
@@ -281,6 +282,7 @@ fn consumed(kind: &StmtKind) -> Vec<LocalId> {
     let ops: Vec<&Operand> = match kind {
         StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op) | Rvalue::SharedNew(op))
         | StmtKind::Assign(_, op)
+        | StmtKind::GlobalInit(_, op)
         | StmtKind::Push(_, op) => {
             vec![op]
         }
@@ -354,7 +356,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
             count_operand(a, c);
             count_operand(b, c);
         }
-        Rvalue::Str(_) => {}
+        Rvalue::Str(_) | Rvalue::Global(_) => {}
         Rvalue::Closure(_, _, captures, _) => {
             for id in captures {
                 *c.entry(*id).or_insert(0) += 1;
@@ -422,9 +424,10 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
                 count_block(body, c);
             }
         }
-        StmtKind::Return(Some(op)) | StmtKind::Print(op, _) | StmtKind::CheckUtf8(op) => {
-            count_operand(op, c)
-        }
+        StmtKind::Return(Some(op))
+        | StmtKind::Print(op, _)
+        | StmtKind::CheckUtf8(op)
+        | StmtKind::GlobalInit(_, op) => count_operand(op, c),
         StmtKind::Borrow(_, place) => count_place(place, c),
         StmtKind::Retain(id) | StmtKind::Drop(id) | StmtKind::Lock(id) => {
             *c.entry(*id).or_insert(0) += 1

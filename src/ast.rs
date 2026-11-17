@@ -40,6 +40,16 @@ pub enum Item {
     Func(FuncDecl),
     Trait(TraitDecl),
     Check(CheckDecl),
+    Global(GlobalDecl),
+}
+
+/// `var name: Type = init` outside any function: a variable that every
+/// function can use.
+#[derive(Debug)]
+pub struct GlobalDecl {
+    pub name: Ident,
+    pub ty: TypeExpr,
+    pub init: Expr,
 }
 
 /// A type parameter of a function, with the traits it is bound by: `T: Eq + Hash`.

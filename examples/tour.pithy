@@ -8,8 +8,12 @@ enum Shape {
     Rect(Point, Point)
 }
 
+// A `var` out here is a global, which every function can use.
+var areas: i32 = 0
+
 // Parameters are read-only borrows unless marked `mut`.
 fn area(s: Shape): f32 {
+    areas += 1
     match s {
         Shape.Circle(_, r) => { return 3.14159 * r * r }
         Shape.Rect(a, b) => { return (b.x - a.x) * (b.y - a.y) }
@@ -155,4 +159,7 @@ fn main() {
         also.value += 1
     }
     print(seen.value)               // 3
+
+    // The global counted every call of `area`.
+    print(areas > 0)                // true
 }

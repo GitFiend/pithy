@@ -1,0 +1,22 @@
+enum Mode {
+    Idle
+    Running(i32)
+}
+
+var mode: Mode = Mode.Running(1)
+
+fn stop() {
+    mode = Mode.Idle                // trap: borrow conflict at
+}
+
+fn main() {
+    match mut mode {
+        Mode.Idle => {}
+        Mode.Running(n) => {
+            n += 1
+            print(n)                // expect: 2
+            // The variant cannot change while its payload is borrowed.
+            stop()
+        }
+    }
+}

@@ -1,0 +1,168 @@
+// A top-level `var` is one variable that every function can use.
+struct Point { x: f32, y: f32 }
+
+struct Config { name: String, size: i32, origin: Point }
+
+enum Mode {
+    Idle
+    Running(i32)
+}
+
+struct Node { value: i32, next: Option<Rc<Node>> }
+
+var count: i32 = 0
+var limit: i32 = 4 * 10 - 2
+var ratio: f64 = -1.5
+var names: Vec<String> = []
+var primes: Vec<i32> = [2, 3, 5]
+var grid: [u8; 4] = [7; 4]
+var stock: Map<String, i32> = []
+var config: Config = Config { name: "main", size: 3, origin: Point { x: 1, y: 2 } }
+var mode: Mode = Mode.Idle
+var best: Option<i32> = Option.Some(9)
+var list: Option<Rc<Node>> = Option.None
+var on_tick: Option<fn(i32): i32> = Option.None
+var handle: Option<Shared<Point>> = Option.None
+var title: String = "pithy"
+
+fn bump(mut n: i32) {
+    n += 1
+}
+
+fn next_id(): i32 {
+    count += 1
+    return count
+}
+
+fn total(v: Vec<i32>): i32 {
+    var sum = 0
+    for x of v { sum += x }
+    return sum
+}
+
+fn remember(name: String) {
+    names.push(name)
+}
+
+fn grow(mut v: Vec<i32>, from: Vec<i32>) {
+    for x of from { v.push(x * 10) }
+}
+
+fn each(v: Vec<i32>, f: fn(i32)) {
+    for x of v { f(x) }
+}
+
+fn reader(): fn(): i32 {
+    // A function that is stored reaches the global itself, not a copy.
+    return fn() { return count }
+}
+
+fn scale(mut p: Point, k: f32) {
+    p.x *= k
+    p.y *= k
+}
+
+fn main() {
+    print(count)                    // expect: 0
+    print(limit)                    // expect: 38
+    print(ratio)                    // expect: -1.5
+    print(next_id())                // expect: 1
+    print(next_id() + next_id())    // expect: 5
+    bump(mut count)
+    print(count)                    // expect: 4
+
+    // A local of the same name hides the global.
+    if count == 4 {
+        let count = 100
+        print(count)                // expect: 100
+    }
+    print(count)                    // expect: 4
+
+    remember("a")
+    remember("b")
+    names[0] += "!"
+    print(names.len)                // expect: 2
+    print(names[0])                 // expect: a!
+
+    // Reading a global copies it, like any value.
+    var copy = primes
+    copy.push(7)
+    print(primes.len)               // expect: 3
+    print(copy.len)                 // expect: 4
+    print(total(primes))            // expect: 10
+
+    // The value argument is read before the global is borrowed.
+    grow(mut primes, primes)
+    print(primes.len)               // expect: 6
+    print(primes[5])                // expect: 50
+
+    // A loop over a global works on the value it had, so the body may change it.
+    for x of primes {
+        if x > 20 { primes.push(x + 1) }
+    }
+    print(primes.len)               // expect: 8
+    for mut x of primes { x += 1 }
+    print(primes[0])                // expect: 3
+    primes = []
+    print(primes.len)               // expect: 0
+
+    grid[1] = 9
+    print(grid[0] + grid[1])        // expect: 16
+
+    stock["nails"] = 5
+    stock["nails" else 0] += 1
+    stock["screws" else 0] += 2
+    print(stock["nails"])           // expect: 6
+    print(stock.len)                // expect: 2
+    for _, mut n of stock { n *= 2 }
+    print(stock["screws"])          // expect: 4
+
+    print(config.name)              // expect: main
+    scale(mut config.origin, 3)
+    config.origin.scale(2)
+    print(config.origin.y)          // expect: 12
+    config.size += limit
+    print(config.size)              // expect: 41
+
+    match mode {
+        Mode.Idle => { print("idle") }  // expect: idle
+        Mode.Running(n) => { print(n) }
+    }
+    mode = Mode.Running(1)
+    match mut mode {
+        Mode.Idle => {}
+        Mode.Running(n) => { n += 1 }
+    }
+    let Mode.Running(n) = mode else { return }
+    print(n)                        // expect: 2
+    let Option.Some(b) = best else { return }
+    print(b)                        // expect: 9
+
+    list = Option.Some(rc(Node { value: 1, next: list }))
+    list = Option.Some(rc(Node { value: 2, next: list }))
+    let Option.Some(head) = list else { return }
+    print(head.value)               // expect: 2
+
+    // A closure uses a global without capturing it.
+    each([1, 2, 3], fn(x) { count += x })
+    print(count)                    // expect: 10
+    let read = reader()
+    count = 50
+    print(read())                   // expect: 50
+    on_tick = Option.Some(fn(x: i32): i32 {
+        count += x
+        return count
+    })
+    let Option.Some(tick) = on_tick else { return }
+    print(tick(5))                  // expect: 55
+
+    let p = shared(Point { x: 1, y: 1 })
+    handle = Option.Some(p)
+    p.value.x = 8
+    let Option.Some(h) = handle else { return }
+    print(h.value.x)                // expect: 8
+
+    title += " " + title
+    print(title)                    // expect: pithy pithy
+    print(title.len)                // expect: 11
+}

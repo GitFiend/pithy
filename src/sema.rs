@@ -111,6 +111,9 @@ struct Globals<'a> {
     /// Names that some trait requires. A call to one is always chosen by the
     /// type of its first argument.
     required: HashSet<String>,
+    /// The global variables, and the id of each by name.
+    globals: Vec<ir::Global>,
+    global_ids: HashMap<String, ir::GlobalId>,
 }
 
 pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> {
@@ -126,6 +129,8 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         eq_trait: 0,
         hash_trait: 0,
         required: HashSet::new(),
+        globals: Vec::new(),
+        global_ids: HashMap::new(),
     };
 
     // Type names first, so declarations can refer to each other in any order.
@@ -396,6 +401,35 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
         }
     }
 
+    // Global variables. Each states its type, so functions can use them in
+    // any order.
+    let mut global_decls: Vec<&GlobalDecl> = Vec::new();
+    for item in &module.items {
+        let Item::Global(d) = item else { continue };
+        let name = &d.name.name;
+        let ty = resolve_type(&g, &[], &d.ty, &mut diags);
+        let clash = if g.global_ids.contains_key(name) {
+            Some("defined")
+        } else if !g.overloads.named(name).is_empty() {
+            Some("a function")
+        } else {
+            None
+        };
+        if let Some(what) = clash {
+            diags.push(Diag::new(
+                d.name.span,
+                format!("`{name}` is already {what}"),
+            ));
+            continue;
+        }
+        g.global_ids.insert(name.clone(), g.globals.len());
+        g.globals.push(ir::Global {
+            name: name.clone(),
+            ty,
+        });
+        global_decls.push(d);
+    }
+
     // The function each closure body becomes, numbered after the declared ones.
     let mut closures = Vec::new();
     let closure_base = first_user + func_decls.len();
@@ -413,7 +447,22 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             None => prelude_func(&g, f, first_user + i),
         });
     }
+    let init = if global_decls.is_empty() {
+        None
+    } else {
+        Some(check_globals(
+            &g,
+            &global_decls,
+            closure_base,
+            &mut closures,
+            &mut diags,
+        ))
+    };
     funcs.extend(closures);
+    let init = init.map(|f| {
+        funcs.push(f);
+        funcs.len() - 1
+    });
 
     let main = match g.overloads.named("main") {
         [(_, id), ..] => {
@@ -438,6 +487,8 @@ pub fn check(module: &Module, sm: &SourceMap) -> Result<ir::Program, Vec<Diag>> 
             types: g.tt,
             funcs,
             main,
+            globals: g.globals,
+            init,
             option,
             overloads: g.overloads,
             key_fns: HashMap::new(),
@@ -1051,6 +1102,101 @@ fn check_func(
         map_keys: cx.map_keys,
         captures: None,
         boxed: false,
+    }
+}
+
+/// The function that gives every global its first value, in the order they
+/// are declared. It runs before `main`.
+fn check_globals(
+    g: &Globals,
+    decls: &[&GlobalDecl],
+    closure_base: usize,
+    closures: &mut Vec<ir::Func>,
+    diags: &mut Vec<Diag>,
+) -> ir::Func {
+    let mut cx = FnCx {
+        g,
+        diags,
+        fn_name: "globals",
+        closure_base,
+        closures,
+        enclosing: Vec::new(),
+        captures: Vec::new(),
+        infer_ret: false,
+        boxed: false,
+        type_params: &[],
+        bounds: &[],
+        locals: Vec::new(),
+        vars: Vec::new(),
+        scopes: vec![HashMap::new()],
+        frozen: Vec::new(),
+        locked: Vec::new(),
+        loop_depth: 0,
+        ret: Ty::Unit,
+        map_keys: Vec::new(),
+    };
+    let mut body = Vec::new();
+    for (id, d) in decls.iter().enumerate() {
+        if let Err(span) = constant(g, &d.init) {
+            cx.err(
+                span,
+                "a global starts as a constant: a literal, a closure, a struct, an enum, an array or a `Vec` of constants, or an empty `Map`; set anything else from a function",
+            );
+            continue;
+        }
+        let ty = &g.globals[id].ty;
+        if *ty == Ty::Error {
+            continue;
+        }
+        let (op, got) = cx.expr(&d.init, Some(ty), &mut body);
+        cx.expect(&got, ty, d.init.span);
+        cx.push(&mut body, d.init.span, ir::StmtKind::GlobalInit(id, op));
+    }
+    ir::Func {
+        name: "globals".to_string(),
+        span: Span { start: 0, end: 0 },
+        overloaded: false,
+        builtin: false,
+        type_params: 0,
+        type_args: Vec::new(),
+        params: 0,
+        ret: Ty::Unit,
+        locals: cx.locals,
+        body,
+        map_keys: cx.map_keys,
+        captures: None,
+        boxed: false,
+    }
+}
+
+/// Checks that the first value of a global runs none of the program's code,
+/// which could use a global that has no value yet. A `Map` with entries
+/// would run the `hash` of its keys. On failure, gives the part at fault.
+fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
+    let is_enum = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if matches!(g.types.get(n), Some(TypeDef::Enum(_))));
+    match &e.kind {
+        // A closure has nothing to capture here, and making one calls nothing.
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Closure { .. } => Ok(()),
+        ExprKind::Unary(_, a) | ExprKind::Cast(a, _) | ExprKind::ArrayRepeat(a, _) => {
+            constant(g, a)
+        }
+        ExprKind::Binary(op, a, b) if op.is_arithmetic() => {
+            constant(g, a)?;
+            constant(g, b)
+        }
+        ExprKind::ArrayLit(items) => items.iter().try_for_each(|item| constant(g, item)),
+        ExprKind::StructLit { fields, .. } => {
+            fields.iter().try_for_each(|(_, value)| constant(g, value))
+        }
+        ExprKind::Field(base, _) if is_enum(base) => Ok(()),
+        ExprKind::MethodCall { recv, args, .. } if is_enum(recv) => {
+            args.iter().try_for_each(|arg| constant(g, &arg.expr))
+        }
+        _ => Err(e.span),
     }
 }
 
@@ -3116,6 +3262,16 @@ impl<'a> FnCx<'a> {
                 },
                 f.clone(),
             ));
+        } else if !self.visible(name)
+            && let Some(&id) = g.global_ids.get(name)
+            && let Ty::Fn(f) = &g.globals[id].ty
+        {
+            // A global can be given another function while this one runs.
+            let Some(pi) = self.global_place(id, callee.span, out) else {
+                return bad();
+            };
+            value_shared = true;
+            value = Some((pi.place, f.clone()));
         } else if let Some(base) = recv
             && fns.is_empty()
             && !by_first_arg
@@ -3844,6 +4000,9 @@ impl<'a> FnCx<'a> {
         match &e.kind {
             ExprKind::Name(n) => {
                 let Some(local) = self.lookup(n) else {
+                    if let Some(&id) = g.global_ids.get(n) {
+                        return self.global_place(id, e.span, out);
+                    }
                     let is_type = g.types.contains_key(n)
                         || Ty::primitive(n).is_some()
                         || self.type_params.contains(n);
@@ -4046,6 +4205,38 @@ impl<'a> FnCx<'a> {
                 self.temp_place(op, ty, e.span, out)
             }
         }
+    }
+
+    /// The place of a global. Like the value of a `Shared`, it is rooted in
+    /// a temporary that holds a handle to its box, and what the static rules
+    /// say about a variable is checked when the program runs instead: a
+    /// function can reach a global without being passed it.
+    fn global_place(
+        &mut self,
+        id: ir::GlobalId,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Option<PlaceInfo> {
+        let def = &self.g.globals[id];
+        if def.ty == Ty::Error {
+            return None;
+        }
+        let handle = self.new_local(None, Ty::Shared(Rc::new(def.ty.clone())), None);
+        self.push(out, span, ir::StmtKind::Let(handle, Rvalue::Global(id)));
+        Some(PlaceInfo {
+            place: Place {
+                local: handle,
+                proj: vec![Proj::Deref],
+            },
+            ty: def.ty.clone(),
+            var: Some((VarKind::Var, def.name.clone())),
+            path: Path {
+                root: handle,
+                steps: Vec::new(),
+            },
+            string_byte: false,
+            shared: true,
+        })
     }
 
     /// Wraps a value as a place rooted in a temporary.

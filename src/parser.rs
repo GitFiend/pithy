@@ -253,7 +253,24 @@ impl Parser {
                 }
                 Ok(Item::Check(CheckDecl { ty, traits }))
             }
-            _ => self.unexpected("`fn`, `struct`, `enum`, `trait` or `check`"),
+            Tok::Var => {
+                self.bump();
+                let name = self.ident("a variable name")?;
+                if !self.eat(&Tok::Colon) {
+                    return Err(Diag::new(
+                        self.span(),
+                        "a global variable states its type: `var name: Type = value`",
+                    ));
+                }
+                let ty = self.type_expr()?;
+                self.expect(Tok::Eq)?;
+                let init = self.expr()?;
+                if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+                    return self.unexpected("the end of the line");
+                }
+                Ok(Item::Global(GlobalDecl { name, ty, init }))
+            }
+            _ => self.unexpected("`fn`, `struct`, `enum`, `trait`, `var` or `check`"),
         }
     }
 

@@ -85,10 +85,13 @@ enum Shape {
 }
 
 fn area(s: Shape): f32 { ... }
+
+var frames: i32 = 0
 ```
 
 - A program is one file. Declarations can appear in any order, and execution starts at `fn main()`.
 - Function parameters and return types are always written. A function with no return type returns nothing.
+- A `var` outside any function is a [global](#globals).
 - Statements end at the end of the line; `;` also works.
 
 ### Types
@@ -375,6 +378,30 @@ print(button.on_click(1))
 - `x.f(a)` calls the function in field `f` of `x` when no function or function-typed variable is named `f`. Otherwise it means `f(x, a)` as usual. A function that is an element or the result of a call is given a name first: `let f = table["inc"]`, then `f(1)`.
 - A function type can take a function only if that one is `escaping`.
 
+### Globals
+
+```
+struct Settings { volume: i32, muted: bool }
+
+var frames: i32 = 0
+var settings: Settings = Settings { volume: 7, muted: false }
+var log: Vec<String> = []
+var on_error: fn(String) = fn(msg) { print(msg) }
+
+fn tick() {
+    frames += 1
+    if frames > 100 { log.push("late") }
+}
+```
+
+- A `var` outside any function is a global: one variable that every function can read and change. Its type is always written.
+- It starts as a constant: a literal, a closure, or a struct, an enum, an array or a `Vec` made of constants, with arithmetic and `as` between literals. A `Map` starts empty. The value cannot call a function or use another global, so the order of the declarations never matters; set anything else at the start of `main`.
+- A global is used by its name, like a local `var`, and a local of the same name hides it. A function cannot have the name of a global.
+- A closure uses a global directly and does not capture it. So a stored closure can change one, and sees later changes to it.
+- Reading a global, or part of it, gives a copy. So `for x of log` and `match settings.mode` work on the value as it was when they started, and their bodies can change it.
+- A function can reach a global without being passed it, so the exclusivity rule is checked when the program runs, as it is for a [`Shared`](#shared). A `mut` borrow locks the global until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` for the whole `match`. Any other use of the global while it is locked traps with `borrow conflict`, and so do two `mut` arguments into the same global, even for different fields.
+- Globals are released when `main` returns.
+
 ### Generics
 
 ```
@@ -482,12 +509,13 @@ Inference flows from the context into an expression and never from later code:
 | `missing key` | `m[key]` on a `Map` that does not have the key |
 | `conversion out of range` | `as` on a value the target type cannot hold |
 | `invalid UTF-8` | `as String` on bytes that are not UTF-8 |
-| `borrow conflict` | Using the value of a `Shared` while a `mut` borrow of it is in progress |
+| `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |
 | `out of memory` | An allocation failed |
 
 ### Not implemented yet
 
-- Mutable globals, and types with a `drop` function that runs when the last handle goes.
+- Types with a `drop` function that runs when the last handle goes.
+- Top-level `let` constants, and a global whose first value is computed.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Modules, `extern` and `unsafe`.

@@ -49,6 +49,7 @@ pub fn emit(program: &Program, file: &str) -> String {
         pending: Vec::new(),
         helpers: HashMap::new(),
         fn_names: Vec::new(),
+        global_names: Vec::new(),
         used: HashSet::new(),
         boxes: HashMap::new(),
         drain: String::new(),
@@ -71,7 +72,22 @@ pub fn emit(program: &Program, file: &str) -> String {
             g.define(&l.ty);
         }
     }
+    for global in &program.globals {
+        g.define(&Ty::Shared(Rc::new(global.ty.clone())));
+    }
     g.finish_buffers();
+    // The box of each global. It starts with the one owner that a `Shared`
+    // box has while its value exists, so no handle to it ever frees it.
+    for global in &program.globals {
+        let name = g.unique(format!("g_{}", global.name));
+        let ty = &g.type_names[&Ty::Shared(Rc::new(global.ty.clone()))];
+        writeln!(
+            g.out,
+            "static struct {ty}_buf {name} = {{ .count = 1, .weak = 1 }};"
+        )
+        .unwrap();
+        g.global_names.push(name);
+    }
 
     for f in &program.funcs {
         let mut name = format!("p_{}", f.name);
@@ -139,8 +155,20 @@ pub fn emit(program: &Program, file: &str) -> String {
         g.out.push_str("}\n");
     }
     let main = &g.fn_names[program.main];
-    let main = format!("\nint main(void) {{\n    {main}();\n    return 0;\n}}\n");
-    g.out.push_str(&main);
+    let mut text = "\nint main(void) {\n".to_string();
+    if let Some(init) = program.init {
+        writeln!(text, "    {}();", g.fn_names[init]).unwrap();
+    }
+    writeln!(text, "    {main}();").unwrap();
+    // Globals give up their values in the reverse of the order they got them.
+    for (global, name) in program.globals.iter().zip(&g.global_names).rev() {
+        let release = g.count_call("release", &global.ty, &format!("{name}.value"));
+        if !release.is_empty() {
+            writeln!(text, "    {release}").unwrap();
+        }
+    }
+    text.push_str("    return 0;\n}\n");
+    g.out.push_str(&text);
     g.out
 }
 
@@ -158,6 +186,8 @@ struct Gen<'a> {
     helpers: HashMap<(&'static str, Ty), String>,
     /// C name of every function, by id.
     fn_names: Vec<String>,
+    /// C name of the box of every global, by id.
+    global_names: Vec<String>,
     used: HashSet<String>,
     /// C names of the box of each closure that can be stored and of the
     /// function that frees it.
@@ -1588,6 +1618,10 @@ static void {check}({n} s, int line) {{
                 let text = format!("{} *{} = &{target};", self.c_type(&ty), local_name(f, *id));
                 self.line(indent, &text);
             }
+            StmtKind::GlobalInit(id, value) => {
+                let text = format!("{}.value = {};", self.global_names[*id], operand(f, value));
+                self.line(indent, &text);
+            }
             StmtKind::Lock(id) => {
                 let (name, ty) = (local_name(f, *id), &f.locals[*id].ty);
                 let text = format!("{}({name}, {});", self.helper("shared_lock", ty), s.line);
@@ -1971,6 +2005,7 @@ static void {check}({n} s, int line) {{
             Rvalue::SharedNew(value) => {
                 format!("{}({})", self.helper("shared_new", ty), op(value))
             }
+            Rvalue::Global(id) => format!("&{}", self.global_names[*id]),
             Rvalue::WeakNew(value) => format!("({0}->weak++, {0})", op(value)),
             Rvalue::Upgrade(value) => {
                 let Operand::Local(weak) = value else {

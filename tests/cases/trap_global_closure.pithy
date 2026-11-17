@@ -1,0 +1,16 @@
+var log: Vec<i32> = []
+
+fn update(mut v: Vec<i32>, f: fn()) {
+    v.push(1)
+    f()
+}
+
+fn main() {
+    var local: Vec<i32> = []
+    update(mut local, fn() { log.push(2) })
+    print(log.len)                  // expect: 1
+    // The closure uses the global that the call has borrowed.
+    update(mut log, fn() {
+        print(log.len)              // trap: borrow conflict at
+    })
+}

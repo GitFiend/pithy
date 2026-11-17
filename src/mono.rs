@@ -32,6 +32,7 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
         }
     }
     let main = m.instances[&(program.main, Vec::new())];
+    let init = program.init.map(|id| m.instances[&(id, Vec::new())]);
 
     while let Some((src, args)) = m.work.pop() {
         let dst = m.instances[&(src, args.clone())];
@@ -96,6 +97,8 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
         types: program.types,
         funcs,
         main,
+        globals: program.globals,
+        init,
         option: program.option,
         overloads: program.overloads,
         key_fns,

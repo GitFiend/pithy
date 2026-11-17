@@ -15,11 +15,16 @@ use crate::types::{FloatTy, IntTy, Overloads, Ty, TypeTable};
 
 pub type LocalId = usize;
 pub type FuncId = usize;
+pub type GlobalId = usize;
 
 pub struct Program {
     pub types: TypeTable,
     pub funcs: Vec<Func>,
     pub main: FuncId,
+    pub globals: Vec<Global>,
+    /// The function that gives every global its first value. It runs before
+    /// `main`, and is absent when there are no globals.
+    pub init: Option<FuncId>,
     /// The prelude's `Option` enum, which `pop` returns.
     pub option: usize,
     /// Every function by name, for finding the functions that trait bounds
@@ -28,6 +33,13 @@ pub struct Program {
     /// The `hash` and `eq` functions of every type used as a `Map` key, filled
     /// in by monomorphization.
     pub key_fns: HashMap<Ty, KeyFns>,
+}
+
+/// A global variable. It lives in a box like that of a `Shared`, which is
+/// never freed, and is reached through a handle to that box.
+pub struct Global {
+    pub name: String,
+    pub ty: Ty,
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +139,8 @@ pub enum StmtKind {
     /// if it already is. The local is a `guard`; the mark lasts until it is
     /// dropped, and until then every other use of the box traps.
     Lock(LocalId),
+    /// Gives a global its first value. Nothing is released: it had none.
+    GlobalInit(GlobalId, Operand),
     /// Added by the ownership pass: one more owner of the local's heap data.
     Retain(LocalId),
     /// Added by the ownership pass: the local gives up its heap data.
@@ -237,6 +251,8 @@ pub enum Rvalue {
     RcNew(Operand),
     /// A new `Shared` whose box holds the value.
     SharedNew(Operand),
+    /// A handle to the box of a global, as a `Shared` of the global's type.
+    Global(GlobalId),
     /// A `Weak` for the box of the `Shared`.
     WeakNew(Operand),
     /// The `Shared` of a `Weak` as an `Option`: `None` once the value is gone.
