@@ -1,0 +1,79 @@
+// A `const` is worked out when the program is compiled.
+const WIDTH = 4
+const HEIGHT = WIDTH * 2 - 1
+const CELLS = WIDTH * HEIGHT            // constants can be used before they are declared
+const HALF: f32 = 0.5
+const SCALE = 2.5
+const BIG: u64 = 18446744073709551615
+const BYTE: u8 = 200 + 55
+const DEBUG = false
+const VERBOSE = !DEBUG && WIDTH > 3 || 1 / (WIDTH - 4) == 0
+const RATIO = (CELLS as f64) / 8.0
+const TRUNCATED = (SCALE * 3.0) as i32
+const NEGATIVE = -WIDTH
+const REMAINDER = -7 % 3
+const QUOTIENT = -7 / 2
+const THIRD: f32 = 1.0 / 3.0
+const SAME = THIRD * 3.0 == 1.0
+const LEN: usize = 3
+
+struct Grid { cells: [u8; CELLS], name: [u8; LEN + 1] }
+
+var board: [i32; WIDTH] = [0; WIDTH]
+var limit: i32 = HEIGHT * 10
+
+fn sum(v: [i32; WIDTH]): i32 {
+    var total = 0
+    for x of v { total += x }
+    return total
+}
+
+fn main() {
+    print(WIDTH)                    // expect: 4
+    print(HEIGHT)                   // expect: 7
+    print(CELLS)                    // expect: 28
+    print(HALF)                     // expect: 0.5
+    print(BIG)                      // expect: 18446744073709551615
+    print(BYTE)                     // expect: 255
+    print(DEBUG)                    // expect: false
+    print(VERBOSE)                  // expect: true
+    print(RATIO)                    // expect: 3.5
+    print(TRUNCATED)                // expect: 7
+    print(NEGATIVE)                 // expect: -4
+    print(REMAINDER)                // expect: -1
+    print(QUOTIENT)                 // expect: -3
+    let third: f32 = 1.0
+    print(SAME == (third / 3.0 * 3.0 == 1.0))   // expect: true
+
+    // A constant has its type, like a variable: `WIDTH` is an `i32`.
+    let w: i32 = WIDTH
+    let n: usize = LEN + 1
+    print(w + n as i32)             // expect: 8
+    let h: f32 = HALF * 3.0
+    print(h)                        // expect: 1.5
+
+    // As an array length, in a type and in a literal.
+    let row: [i32; WIDTH] = [1; WIDTH]
+    print(sum(row))                 // expect: 4
+    var grid = Grid { cells: [0; CELLS], name: [65; LEN + 1] }
+    grid.cells[CELLS - 1] = BYTE
+    print(grid.cells.len)           // expect: 28
+    print(grid.cells[27])           // expect: 255
+    print(grid.name.len)            // expect: 4
+    let v: Vec<f64> = [SCALE; LEN]
+    print(v.len)                    // expect: 3
+    print(v[2])                     // expect: 2.5
+
+    board[WIDTH - 1] = limit
+    print(sum(board))               // expect: 70
+
+    // A local of the same name hides the constant.
+    let WIDTH = 100
+    print(WIDTH)                    // expect: 100
+    for i of 0..LEN as i32 {
+        if i == LEN as i32 - 1 { print(i) }     // expect: 2
+    }
+    // A closure uses a constant without capturing anything.
+    let add = fn(x: i32): i32 { return x + HEIGHT }
+    print(add(1))                   // expect: 8
+}

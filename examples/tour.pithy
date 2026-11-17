@@ -8,6 +8,9 @@ enum Shape {
     Rect(Point, Point)
 }
 
+// A `const` is worked out when the program is compiled.
+const PI: f32 = 3.14159
+
 // A `var` out here is a global, which every function can use.
 var areas: i32 = 0
 
@@ -15,7 +18,7 @@ var areas: i32 = 0
 fn area(s: Shape): f32 {
     areas += 1
     match s {
-        Shape.Circle(_, r) => { return 3.14159 * r * r }
+        Shape.Circle(_, r) => { return PI * r * r }
         Shape.Rect(a, b) => { return (b.x - a.x) * (b.y - a.y) }
     }
 }

@@ -12,7 +12,8 @@ pub struct Ident {
 pub enum TypeExpr {
     /// A named type with its type arguments: `i32`, `Option<i32>`.
     Name(Ident, Vec<TypeExpr>),
-    Array(Box<TypeExpr>, u64, Span),
+    /// `[T; len]`, where the length is a constant expression.
+    Array(Box<TypeExpr>, Box<Expr>, Span),
     /// `fn(A, mut B): R`: the parameter types, each with whether it is `mut`,
     /// and the return type.
     /// The flag says the type was written `escaping fn(...)`.
@@ -41,6 +42,16 @@ pub enum Item {
     Trait(TraitDecl),
     Check(CheckDecl),
     Global(GlobalDecl),
+    Const(ConstDecl),
+}
+
+/// `const NAME = init`: a value that is worked out when the program is
+/// compiled.
+#[derive(Debug)]
+pub struct ConstDecl {
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
+    pub init: Expr,
 }
 
 /// `var name: Type = init` outside any function: a variable that every
@@ -252,8 +263,8 @@ pub enum ExprKind {
     ArrayLit(Vec<Expr>),
     /// `[key: value, ...]`, with at least one entry.
     MapLit(Vec<(Expr, Expr)>),
-    /// `[value; count]`
-    ArrayRepeat(Box<Expr>, u64),
+    /// `[value; count]`, where the count is a constant expression.
+    ArrayRepeat(Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Cast(Box<Expr>, TypeExpr),

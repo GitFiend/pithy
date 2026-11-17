@@ -270,7 +270,22 @@ impl Parser {
                 }
                 Ok(Item::Global(GlobalDecl { name, ty, init }))
             }
-            _ => self.unexpected("`fn`, `struct`, `enum`, `trait`, `var` or `check`"),
+            Tok::Const => {
+                self.bump();
+                let name = self.ident("a constant name")?;
+                let ty = if self.eat(&Tok::Colon) {
+                    Some(self.type_expr()?)
+                } else {
+                    None
+                };
+                self.expect(Tok::Eq)?;
+                let init = self.expr()?;
+                if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+                    return self.unexpected("the end of the line");
+                }
+                Ok(Item::Const(ConstDecl { name, ty, init }))
+            }
+            _ => self.unexpected("`fn`, `struct`, `enum`, `trait`, `var`, `const` or `check`"),
         }
     }
 
@@ -408,13 +423,12 @@ impl Parser {
         }
     }
 
-    fn array_len(&mut self) -> PResult<u64> {
-        if let Tok::Int(n) = *self.peek() {
-            self.bump();
-            Ok(n)
-        } else {
-            self.unexpected("an array length")
+    /// The length of an array: an expression the checker works out.
+    fn array_len(&mut self) -> PResult<Box<Expr>> {
+        if *self.peek() == Tok::RBracket {
+            return self.unexpected("an array length");
         }
+        Ok(Box::new(self.nested_expr()?))
     }
 
     // ---- statements ----

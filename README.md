@@ -86,12 +86,13 @@ enum Shape {
 
 fn area(s: Shape): f32 { ... }
 
+const MAX_SHAPES = 64
 var frames: i32 = 0
 ```
 
 - A program is one file. Declarations can appear in any order, and execution starts at `fn main()`.
 - Function parameters and return types are always written. A function with no return type returns nothing.
-- A `var` outside any function is a [global](#globals).
+- A `const` is a [constant](#constants), and a `var` outside any function is a [global](#globals).
 - Statements end at the end of the line; `;` also works.
 
 ### Types
@@ -101,7 +102,7 @@ var frames: i32 = 0
 | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `usize` | Arithmetic traps on overflow. |
 | `f32` `f64` | |
 | `bool` | |
-| `[T; N]` | Fixed array, stored inline. `xs.len` is its length; indexing is bounds-checked. |
+| `[T; N]` | Fixed array, stored inline. `N` is a literal or a [constant](#constants) expression. `xs.len` is its length; indexing is bounds-checked. |
 | `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
 | `String` | UTF-8 text on the heap. See [String](#string). |
 | `Map<K, V>` | Hash table on the heap. See [Map](#map). |
@@ -119,6 +120,28 @@ Conversions between numeric types are written with `as` and trap when the value 
 - An optional annotation gives the type: `let x: i64 = 5`.
 
 Assignment copies. After `var b = a`, changing `b` leaves `a` as it was.
+
+### Constants
+
+```
+const WIDTH = 16
+const HEIGHT = WIDTH * 2
+const CELLS = WIDTH * HEIGHT
+const GRAVITY: f32 = 9.81
+const DEBUG = false
+
+struct Grid { cells: [u8; CELLS] }
+
+let row = [0; WIDTH]
+```
+
+- A `const` is declared outside any function and is worked out when the program is compiled. Using one costs the same as writing its value.
+- It is an integer, a float or a `bool`. Its type is that of its value, as for `let`, so `WIDTH` above is an `i32`; an annotation gives another.
+- Its value can use numbers, `true` and `false`, other constants, operators and `as`. It cannot call a function or use a variable.
+- Constants can use each other in any order. One that is defined in terms of itself is an error.
+- What would trap in a running program is a compile error in a constant: overflow, division by zero, and a conversion that does not fit. A float constant must be finite.
+- A constant can be used wherever a value can, including the first value of a [global](#globals). It is also the one name that can appear in an array length, in a type such as `[u8; CELLS]` and in a literal such as `[0; WIDTH]`. A length can be any integer type.
+- A local variable of the same name hides a constant. A constant cannot have the name of a function or a global.
 
 ### Functions and borrowing
 
@@ -395,7 +418,7 @@ fn tick() {
 ```
 
 - A `var` outside any function is a global: one variable that every function can read and change. Its type is always written.
-- It starts as a constant: a literal, a closure, or a struct, an enum, an array or a `Vec` made of constants, with arithmetic and `as` between literals. A `Map` starts empty. The value cannot call a function or use another global, so the order of the declarations never matters; set anything else at the start of `main`.
+- It starts as a constant: a literal, a [`const`](#constants), a closure, or a struct, an enum, an array or a `Vec` made of these, with arithmetic and `as` between them. A `Map` starts empty. The value cannot call a function or use another global, so the order of the declarations never matters; set anything else at the start of `main`.
 - A global is used by its name, like a local `var`, and a local of the same name hides it. A function cannot have the name of a global.
 - A closure uses a global directly and does not capture it. So a stored closure can change one, and sees later changes to it.
 - Reading a global, or part of it, gives a copy. So `for x of log` and `match settings.mode` work on the value as it was when they started, and their bodies can change it.
@@ -515,7 +538,8 @@ Inference flows from the context into an expression and never from later code:
 ### Not implemented yet
 
 - Types with a `drop` function that runs when the last handle goes.
-- Top-level `let` constants, and a global whose first value is computed.
+- A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
+- Bitwise operators.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Modules, `extern` and `unsafe`.
