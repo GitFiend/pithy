@@ -227,7 +227,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         let built_in = Ty::primitive(&name.name).is_some()
             || matches!(
                 name.name.as_str(),
-                "Vec" | "String" | "Map" | "Shared" | "Weak"
+                "Vec" | "String" | "Map" | "Shared" | "Weak" | "ptr" | "cstr"
             );
         if built_in || g.types.contains_key(&name.name) {
             diags.push(Diag::new(
@@ -494,7 +494,11 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             .params
             .iter()
             .map(|p| ParamSig {
-                ty: resolve_param_type(&g, &type_params, &p.ty, &mut diags),
+                ty: if f.extern_sym.is_some() {
+                    resolve_extern_param(&g, &p.ty, &mut diags)
+                } else {
+                    resolve_param_type(&g, &type_params, &p.ty, &mut diags)
+                },
                 is_mut: p.is_mut,
             })
             .collect();
@@ -571,7 +575,19 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             diags.push(Diag::new(f.name.span, "`main` cannot be an `extern fn`"));
         }
         for (p, ps) in f.params.iter().zip(&sig.params) {
-            if let Some(why) = not_plain(&g.tt, &ps.ty, "passed to") {
+            let why = match &ps.ty {
+                Ty::Ptr(elem) if !is_plain(&g.tt, elem) => Some(format!(
+                    "a `{}` cannot be lent to C: a `ptr` points at numbers, `bool`, structs of these, or arrays of them",
+                    g.tt.name(elem)
+                )),
+                Ty::Ptr(_) => None,
+                Ty::CStr if p.is_mut => {
+                    Some("C only reads a `cstr`, so it cannot be `mut`".to_string())
+                }
+                Ty::CStr => None,
+                ty => not_plain(&g.tt, ty, "passed to"),
+            };
+            if let Some(why) = why {
                 diags.push(Diag::new(p.ty.span(), why));
             }
         }
@@ -913,7 +929,8 @@ fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
         .map(|(p, ps)| ir::Local {
             name: Some(p.name.name.clone()),
             ty: ps.ty.clone(),
-            by_ref: ps.is_mut,
+            // A `mut` pointer is the pointer, to more than one value.
+            by_ref: ps.is_mut && !matches!(ps.ty, Ty::Ptr(_)),
             guard: false,
         })
         .collect();
@@ -1005,6 +1022,8 @@ fn head_name(tt: &TypeTable, head: Head) -> String {
         Head::Rc => "Rc".to_string(),
         Head::Shared => "Shared".to_string(),
         Head::Weak => "Weak".to_string(),
+        Head::Ptr => "ptr".to_string(),
+        Head::CStr => "cstr".to_string(),
         Head::Array(len) => format!("arrays of length {len}"),
         Head::Struct(id) => tt.structs[id].name.clone(),
         Head::Enum(id) => tt.enums[id].name.clone(),
@@ -1240,6 +1259,14 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                     args.first()
                         .map_or(Ty::Error, |inner| Ty::Weak(Rc::new(inner.clone()))),
                 )
+            } else if id.name == "ptr" || id.name == "cstr" {
+                let msg = if id.name == "ptr" {
+                    "`ptr<T>` can only be the type of an `extern fn` parameter so far"
+                } else {
+                    "`cstr` can only be the type of an `extern fn` parameter; elsewhere, text is a `String`"
+                };
+                diags.push(Diag::new(id.span, msg));
+                return Ty::Error;
             } else if id.name == "Map" {
                 let ty = match &args[..] {
                     [key, value] => Ty::Map(Rc::new(key.clone()), Rc::new(value.clone())),
@@ -1300,6 +1327,29 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                 Ty::Array(Rc::new(elem), len)
             }
         }
+    }
+}
+
+/// Resolves the type of an `extern fn` parameter, which can also be a
+/// `ptr<T>` or a `cstr`.
+fn resolve_extern_param(g: &Globals, t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
+    match t {
+        TypeExpr::Name(id, args) if id.name == "ptr" => {
+            let [elem] = &args[..] else {
+                let msg = format!(
+                    "`ptr` takes 1 type argument(s), but {} were given",
+                    args.len()
+                );
+                diags.push(Diag::new(id.span, msg));
+                return Ty::Error;
+            };
+            match resolve_type(g, &[], elem, diags) {
+                Ty::Error => Ty::Error,
+                elem => Ty::Ptr(Rc::new(elem)),
+            }
+        }
+        TypeExpr::Name(id, args) if id.name == "cstr" && args.is_empty() => Ty::CStr,
+        _ => resolve_param_type(g, &[], t, diags),
     }
 }
 
@@ -2012,6 +2062,7 @@ fn fill(pattern: &Ty, bindings: &[Option<Ty>], blank_unknown: bool) -> Ty {
         Ty::Rc(inner) => Ty::Rc(Rc::new(sub(inner))),
         Ty::Shared(inner) => Ty::Shared(Rc::new(sub(inner))),
         Ty::Weak(inner) => Ty::Weak(Rc::new(sub(inner))),
+        Ty::Ptr(inner) => Ty::Ptr(Rc::new(sub(inner))),
         Ty::Map(key, value) => Ty::Map(Rc::new(sub(key)), Rc::new(sub(value))),
         Ty::Fn(f) => f.map(sub),
         _ => pattern.clone(),
@@ -2439,6 +2490,69 @@ impl<'a> FnCx<'a> {
 
     /// Copies a variable operand into a temporary when `needed`, so that code
     /// evaluated later cannot change the value that was read.
+    /// Reports an error unless a value of type `ty` can be lent to an
+    /// `extern fn` parameter of type `param`, a `ptr<T>` or a `cstr`.
+    fn check_lend(&mut self, ty: &Ty, param: &Ty, is_mut: bool, span: Span) {
+        if *ty == Ty::Error {
+            return;
+        }
+        let tt = &self.g.tt;
+        let msg = match param {
+            Ty::CStr if *ty == Ty::Str => return,
+            Ty::CStr => format!("a `cstr` parameter takes a `String`, not a `{}`", self.name(ty)),
+            Ty::Ptr(_) if *ty == Ty::Str && is_mut => {
+                "a `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8"
+                    .to_string()
+            }
+            Ty::Ptr(elem) => {
+                let fits = match ty {
+                    Ty::Vec(e) | Ty::Array(e, _) => e == elem,
+                    Ty::Str => **elem == Ty::Int(IntTy::U8),
+                    _ => ty == &**elem,
+                };
+                // `ptr<u8>` is also C's `void *`, which points at any data.
+                let bytes = **elem == Ty::Int(IntTy::U8)
+                    && match ty {
+                        Ty::Vec(e) => is_plain(tt, e),
+                        _ => is_plain(tt, ty),
+                    };
+                if fits || bytes {
+                    return;
+                }
+                let elem = self.name(elem);
+                let also = if elem == "u8" {
+                    " or any other plain data"
+                } else {
+                    ""
+                };
+                format!(
+                    "a `ptr<{elem}>` parameter takes a `{elem}`, a `Vec<{elem}>` or a `[{elem}; n]`{also}, not a `{}`",
+                    self.name(ty)
+                )
+            }
+            _ => unreachable!("only a `ptr` or a `cstr` is lent"),
+        };
+        self.err(span, msg);
+    }
+
+    /// The local an immutable lend points at: a `String` with a zero byte
+    /// after its text for a `cstr`, and otherwise the value itself, which
+    /// must be in a local to have an address.
+    fn lend_operand(
+        &mut self,
+        op: Operand,
+        ty: &Ty,
+        param: &Ty,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Operand {
+        match (param, op) {
+            (Ty::CStr, op) => self.temp(out, Ty::Str, Rvalue::ToCStr(op), span),
+            (_, Operand::Local(id)) => Operand::Local(id),
+            (_, op) => self.temp(out, ty.clone(), Rvalue::Use(op), span),
+        }
+    }
+
     fn pin(
         &mut self,
         op: Operand,
@@ -4434,11 +4548,26 @@ impl<'a> FnCx<'a> {
                         ir_args.push(ir::Arg::Value(op));
                         continue;
                     }
+                    // A literal is C text as it stands.
+                    None if param.ty == Ty::CStr
+                        && let ExprKind::Str(text) = &arg.kind =>
+                    {
+                        if text.contains('\0') {
+                            self.err(
+                                arg.span,
+                                "C text ends at a zero byte, so a `cstr` cannot contain one",
+                            );
+                        }
+                        let op = self.temp(out, Ty::CStr, Rvalue::CLit(text.clone()), arg.span);
+                        ir_args.push(ir::Arg::Value(op));
+                        continue;
+                    }
                     None => {
-                        let want = if concrete {
-                            param.ty.clone()
-                        } else {
-                            inf.hint(&param.ty)
+                        let want = match &param.ty {
+                            Ty::Ptr(elem) => (**elem).clone(),
+                            Ty::CStr => Ty::Str,
+                            _ if concrete => param.ty.clone(),
+                            _ => inf.hint(&param.ty),
                         };
                         self.into_shared = new_box;
                         let r = self.expr(arg, Some(&want), out);
@@ -4453,7 +4582,10 @@ impl<'a> FnCx<'a> {
                         r
                     }
                 };
-                if concrete {
+                let lends = matches!(param.ty, Ty::Ptr(_) | Ty::CStr);
+                if lends {
+                    self.check_lend(&ty, &param.ty, false, arg.span);
+                } else if concrete {
                     self.expect(&ty, &param.ty, arg.span);
                 } else {
                     self.unify(&mut inf, &param.ty, &ty, arg.span);
@@ -4465,13 +4597,11 @@ impl<'a> FnCx<'a> {
                 // A variable that this call also borrows mutably is copied
                 // first, so `push(mut v, v)` passes the value `v` had before.
                 let aliased = matches!(op, Operand::Local(id) if mut_roots.contains(&id));
-                ir_args.push(ir::Arg::Value(self.pin(
-                    op,
-                    &ty,
-                    later_calls || aliased,
-                    arg.span,
-                    out,
-                )));
+                let mut op = self.pin(op, &ty, later_calls || aliased, arg.span, out);
+                if lends {
+                    op = self.lend_operand(op, &ty, &param.ty, arg.span, out);
+                }
+                ir_args.push(ir::Arg::Value(op));
                 continue;
             }
             if *marker == Some(false) {
@@ -4496,7 +4626,9 @@ impl<'a> FnCx<'a> {
             if i == 0 && recv.is_some() {
                 self.check_field_call(&pi.ty, callee);
             }
-            if concrete {
+            if let Ty::Ptr(_) = param.ty {
+                self.check_lend(&pi.ty, &param.ty, true, arg.span);
+            } else if concrete {
                 self.expect(&pi.ty, &param.ty, arg.span);
             } else {
                 self.unify(&mut inf, &param.ty, &pi.ty, arg.span);

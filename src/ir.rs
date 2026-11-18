@@ -219,6 +219,12 @@ impl Proj {
 #[derive(Clone)]
 pub enum Rvalue {
     Use(Operand),
+    /// A string literal as C text, of type `cstr`, for an `extern fn`.
+    CLit(String),
+    /// A `String` whose bytes are followed by a zero byte, for lending as C
+    /// text. It is the same buffer when that has room, and traps if the
+    /// text holds a zero byte.
+    ToCStr(Operand),
     Read(Place),
     /// The tag of an enum, as a `u32`.
     Tag(Place),

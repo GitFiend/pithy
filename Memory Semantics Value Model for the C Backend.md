@@ -6,7 +6,7 @@ Nov 10, 2026 · @Toby · updated Nov 18, 2026 to match the compiler, with the ph
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first step is built: `extern fn` with plain data, `@name`, `@packed` and `@align`. For the rest of it and for threads, syntax and names are still placeholders.
+Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first two steps are built: `extern fn` with plain data, `@name`, `@packed`, `@align`, and lending places, `Vec`s and `String`s to `ptr<T>` and `cstr` parameters. For the rest of it and for threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -403,6 +403,7 @@ get_size(win, mut w, mut h)
 | `Vec<T>` | Its data pointer. The length is not passed; the program passes it |
 | `[T; N]` | The address of its first element |
 | `String` to `ptr<u8>` | Its bytes, not NUL-terminated. A `String` can only be lent without `mut`, because C could write bytes that are not UTF-8 |
+| Any plain data to `ptr<u8>` | Its bytes. `ptr<u8>` is C's `void *`, as in `fwrite` or `memcpy` |
 | A `ptr<T>` value | The pointer itself, which is not a lend |
 
 - **`mut` lends make the buffer unique.** `readback(mut pixels, ...)` runs `make_unique` on `pixels` first, so C writes into a buffer no other value sees. An immutable lend can point into a shared buffer, which is why the declaration promises that C only reads it.
@@ -415,7 +416,7 @@ get_size(win, mut w, mut h)
 `cstr` is a parameter type for `extern fn` only, and is `const char *` in C.
 
 - A string literal is passed as a C string literal, with no allocation.
-- Any other `String` is copied into a NUL-terminated temporary that lives until the call returns. Reserving a spare byte in every `String` buffer would let a unique one be terminated in place; that is an optimization for later.
+- Any other `String` gets a zero byte written after its text, in the spare capacity of its own buffer when there is any. No `String` reads past its length, so this is safe even when the buffer is shared, and a buffer that has grown usually has room. Otherwise the text is copied into a terminated temporary that lives until the call returns.
 - A `String` that contains a zero byte traps, because C would see only the part before it.
 - A `char *` that C returns is a `ptr<u8>`. `unsafe { from_cstr(p) }` copies the bytes up to the terminator into a new `String`, and traps if they are not UTF-8.
 
@@ -604,7 +605,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 4. **Shared state (done).** `Shared`, `Weak`, the runtime borrow state, mutable globals, and resource types with `drop`.
 5. **Interop.** Designed under C interop and GPU primitives, and built in this order, each step usable on its own:
     1. `extern fn` with plain types, `@name`, the layout guarantee with `@align` and `@packed`, and passing C files and libraries to the build (done).
-    2. Lending places and `Vec`s to `ptr<T>` parameters, and `cstr`.
+    2. Lending places and `Vec`s to `ptr<T>` parameters, and `cstr` (done; `ptr<T>` is so far only a parameter type).
     3. `extern type`, `ptr<T>` operations, `unsafe` blocks and `unsafe fn`.
     4. `main` with arguments and an exit status, and a libc-backed library for files, time and the environment.
     5. Callbacks through `extern fn` types, and `Shared` handles as user-data pointers.

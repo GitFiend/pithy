@@ -1,0 +1,38 @@
+// What cannot be lent to C, and where `ptr` and `cstr` cannot appear.
+
+struct Point { x: i32, y: i32 }
+@packed
+struct Header { kind: u8, size: u32 }
+
+extern fn sum(p: ptr<i32>, n: usize): i64
+extern fn fill(mut p: ptr<u8>, n: usize)
+extern fn bytes(p: ptr<u8>, n: usize)
+extern fn put(s: cstr)
+extern fn bump(mut p: ptr<u32>)
+extern fn two(mut a: ptr<i32>, mut b: ptr<i32>)
+
+extern fn gives(): ptr<u8>                         // error: `ptr<T>` can only be the type of an `extern fn` parameter so far
+extern fn edits(mut s: cstr)                       // error: C only reads a `cstr`, so it cannot be `mut`
+extern fn strings(p: ptr<String>)                  // error: a `String` cannot be lent to C
+extern fn ptr_count(p: ptr<i32, i32>)              // error: `ptr` takes 1 type argument(s), but 2 were given
+
+struct Holder { p: ptr<u8> }                       // error: `ptr<T>` can only be the type of an `extern fn` parameter so far
+fn takes(s: cstr) {}                               // error: `cstr` can only be the type of an `extern fn` parameter
+
+fn main() {
+    let wide: Vec<i64> = [1, 2]
+    print(sum(wide, 2))                            // error: a `ptr<i32>` parameter takes a `i32`, a `Vec<i32>` or a `[i32; n]`, not a `Vec<i64>`
+    var text = "abc"
+    fill(mut text, 3)                              // error: a `String` cannot be lent with `mut`
+    let names: Vec<String> = ["a"]
+    bytes(names, 1)                                // error: a `ptr<u8>` parameter takes a `u8`, a `Vec<u8>` or a `[u8; n]` or any other plain data, not a `Vec<String>`
+    put(5)                                         // error: a `cstr` parameter takes a `String`, not a `i64`
+    put("a\0b")                                    // error: a `cstr` cannot contain one
+    var buf: Vec<u8> = [0]
+    fill(buf, 1)                                   // error: mark the argument with `mut`
+    var h = Header { kind: 1, size: 2 }
+    bump(mut h.size)                               // error: cannot be a `mut` argument
+    var n = 1 as i32
+    two(mut n, mut n)                              // error: overlaps another `mut` argument
+    let x: ptr<u8> = 0                             // error: `ptr<T>` can only be the type of an `extern fn` parameter so far
+}

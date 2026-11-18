@@ -106,6 +106,12 @@ pub enum Ty {
     /// A function passed as an argument: a pointer to its code and one to
     /// the variables it uses from where it was written.
     Fn(Rc<FnTy>),
+    /// `ptr<T>`, a C pointer to `T`. So far it is only the type of an
+    /// `extern fn` parameter, to which a place is lent for the call.
+    Ptr(Rc<Ty>),
+    /// `cstr`, C's `const char *`: the type of an `extern fn` parameter that
+    /// takes a `String` as NUL-terminated text.
+    CStr,
     /// A type parameter of the enclosing declaration, by position, with its name.
     Param(usize, Rc<str>),
     /// The type of an expression that already produced a diagnostic. The type
@@ -155,6 +161,8 @@ pub enum Head {
     Rc,
     Shared,
     Weak,
+    Ptr,
+    CStr,
     /// Arrays of one length; there is no way to be generic over the length.
     Array(u64),
     Struct(usize),
@@ -174,6 +182,8 @@ impl Ty {
             Ty::Rc(_) => Head::Rc,
             Ty::Shared(_) => Head::Shared,
             Ty::Weak(_) => Head::Weak,
+            Ty::Ptr(_) => Head::Ptr,
+            Ty::CStr => Head::CStr,
             Ty::Array(_, len) => Head::Array(*len),
             Ty::Struct(id, _) => Head::Struct(*id),
             Ty::Enum(id, _) => Head::Enum(*id),
@@ -209,7 +219,8 @@ impl Ty {
             | Ty::Vec(elem)
             | Ty::Rc(elem)
             | Ty::Shared(elem)
-            | Ty::Weak(elem) => elem.has_error(),
+            | Ty::Weak(elem)
+            | Ty::Ptr(elem) => elem.has_error(),
             Ty::Map(key, value) => key.has_error() || value.has_error(),
             Ty::Fn(f) => f.parts().any(Ty::has_error),
             _ => false,
@@ -236,6 +247,7 @@ impl Ty {
             Ty::Rc(inner) => Ty::Rc(Rc::new(inner.subst(args))),
             Ty::Shared(inner) => Ty::Shared(Rc::new(inner.subst(args))),
             Ty::Weak(inner) => Ty::Weak(Rc::new(inner.subst(args))),
+            Ty::Ptr(inner) => Ty::Ptr(Rc::new(inner.subst(args))),
             Ty::Map(key, value) => Ty::Map(Rc::new(key.subst(args)), Rc::new(value.subst(args))),
             Ty::Fn(f) => f.map(|t| t.subst(args)),
             _ => self.clone(),
@@ -252,7 +264,8 @@ impl Ty {
             | Ty::Vec(elem)
             | Ty::Rc(elem)
             | Ty::Shared(elem)
-            | Ty::Weak(elem) => 1 + elem.depth(),
+            | Ty::Weak(elem)
+            | Ty::Ptr(elem) => 1 + elem.depth(),
             Ty::Map(key, value) => 1 + key.depth().max(value.depth()),
             Ty::Fn(f) => 1 + f.parts().map(Ty::depth).max().unwrap_or(0),
             _ => 0,
@@ -284,7 +297,8 @@ pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
         (Ty::Vec(pelem), Ty::Vec(aelem))
         | (Ty::Rc(pelem), Ty::Rc(aelem))
         | (Ty::Shared(pelem), Ty::Shared(aelem))
-        | (Ty::Weak(pelem), Ty::Weak(aelem)) => bind(pelem, aelem, bindings),
+        | (Ty::Weak(pelem), Ty::Weak(aelem))
+        | (Ty::Ptr(pelem), Ty::Ptr(aelem)) => bind(pelem, aelem, bindings),
         (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => {
             bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings)
         }
@@ -418,6 +432,8 @@ impl TypeTable {
             Ty::Rc(inner) => self.name(inner),
             Ty::Shared(inner) => format!("Shared<{}>", self.name(inner)),
             Ty::Weak(inner) => format!("Weak<{}>", self.name(inner)),
+            Ty::Ptr(inner) => format!("ptr<{}>", self.name(inner)),
+            Ty::CStr => "cstr".to_string(),
             Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
             Ty::Str => "String".to_string(),
             Ty::Fn(f) => {

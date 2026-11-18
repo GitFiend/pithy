@@ -364,7 +364,8 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
         | Rvalue::RcNew(op)
         | Rvalue::SharedNew(op)
         | Rvalue::WeakNew(op)
-        | Rvalue::Upgrade(op) => count_operand(op, c),
+        | Rvalue::Upgrade(op)
+        | Rvalue::ToCStr(op) => count_operand(op, c),
         Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
         Rvalue::Read(place)
         | Rvalue::Tag(place)
@@ -388,7 +389,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
             count_operand(a, c);
             count_operand(b, c);
         }
-        Rvalue::Str(_) | Rvalue::Global(_) => {}
+        Rvalue::Str(_) | Rvalue::CLit(_) | Rvalue::Global(_) => {}
         Rvalue::Closure(_, _, captures, _) => {
             for id in captures {
                 *c.entry(*id).or_insert(0) += 1;

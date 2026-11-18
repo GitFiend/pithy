@@ -1,0 +1,125 @@
+// Lending places, `Vec`s, arrays and `String`s to C through `ptr<T>` and `cstr`.
+// link: extern_lend.c
+
+struct Point { x: i32, y: i32 }
+struct Packet { id: u16, buf: [u8; 6] }
+struct State { bytes: Vec<u8> }
+
+extern fn sum_i32(p: ptr<i32>, n: usize): i64
+extern fn sum_f64(p: ptr<f64>, n: usize): f64
+extern fn point_sum(p: ptr<Point>): i32
+extern fn point_swap(mut p: ptr<Point>)
+extern fn fill(mut p: ptr<u8>, n: usize, start: u8)
+extern fn scale_points(mut p: ptr<Point>, n: usize, k: i32)
+extern fn checksum(data: ptr<u8>, size: usize): u32
+extern fn count_byte(p: ptr<u8>, n: usize, c: u8): i64
+extern fn ends_at(s: cstr, len: usize): bool
+extern fn strlen(s: cstr): usize
+extern fn strcmp(a: cstr, b: cstr): i32
+extern fn atoi(s: cstr): i32
+
+var log: Vec<u8> = [0, 0, 0]
+
+// Lending what a function was given: a borrowed parameter, and a `mut` one.
+fn total(v: Vec<i32>): i64 {
+    return sum_i32(v, v.len as usize)
+}
+
+fn refill(mut v: Vec<u8>, mut p: Point): i64 {
+    fill(mut v, v.len as usize, 1)
+    point_swap(mut p)
+    return count_byte(v, v.len as usize, 2) + point_sum(p) as i64
+}
+
+fn name_len(mut s: String): usize {
+    s += "!"
+    return strlen(s)
+}
+
+fn main() {
+    // Immutable lends: a `Vec`, an empty `Vec`, an array, a value, a temporary.
+    let nums: Vec<i32> = [1, 2, 3, 4]
+    print(sum_i32(nums, nums.len as usize))        // expect: 10
+    let none: Vec<i32> = []
+    print(sum_i32(none, 0))                        // expect: 0
+    let arr: [f64; 3] = [0.5, 1.5, 2]
+    print(sum_f64(arr, 3))                         // expect: 4
+    let p = Point { x: 3, y: 4 }
+    print(point_sum(p))                            // expect: 7
+    print(point_sum(Point { x: 10, y: 20 }))       // expect: 30
+    print(sum_i32(7, 1))                           // expect: 7
+
+    // `mut` lends write in place.
+    var q = Point { x: 1, y: 2 }
+    point_swap(mut q)
+    print(q.x)                                     // expect: 2
+    var pts: Vec<Point> = [Point { x: 1, y: 1 }, Point { x: 2, y: 3 }]
+    point_swap(mut pts[1])
+    print(pts[1].x)                                // expect: 3
+    scale_points(mut pts, pts.len as usize, 10)
+    print(pts[0].y)                                // expect: 10
+    print(pts[1].y)                                // expect: 20
+
+    // A `mut` lend gets a buffer of its own first, so copies keep their value.
+    var bytes: Vec<u8> = [0, 0, 0, 0]
+    let before = bytes
+    fill(mut bytes, 4, 65)
+    print(bytes[3])                                // expect: 68
+    print(before[3])                               // expect: 0
+    var empty: Vec<u8> = []
+    fill(mut empty, 0, 0)
+    print(empty.len)                               // expect: 0
+
+    var pk = Packet { id: 1, buf: [0, 0, 0, 0, 0, 0] }
+    fill(mut pk.buf, 6, 10)
+    print(pk.buf[5])                               // expect: 15
+
+    // `ptr<u8>` takes any plain data as bytes, like `void *`.
+    print(checksum(p, 8) == checksum(Point { x: 3, y: 4 }, 8))     // expect: true
+    let floats: Vec<f32> = [1, 2]
+    print(checksum(floats, 8) != 0)                // expect: true
+
+    // A `String` lends its bytes, without a terminator.
+    let word = "banana"
+    print(count_byte(word, word.len as usize, 97))  // expect: 3
+
+    // `cstr`: a literal as it stands, or text with a zero byte after it.
+    print(strlen("hello"))                         // expect: 5
+    print(ends_at("", 0))                          // expect: true
+    let s = "abc" + "def"
+    print(ends_at(s, 6))                           // expect: true
+    var grown = "x"
+    var i = 0
+    while i < 10 {
+        grown += "yz"
+        i += 1
+    }
+    print(ends_at(grown, 21))                      // expect: true
+    print(grown.len)                               // expect: 21
+    print(strcmp(s, "abcdef"))                     // expect: 0
+    print(atoi("1234") + 1)                        // expect: 1235
+    let parts: Vec<String> = ["12", "34"]
+    print(atoi(parts[1]))                          // expect: 34
+    let copy = grown
+    print(ends_at(copy, 21))                       // expect: true
+    grown += "!"
+    print(ends_at(grown, 22))                      // expect: true
+    print(copy.len)                                // expect: 21
+
+    // Places in a box or a global go through its borrow flag.
+    let state = shared(State { bytes: [0, 0] })
+    fill(mut state.value.bytes, 2, 7)
+    print(state.value.bytes[1])                    // expect: 8
+    fill(mut log, 3, 1)
+    print(log[2])                                  // expect: 3
+    print(count_byte(state.value.bytes, 2, 7))     // expect: 1
+
+    print(total(nums))                             // expect: 10
+    var mine: Vec<u8> = [9, 9, 9]
+    var pt = Point { x: 5, y: 6 }
+    print(refill(mut mine, mut pt))                // expect: 12
+    print(mine[0])                                 // expect: 1
+    print(pt.x)                                    // expect: 6
+    var nm = "pithy"
+    print(name_len(mut nm))                        // expect: 6
+}

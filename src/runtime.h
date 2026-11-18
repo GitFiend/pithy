@@ -63,6 +63,11 @@ static _Noreturn void pithy_out_of_memory(void) {
 
 #define PITHY_MAX(a, b) ((a) > (b) ? (a) : (b))
 
+// What an empty `Vec` lends to C: a valid pointer, aligned for any element,
+// to no data. C functions such as `memcpy` must not be given a null pointer,
+// even with a length of zero.
+static _Alignas(4096) unsigned char pithy_empty[1];
+
 // Allocates or grows a buffer of a header followed by `cap` elements, at an
 // address that is a multiple of `align`. `old_bytes` is the size of the old
 // buffer, if there is one.

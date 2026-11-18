@@ -245,7 +245,7 @@ fn c_string(text: &str) -> String {
     s
 }
 
-const VEC_HELPERS: [&str; 9] = [
+const VEC_HELPERS: [&str; 10] = [
     "retain",
     "release",
     "vec_len",
@@ -255,6 +255,7 @@ const VEC_HELPERS: [&str; 9] = [
     "vec_unique",
     "vec_push",
     "vec_pop",
+    "vec_lend",
 ];
 /// The last eleven look a key up, so they exist only for a key type with a `hash`.
 const MAP_HELPERS: [&str; 18] = [
@@ -286,8 +287,9 @@ const SHARED_HELPERS: [&str; 5] = [
     "shared_dead",
 ];
 const WEAK_HELPERS: [&str; 1] = ["weak_upgrade"];
-const STRING_HELPERS: [&str; 6] = [
+const STRING_HELPERS: [&str; 7] = [
     "str_lit",
+    "str_cstr",
     "str_append",
     "str_eq",
     "str_hash",
@@ -320,6 +322,8 @@ impl Gen<'_> {
             Ty::Float(FloatTy::F64) => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Unit => "void".to_string(),
+            Ty::Ptr(inner) => format!("{} *", self.c_type(inner)),
+            Ty::CStr => "const char *".to_string(),
             Ty::Struct(..)
             | Ty::Enum(..)
             | Ty::Array(..)
@@ -354,6 +358,8 @@ impl Gen<'_> {
             Ty::Rc(inner) => format!("Rc_{}", self.mangle(inner)),
             Ty::Shared(inner) => format!("Shared_{}", self.mangle(inner)),
             Ty::Weak(inner) => format!("Weak_{}", self.mangle(inner)),
+            Ty::Ptr(inner) => format!("Ptr_{}", self.mangle(inner)),
+            Ty::CStr => "cstr".to_string(),
             Ty::Fn(f) => {
                 let mut s = "Fn".to_string();
                 for (param, is_mut) in &f.params {
@@ -392,6 +398,10 @@ impl Gen<'_> {
 
     /// Emits the C definition of a type after the types it stores inline.
     fn define(&mut self, ty: &Ty) {
+        if let Ty::Ptr(inner) = ty {
+            self.define(inner);
+            return;
+        }
         if *ty == Ty::Str && !self.type_names.contains_key(ty) {
             let bytes = Ty::bytes();
             self.define(&bytes);
@@ -976,6 +986,7 @@ static {opt} {upgrade}({n} b) {{
             h("vec_push"),
         );
         let (retain, release) = (h("retain"), h("release"));
+        let lend = h("vec_lend");
         let retain_copy = self.count_call("retain", elem, "v->data[i]");
         let release_elem = self.count_call("release", elem, "v->data[i]");
         let mut text = format!(
@@ -1017,6 +1028,12 @@ static void {unique}({n} *h) {{
 static inline {e} *{at_mut}({n} *h, uint64_t i, int line) {{
     {unique}(h);
     return {at}(*h, i, line);
+}}
+
+// The elements, for C to change in place.
+static inline void *{lend}({n} *h) {{
+    {unique}(h);
+    return *h ? (void *)(*h)->data : (void *)pithy_empty;
 }}
 
 static void {push}({n} *h, {e} value) {{
@@ -1353,6 +1370,7 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     fn string_helpers(&self) -> String {
         let n = &self.type_names[&Ty::Str];
         let h = |kind| self.helper(kind, &Ty::Str);
+        let cstr = h("str_cstr");
         let (alloc, lit, append, eq, print, check) = (
             h("vec_alloc"),
             h("str_lit"),
@@ -1416,6 +1434,23 @@ static void {print}({n} s) {{
 
 static void {check}({n} s, int line) {{
     if (s && !pithy_utf8(s->data, s->len)) pithy_trap("invalid UTF-8", line);
+}}
+
+// The text followed by a zero byte, to lend to C. The zero goes after the
+// end, where no `String` reads, so a buffer with room is used as it is.
+static {n} {cstr}({n} s, int line) {{
+    size_t len = s ? s->len : 0;
+    if (len > 0 && memchr(s->data, 0, len)) pithy_trap("zero byte in C string", line);
+    if (s && s->cap > len) {{
+        s->count++;
+        s->data[len] = 0;
+        return s;
+    }}
+    {n} v = {alloc}(len + 1);
+    if (len > 0) memcpy(v->data, s->data, len);
+    v->data[len] = 0;
+    v->len = len;
+    return v;
 }}
 "#
         )
@@ -1799,11 +1834,54 @@ static void {check}({n} s, int line) {{
     }
 
     fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: u32) -> String {
-        format!(
-            "{}({})",
-            self.fn_names[fid],
-            self.args(f, args, line).join(", ")
-        )
+        let callee = &self.p.funcs[fid];
+        if callee.extern_sym.is_none() {
+            let args = self.args(f, args, line).join(", ");
+            return format!("{}({args})", self.fn_names[fid]);
+        }
+        // A `ptr` or `cstr` parameter of an `extern fn` gets the address of
+        // what is lent to it.
+        let args: Vec<String> = args
+            .iter()
+            .enumerate()
+            .map(|(i, arg)| match (&callee.locals[i].ty, arg) {
+                (Ty::Ptr(_) | Ty::CStr, Arg::Value(Operand::Local(id))) => {
+                    let local = &f.locals[*id];
+                    let name = local_name(f, *id);
+                    let value = if local.by_ref {
+                        format!("(*{name})")
+                    } else {
+                        name
+                    };
+                    self.lend(&value, &local.ty, false)
+                }
+                (Ty::Ptr(_), Arg::Mut(place)) => {
+                    let (value, ty) = self.place_typed(f, place, line, true);
+                    self.lend(&value, &ty, true)
+                }
+                (Ty::Ptr(_) | Ty::CStr, _) => unreachable!("a lend is of a local or a place"),
+                _ => self.args(f, std::slice::from_ref(arg), line).remove(0),
+            })
+            .collect();
+        format!("{}({})", self.fn_names[fid], args.join(", "))
+    }
+
+    /// The pointer that lends `value`, an lvalue of type `ty`, to C: the
+    /// data of a `Vec` or `String`, the elements of an array, or else the
+    /// address of the value. A `mut` lend makes a shared buffer unique first.
+    fn lend(&self, value: &str, ty: &Ty, is_mut: bool) -> String {
+        match ty {
+            Ty::CStr => value.to_string(),
+            Ty::Vec(_) | Ty::Str if is_mut => {
+                format!("{}(&{value})", self.helper("vec_lend", ty))
+            }
+            // An empty one has no buffer, and lends a valid pointer to no data.
+            Ty::Vec(_) | Ty::Str => {
+                format!("({value} ? (void *){value}->data : (void *)pithy_empty)")
+            }
+            Ty::Array(..) => format!("(void *){value}.data"),
+            _ => format!("(void *)&{value}"),
+        }
     }
 
     /// A call to a function value, which gets its captures first.
@@ -2099,6 +2177,14 @@ static void {check}({n} s, int line) {{
                 };
                 let upgrade = self.helper("weak_upgrade", &f.locals[*weak].ty);
                 format!("{upgrade}({})", op(value))
+            }
+            Rvalue::CLit(text) => c_string(text),
+            Rvalue::ToCStr(value) => {
+                format!(
+                    "{}({}, {line})",
+                    self.helper("str_cstr", &Ty::Str),
+                    op(value)
+                )
             }
             Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
             Rvalue::Str(text) => format!(

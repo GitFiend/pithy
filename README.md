@@ -576,6 +576,26 @@ pithy build game.pithy glue.c -lSDL2
 - An `extern fn` that is never called is left out, so a binding to a function the platform lacks does no harm.
 - Pithy's types map to C's by width: `i32` for `int`, `i64` for `long` on the 64-bit Unix targets the compiler supports, `u8` for `unsigned char`, `bool` for `bool`, `f32` for `float`.
 
+A `ptr<T>` parameter takes a pointer, and a `cstr` parameter takes C text:
+
+```
+extern fn upload(data: ptr<Vertex>, count: usize)
+extern fn readback(mut out: ptr<u8>, size: usize)
+extern fn puts(s: cstr): i32
+
+upload(verts, verts.len as usize)       // the elements of a Vec<Vertex>
+readback(mut pixels, pixels.len as usize)
+puts("hello")
+puts(name + "!")
+```
+
+- The argument is lent to C for the call, like any borrow. A `Vec` or `String` lends its elements, an array its elements, and anything else its own address. An empty `Vec` lends a valid pointer to no data, never `NULL`.
+- A `ptr<T>` takes a `T`, a `Vec<T>` or a `[T; n]`. A `ptr<u8>` is also C's `void *`: it takes a `String`, or any plain data as its bytes.
+- Without `mut`, C may only read. With `mut`, the parameter is `mut p: ptr<T>`, the argument is marked `mut`, and C may change the elements in place. A `Vec` gets a buffer of its own first, so its copies keep their value. A `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8.
+- The length is not passed for you, and C must stay within it.
+- A `cstr` is C's `const char *`. A string literal is passed as it stands. Any other `String` gets a zero byte after its text: in its own buffer when there is room, which it usually has after it has grown, and otherwise in a copy for the call. Text that contains a zero byte traps, because C would see only the part before it.
+- So far, `ptr<T>` and `cstr` are only parameter types of an `extern fn`. A pointer that C returns, or that outlives the call, is not supported yet.
+
 A struct is laid out in declaration order with C's padding, so it matches a C struct with the same fields. Two attributes change the layout:
 
 ```
@@ -625,6 +645,7 @@ Inference flows from the context into an expression and never from later code:
 | `shift out of range` | `<<` or `>>` by less than 0, or by at least the number of bits in the type |
 | `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |
 | `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |
+| `zero byte in C string` | A `String` that contains a zero byte, passed as a `cstr` |
 | `out of memory` | An allocation failed |
 
 ### Not implemented yet
@@ -632,7 +653,7 @@ Inference flows from the context into an expression and never from later code:
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
-- Modules, raw pointers, `unsafe`, lending a `Vec` or `String` to C, callbacks from C, and calling Pithy from C.
+- Modules, pointers as values, `unsafe`, callbacks from C, and calling Pithy from C.
 - Type parameters on a trait.
 
 ## Tests
