@@ -3,6 +3,8 @@
 //! - `// expect: <text>` — one line of standard output, in order.
 //! - `// trap: <text>` — the program must trap with a message containing the text.
 //! - `// error: <text>` — compilation must fail with a diagnostic containing the text.
+//! - `// link: <inputs>` — C files, next to the case, and flags such as `-lm`
+//!   to compile and link with it.
 //!
 //! Generated C is built with warnings as errors and run under ASan and UBSan.
 
@@ -72,6 +74,18 @@ fn run_case(path: &Path) -> Result<(), String> {
         .arg("-o")
         .arg(&exe)
         .arg(&c_path)
+        .args(
+            expectations(&src, "// link:")
+                .iter()
+                .flat_map(|l| l.split_whitespace())
+                .map(|input| {
+                    if input.starts_with('-') {
+                        input.into()
+                    } else {
+                        path.with_file_name(input).into_os_string()
+                    }
+                }),
+        )
         .output()
         .map_err(|e| format!("cannot run cc: {e}"))?;
     if !cc.status.success() {

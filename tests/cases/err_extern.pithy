@@ -1,0 +1,49 @@
+// What cannot cross to C, and what `@packed` and `@align` reject.
+
+struct Point { x: f32, y: f32 }
+struct Named { name: String }
+struct Empty {}
+enum Mode { A, B }
+
+extern fn takes_vec(v: Vec<i32>)                 // error: a `Vec<i32>` cannot be passed to C
+extern fn takes_named(n: Named)                  // error: a `Named` cannot be passed to C
+extern fn returns_enum(): Mode                   // error: a `Mode` cannot be returned from C
+extern fn takes_array(a: [u8; 4])                // error: a fixed array cannot be passed to C by value
+extern fn takes_empty(e: Empty)                  // error: a `Empty` cannot be passed to C
+extern fn takes_fn(f: fn(i32))                   // error: cannot be passed to C
+extern fn returns_string(): String               // error: a `String` cannot be returned from C
+extern fn main()                                 // error: `main` cannot be an `extern fn`
+extern fn fine(p: Point, mut q: Point): Point
+
+@packed
+struct Packed {
+    a: u8
+    b: f64
+    c: Point                                     // error: a field of a `@packed` struct may be misaligned
+    d: [u16; 2]                                  // error: a field of a `@packed` struct may be misaligned
+    e: [u8; 2]
+}
+
+@packed                                          // error: a `@packed` struct cannot have type parameters
+struct Generic<T> { x: T }
+
+@align(3)                                        // error: an alignment is a power of two from 1 to 4096
+struct Odd { x: i32 }
+
+struct Big {
+    @align(8192) x: i32                          // error: an alignment is a power of two from 1 to 4096
+}
+
+fn bump(mut x: f64) { x += 1 }
+
+@packed
+struct Fine { a: u8, b: f64, e: [u8; 2] }
+
+fn use_packed() {
+    var p = Fine { a: 1, b: 2, e: [0, 0] }
+    p.b += 1
+    bump(mut p.b)                                // error: cannot be a `mut` argument
+    var e = p.e
+    e[0] = 3
+    p.e = e
+}

@@ -97,6 +97,19 @@ pub struct StructDecl {
     pub name: Ident,
     pub type_params: Vec<Ident>,
     pub fields: Vec<(Ident, TypeExpr)>,
+    /// The `@align(n)` of each field, in the order of `fields`.
+    pub field_aligns: Vec<Option<Align>>,
+    /// `@packed`: no padding between fields.
+    pub packed: Option<Span>,
+    /// `@align(n)` on the struct.
+    pub align: Option<Align>,
+}
+
+/// The `n` of `@align(n)`, as written.
+#[derive(Clone, Copy, Debug)]
+pub struct Align {
+    pub value: u64,
+    pub span: Span,
 }
 
 #[derive(Debug)]
@@ -118,8 +131,12 @@ pub struct FuncDecl {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
-    /// `None` for a function the prelude declares and the compiler implements.
+    /// `None` for a function the prelude declares and the compiler
+    /// implements, or for an `extern fn`.
     pub body: Option<Block>,
+    /// For an `extern fn`: the C symbol it calls, which is its own name
+    /// unless `@name("...")` gives another.
+    pub extern_sym: Option<String>,
 }
 
 #[derive(Debug)]

@@ -368,6 +368,12 @@ pub struct StructDef {
     pub name: String,
     pub params: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// `@packed`: C lays the fields out with no padding.
+    pub packed: bool,
+    /// `@align(n)` on the struct, which raises its alignment to `n` bytes.
+    pub align: Option<u64>,
+    /// `@align(n)` on each field, in the order of `fields`.
+    pub field_aligns: Vec<Option<u64>>,
 }
 
 pub struct VariantDef {

@@ -8,6 +8,12 @@
 
 _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 
+// Binds a declaration to a C symbol whatever its name in the generated code,
+// so an `extern fn` needs no header and cannot clash with one.
+#define PITHY_STR2(x) #x
+#define PITHY_STR(x) PITHY_STR2(x)
+#define PITHY_SYM(name) __asm__(PITHY_STR(__USER_LABEL_PREFIX__) name)
+
 // A trap ends the program at once, without running exit handlers.
 static _Noreturn void pithy_trap(const char *what, int line) {
     fflush(stdout);
@@ -55,14 +61,32 @@ static _Noreturn void pithy_out_of_memory(void) {
     _Exit(101);
 }
 
-// Allocates or grows a buffer of a header followed by `cap` elements.
-static void *pithy_alloc(void *old, size_t header, size_t cap, size_t elem) {
+#define PITHY_MAX(a, b) ((a) > (b) ? (a) : (b))
+
+// Allocates or grows a buffer of a header followed by `cap` elements, at an
+// address that is a multiple of `align`. `old_bytes` is the size of the old
+// buffer, if there is one.
+static void *pithy_alloc(void *old, size_t old_bytes, size_t header, size_t cap, size_t elem, size_t align) {
     size_t bytes;
     if (__builtin_mul_overflow(cap, elem, &bytes) || __builtin_add_overflow(bytes, header, &bytes)) {
         pithy_out_of_memory();
     }
-    void *p = realloc(old, bytes);
+    if (align <= _Alignof(max_align_t)) {
+        void *p = realloc(old, bytes);
+        if (!p) pithy_out_of_memory();
+        return p;
+    }
+    // Only a type with a large `@align` gets here. `realloc` keeps no more
+    // than the alignment of `max_align_t`, so the buffer moves to a new
+    // block. `aligned_alloc` wants a size that is a multiple of `align`.
+    if (__builtin_add_overflow(bytes, align - 1, &bytes)) pithy_out_of_memory();
+    bytes &= ~(align - 1);
+    void *p = aligned_alloc(align, bytes);
     if (!p) pithy_out_of_memory();
+    if (old) {
+        memcpy(p, old, old_bytes < bytes ? old_bytes : bytes);
+        free(old);
+    }
     return p;
 }
 

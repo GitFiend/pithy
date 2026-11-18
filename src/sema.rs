@@ -244,6 +244,9 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
                     name: name.name.clone(),
                     params,
                     fields: Vec::new(),
+                    packed: false,
+                    align: None,
+                    field_aligns: Vec::new(),
                 });
                 TypeDef::Struct(g.tt.structs.len() - 1)
             }
@@ -264,7 +267,8 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         match (item, def) {
             (Item::Struct(s), Some(TypeDef::Struct(id))) => {
                 let mut fields: Vec<(String, Ty)> = Vec::new();
-                for (fname, fty) in &s.fields {
+                let mut field_aligns = Vec::new();
+                for ((fname, fty), align) in s.fields.iter().zip(&s.field_aligns) {
                     if fields.iter().any(|(n, _)| *n == fname.name) {
                         diags.push(Diag::new(
                             fname.span,
@@ -273,9 +277,36 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
                         continue;
                     }
                     let ty = resolve_type(&g, &g.tt.structs[*id].params, fty, &mut diags);
+                    // A packed struct's fields can sit at any address, so
+                    // only those that no pointer is ever made to, or whose
+                    // pointers need no alignment, can go in one.
+                    // A generic one is reported once, below.
+                    if s.packed.is_some()
+                        && s.type_params.is_empty()
+                        && ty != Ty::Error
+                        && !packable(&ty, true)
+                    {
+                        diags.push(Diag::new(
+                            fty.span(),
+                            "a field of a `@packed` struct may be misaligned, so it can only be a number, a `bool`, or a fixed array of `u8`, `i8` or `bool`",
+                        ));
+                    }
                     fields.push((fname.name.clone(), ty));
+                    field_aligns.push(align.and_then(|a| check_align(a, &mut diags)));
                 }
-                g.tt.structs[*id].fields = fields;
+                if let Some(span) = s.packed
+                    && !s.type_params.is_empty()
+                {
+                    diags.push(Diag::new(
+                        span,
+                        "a `@packed` struct cannot have type parameters, because each of its fields must be checked",
+                    ));
+                }
+                let def = &mut g.tt.structs[*id];
+                def.fields = fields;
+                def.field_aligns = field_aligns;
+                def.packed = s.packed.is_some();
+                def.align = s.align.and_then(|a| check_align(a, &mut diags));
             }
             (Item::Enum(e), Some(TypeDef::Enum(id))) => {
                 let mut variants: Vec<VariantDef> = Vec::new();
@@ -529,6 +560,28 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         func_decls.push(f);
     }
 
+    // An `extern fn` takes and returns plain data, which has the same
+    // layout in C and is passed the same way.
+    for (i, f) in func_decls.iter().enumerate() {
+        if f.extern_sym.is_none() {
+            continue;
+        }
+        let sig = &g.sigs[first_user + i];
+        if f.name.name == "main" {
+            diags.push(Diag::new(f.name.span, "`main` cannot be an `extern fn`"));
+        }
+        for (p, ps) in f.params.iter().zip(&sig.params) {
+            if let Some(why) = not_plain(&g.tt, &ps.ty, "passed to") {
+                diags.push(Diag::new(p.ty.span(), why));
+            }
+        }
+        if let Some(texpr) = &f.ret
+            && let Some(why) = not_plain(&g.tt, &sig.ret, "returned from")
+        {
+            diags.push(Diag::new(texpr.span(), why));
+        }
+    }
+
     // Now that every `drop` is known: a value of a type with one can only
     // be kept in a `Shared`, which runs it.
     for (item, def) in module.items.iter().zip(&declared) {
@@ -645,6 +698,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
                 &mut closures,
                 &mut diags,
             ),
+            None if f.extern_sym.is_some() => extern_func(&g, f, first_user + i),
             None => prelude_func(&g, f, first_user + i),
         });
     }
@@ -768,6 +822,7 @@ fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
                 map_keys: Vec::new(),
                 captures: None,
                 boxed: false,
+                extern_sym: None,
             });
         }
     }
@@ -844,6 +899,97 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
         map_keys,
         captures: None,
         boxed: false,
+        extern_sym: None,
+    }
+}
+
+/// An `extern fn`: its parameters and no body. The C library supplies it.
+fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
+    let sig = &g.sigs[id];
+    let locals = f
+        .params
+        .iter()
+        .zip(&sig.params)
+        .map(|(p, ps)| ir::Local {
+            name: Some(p.name.name.clone()),
+            ty: ps.ty.clone(),
+            by_ref: ps.is_mut,
+            guard: false,
+        })
+        .collect();
+    ir::Func {
+        name: f.name.name.clone(),
+        span: f.name.span,
+        overloaded: g.overloads.named(&f.name.name).len() > 1,
+        // Like the compiler's own functions, it is emitted only if called,
+        // so a binding to a symbol the platform lacks is harmless unused.
+        builtin: true,
+        type_params: 0,
+        type_args: Vec::new(),
+        params: f.params.len(),
+        ret: sig.ret.clone(),
+        locals,
+        body: Vec::new(),
+        map_keys: Vec::new(),
+        captures: None,
+        boxed: false,
+        extern_sym: f.extern_sym.clone(),
+    }
+}
+
+/// Why a type cannot be a parameter or result of an `extern fn`, if it cannot.
+/// Plain data is numbers, `bool`, and structs of plain data and fixed arrays
+/// of it. A fixed array alone is not, because C passes arrays by pointer.
+fn not_plain(tt: &TypeTable, ty: &Ty, verb: &str) -> Option<String> {
+    match ty {
+        Ty::Unit | Ty::Error => None,
+        Ty::Array(..) => Some(format!(
+            "a fixed array cannot be {verb} C by value, because C passes arrays by pointer; put it in a struct"
+        )),
+        _ if is_plain(tt, ty) => None,
+        _ => Some(format!(
+            "a `{}` cannot be {verb} C: an `extern fn` takes and returns only numbers, `bool`, and structs of these",
+            tt.name(ty)
+        )),
+    }
+}
+
+/// Plain data: laid out as in C, with no handle the compiler counts.
+fn is_plain(tt: &TypeTable, ty: &Ty) -> bool {
+    match ty {
+        Ty::Int(_) | Ty::Float(_) | Ty::Bool => true,
+        Ty::Array(elem, _) => is_plain(tt, elem),
+        // C has no struct without fields.
+        Ty::Struct(id, args) => {
+            let def = &tt.structs[*id];
+            !def.fields.is_empty() && def.fields.iter().all(|(_, t)| is_plain(tt, &t.subst(args)))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a type can be a field of a `@packed` struct: a number or `bool`,
+/// which is only ever copied in and out of the field, or an array of
+/// one-byte elements, which a pointer can reach at any address.
+fn packable(ty: &Ty, top: bool) -> bool {
+    match ty {
+        Ty::Int(IntTy::U8 | IntTy::I8) | Ty::Bool => true,
+        Ty::Int(_) | Ty::Float(_) => top,
+        Ty::Array(elem, _) => packable(elem, false),
+        _ => false,
+    }
+}
+
+/// The `n` of an `@align(n)`, if it is a power of two no larger than a page.
+fn check_align(a: Align, diags: &mut Vec<Diag>) -> Option<u64> {
+    if a.value.is_power_of_two() && a.value <= 4096 {
+        Some(a.value)
+    } else {
+        diags.push(Diag::new(
+            a.span,
+            "an alignment is a power of two from 1 to 4096",
+        ));
+        None
     }
 }
 
@@ -1303,6 +1449,7 @@ fn check_func(
         map_keys: cx.map_keys,
         captures: None,
         boxed: false,
+        extern_sym: None,
     }
 }
 
@@ -1356,6 +1503,7 @@ fn check_globals(
         map_keys: cx.map_keys,
         captures: None,
         boxed: false,
+        extern_sym: None,
     }
 }
 
@@ -1995,6 +2143,9 @@ struct PlaceInfo {
     /// temporary that holds the handle, and what the static rules say about
     /// a variable is checked when the program runs instead.
     shared: bool,
+    /// The place is a field of a `@packed` struct, or inside one, and may
+    /// be misaligned. It can be read and assigned, but not borrowed.
+    packed: bool,
 }
 
 /// The state of a function whose body is set aside while a closure written
@@ -4336,6 +4487,12 @@ impl<'a> FnCx<'a> {
                 continue;
             };
             self.check_writable(&pi, arg.span, "mutably borrow");
+            if pi.packed {
+                self.err(
+                    arg.span,
+                    "a field of a `@packed` struct may be misaligned, so it cannot be a `mut` argument; copy it to a variable and assign it back",
+                );
+            }
             if i == 0 && recv.is_some() {
                 self.check_field_call(&pi.ty, callee);
             }
@@ -4691,6 +4848,7 @@ impl<'a> FnCx<'a> {
                     },
                     string_byte: false,
                     shared: false,
+                    packed: false,
                 };
                 if !self.check_unlocked(&pi, e.span) {
                     ok = false;
@@ -4732,6 +4890,7 @@ impl<'a> FnCx<'a> {
             map_keys: done.map_keys,
             captures: Some(done.captures.iter().map(|(_, inner)| *inner).collect()),
             boxed,
+            extern_sym: None,
         });
         let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids, boxed);
         (self.temp(out, ty.clone(), rv, e.span), ty)
@@ -4941,6 +5100,7 @@ impl<'a> FnCx<'a> {
                     },
                     string_byte: false,
                     shared: false,
+                    packed: false,
                 })
             }
             ExprKind::Field(base, field) => {
@@ -4978,6 +5138,7 @@ impl<'a> FnCx<'a> {
                             },
                             string_byte: false,
                             shared: true,
+                            packed: false,
                         })
                     }
                     Ty::Shared(_) | Ty::Weak(_) => {
@@ -5005,6 +5166,7 @@ impl<'a> FnCx<'a> {
                             return None;
                         };
                         let field_ty = def.fields[idx].1.subst(args);
+                        pi.packed |= def.packed;
                         pi.place.proj.push(Proj::Field(idx));
                         pi.path.steps.push(Step::Field(idx));
                         pi.ty = field_ty;
@@ -5143,6 +5305,7 @@ impl<'a> FnCx<'a> {
             },
             string_byte: false,
             shared: true,
+            packed: false,
         })
     }
 
@@ -5179,6 +5342,7 @@ impl<'a> FnCx<'a> {
             },
             string_byte: false,
             shared: false,
+            packed: false,
         })
     }
 }

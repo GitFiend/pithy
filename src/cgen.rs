@@ -137,6 +137,9 @@ pub fn emit(program: &Program, file: &str) -> String {
         g.boxes.insert(id, (name, drop));
     }
     for (id, f) in program.funcs.iter().enumerate() {
+        if f.extern_sym.is_some() {
+            continue;
+        }
         let sig = g.signature(id, f);
         writeln!(g.out, "\n{sig} {{").unwrap();
         // A closure reaches each variable it captured through its address.
@@ -481,9 +484,28 @@ impl Gen<'_> {
             }
             Ty::Struct(i, args) => {
                 let def = &p.types.structs[*i];
-                writeln!(self.out, "typedef struct {name} {{").unwrap();
-                for (fname, fty) in &def.fields {
-                    writeln!(self.out, "    {} f_{fname};", self.c_type(&fty.subst(args))).unwrap();
+                let mut attrs = Vec::new();
+                if def.packed {
+                    attrs.push("packed".to_string());
+                }
+                if let Some(n) = def.align {
+                    attrs.push(format!("aligned({n})"));
+                }
+                let attrs = if attrs.is_empty() {
+                    String::new()
+                } else {
+                    format!("__attribute__(({})) ", attrs.join(", "))
+                };
+                writeln!(self.out, "typedef struct {attrs}{name} {{").unwrap();
+                for ((fname, fty), align) in def.fields.iter().zip(&def.field_aligns) {
+                    let align =
+                        align.map_or(String::new(), |n| format!(" __attribute__((aligned({n})))"));
+                    writeln!(
+                        self.out,
+                        "    {} f_{fname}{align};",
+                        self.c_type(&fty.subst(args))
+                    )
+                    .unwrap();
                 }
                 if def.fields.is_empty() {
                     self.out.push_str("    char empty;\n");
@@ -787,7 +809,7 @@ impl Gen<'_> {
 static {n} {dead};
 
 static {n} {new}({t} value) {{
-    {n} b = pithy_alloc(NULL, sizeof *b, 0, 0);
+    {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
     b->count = 1;
     b->value = value;
     return b;
@@ -852,7 +874,7 @@ static void {release}({n} *h) {{
 static {n} {dead};
 
 static {n} {new}({t} value) {{
-    {n} b = pithy_alloc(NULL, sizeof *b, 0, 0);
+    {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
     b->count = 1;
     b->weak = 1;
     b->busy = 0;
@@ -968,7 +990,7 @@ static inline {e} *{at}({n} v, uint64_t i, int line) {{
 }}
 
 static {n} {alloc}(size_t cap) {{
-    {n} v = pithy_alloc(NULL, sizeof *v, cap, sizeof({e}));
+    {n} v = pithy_alloc(NULL, 0, sizeof *v, cap, sizeof({e}), __alignof__(*v));
     v->count = 1;
     v->len = 0;
     v->cap = cap;
@@ -1004,7 +1026,7 @@ static void {push}({n} *h, {e} value) {{
         v = {alloc}(4);
     }} else if (v->len == v->cap) {{
         size_t cap = pithy_double(v->cap);
-        v = pithy_alloc(v, sizeof *v, cap, sizeof({e}));
+        v = pithy_alloc(v, sizeof *v + v->cap * sizeof({e}), sizeof *v, cap, sizeof({e}), __alignof__(*v));
         v->cap = cap;
     }}
     v->data[v->len++] = value;
@@ -1108,7 +1130,7 @@ static inline {s} *{table}({n} m) {{
 }}
 
 static {n} {alloc}(size_t cap) {{
-    {n} m = pithy_alloc(NULL, {offset}(cap), cap, sizeof({s}));
+    {n} m = pithy_alloc(NULL, 0, {offset}(cap), cap, sizeof({s}), PITHY_MAX(_Alignof({s}), _Alignof(struct {n}_buf)));
     m->count = 1;
     m->len = 0;
     m->cap = cap;
@@ -1368,7 +1390,7 @@ static void {append}({n} *h, {n} tail) {{
     }} else if (total > old->cap) {{
         size_t cap = pithy_double(old->cap);
         if (cap < total) cap = total;
-        v = pithy_alloc(old, sizeof *v, cap, 1);
+        v = pithy_alloc(old, sizeof *v + old->cap, sizeof *v, cap, 1, __alignof__(*v));
         v->cap = cap;
         if (tail == old) tail = v;
     }}
@@ -1414,11 +1436,12 @@ static void {check}({n} s, int line) {{
         } else {
             params.join(", ")
         };
-        format!(
-            "static {} {}({params})",
-            self.c_type(&f.ret),
-            self.fn_names[id]
-        )
+        let ret = self.c_type(&f.ret);
+        let name = &self.fn_names[id];
+        match &f.extern_sym {
+            Some(sym) => format!("extern {ret} {name}({params}) PITHY_SYM(\"{sym}\")"),
+            None => format!("static {ret} {name}({params})"),
+        }
     }
 
     fn line(&mut self, indent: usize, text: &str) {
@@ -1934,7 +1957,7 @@ static void {check}({n} s, int line) {{
                 let b = format!("{name}_env");
                 self.line(
                     indent,
-                    &format!("struct {env} *{b} = pithy_alloc(NULL, sizeof *{b}, 0, 0);"),
+                    &format!("struct {env} *{b} = pithy_alloc(NULL, 0, sizeof *{b}, 0, 0, __alignof__(*{b}));"),
                 );
                 self.line(indent, &format!("{b}->count = 1;"));
                 self.line(indent, &format!("{b}->drop = {drop};"));

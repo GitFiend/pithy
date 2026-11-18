@@ -403,6 +403,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
         map_keys,
         captures: None,
         boxed: false,
+        extern_sym: None,
     }
 }
 

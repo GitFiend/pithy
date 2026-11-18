@@ -43,8 +43,10 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
                 }
                 // Skip to the next declaration. A `fn` with no name after it
                 // is a closure or a function type, not one.
-                while !matches!(p.peek(), Tok::Struct | Tok::Enum | Tok::Trait | Tok::Eof)
-                    && !(*p.peek() == Tok::Fn && matches!(p.peek2(), Tok::Ident(_)))
+                while !matches!(
+                    p.peek(),
+                    Tok::Struct | Tok::Enum | Tok::Trait | Tok::Extern | Tok::At | Tok::Eof
+                ) && !(*p.peek() == Tok::Fn && matches!(p.peek2(), Tok::Ident(_)))
                 {
                     p.bump();
                 }
@@ -145,27 +147,107 @@ impl Parser {
 
     // ---- declarations ----
 
+    /// The `@name` or `@name(argument)` attributes in front of a
+    /// declaration or field, each on its own line or not.
+    fn attrs(&mut self) -> PResult<Vec<Attr>> {
+        let mut attrs = Vec::new();
+        while *self.peek() == Tok::At {
+            let start = self.bump().span;
+            let name = self.ident("an attribute name")?;
+            let arg = if self.eat(&Tok::LParen) {
+                let arg = match self.peek().clone() {
+                    Tok::Int(v) => AttrArg::Int(v),
+                    Tok::Str(text) => AttrArg::Str(text),
+                    _ => return self.unexpected("a number or a string"),
+                };
+                let span = self.bump().span;
+                self.expect(Tok::RParen)?;
+                Some((arg, span))
+            } else {
+                None
+            };
+            attrs.push(Attr {
+                name,
+                arg,
+                span: self.span_from(start),
+            });
+            self.skip_terminators();
+        }
+        Ok(attrs)
+    }
+
     fn item(&mut self) -> PResult<Item> {
-        match self.peek() {
+        let mut attrs = self.attrs()?;
+        let item = match self.peek() {
             Tok::Struct => {
                 self.bump();
                 let name = self.ident("a struct name")?;
                 let type_params = self.plain_type_params()?;
+                let packed = take_flag(&mut attrs, "packed")?;
+                let align = take_align(&mut attrs)?;
                 self.expect(Tok::LBrace)?;
                 let mut fields = Vec::new();
+                let mut field_aligns = Vec::new();
                 loop {
                     self.skip_separators();
                     if self.eat(&Tok::RBrace) {
                         break;
                     }
+                    let mut field_attrs = self.attrs()?;
                     let field = self.ident("a field name")?;
                     self.expect(Tok::Colon)?;
                     fields.push((field, self.type_expr()?));
+                    field_aligns.push(take_align(&mut field_attrs)?);
+                    no_attrs(&field_attrs, "a field")?;
                 }
                 Ok(Item::Struct(StructDecl {
                     name,
                     type_params,
                     fields,
+                    field_aligns,
+                    packed,
+                    align,
+                }))
+            }
+            Tok::Extern => {
+                self.bump();
+                if *self.peek() != Tok::Fn {
+                    return self.unexpected("`fn`");
+                }
+                self.bump();
+                let name = self.ident("a function name")?;
+                if *self.peek() == Tok::Lt {
+                    return Err(Diag::new(
+                        self.span(),
+                        "an `extern fn` cannot have type parameters: C has one function per symbol",
+                    ));
+                }
+                let (params, ret) = self.params_and_return()?;
+                if *self.peek() == Tok::LBrace {
+                    return Err(Diag::new(
+                        self.span(),
+                        "an `extern fn` has no body: the C library supplies it",
+                    ));
+                }
+                let sym = match take_arg(&mut attrs, "name")? {
+                    Some((AttrArg::Str(sym), span)) => {
+                        if !is_c_ident(&sym) {
+                            return Err(Diag::new(span, "a C symbol is a C identifier"));
+                        }
+                        sym
+                    }
+                    Some((_, span)) => {
+                        return Err(Diag::new(span, "`@name` takes the C symbol as a string"));
+                    }
+                    None => name.name.clone(),
+                };
+                Ok(Item::Func(FuncDecl {
+                    name,
+                    type_params: Vec::new(),
+                    params,
+                    ret,
+                    body: None,
+                    extern_sym: Some(sym),
                 }))
             }
             Tok::Enum => {
@@ -216,6 +298,7 @@ impl Parser {
                     params,
                     ret,
                     body,
+                    extern_sym: None,
                 }))
             }
             Tok::Trait => {
@@ -285,8 +368,14 @@ impl Parser {
                 }
                 Ok(Item::Const(ConstDecl { name, ty, init }))
             }
-            _ => self.unexpected("`fn`, `struct`, `enum`, `trait`, `var`, `const` or `check`"),
+            _ => self.unexpected(
+                "`fn`, `extern fn`, `struct`, `enum`, `trait`, `var`, `const` or `check`",
+            ),
+        };
+        if item.is_ok() {
+            no_attrs(&attrs, "this declaration")?;
         }
+        item
     }
 
     /// The `(a: A, mut b: B): R` of a function, from the opening parenthesis.
@@ -1068,4 +1157,76 @@ impl Parser {
             span: self.span_from(start),
         })
     }
+}
+
+/// An attribute as written: `@packed`, `@align(16)`, `@name("SDL_Init")`.
+struct Attr {
+    name: Ident,
+    arg: Option<(AttrArg, Span)>,
+    span: Span,
+}
+
+enum AttrArg {
+    Int(u64),
+    Str(String),
+}
+
+/// Removes the attribute with this name, if present, and returns its argument.
+fn take_arg(attrs: &mut Vec<Attr>, name: &str) -> PResult<Option<(AttrArg, Span)>> {
+    let Some(i) = attrs.iter().position(|a| a.name.name == name) else {
+        return Ok(None);
+    };
+    let attr = attrs.remove(i);
+    if let Some(dup) = attrs.iter().find(|a| a.name.name == name) {
+        return Err(Diag::new(dup.span, format!("`@{name}` is given twice")));
+    }
+    match attr.arg {
+        Some(arg) => Ok(Some(arg)),
+        None => Err(Diag::new(
+            attr.span,
+            format!("`@{name}` takes an argument in parentheses"),
+        )),
+    }
+}
+
+/// Removes an attribute that takes no argument, and returns where it was.
+fn take_flag(attrs: &mut Vec<Attr>, name: &str) -> PResult<Option<Span>> {
+    let Some(i) = attrs.iter().position(|a| a.name.name == name) else {
+        return Ok(None);
+    };
+    let attr = attrs.remove(i);
+    if let Some(dup) = attrs.iter().find(|a| a.name.name == name) {
+        return Err(Diag::new(dup.span, format!("`@{name}` is given twice")));
+    }
+    if let Some((_, span)) = attr.arg {
+        return Err(Diag::new(span, format!("`@{name}` takes no argument")));
+    }
+    Ok(Some(attr.span))
+}
+
+fn take_align(attrs: &mut Vec<Attr>) -> PResult<Option<Align>> {
+    match take_arg(attrs, "align")? {
+        None => Ok(None),
+        Some((AttrArg::Int(value), span)) => Ok(Some(Align { value, span })),
+        Some((AttrArg::Str(_), span)) => Err(Diag::new(span, "`@align` takes a number of bytes")),
+    }
+}
+
+/// Reports the first attribute left over, which does not apply to `what`.
+fn no_attrs(attrs: &[Attr], what: &str) -> PResult<()> {
+    match attrs.first() {
+        None => Ok(()),
+        Some(a) => Err(Diag::new(
+            a.span,
+            format!("`@{}` does not apply to {what}", a.name.name),
+        )),
+    }
+}
+
+fn is_c_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
 }

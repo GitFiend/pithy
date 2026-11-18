@@ -1,12 +1,12 @@
 # Memory Semantics: Value Model for the C Backend
 
-Nov 10, 2026 · @Toby · updated Nov 18, 2026 to match the compiler
+Nov 10, 2026 · @Toby · updated Nov 18, 2026 to match the compiler, with the phase 5 design added
 
 ## Summary
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. For what is not built yet (`extern`, threads), syntax and names are still placeholders.
+Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first step is built: `extern fn` with plain data, `@name`, `@packed` and `@align`. For the rest of it and for threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -15,7 +15,7 @@ Phases 1 to 4 of the plan are built. The examples for them use the compiler's sy
 5. **Exclusivity.** While a place is mutably borrowed, nothing else may access it. The compiler checks this at each call site.
 6. **Shared mutable state is opt-in.** `Shared<T>` is the only aliasable mutable box. It is checked at runtime and is the only type that can form cycles.
 7. **One reference count, non-atomic.** Threads are isolated and exchange values by copy or transfer.
-8. **An unsafe corner for C.** Raw pointers and `extern` declarations live behind `unsafe`.
+8. **An unsafe corner for C.** `extern` declarations are trusted promises about C, and raw pointers are used only inside `unsafe`. Lending a place to C is an ordinary borrow.
 
 ### Changes from the original plan
 
@@ -330,33 +330,193 @@ This avoids two things: a split between local and atomic counts, and the sendabi
 
 ## C interop and GPU primitives
 
-Value semantics already gives contiguous arrays of plain structs, which is most of what C and GPU APIs need. The rest is a short list of primitives.
+Value semantics already gives contiguous arrays of plain structs, which is most of what C and GPU APIs need. The rest is a short list of primitives. This section is the design for phase 5. Names marked as placeholders under Open questions can still change.
 
 | Feature | Form | Notes |
 | --- | --- | --- |
 | Sized numerics | `i8` to `i64`, `u8` to `u64`, `f32`, `f64`, `usize`, `bool` | There is no `number` type, and conversions are written with `as` |
 | Fixed arrays | `[f32; 16]` | Inline value with no header |
 | Struct layout | C layout in declaration order, with `@align(n)` and `@packed` | A `Vec<Vertex>` buffer can be uploaded as is |
-| Foreign declarations | `extern fn`, `extern type` | Opaque handle types for C objects |
-| Raw pointers | `ptr<T>` | Dereference, arithmetic and casts only inside `unsafe` |
-| Function pointers | Non-capturing functions | Closures cannot cross into C; state travels through a user-data pointer |
-| C strings | Literals convert for free; other strings copy into a NUL-terminated temporary | `String` carries its length and has no terminator |
+| Foreign declarations | `extern fn`, `extern type` | `extern type` names an opaque C struct, used through `ptr<T>` |
+| Raw pointers | `ptr<T>` | A plain value. Dereference, arithmetic and most casts only inside `unsafe` |
+| Function pointers | `extern fn(A): R`, filled by a top-level function | Closures cannot cross into C; state travels through a user-data pointer |
+| C strings | `cstr`, as an `extern` parameter type | Literals pass for free; a `String` is copied into a NUL-terminated temporary |
+| Exports | `@export fn` | A function C can call by its own name |
+
+### The trust boundary
+
+An `extern` declaration is a promise about C that the compiler cannot check: the symbol exists, it has this signature, a pointer parameter without `mut` is only read, and the C side keeps no pointer after it returns unless the program says otherwise. A wrong declaration is undefined behaviour, just as a wrong `unsafe` block is.
+
+So the declaration is the part to review, and calls are checked like any other call. Calling an `extern fn` needs no `unsafe`. What the program guarantees at a call is that every lent pointer is valid, correctly aligned, unaliased if `mut`, and alive until the call returns. What C guarantees is that it stays within the bounds it is told about. `grep extern` and `grep unsafe` find every place the language's guarantees rest on C.
+
+### C-compatible types
+
+Only plain data crosses the boundary by value or behind a pointer.
+
+- **Plain types.** Numbers, `bool` (C `_Bool`), fixed arrays of plain types, `ptr<T>`, `extern fn` pointer types, and structs whose fields are all plain. A generic struct instance is plain when its fields are.
+- **Not plain.** `Vec`, `String`, `Map`, `Shared`, `Weak`, closures, enums with payloads, and any struct holding one of these. Their layout and reference counts belong to the compiler. A `Vec` can still be lent, as below.
+- **C enums** are integer `const`s of the width the C type uses. Pithy enums never cross.
+- **Widths, not C names.** A binding writes `i32` for `int` and `i64` for `long` on the LP64 targets the compiler supports. `void *` is `ptr<u8>`.
+- **Layout.** A struct is laid out in declaration order with C's padding rules, which the compiler does for every struct. `@align(n)` on a struct or field raises its alignment to `n`, a power of two up to 4096. Heap buffers honour it too: an allocation whose alignment is larger than `malloc`'s comes from `aligned_alloc`, and moves to a new block when it grows.
+- **Packed structs.** `@packed` on a struct removes padding, so a field may be misaligned. A field can only be a number, a `bool`, or a fixed array of one-byte elements: the compiler never makes a pointer to a number field, and a pointer to a one-byte element is aligned at any address. Such a field cannot be a `mut` argument; it is read and assigned by copy. A packed struct cannot be generic, because each field type must be checked.
+
+### Declaring C functions and types
+
+```
+extern type FILE
+
+extern fn fopen(path: cstr, mode: cstr): ptr<FILE>
+extern fn fread(mut buf: ptr<u8>, size: usize, n: usize, f: ptr<FILE>): usize
+extern fn fclose(f: ptr<FILE>): i32
+extern fn sqrt(x: f64): f64
+
+@name("SDL_CreateWindow")
+extern fn create_window(title: cstr, w: i32, h: i32, flags: u32): ptr<Window>
+```
+
+- **Symbols.** An `extern fn` calls the C symbol with its own name, or the one given by `@name("...")`. The parameters' Pithy names are documentation. An `extern fn` that is never called is not emitted, so a binding to a symbol one platform lacks is harmless there.
+- **Parameters.** A parameter without `mut` is passed by value, as C does. `mut x: T` is a pointer to exactly one `T`, `T *` in C, lent like any `mut` argument. `ptr<T>` is for everything else: arrays, buffers, and pointers C keeps.
+- **No headers.** The compiler writes its own prototype for each `extern fn`, bound to the symbol with an `asm` label so that it cannot clash with a declaration in a system header the runtime includes. A binding therefore needs no C header, and the generated C does not depend on the headers being installed.
+- **What a declaration cannot reach.** Macros, inline functions in headers, variadic functions such as `printf`, and variables such as `errno` and `stdout` have no symbol with a fixed signature. They are reached through a small C file that wraps them, passed to the build.
+- **Linking.** `pithy build main.pithy shim.c -lm -L lib` passes C sources, objects, archives, `-l` and `-L` through to the C compiler. Naming libraries in the source is left for later.
 
 ### Lending pointers to C
 
-Passing a place to an `extern` pointer parameter lends its address for the duration of the call. A `Vec` lends its data pointer. Because the argument is borrowed, it cannot be resized or freed during the call, and no `unsafe` is needed.
+Passing a place to an `extern` parameter of type `ptr<T>` lends its address for the duration of the call. The argument is an ordinary borrow, so the exclusivity check, the copy-on-write rules and the runtime borrow state all apply unchanged, and no `unsafe` is needed.
 
 ```
 extern fn upload(data: ptr<Vertex>, count: usize)
 extern fn readback(mut out: ptr<u8>, size: usize)
+extern fn get_size(win: ptr<Window>, mut w: ptr<i32>, mut h: ptr<i32>)
 
-upload(verts, verts.len)
-readback(mut pixels, pixels.len)
+upload(verts, verts.len as usize)
+readback(mut pixels, pixels.len as usize)
+
+var w: i32 = 0
+var h: i32 = 0
+get_size(win, mut w, mut h)
 ```
+
+| Argument | What C receives |
+| --- | --- |
+| A place of plain type `T` | Its address. A borrowed value the ABI passes by copy is first stored to a temporary |
+| `Vec<T>` | Its data pointer. The length is not passed; the program passes it |
+| `[T; N]` | The address of its first element |
+| `String` to `ptr<u8>` | Its bytes, not NUL-terminated. A `String` can only be lent without `mut`, because C could write bytes that are not UTF-8 |
+| A `ptr<T>` value | The pointer itself, which is not a lend |
+
+- **`mut` lends make the buffer unique.** `readback(mut pixels, ...)` runs `make_unique` on `pixels` first, so C writes into a buffer no other value sees. An immutable lend can point into a shared buffer, which is why the declaration promises that C only reads it.
+- **An empty `Vec` lends a valid pointer.** Its handle is `NULL`, but it lends a pointer to a static, suitably aligned area of zero length, because many C functions, `memcpy` among them, may not be given a null pointer even with a length of zero.
+- **Places in a box.** Lending a place inside a `Shared` or a global goes through the box's borrow flag like any other borrow. A `mut` lend sets the flag for the call, so a callback that reaches the same box traps. An immutable lend reads the value first, as a read of `s.value` always does, and lends the copy. Copying a `Vec` copies its handle, so the buffer is not copied.
+- **The length is the program's to get right.** The language guarantees the pointer; it does not know how far C will read or write. A length annotation that lets the compiler check a size argument against the lent `Vec` is listed as a later extension.
+
+### C strings
+
+`cstr` is a parameter type for `extern fn` only, and is `const char *` in C.
+
+- A string literal is passed as a C string literal, with no allocation.
+- Any other `String` is copied into a NUL-terminated temporary that lives until the call returns. Reserving a spare byte in every `String` buffer would let a unique one be terminated in place; that is an optimization for later.
+- A `String` that contains a zero byte traps, because C would see only the part before it.
+- A `char *` that C returns is a `ptr<u8>`. `unsafe { from_cstr(p) }` copies the bytes up to the terminator into a new `String`, and traps if they are not UTF-8.
+
+### Raw pointers and `unsafe`
+
+`ptr<T>` is a plain value with the layout of `T *`: it is copied, stored in fields and `Vec`s, and compared with `==`. `T` must be plain or an `extern type`. Holding a pointer is safe; using it is not.
+
+| Operation | Form | Needs `unsafe` |
+| --- | --- | --- |
+| The null pointer | `null()`, with the type from the context | No |
+| Test for null | `is_null(p)` | No |
+| The pointee, as a place | `p.value` | Yes |
+| An element, as a place, not bounds-checked | `p[i]` | Yes |
+| Pointer arithmetic | `offset(p, n)`, in elements | Yes |
+| Pointer casts | `p as ptr<U>`, `p as usize`, `n as ptr<T>` | Yes |
+| Copying memory into a `Vec` | `copy_to_vec(p, n): Vec<T>` | Yes |
+| Copying a C string | `from_cstr(p): String` | Yes |
+| A handle to a `Shared` box as a pointer, or back | `s as ptr<u8>`, `p as Shared<T>` | Yes |
+
+```
+let p = fopen("data.bin", "rb")
+if is_null(p) { return }
+var buf: Vec<u8> = []
+while buf.len < 4096 { buf.push(0) }
+let n = fread(mut buf, 1, 4096, p)
+fclose(p)
+
+let header = unsafe { (mapped as ptr<Header>).value }   // a copy of the pointee
+```
+
+- **`unsafe { ... }`** is a block expression. Inside it, the operations above are allowed and nothing else changes: the exclusivity check, overflow checks and bounds checks on `Vec`s still apply.
+- **`unsafe fn`** declares a function whose callers must be in `unsafe`, for wrappers whose safety depends on their arguments.
+- **`p.value` reuses the word from `Shared`.** In both, `.value` is the step from a handle to the value it names. On a pointer it is not checked.
+- **`p as Shared<T>` makes a new handle,** and increments the count; `s as ptr<u8>` does not. Together they carry Pithy state through a C user-data pointer, as below.
+
+### Callbacks
+
+A C function pointer type is written `extern fn(A, B): R`, with plain parameter and return types. A top-level Pithy function, or an instance of a generic one fixed by the context, can be passed where one is expected. The compiler emits a wrapper with the C calling convention. A closure, a stored function or a variable of function type cannot, because each carries an environment that C would not pass back.
+
+```
+struct App { clicks: i64 }
+
+fn on_click(user: ptr<u8>, button: i32) {
+    let app = unsafe { user as Shared<App> }
+    app.value.clicks += 1
+}
+
+extern fn set_click_handler(win: ptr<Window>, f: extern fn(ptr<u8>, i32), user: ptr<u8>)
+
+let app = shared(App { clicks: 0 })
+set_click_handler(win, on_click, unsafe { app as ptr<u8> })
+```
+
+- **Reentrancy is already covered.** A callback that C calls during an `extern` call runs ordinary Pithy code. It cannot reach the caller's locals, and a global or `Shared` lent with `mut` for that call is locked, so touching it traps. This is the same argument that makes `drop` safe.
+- **Same thread only.** The stack limit and the non-atomic counts belong to the thread that runs Pithy. A C library that calls back on another thread breaks the declaration's promise, and the binding must route the call back through a queue on the C side.
+- **Traps do not unwind.** A trap inside a callback ends the process, as it does anywhere else. A C library that `longjmp`s across Pithy frames is undefined behaviour.
 
 ### Pointers that outlive the call
 
-Mapped GPU buffers, registered callbacks and asynchronous readbacks keep a pointer after the call returns. These need `unsafe`, and the program must keep the owner alive itself. The recommended pattern is a resource type in `Shared` that owns the buffer and whose `drop` unregisters it on the C side.
+Mapped GPU buffers, registered callbacks and asynchronous readbacks keep a pointer after the call returns. The pointer is outside what the language checks, and the program must keep the owner alive itself. The recommended pattern is a resource type in `Shared` that owns the C object and whose `drop` releases or unregisters it, so that the C side's lifetime ends with the last handle.
+
+```
+struct File { handle: ptr<FILE> }
+
+fn drop(mut f: File) {
+    if !is_null(f.handle) { fclose(f.handle) }
+}
+
+fn open(path: String): Option<Shared<File>> {
+    let h = fopen(path, "rb")
+    if is_null(h) { return Option.None }
+    return Option.Some(shared(File { handle: h }))
+}
+```
+
+For a registered callback, the box holds both the registration and the state passed as user data, and `drop` unregisters before the state is released. While C holds `app as ptr<u8>`, the program keeps a `Shared` to it, or C would be left with a pointer to a freed box.
+
+### Calling Pithy from C
+
+`@export fn` gives a function an unmangled C symbol with plain parameter and return types. A parameter without `mut` is passed by value, and a `mut` parameter becomes `T *`. `pithy emit-h` writes a header declaring the exports and the plain structs they use, and `pithy build --lib` produces an object file with no `main`.
+
+```
+@export fn blend(a: Color, b: Color, t: f32): Color { ... }
+@export fn normalize(mut v: Vec3) { ... }
+```
+
+```c
+Color blend(Color a, Color b, float t);
+void normalize(Vec3 *v);
+```
+
+- **Setup.** The stack limit is worked out on the first exported call. Globals still need their first values stored before use, and a library has no `main` to do it, so `--lib` adds `pithy_init()` and `pithy_shutdown()` for the host to call. Making constant globals static data, which also needs no setup, would remove `pithy_init`.
+- **Traps end the host.** A trap in an exported function ends the whole process, as an `abort` in a C library would.
+
+### `main` and the process
+
+`fn main(args: Vec<String>)` receives the command-line arguments, and `fn main(): i32` returns the exit status. Both are optional and can be combined. An argument that is not UTF-8 traps; a program that needs raw bytes uses a C wrapper. Everything else a program needs from the operating system, such as files, time and the environment, is a library of `extern` declarations over libc, written in Pithy with a small C file for the macros.
+
+### What phase 5 does not decide
+
+Lending passes a data pointer, never a `Vec` handle, and no non-plain type crosses the boundary. The buffer header and the reference count therefore stay private to the compiler after phase 5, and the choice between atomic counts and biased reference counting for threads stays open until phase 7.
 
 ## Lowering to C
 
@@ -378,6 +538,12 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | Mutation of a copy-on-write type | `T_make_unique(&handle)`, then the write |
 | Non-escaping closure | Function pointer plus a pointer to a stack array of captured addresses; the body is a C function that takes the array first |
 | Escaping closure | The same pair, with the pointer into a reference-counted box that holds a copy of each captured value and a function to free it; `NULL` when nothing is captured |
+| `ptr<T>` | `T *` |
+| `extern type T` | An incomplete `struct`, used only behind a pointer |
+| `extern fn` | A prototype bound to the C symbol with an `asm` label |
+| Lend to a `ptr<T>` parameter | `&place`, or `Vec_T_data(v)` after `make_unique` for `mut`; a static zero-length area for an empty `Vec` |
+| `extern fn(A): R` | A C function pointer to a generated wrapper with the C calling convention |
+| `@export fn` | An unmangled C function; `mut` parameters as `T *` |
 | Trap | Call to a `noreturn` handler with file and line |
 
 ```c
@@ -404,7 +570,7 @@ world.entities->data[i].pos.x += 1;
 
 ## Runtime traps
 
-Safe code can trap in ten ways. Apart from running out of memory or stack, none of them depends on buffer capacity or allocation timing, so a program that traps does so on the same input every time.
+Safe code can trap in eleven ways. Apart from running out of memory or stack, none of them depends on buffer capacity or allocation timing, so a program that traps does so on the same input every time.
 
 | Trap | Cause |
 | --- | --- |
@@ -413,7 +579,8 @@ Safe code can trap in ten ways. Apart from running out of memory or stack, none 
 | Integer overflow | Arithmetic with a result outside the type's range |
 | Division by zero | Integer division or remainder |
 | Conversion out of range | `as` on a value the target type cannot hold |
-| Invalid UTF-8 | `as String` on bytes that are not UTF-8 |
+| Invalid UTF-8 | `as String` on bytes that are not UTF-8, or a C string or argument that is not UTF-8 |
+| Zero byte in a C string | Passing a `String` that contains a zero byte as a `cstr` |
 | Shift out of range | `<<` or `>>` by a negative amount, or by at least the width of the type |
 | Borrow conflict | Any use of the value of a `Shared`, or of a mutable global, while a `mut` borrow of it is in progress |
 | Stack overflow | Calls nested deeper than the stack allows |
@@ -435,7 +602,13 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and boxed recursive types, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
 3. **Closures (done).** Non-escaping closures that capture by borrow, then escaping closures that capture by copy.
 4. **Shared state (done).** `Shared`, `Weak`, the runtime borrow state, mutable globals, and resource types with `drop`.
-5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
+5. **Interop.** Designed under C interop and GPU primitives, and built in this order, each step usable on its own:
+    1. `extern fn` with plain types, `@name`, the layout guarantee with `@align` and `@packed`, and passing C files and libraries to the build (done).
+    2. Lending places and `Vec`s to `ptr<T>` parameters, and `cstr`.
+    3. `extern type`, `ptr<T>` operations, `unsafe` blocks and `unsafe fn`.
+    4. `main` with arguments and an exit status, and a libc-backed library for files, time and the environment.
+    5. Callbacks through `extern fn` types, and `Shared` handles as user-data pointers.
+    6. `@export`, `emit-h` and `--lib`.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
 7. **Threads.** Isolated threads with send by copy or transfer.
 8. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
@@ -456,4 +629,6 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **Default integer type.** `i64`, for integer literals with no other type and for every `.len` (decided Nov 18, 2026). Before, literals were `i32` and lengths `usize`, which could not be mixed without `as`.
 - [x] **Bitwise and wrapping operators.** `&`, `|`, `^`, `<<`, `>>`, and `+%`, `-%`, `*%` that wrap instead of trapping, with Go's precedence (decided Nov 18, 2026). A shift out of range traps.
 - [x] **Method syntax.** `x.f(a)` means `f(x, a)`, and the receiver takes its mutability from the declaration with no marker (decided Nov 10, 2026). When `x` also has a field `f` holding a function, the call is an error rather than picking one (decided Nov 18, 2026).
-- [ ] **Names.** `own` is a placeholder. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`.
+- [ ] **Library setup.** Whether constant globals become static data, which would remove `pithy_init()` for `--lib` builds and make the start of `main` cheaper.
+- [ ] **Checked lengths for C.** A parameter annotation tying a size argument to a lent `Vec`, such as `mut out: ptr<u8> @len(size)`, so that the compiler can check the size against `len`, or pass it.
+- [ ] **Names.** `own` is a placeholder. For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`.

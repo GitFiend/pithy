@@ -1,0 +1,15 @@
+// Syntax errors in `extern fn` and attributes.
+
+extern fn generic<T>(x: T)                       // error: an `extern fn` cannot have type parameters
+extern fn with_body() { }                        // error: an `extern fn` has no body
+@name(12) extern fn f()                          // error: `@name` takes the C symbol as a string
+@name("not a symbol") extern fn g()              // error: a C symbol is a C identifier
+@name("x") fn h() {}                             // error: `@name` does not apply to this declaration
+@packed(1) struct S { x: u8 }                    // error: `@packed` takes no argument
+@align struct T { x: u8 }                        // error: `@align` takes an argument in parentheses
+@align("4") struct U { x: u8 }                   // error: `@align` takes a number of bytes
+@packed @packed struct V { x: u8 }               // error: `@packed` is given twice
+struct W { @packed x: u8 }                       // error: `@packed` does not apply to a field
+extern struct X { x: u8 }                        // error: expected `fn`, found `struct`
+
+fn main() {}

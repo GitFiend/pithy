@@ -40,6 +40,7 @@ pub enum Tok {
     True,
     False,
     As,
+    Extern,
 
     LParen,
     RParen,
@@ -50,6 +51,8 @@ pub enum Tok {
     Comma,
     Colon,
     Semi,
+    /// `@`, which starts an attribute such as `@packed`.
+    At,
     Dot,
     DotDot,
     FatArrow,
@@ -115,6 +118,7 @@ const KEYWORDS: &[(&str, Tok)] = &[
     ("true", Tok::True),
     ("false", Tok::False),
     ("as", Tok::As),
+    ("extern", Tok::Extern),
 ];
 
 /// Longest first, so `==` wins over `=`.
@@ -152,6 +156,7 @@ const PUNCT: &[(&str, Tok)] = &[
     (",", Tok::Comma),
     (":", Tok::Colon),
     (";", Tok::Semi),
+    ("@", Tok::At),
     (".", Tok::Dot),
     ("=", Tok::Eq),
     ("<", Tok::Lt),

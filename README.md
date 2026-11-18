@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
 
-The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String` and `Map<K, V>`, recursive types, closures, and `Shared<T>`, the one type whose copies see each other's changes.
+The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String` and `Map<K, V>`, recursive types, closures, `Shared<T>`, the one type whose copies see each other's changes, and calls to C functions that take and return plain data.
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -24,7 +24,7 @@ In priority order:
 1. **Small.** The whole language fits in a model's context window with room to spare, and one person can hold it in their head. A feature that does not earn its size is left out.
 2. **Safe.** No undefined behaviour in safe code. Overflow, out-of-range indexing and lossy conversions trap instead of continuing.
 3. **Easy to review.** A reader can tell what a line does without looking elsewhere: values copy, mutation is marked with `mut` at the call, and function signatures are always written.
-4. **Compatible with C.** The compiler emits C, and calling C and being called from C should take no glue code. This is not implemented yet.
+4. **Compatible with C.** The compiler emits C, and calling C and being called from C should take no glue code. Calling C functions with plain data works; pointers and being called from C are not implemented yet.
 5. **Fast.** Performance should be good, but it gives way to the goals above whenever they conflict.
 
 ## Requirements
@@ -66,6 +66,8 @@ pithy emit-c examples/tour.pithy
 | --- | --- | --- |
 | `-o <path>` | `build` | Output path. The default is the source path without its extension. |
 | `--sanitize` | `build`, `run` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
+| `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run` | Compiled and linked with the program, for [calling C](#calling-c). |
+| `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. |
 
 A program that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <file>`. A compile error exits with code 1.
 
@@ -547,6 +549,52 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 - A function the program defines replaces the one the compiler would write. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this. Wrapping arithmetic combines hashes without overflow: `return hash(w.text) *% 31 +% hash(w.uses)`.
 - The traits `Eq` (requires `eq`) and `Hash` (requires `hash`) are declared for every program.
 
+### Calling C
+
+```
+struct Vec2 { x: f32, y: f32 }
+
+extern fn sqrt(x: f64): f64
+extern fn normalize(mut v: Vec2)
+
+@name("SDL_GetTicks")
+extern fn ticks(): u64
+
+var v = Vec2 { x: 3, y: 4 }
+normalize(mut v)
+print(sqrt(2.0))
+```
+
+```sh
+pithy build game.pithy glue.c -lSDL2
+```
+
+- An `extern fn` has no body. It calls the C function with its name, or with the one `@name("...")` gives. Its declaration is a promise the compiler cannot check: if the C function takes other types, the program's behaviour is undefined.
+- It takes and returns only plain data: numbers, `bool`, and structs whose fields are plain data or fixed arrays of it. A fixed array is not passed alone, because C passes arrays by pointer; put it in a struct.
+- A parameter without `mut` is passed by value. A `mut` parameter is a pointer to one value, `T *` in C, and the argument is marked `mut` at the call like any other.
+- No C header is needed. The compiler writes the declaration itself and binds it to the symbol. Macros, variadic functions such as `printf`, and variables such as `errno` have no such symbol; wrap them in a C file and pass it to the build.
+- An `extern fn` that is never called is left out, so a binding to a function the platform lacks does no harm.
+- Pithy's types map to C's by width: `i32` for `int`, `i64` for `long` on the 64-bit Unix targets the compiler supports, `u8` for `unsigned char`, `bool` for `bool`, `f32` for `float`.
+
+A struct is laid out in declaration order with C's padding, so it matches a C struct with the same fields. Two attributes change the layout:
+
+```
+@packed
+struct Header {
+    kind: u8
+    size: u32
+    magic: [u8; 4]
+}
+
+@align(64)
+struct Block {
+    @align(16) v: [f32; 4]
+}
+```
+
+- `@packed` removes the padding between fields. A field can then sit at any address, so it can only be a number, a `bool` or a fixed array of `u8`, `i8` or `bool`, and it cannot be a `mut` argument. It can still be read and assigned.
+- `@align(n)` on a struct or a field raises its alignment to `n` bytes, a power of two up to 4096. A smaller `n` than the type needs has no effect. The alignment holds everywhere a value lives, including in a `Vec`, a `Map` and a `Shared`.
+
 ### Type inference
 
 Inference flows from the context into an expression and never from later code:
@@ -584,7 +632,7 @@ Inference flows from the context into an expression and never from later code:
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
-- Modules, `extern` and `unsafe`.
+- Modules, raw pointers, `unsafe`, lending a `Vec` or `String` to C, callbacks from C, and calling Pithy from C.
 - Type parameters on a trait.
 
 ## Tests
@@ -600,6 +648,7 @@ The test runner compiles every program in `tests/cases`, builds the generated C 
 | `// expect: <text>` | The next line of standard output. |
 | `// trap: <text>` | The program traps on this line with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
 | `// error: <text>` | Compilation fails with a diagnostic containing this text. |
+| `// link: <inputs>` | C files next to the program, and flags such as `-lm`, to compile and link with it. |
 
 A file with `// error:` comments must produce exactly those diagnostics and no others.
 
