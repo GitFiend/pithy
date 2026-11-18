@@ -1,8 +1,8 @@
-struct Point { x: i32, y: i32 }
-struct Shared { x: i32 }                    // error: type `Shared` is already defined
-struct Weak { x: i32 }                      // error: type `Weak` is already defined
+struct Point { x: i64, y: i64 }
+struct Shared { x: i64 }                    // error: type `Shared` is already defined
+struct Weak { x: i64 }                      // error: type `Weak` is already defined
 
-fn area(p: Point): i32 { return p.x * p.y }
+fn area(p: Point): i64 { return p.x * p.y }
 
 fn keep(f: escaping fn()) {}
 
@@ -15,11 +15,11 @@ fn main() {
     p = shared(Point { x: 0, y: 0 })        // error: `p` is declared with `let`
     let w = weak(p)
     print(w.value.x)                        // error: a `Weak` has no field `value`; `upgrade` gives its `Shared`
-    let q: Shared<i32> = shared(true)       // error: expected `i32`, found `bool`
+    let q: Shared<i64> = shared(true)       // error: expected `i64`, found `bool`
     let u: Shared<Point> = upgrade(w)       // error: expected `Shared<Point>`, found `Option<Shared<Point>>`
-    let v = weak(1)                         // error: expected `Shared<T>`, found `i32`
+    let v = weak(1)                         // error: expected `Shared<T>`, found `i64`
     print(hash(p))                          // error: there is no function `hash` for a first argument of type `Shared<Point>`
-    var seen: Map<Shared<Point>, i32> = []
+    var seen: Map<Shared<Point>, i64> = []
     seen[p] = 1                             // error: `Shared<Point>` does not satisfy `Hash`
     print(w == w)                           // error: `==` cannot be applied to `Weak<Point>`
     for x of p {}                           // error: found `Shared<Point>`

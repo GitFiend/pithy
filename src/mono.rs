@@ -387,6 +387,8 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
         Operand::Bool(true)
     };
     body.push(stmt(StmtKind::Return(Some(result))));
+    // The `eq` and `hash` of a recursive type call themselves once per level.
+    body.insert(0, stmt(StmtKind::StackCheck));
     Func {
         name: if is_hash { "hash" } else { "eq" }.to_string(),
         span: Span { start: 0, end: 0 },

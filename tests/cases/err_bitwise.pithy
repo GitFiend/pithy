@@ -1,0 +1,11 @@
+const BAD = 1 << 64                     // error: a shift of an `i64` must be by 0 to 63 bits
+
+fn main() {
+    let x: u8 = 1
+    print(x << 8)                       // error: a shift of a `u8` must be by 0 to 7 bits
+    print(true & false)                 // error: `&` cannot be applied to `bool`
+    print(1.5 +% 2.0)                   // error: `+%` cannot be applied to `f64`
+    print(!"text")                      // error: `!` needs a `bool` or an integer, found `String`
+    let n: i64 = 3
+    print(x << n)                       // error: `<<` needs operands of the same type, found `u8` and `i64`
+}

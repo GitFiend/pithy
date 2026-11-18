@@ -1,0 +1,15 @@
+fn nothing() {}
+
+fn main() {
+    let a = if true { 1 } else { "one" }        // error: expected `i64`, found `String`
+    var n = 0
+    let b = if true { n = 1 } else { 2 }        // error: the last line of a branch that gives a value must be the value
+    let c = if true { nothing() } else { 2 }    // error: this call returns no value
+    let d = match Option.Some(1) {
+        Option.Some(x) => x
+        Option.None => true                     // error: expected `i64`, found `bool`
+    }
+    let e = match Option.Some(1) {              // error: `match` does not cover `Option.None`
+        Option.Some(x) => x
+    }
+}

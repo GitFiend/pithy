@@ -268,6 +268,19 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Cast(Box<Expr>, TypeExpr),
+    /// `if c { a } else { b }` used as a value: the last line of each branch
+    /// is the value it gives.
+    If {
+        cond: Box<Expr>,
+        then: Block,
+        els: Block,
+    },
+    /// `match x { ... }` used as a value, likewise.
+    Match {
+        scrutinee: Box<Expr>,
+        is_mut: bool,
+        arms: Vec<Arm>,
+    },
     /// `fn(a, mut b: T): R { ... }`: a closure. The types can be left out
     /// where the function it is passed to gives them.
     Closure {
@@ -311,6 +324,15 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    /// `+%`, `-%` and `*%`: arithmetic that wraps around instead of trapping.
+    WrapAdd,
+    WrapSub,
+    WrapMul,
 }
 
 impl BinOp {
@@ -329,7 +351,31 @@ impl BinOp {
             BinOp::Ge => ">=",
             BinOp::And => "&&",
             BinOp::Or => "||",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "^",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
+            BinOp::WrapAdd => "+%",
+            BinOp::WrapSub => "-%",
+            BinOp::WrapMul => "*%",
         }
+    }
+
+    /// The operators that work on the bits of integers, and the arithmetic
+    /// that wraps around. None of them can overflow.
+    pub fn is_bitwise(self) -> bool {
+        matches!(
+            self,
+            BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::Shl
+                | BinOp::Shr
+                | BinOp::WrapAdd
+                | BinOp::WrapSub
+                | BinOp::WrapMul
+        )
     }
 
     pub fn is_arithmetic(self) -> bool {

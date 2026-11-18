@@ -12,14 +12,15 @@ enum Shape {
 const PI: f32 = 3.14159
 
 // A `var` out here is a global, which every function can use.
-var areas: i32 = 0
+var areas: i64 = 0
 
-// Parameters are read-only borrows unless marked `mut`.
+// Parameters are read-only borrows unless marked `mut`. A `match` or an
+// `if` gives a value: the last line of the branch that runs.
 fn area(s: Shape): f32 {
     areas += 1
-    match s {
-        Shape.Circle(_, r) => { return PI * r * r }
-        Shape.Rect(a, b) => { return (b.x - a.x) * (b.y - a.y) }
+    return match s {
+        Shape.Circle(_, r) => PI * r * r
+        Shape.Rect(a, b) => (b.x - a.x) * (b.y - a.y)
     }
 }
 
@@ -30,8 +31,8 @@ fn scale(mut p: Point, k: f32) {
 }
 
 // `Vec<T>` is a growable array. Like everything else it is a value.
-fn largest(shapes: Vec<Shape>): Option<usize> {
-    var best: Option<usize> = Option.None
+fn largest(shapes: Vec<Shape>): Option<i64> {
+    var best: Option<i64> = Option.None
     var best_area: f32 = 0
     for i of 0..shapes.len {
         let a = area(shapes[i])
@@ -60,16 +61,16 @@ fn shift(mut points: Vec<Point>, dx: f32) {
 
 // A `String` is UTF-8 text. `+` joins two strings into a new one.
 fn describe(s: Shape): String {
-    match s {
-        Shape.Circle(_, _) => { return "a circle" }
-        Shape.Rect(_, _) => { return "a rectangle" }
+    return match s {
+        Shape.Circle(_, _) => "a circle"
+        Shape.Rect(_, _) => "a rectangle"
     }
 }
 
 // A `Map` finds a value by its key. After `else` comes the value to use for
 // a key that is missing, which is stored when the entry is changed in place.
-fn count_kinds(shapes: Vec<Shape>): Map<String, i32> {
-    var counts: Map<String, i32> = []
+fn count_kinds(shapes: Vec<Shape>): Map<String, i64> {
+    var counts: Map<String, i64> = []
     for s of shapes {
         counts[describe(s) else 0] += 1
     }
@@ -85,7 +86,7 @@ fn unwrap_or<T>(o: Option<T>, fallback: T): T {
 // The bound `T: Eq` lets the function compare values of type `T`. A type
 // satisfies `Eq` by having an `eq`, and nothing has to declare it. The
 // compiler writes `eq` for a struct such as `Point` from its fields.
-fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<usize> {
+fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<i64> {
     for i of 0..xs.len {
         if xs[i] == wanted { return Option.Some(i) }
     }

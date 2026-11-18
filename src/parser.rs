@@ -522,21 +522,7 @@ impl Parser {
                 }
             }
             Tok::Match => {
-                self.bump();
-                let is_mut = self.eat(&Tok::Mut);
-                let scrutinee = self.head_expr()?;
-                self.expect(Tok::LBrace)?;
-                let mut arms = Vec::new();
-                loop {
-                    self.skip_separators();
-                    if self.eat(&Tok::RBrace) {
-                        break;
-                    }
-                    let pat = self.pattern()?;
-                    self.expect(Tok::FatArrow)?;
-                    let body = self.block()?;
-                    arms.push(Arm { pat, body });
-                }
+                let (scrutinee, is_mut, arms) = self.match_parts()?;
                 StmtKind::Match {
                     scrutinee,
                     is_mut,
@@ -564,18 +550,30 @@ impl Parser {
             }
             _ => {
                 let target = self.expr()?;
+                let shr_eq = *self.peek() == Tok::Gt && self.joined(Tok::Ge);
                 let op = match self.peek() {
+                    _ if shr_eq => Some(Some(BinOp::Shr)),
                     Tok::Eq => Some(None),
                     Tok::PlusEq => Some(Some(BinOp::Add)),
                     Tok::MinusEq => Some(Some(BinOp::Sub)),
                     Tok::StarEq => Some(Some(BinOp::Mul)),
                     Tok::SlashEq => Some(Some(BinOp::Div)),
                     Tok::PercentEq => Some(Some(BinOp::Rem)),
+                    Tok::PlusPercentEq => Some(Some(BinOp::WrapAdd)),
+                    Tok::MinusPercentEq => Some(Some(BinOp::WrapSub)),
+                    Tok::StarPercentEq => Some(Some(BinOp::WrapMul)),
+                    Tok::AmpEq => Some(Some(BinOp::BitAnd)),
+                    Tok::PipeEq => Some(Some(BinOp::BitOr)),
+                    Tok::CaretEq => Some(Some(BinOp::BitXor)),
+                    Tok::ShlEq => Some(Some(BinOp::Shl)),
                     _ => None,
                 };
                 match op {
                     Some(op) => {
                         self.bump();
+                        if shr_eq {
+                            self.bump();
+                        }
                         let value = self.expr()?;
                         StmtKind::Assign { target, op, value }
                     }
@@ -653,6 +651,63 @@ impl Parser {
         Ok(StmtKind::If { cond, then, els })
     }
 
+    /// `match mut? scrutinee { pattern => body ... }`. An arm's body is a
+    /// block, or one expression, as in `Shape.Circle(r) => r * r`.
+    fn match_parts(&mut self) -> PResult<(Expr, bool, Vec<Arm>)> {
+        self.expect(Tok::Match)?;
+        let is_mut = self.eat(&Tok::Mut);
+        let scrutinee = self.head_expr()?;
+        self.expect(Tok::LBrace)?;
+        let saved = std::mem::replace(&mut self.no_struct_lit, false);
+        let mut arms = Vec::new();
+        loop {
+            self.skip_separators();
+            if self.eat(&Tok::RBrace) {
+                break;
+            }
+            let pat = self.pattern()?;
+            self.expect(Tok::FatArrow)?;
+            let body = if *self.peek() == Tok::LBrace {
+                self.block()?
+            } else {
+                let expr = self.expr()?;
+                let span = expr.span;
+                Block {
+                    stmts: vec![Stmt {
+                        kind: StmtKind::Expr(expr),
+                        span,
+                    }],
+                    span,
+                }
+            };
+            arms.push(Arm { pat, body });
+            if !matches!(self.peek(), Tok::Newline | Tok::Comma | Tok::RBrace) {
+                return self.unexpected("the end of the arm");
+            }
+        }
+        self.no_struct_lit = saved;
+        Ok((scrutinee, is_mut, arms))
+    }
+
+    /// `if c { a } else { b }` as a value, which needs the `else`.
+    fn if_expr(&mut self) -> PResult<ExprKind> {
+        let start = self.span();
+        let StmtKind::If { cond, then, els } = self.if_stmt()? else {
+            unreachable!()
+        };
+        let Some(els) = els else {
+            return Err(Diag::new(
+                self.span_from(start),
+                "an `if` that gives a value needs an `else`, for the value when the condition is false",
+            ));
+        };
+        Ok(ExprKind::If {
+            cond: Box::new(cond),
+            then,
+            els,
+        })
+    }
+
     fn pattern(&mut self) -> PResult<Pattern> {
         let start = self.span();
         let first = self.ident("a pattern")?;
@@ -706,10 +761,29 @@ impl Parser {
         self.binary(1)
     }
 
+    /// Whether the token after the current one starts where it ends, so
+    /// that the two were written as one: `>` and `>` are `>>`.
+    fn joined(&self, next: Tok) -> bool {
+        let (a, b) = (
+            &self.toks[self.pos],
+            &self.toks[(self.pos + 1).min(self.toks.len() - 1)],
+        );
+        b.tok == next && b.span.start == a.span.end
+    }
+
+    /// Operators bind as in Go: the bitwise ones that act like `*` with the
+    /// multiplications, those that act like `+` with the additions, and all
+    /// of them tighter than comparisons, so `a & mask == 0` needs no parentheses.
     fn binary(&mut self, min_prec: u8) -> PResult<Expr> {
         let mut lhs = self.cast()?;
         loop {
+            // `>>=` ends the expression: it is an assignment.
+            if *self.peek() == Tok::Gt && self.joined(Tok::Ge) {
+                break;
+            }
+            let shr = *self.peek() == Tok::Gt && self.joined(Tok::Gt);
             let (op, prec) = match self.peek() {
+                _ if shr => (BinOp::Shr, 5),
                 Tok::OrOr => (BinOp::Or, 1),
                 Tok::AndAnd => (BinOp::And, 2),
                 Tok::EqEq => (BinOp::Eq, 3),
@@ -720,15 +794,25 @@ impl Parser {
                 Tok::Ge => (BinOp::Ge, 3),
                 Tok::Plus => (BinOp::Add, 4),
                 Tok::Minus => (BinOp::Sub, 4),
+                Tok::PlusPercent => (BinOp::WrapAdd, 4),
+                Tok::MinusPercent => (BinOp::WrapSub, 4),
+                Tok::Pipe => (BinOp::BitOr, 4),
+                Tok::Caret => (BinOp::BitXor, 4),
                 Tok::Star => (BinOp::Mul, 5),
                 Tok::Slash => (BinOp::Div, 5),
                 Tok::Percent => (BinOp::Rem, 5),
+                Tok::StarPercent => (BinOp::WrapMul, 5),
+                Tok::Amp => (BinOp::BitAnd, 5),
+                Tok::Shl => (BinOp::Shl, 5),
                 _ => break,
             };
             if prec < min_prec {
                 break;
             }
-            let op_span = self.bump().span;
+            let mut op_span = self.bump().span;
+            if shr {
+                op_span = op_span.to(self.bump().span);
+            }
             let rhs = self.binary(prec + 1)?;
             let span = lhs.span.to(rhs.span);
             lhs = Expr {
@@ -886,6 +970,15 @@ impl Parser {
                     }
                 } else {
                     ExprKind::Name(name)
+                }
+            }
+            Tok::If => self.if_expr()?,
+            Tok::Match => {
+                let (scrutinee, is_mut, arms) = self.match_parts()?;
+                ExprKind::Match {
+                    scrutinee: Box::new(scrutinee),
+                    is_mut,
+                    arms,
                 }
             }
             Tok::Fn => {

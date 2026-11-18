@@ -1,4 +1,4 @@
-struct String { x: i32 }                // error: type `String` is already defined
+struct String { x: i64 }                // error: type `String` is already defined
 fn bump(mut b: u8) { b += 1 }
 
 fn main() {
@@ -7,16 +7,16 @@ fn main() {
     for mut b of s {}                   // error: cannot change the bytes of a `String` in place
     bump(mut s[0])                      // error: cannot mutably borrow a byte of a `String`
     s.push(65)                          // error: expected `Vec<T>`, found `String`
-    let n: i32 = s                      // error: expected `i32`, found `String`
-    let t: String = 5                   // error: expected `String`, found `i32`
+    let n: i64 = s                      // error: expected `i64`, found `String`
+    let t: String = 5                   // error: expected `String`, found `i64`
     print(s - s)                        // error: `-` cannot be applied to `String`
     print(s < s)                        // error: `<` cannot be applied to `String`
-    print(s + 1)                        // error: `+` needs operands of the same type, found `String` and `i32`
-    s += 1                              // error: expected `String`, found `i32`
+    print(s + 1)                        // error: `+` needs operands of the same type, found `String` and `i64`
+    s += 1                              // error: expected `String`, found `i64`
     let v: Vec<u8> = s                  // error: expected `Vec<u8>`, found `String`
-    let w = 5 as String                 // error: cannot convert `i32` to `String`
-    let ints: Vec<i32> = [1]
-    let x = ints as String              // error: cannot convert `Vec<i32>` to `String`
+    let w = 5 as String                 // error: cannot convert `i64` to `String`
+    let ints: Vec<i64> = [1]
+    let x = ints as String              // error: cannot convert `Vec<i64>` to `String`
     let fixed = "ro"
     fixed += "x"                        // error: `fixed` is declared with `let`
     for b of s {

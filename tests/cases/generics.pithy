@@ -5,8 +5,8 @@
 struct Pair<A, B> { first: A, second: B }
 
 // These share a readable C name with a generic instance; the emitter must keep them apart.
-struct Option_i32 { value: i32 }
-fn twice__i32(x: i32): i32 { return x * 2 }
+struct Option_i32 { value: i64 }
+fn twice__i32(x: i64): i64 { return x * 2 }
 
 fn unwrap_or<T>(o: Option<T>, fallback: T): T {
     let Option.Some(value) = o else { return fallback }
@@ -47,7 +47,7 @@ fn or_first<T>(o: Option<T>, xs: [T; 3]): T {
     return unwrap_or(o, unwrap_or(first(xs), xs[1]))
 }
 
-fn find(xs: [i32; 4], wanted: i32): Option<usize> {
+fn find(xs: [i64; 4], wanted: i64): Option<i64> {
     for i of 0..xs.len {
         if xs[i] == wanted { return Option.Some(i) }
     }
@@ -58,7 +58,7 @@ fn main() {
     let some = Option.Some(5)
     print(unwrap_or(some, 0))                   // expect: 5
     print(some.unwrap_or(0))                    // expect: 5
-    let nothing: Option<i32> = Option.None
+    let nothing: Option<i64> = Option.None
     print(nothing.unwrap_or(7))                 // expect: 7
     print(is_some(nothing))                     // expect: false
 
@@ -81,7 +81,7 @@ fn main() {
 
     let nested = Option.Some(Option.Some(3))
     print(unwrap_or(unwrap_or(nested, Option.None), 0))     // expect: 3
-    var slot: Option<Option<i32>> = Option.Some(Option.None)
+    var slot: Option<Option<i64>> = Option.Some(Option.None)
     print(is_some(unwrap_or(slot, Option.Some(1))))         // expect: false
     slot = Option.None
     print(is_some(slot))                                    // expect: false
@@ -89,13 +89,13 @@ fn main() {
     print(unwrap_or(find([4, 5, 6, 7], 6), 99))  // expect: 2
     print(is_some(find([4, 5, 6, 7], 1)))        // expect: false
 
-    let no: Option<i32> = none()
+    let no: Option<i64> = none()
     print(or_first(no, [7, 8, 9]))              // expect: 7
     print(or_first(Option.Some(1), [7, 8, 9]))  // expect: 1
 
     let pairs = [twice(1), twice(2)]
     print(pairs[1].second)                      // expect: 2
-    let mixed: Pair<[i32; 2], Option<f32>> = Pair { first: [1, 2], second: Option.Some(1) }
+    let mixed: Pair<[i64; 2], Option<f32>> = Pair { first: [1, 2], second: Option.Some(1) }
     print(mixed.first[1])                       // expect: 2
     print(unwrap_or(mixed.second, 0) / 2)       // expect: 0.5
 

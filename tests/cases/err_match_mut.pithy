@@ -1,11 +1,11 @@
 enum Shape {
-    Circle(i32)
+    Circle(i64)
     Empty
 }
 
 fn make(): Shape { return Shape.Empty }
 
-fn bump(mut n: i32) { n += 1 }
+fn bump(mut n: i64) { n += 1 }
 
 fn main() {
     let fixed = Shape.Circle(1)
@@ -40,5 +40,5 @@ fn main() {
         }
     }
     var n = 1
-    match mut n { _ => {} }                 // error: `match` needs an enum value, found `i32`
+    match mut n { _ => {} }                 // error: `match` needs an enum value, found `i64`
 }

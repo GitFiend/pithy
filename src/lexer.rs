@@ -68,6 +68,22 @@ pub enum Tok {
     Bang,
     AndAnd,
     OrOr,
+    Amp,
+    Pipe,
+    Caret,
+    /// `<<`. A `>>` is two `>` tokens, which the parser joins, because one
+    /// can also close two type argument lists, as in `Vec<Vec<u8>>`.
+    Shl,
+    PlusPercent,
+    MinusPercent,
+    StarPercent,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    ShlEq,
+    PlusPercentEq,
+    MinusPercentEq,
+    StarPercentEq,
     PlusEq,
     MinusEq,
     StarEq,
@@ -103,6 +119,17 @@ const KEYWORDS: &[(&str, Tok)] = &[
 
 /// Longest first, so `==` wins over `=`.
 const PUNCT: &[(&str, Tok)] = &[
+    ("<<=", Tok::ShlEq),
+    ("+%=", Tok::PlusPercentEq),
+    ("-%=", Tok::MinusPercentEq),
+    ("*%=", Tok::StarPercentEq),
+    ("<<", Tok::Shl),
+    ("+%", Tok::PlusPercent),
+    ("-%", Tok::MinusPercent),
+    ("*%", Tok::StarPercent),
+    ("&=", Tok::AmpEq),
+    ("|=", Tok::PipeEq),
+    ("^=", Tok::CaretEq),
     ("==", Tok::EqEq),
     ("!=", Tok::NotEq),
     ("<=", Tok::Le),
@@ -135,6 +162,9 @@ const PUNCT: &[(&str, Tok)] = &[
     ("/", Tok::Slash),
     ("%", Tok::Percent),
     ("!", Tok::Bang),
+    ("&", Tok::Amp),
+    ("|", Tok::Pipe),
+    ("^", Tok::Caret),
 ];
 
 impl Tok {
@@ -320,16 +350,21 @@ fn lex_number(src: &str, i: &mut usize) -> Result<Tok, String> {
     let start = *i;
     let digit_at = |k: usize| b.get(k).is_some_and(|c| c.is_ascii_digit());
 
-    if b[*i] == b'0' && matches!(b.get(*i + 1), Some(b'x' | b'X')) {
+    if b[*i] == b'0' && matches!(b.get(*i + 1), Some(b'x' | b'X' | b'b' | b'B')) {
+        let (radix, what) = if matches!(b[*i + 1], b'x' | b'X') {
+            (16, "hexadecimal")
+        } else {
+            (2, "binary")
+        };
         *i += 2;
         let digits_start = *i;
         while *i < b.len() && (b[*i].is_ascii_alphanumeric() || b[*i] == b'_') {
             *i += 1;
         }
         let digits = src[digits_start..*i].replace('_', "");
-        return u64::from_str_radix(&digits, 16)
+        return u64::from_str_radix(&digits, radix)
             .map(Tok::Int)
-            .map_err(|_| "invalid hexadecimal literal".to_string());
+            .map_err(|_| format!("invalid {what} literal"));
     }
 
     let mut is_float = false;

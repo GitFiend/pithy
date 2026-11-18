@@ -1,16 +1,16 @@
 // A global can hold a function, which is called by the global's name.
 struct Hooks { before: fn(), after: fn() }
 
-var calls: i32 = 0
-var step: fn(i32): i32 = fn(x) { return x }
+var calls: i64 = 0
+var step: fn(i64): i64 = fn(x) { return x }
 var hooks: Hooks = Hooks { before: fn() {}, after: fn() { calls += 100 } }
 
-fn run(x: i32): i32 {
+fn run(x: i64): i64 {
     calls += 1
     return step(x)
 }
 
-fn replace_itself(x: i32): i32 {
+fn replace_itself(x: i64): i64 {
     // The function that is running stays alive after the global lets go of it.
     step = fn(x) { return x + 1 }
     return x * 3
@@ -36,11 +36,11 @@ fn main() {
 
 // A function may have the name of the one the compiler writes for globals,
 // and a generic function uses a global like any other.
-fn globals(): i32 {
+fn globals(): i64 {
     return calls
 }
 
-fn tally<T>(items: Vec<T>): i32 {
+fn tally<T>(items: Vec<T>): i64 {
     for _ of items { calls += 1 }
     each_of(items, fn(x) { calls += 1 })
     return globals()

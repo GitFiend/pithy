@@ -1,8 +1,8 @@
-struct Pair { a: i32, b: i32 }
+struct Pair { a: i64, b: i64 }
 
 var pair: Pair = Pair { a: 1, b: 2 }
 
-fn swap(mut x: i32, mut y: i32) {
+fn swap(mut x: i64, mut y: i64) {
     let t = x
     x = y
     y = t

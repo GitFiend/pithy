@@ -1,7 +1,5 @@
 // `Option<T>` comes from the prelude.
 struct Pair<A, B> { first: A, second: B }
-struct Chain<T> { next: Option<Chain<T>> }          // error: type `Chain` contains itself by value
-struct Grow<T> { next: Option<Grow<[T; 2]>> }       // error: type `Grow` contains itself by value
 struct Twin<T, T> { a: T }                          // error: duplicate type parameter `T`
 
 fn none<T>(): Option<T> { return Option.None }
@@ -17,12 +15,15 @@ fn main() {
     let a = Option.None                             // error: cannot infer the type parameter `T` of `Option.None`
     let b = none()                                  // error: cannot infer the type parameter `T` of `none`
     let c: Option = Option.Some(1)                  // error: `Option` takes 1 type argument(s), but 0 were given
-    let d: Pair<i32> = Pair { first: 1, second: 2 } // error: `Pair` takes 2 type argument(s), but 1 were given
-    let e: Option<i32> = Option.Some(true)          // error: expected `i32`, found `bool`
-    let f = same(1, true)                           // error: 22:21: error: expected `i32`, found `bool`
-    let g: Option<i32> = Pair { first: 1, second: 2 }   // error: expected `Option<i32>`, found `Pair<i32, i32>`
+    let d: Pair<i64> = Pair { first: 1, second: 2 } // error: `Pair` takes 2 type argument(s), but 1 were given
+    let e: Option<i64> = Option.Some(true)          // error: expected `i64`, found `bool`
+    let f = same(1, true)                           // error: 20:21: error: expected `i64`, found `bool`
+    let g: Option<i64> = Pair { first: 1, second: 2 }   // error: expected `Option<i64>`, found `Pair<i64, i64>`
     let h: T = 1                                    // error: unknown type `T`
     let i = same(nothing(), 1)                      // error: expected `T`, but this call returns no value
-    let j: Option<i32> = same(Option.Some(1), 2)    // error: expected `Option<i32>`, found `i32`
-    print(Option.Some(1))                           // error: `print` takes a number, a bool or a `String`, found `Option<i32>`
+    let j: Option<i64> = same(Option.Some(1), 2)    // error: expected `Option<i64>`, found `i64`
+    print(Option.Some(1))                           // error: `print` takes a number, a bool or a `String`, found `Option<i64>`
 }
+
+struct Grow<T> { v: T, next: Option<Grow<[T; 2]>> }     // error: type `Grow` holds itself with ever larger type arguments
+struct Spread<T> { v: T, kids: Vec<Spread<Option<T>>> } // error: type `Spread` holds itself with ever larger type arguments

@@ -4,16 +4,49 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 
 _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 
 // A trap ends the program at once, without running exit handlers.
 static _Noreturn void pithy_trap(const char *what, int line) {
     fflush(stdout);
-    fprintf(stderr, "trap: %s at %s:%d\n", what, PITHY_FILE, line);
+    // Code the compiler wrote, such as a derived `eq`, has no line of its own.
+    if (line > 0) {
+        fprintf(stderr, "trap: %s at %s:%d\n", what, PITHY_FILE, line);
+    } else {
+        fprintf(stderr, "trap: %s in %s\n", what, PITHY_FILE);
+    }
     fflush(stderr);
     _Exit(101);
 }
+
+// The lowest address a function's frame may start at. Below it, a call could
+// run off the end of the stack, so each function checks on entry and traps
+// first. The margin leaves room for the frames of C library calls and of the
+// trap itself. Zero until `main` sets it, which turns the check off.
+static uintptr_t pithy_stack_limit;
+
+static void pithy_stack_init(void) {
+    const uintptr_t margin = 256 * 1024;
+    uintptr_t size = 8 * 1024 * 1024;
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+        size = (uintptr_t)rl.rlim_cur;
+    }
+    // Room for the frames above `main`: the arguments, the environment and
+    // the C start-up code.
+    uintptr_t top = (uintptr_t)__builtin_frame_address(0);
+    if (size > 4 * margin && top > size) pithy_stack_limit = top - size + 2 * margin;
+}
+
+// A trap that a recursion too deep for the stack ends in. Stacks grow down
+// on every target the compiler supports.
+#define PITHY_STACK_CHECK(line)                                                   \
+    do {                                                                          \
+        if (__builtin_expect((uintptr_t)__builtin_frame_address(0) < pithy_stack_limit, 0)) \
+            pithy_trap("stack overflow", line);                                   \
+    } while (0)
 
 static _Noreturn void pithy_out_of_memory(void) {
     fflush(stdout);

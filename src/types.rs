@@ -94,7 +94,9 @@ pub enum Ty {
     Str,
     /// A hash table from keys to values: a handle to a reference-counted table.
     Map(Rc<Ty>, Rc<Ty>),
-    /// One value stored out of line: a handle to a reference-counted box.
+    /// One value stored out of line: a handle to a reference-counted,
+    /// copy-on-write box. The compiler keeps a field or payload in one when
+    /// its type reaches the type it is part of; programs cannot name it.
     Rc(Rc<Ty>),
     /// One value that every copy of the handle reaches: a handle to a
     /// reference-counted box that also records whether it is being changed.
@@ -405,7 +407,9 @@ impl TypeTable {
             Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
             Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
             Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
-            Ty::Rc(inner) => format!("Rc<{}>", self.name(inner)),
+            // The box of a field through which a type reaches itself,
+            // which the program never sees.
+            Ty::Rc(inner) => self.name(inner),
             Ty::Shared(inner) => format!("Shared<{}>", self.name(inner)),
             Ty::Weak(inner) => format!("Weak<{}>", self.name(inner)),
             Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),

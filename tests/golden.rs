@@ -94,9 +94,14 @@ fn run_case(path: &Path) -> Result<(), String> {
         [] if run.status.success() => Ok(()),
         [] => Err(format!("exited with {}\n{stderr}", run.status)),
         [trap] => {
-            // The trap comment sits on the line that must be reported.
+            // The trap comment sits on the line that must be reported. Code
+            // the compiler wrote has no line, and its traps end with `in`.
             let line = src.lines().position(|l| l.contains("// trap:")).unwrap() + 1;
-            let wanted = format!("trap: {trap} {name}:{line}\n");
+            let wanted = if trap.ends_with(" in") {
+                format!("trap: {trap} {name}\n")
+            } else {
+                format!("trap: {trap} {name}:{line}\n")
+            };
             if run.status.code() == Some(101) && stderr == wanted {
                 Ok(())
             } else {

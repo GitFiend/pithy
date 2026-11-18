@@ -1,7 +1,7 @@
 // Ownership along every kind of control-flow path, and through generic code.
-struct Bag { items: Vec<i32>, name: i32 }
+struct Bag { items: Vec<i64>, name: i64 }
 
-fn make(n: i32): Vec<i32> {
+fn make(n: i64): Vec<i64> {
     return [n, n + 1]
 }
 
@@ -18,7 +18,7 @@ fn or<T>(o: Option<T>, fallback: T): T {
     }
 }
 
-fn pick(flag: bool): Vec<i32> {
+fn pick(flag: bool): Vec<i64> {
     let x = make(1)
     let y = x
     if flag {
@@ -27,7 +27,7 @@ fn pick(flag: bool): Vec<i32> {
     return y
 }
 
-fn first_big(lists: Vec<Vec<i32>>, limit: i32): Vec<i32> {
+fn first_big(lists: Vec<Vec<i64>>, limit: i64): Vec<i64> {
     var i = 0
     while i < 10 && lists[0].len > 0 {
         let candidate = make(i)
@@ -41,7 +41,7 @@ fn first_big(lists: Vec<Vec<i32>>, limit: i32): Vec<i32> {
     return []
 }
 
-fn bump_until(mut v: Vec<i32>, stop: i32): bool {
+fn bump_until(mut v: Vec<i64>, stop: i64): bool {
     for mut x of v {
         if x == stop { return true }
         x += 1
@@ -49,7 +49,7 @@ fn bump_until(mut v: Vec<i32>, stop: i32): bool {
     return false
 }
 
-fn drain(mut bag: Bag): i32 {
+fn drain(mut bag: Bag): i64 {
     var total = 0
     while bag.items.len > 0 {
         let Option.Some(x) = bag.items.pop() else { break }
@@ -69,17 +69,17 @@ fn main() {
     var b = make(10)
     swap(mut a, mut b)
     print(a[0])                             // expect: 10
-    var grid: Vec<Vec<i32>> = [make(5), make(7)]
+    var grid: Vec<Vec<i64>> = [make(5), make(7)]
     swap(mut grid[0], mut b)
     print(grid[0][0])                       // expect: 1
     print(b[0])                             // expect: 5
 
     print(or(Option.Some(make(3)), [])[1])  // expect: 4
-    let none: Option<Vec<i32>> = Option.None
+    let none: Option<Vec<i64>> = Option.None
     print(or(none, make(8))[0])             // expect: 8
 
     var v = make(1)
-    v.push(v.len as i32)
+    v.push(v.len as i64)
     v[v.len - 1] += 40
     v[0] = v[2]
     print(v[0])                             // expect: 42
@@ -116,14 +116,14 @@ fn main() {
 }
 
 // Every arm leaves the function while the matched temporary is still owned.
-fn matched(lists: Vec<Vec<i32>>): usize {
+fn matched(lists: Vec<Vec<i64>>): i64 {
     match lists.first_or_none() {
         Option.Some(list) => { return list.len }
         Option.None => { return 0 }
     }
 }
 
-fn first_or_none(lists: Vec<Vec<i32>>): Option<Vec<i32>> {
+fn first_or_none(lists: Vec<Vec<i64>>): Option<Vec<i64>> {
     if lists.len == 0 { return Option.None }
     return Option.Some(lists[0])
 }

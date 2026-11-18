@@ -143,6 +143,15 @@ pub enum StmtKind {
     /// if it already is. The local is a `guard`; the mark lasts until it is
     /// dropped, and until then every other use of the box traps.
     Lock(LocalId),
+    /// Declares the local without a value. It is the value of an `if` or a
+    /// `match`, and the statement after this one gives it one on every path
+    /// that does not leave, with `Init`.
+    Declare(LocalId),
+    /// Gives a local from `Declare` its value. Nothing is released: it had none.
+    Init(LocalId, Operand),
+    /// Traps if the stack is close to running out. Each function starts with
+    /// one, so recursion that goes too deep traps instead of crashing.
+    StackCheck,
     /// Gives a global its first value. Nothing is released: it had none.
     GlobalInit(GlobalId, Operand),
     /// Added by the ownership pass: one more owner of the local's heap data.

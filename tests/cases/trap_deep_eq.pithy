@@ -1,0 +1,15 @@
+// The `eq` the compiler writes for a recursive type calls itself once per
+// level, so comparing two very long lists runs out of stack and traps.
+enum List {
+    Cons(i64, List)
+    Nil
+}
+
+fn main() {
+    var a = List.Nil
+    for i of 0..10000000 {
+        a = List.Cons(i, a)
+    }
+    let b = a
+    print(a == b)                   // trap: stack overflow in
+}

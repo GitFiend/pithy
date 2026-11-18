@@ -1,8 +1,8 @@
 // `Option<T>` and the traits `Eq` and `Hash` come from the prelude.
-struct Point { x: i32, y: i32 }
-struct Plain { n: i32 }
-struct Odd { n: i32 }
-struct Holder { odd: Odd, n: i32 }
+struct Point { x: i64, y: i64 }
+struct Plain { n: i64 }
+struct Odd { n: i64 }
+struct Holder { odd: Odd, n: i64 }
 struct Reading { value: f64 }
 struct Cell<T> { value: T }
 
@@ -14,16 +14,16 @@ trait Shape {
 }
 trait Shape {}                                      // error: trait `Shape` is already defined
 trait Grow { fn grow(mut x: Self) }
-trait OddEq { fn eq(a: Self, b: i32): bool }
+trait OddEq { fn eq(a: Self, b: i64): bool }
 
 fn eq(a: Point, b: Point): bool { return a.x == b.x }
 fn eq(a: Point, b: Point): bool { return true }     // error: function `eq` is already defined for `Point`
-fn eq(a: i32, b: i32): bool { return true }         // error: function `eq` is already defined for `i32`
+fn eq(a: i64, b: i64): bool { return true }         // error: function `eq` is already defined for `i64`
 fn hash(s: String): u64 { return 0 }                // error: function `hash` is already defined for `String`
 fn eq<T>(a: T, b: T): bool { return true }          // error: function `eq` is already defined; functions can share a name only when their first parameters have different types
 fn eq<T: Eq>(a: Option<T>, b: Option<T>): bool { return true }
-fn eq(a: Option<i32>, b: Option<i32>): bool { return true }     // error: function `eq` is already defined for `Option`
-fn eq(a: Odd, b: i32): bool { return true }
+fn eq(a: Option<i64>, b: Option<i64>): bool { return true }     // error: function `eq` is already defined for `Option`
+fn eq(a: Odd, b: i64): bool { return true }
 fn hash(mut o: Odd): u64 { return 0 }
 fn grow(x: Plain) {}
 fn twice() {}
@@ -49,8 +49,8 @@ fn cells<T>(a: Cell<T>, b: Cell<T>): bool {
 
 fn only_eq<T: Eq>(a: T, b: T): bool {
     needs_both(a)                                   // error: `T` does not satisfy `Hash`: none of its bounds requires `fn hash(x: T): u64`
-    let n: i32 = eq(a, b)                           // error: expected `i32`, found `bool`
-    eq(a, 1)                                        // error: expected `T`, found `i32`
+    let n: i64 = eq(a, b)                           // error: expected `i64`, found `bool`
+    eq(a, 1)                                        // error: expected `T`, found `i64`
     eq(a)                                           // error: `eq` takes 2 argument(s), but 1 were given
     return a != b
 }
@@ -64,7 +64,7 @@ check Option<Odd>: Eq                               // error: `Option<Odd>` does
 // A derived `eq` or `hash` needs one from every member.
 check Holder: Eq                                    // error: `Holder` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature
 check Vec<[Reading; 2]>: Hash                       // error: `Vec<[Reading; 2]>` does not satisfy `Hash`: `[Reading; 2]` does not satisfy `Hash`: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-check Plain: OddEq                                  // error: `Plain` does not satisfy `OddEq`: its `eq` does not have the signature `fn eq(a: Plain, b: i32): bool`
+check Plain: OddEq                                  // error: `Plain` does not satisfy `OddEq`: its `eq` does not have the signature `fn eq(a: Plain, b: i64): bool`
 check Point: Nothing                                // error: unknown trait `Nothing`
 check Option: Eq                                    // error: `Option` takes 1 type argument(s), but 0 were given
 
@@ -80,7 +80,7 @@ fn main() {
     let odd = Odd { n: 1 }
     print(odd != odd)                               // error: `!=` needs `fn eq(a: Odd, b: Odd): bool`, but the `eq` for `Odd` has a different signature
     needs_both(1.5)                                 // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-    print(area(1))                                  // error: there is no function `area` for a first argument of type `i32`
+    print(area(1))                                  // error: there is no function `area` for a first argument of type `i64`
     print(hash())                                   // error: `hash` is chosen by the type of its first argument, so it needs one
-    print(eq(1, true))                              // error: expected `i32`, found `bool`
+    print(eq(1, true))                              // error: expected `i64`, found `bool`
 }

@@ -1,9 +1,9 @@
 // `Weak<T>` reaches the box of a `Shared<T>` without keeping its value alive.
 struct Node { name: String, parent: Option<Weak<Node>>, kids: Vec<Shared<Node>> }
 
-struct Link { value: i32, next: Option<Shared<Link>> }
+struct Link { value: i64, next: Option<Shared<Link>> }
 
-struct Cache { last: Weak<i32> }
+struct Cache { last: Weak<i64> }
 
 fn add_kid(parent: Shared<Node>, name: String): Shared<Node> {
     let kid = shared(Node { name: name, parent: Option.Some(weak(parent)), kids: [] })
@@ -22,7 +22,7 @@ fn orphan(): Shared<Node> {
     return add_kid(root, "kid")
 }
 
-fn alive(w: Weak<i32>): bool {
+fn alive(w: Weak<i64>): bool {
     match upgrade(w) {
         Option.Some(_) => { return true }
         Option.None => { return false }

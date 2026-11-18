@@ -1,8 +1,8 @@
 // Maps in generic code, keys with their own `eq` and `hash`, and `==` on maps.
-struct Word { text: String, uses: i32 }
-struct Cache { hits: i32 }
+struct Word { text: String, uses: i64 }
+struct Cache { hits: i64 }
 struct Wave { height: f32 }
-struct Index { by_name: Map<String, i32>, size: i32 }
+struct Index { by_name: Map<String, i64>, size: i64 }
 
 enum Colour {
     Red
@@ -15,8 +15,8 @@ fn eq(a: Word, b: Word): bool { return a.text == b.text }
 fn hash(w: Word): u64 { return hash(w.text) }
 
 // `get`, `has` and `remove` can be defined for other types.
-fn get(c: Cache, key: i32): i32 { return key + c.hits }
-fn remove(mut c: Cache, key: i32) { c.hits -= key }
+fn get(c: Cache, key: i64): i64 { return key + c.hits }
+fn remove(mut c: Cache, key: i64) { c.hits -= key }
 
 trait Key {
     fn hash(k: Self): u64
@@ -24,7 +24,7 @@ trait Key {
 }
 
 trait Lookup {
-    fn has(c: Self, key: i32): bool
+    fn has(c: Self, key: i64): bool
 }
 
 fn invert<K: Eq + Hash, V: Eq + Hash>(m: Map<K, V>): Map<V, K> {
@@ -35,8 +35,8 @@ fn invert<K: Eq + Hash, V: Eq + Hash>(m: Map<K, V>): Map<V, K> {
     return out
 }
 
-fn tally<T: Key>(items: Vec<T>): Map<T, i32> {
-    var counts: Map<T, i32> = []
+fn tally<T: Key>(items: Vec<T>): Map<T, i64> {
+    var counts: Map<T, i64> = []
     for item of items {
         counts[item else 0] += 1
     }
@@ -48,7 +48,7 @@ fn value_or<K: Key, V>(m: Map<K, V>, key: K, fallback: V): V {
 }
 
 // No bound is needed where no key is looked up.
-fn size<K, V>(m: Map<K, V>): usize {
+fn size<K, V>(m: Map<K, V>): i64 {
     return m.len
 }
 
@@ -60,7 +60,7 @@ fn values<K, V>(m: Map<K, V>): Vec<V> {
     return out
 }
 
-fn any<L: Lookup>(c: L, keys: Vec<i32>): bool {
+fn any<L: Lookup>(c: L, keys: Vec<i64>): bool {
     for k of keys {
         if c.has(k) { return true }
     }
@@ -81,7 +81,7 @@ fn main() {
     print(value_or(letters, "b", 0))                // expect: 1
 
     // The map keeps the key it has when an equal one is stored again.
-    var words: Map<Word, i32> = []
+    var words: Map<Word, i64> = []
     words[Word { text: "hi", uses: 1 }] = 10
     words[Word { text: "hi", uses: 2 }] = 20
     print(words.len)                                // expect: 1
@@ -107,7 +107,7 @@ fn main() {
     print(big[18446744073709551615])                // expect: -1
 
     // A map with a key type that has no `hash` can exist, but not be searched.
-    let waves: Map<Wave, i32> = []
+    let waves: Map<Wave, i64> = []
     print(size(waves))                              // expect: 0
     print(values(waves).len)                        // expect: 0
     print(values(ages).len)                         // expect: 2
@@ -124,7 +124,7 @@ fn main() {
     b.remove(1)
     b[3] = "y"
     print(a == b)                                   // expect: false
-    let no_entries: Map<i32, String> = []
+    let no_entries: Map<i64, String> = []
     a.remove(2)
     print(a == no_entries)                          // expect: true
     let i = Index { by_name: ["a": 1], size: 1 }
@@ -144,8 +144,8 @@ fn main() {
     print(any([7: 0], [1, 2]))                      // expect: false
 }
 
-check Map<String, i32>: Eq + Lookup2
+check Map<String, i64>: Eq + Lookup2
 trait Lookup2 {
-    fn get(m: Self, key: String): Option<i32>
-    fn remove(mut m: Self, key: String): Option<i32>
+    fn get(m: Self, key: String): Option<i64>
+    fn remove(mut m: Self, key: String): Option<i64>
 }

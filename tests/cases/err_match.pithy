@@ -19,7 +19,7 @@ fn main() {
         _ => {}
         Shape.Empty => {}           // error: this arm is unreachable: it follows a `_` arm
     }
-    match 5 {                       // error: `match` needs an enum value, found `i32`
+    match 5 {                       // error: `match` needs an enum value, found `i64`
         _ => {}
     }
     let Shape.Circle(r) = s else {  // error: must end with `return`, `break` or `continue`

@@ -4,30 +4,30 @@
 struct Shelf { label: String, books: Map<String, Vec<String>> }
 
 enum Slot {
-    Full(Vec<i32>)
+    Full(Vec<i64>)
     Free
 }
 
-fn make(n: i32): Map<String, Vec<i32>> {
+fn make(n: i64): Map<String, Vec<i64>> {
     return ["a": [n], "b": [n, n]]
 }
 
-fn keep(m: Map<String, Vec<i32>>): Map<String, Vec<i32>> {
+fn keep(m: Map<String, Vec<i64>>): Map<String, Vec<i64>> {
     return m
 }
 
-fn add(mut m: Map<String, Vec<i32>>, key: String, x: i32) {
+fn add(mut m: Map<String, Vec<i64>>, key: String, x: i64) {
     m[key else []].push(x)
 }
 
-fn first(m: Map<String, Vec<i32>>, key: String): Option<i32> {
+fn first(m: Map<String, Vec<i64>>, key: String): Option<i64> {
     let Option.Some(list) = m.get(key) else { return Option.None }
     if list.len == 0 { return Option.None }
     return Option.Some(list[0])
 }
 
-fn drain(mut m: Map<i32, String>): usize {
-    var bytes: usize = 0
+fn drain(mut m: Map<i64, String>): i64 {
+    var bytes: i64 = 0
     for i of 0..100 {
         let Option.Some(text) = m.remove(i) else { continue }
         bytes += text.len
@@ -35,7 +35,7 @@ fn drain(mut m: Map<i32, String>): usize {
     return bytes
 }
 
-fn sides(m: Map<i32, Slot>, key: i32): usize {
+fn sides(m: Map<i64, Slot>, key: i64): i64 {
     match m[key else Slot.Free] {
         Slot.Full(points) => { return points.len }
         Slot.Free => { return 0 }
@@ -99,7 +99,7 @@ fn more() {
     print(names["new"])                 // expect: started
 
     // Removing from a shared map leaves the other side whole.
-    var texts: Map<i32, String> = []
+    var texts: Map<i64, String> = []
     for i of 0..40 {
         texts[i] = "text"
     }
@@ -126,20 +126,20 @@ fn more() {
     var shelves: Vec<Shelf> = [shelf, copy]
     shelves[0].books["sf"] = []
     print(shelves[1].books["sf"].len)   // expect: 2
-    var slots: Map<i32, Slot> = [1: Slot.Full([1, 2, 3])]
+    var slots: Map<i64, Slot> = [1: Slot.Full([1, 2, 3])]
     print(sides(slots, 1))              // expect: 3
     print(sides(slots, 2))              // expect: 0
     slots[1] = Slot.Free
     print(sides(slots, 1))              // expect: 0
 
     // Loops: copies of the entries, or the values themselves.
-    var lists: Map<String, Vec<i32>> = ["a": [1], "b": [2, 3]]
+    var lists: Map<String, Vec<i64>> = ["a": [1], "b": [2, 3]]
     let saved = lists
     var total = 0
     for key, value of lists {
         let kept = value
         if key == "zzz" { break }
-        total += kept.len as i32
+        total += kept.len as i64
     }
     for _, mut value of lists {
         value.push(0)
@@ -162,5 +162,5 @@ fn more() {
     for key, value of saved {
         if value.len > 0 { break }
     }
-    let unused: Map<String, Vec<i32>> = ["k": []]
+    let unused: Map<String, Vec<i64>> = ["k": []]
 }

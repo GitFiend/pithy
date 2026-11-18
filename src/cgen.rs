@@ -155,7 +155,7 @@ pub fn emit(program: &Program, file: &str) -> String {
         g.out.push_str("}\n");
     }
     let main = &g.fn_names[program.main];
-    let mut text = "\nint main(void) {\n".to_string();
+    let mut text = "\nint main(void) {\n    pithy_stack_init();\n".to_string();
     if let Some(init) = program.init {
         writeln!(text, "    {}();", g.fn_names[init]).unwrap();
     }
@@ -1637,6 +1637,22 @@ static void {check}({n} s, int line) {{
                 let text = format!("{} *{} = &{target};", self.c_type(&ty), local_name(f, *id));
                 self.line(indent, &text);
             }
+            StmtKind::Declare(id) => {
+                // Zeroed, so the C compiler sees a value on every path.
+                let name = local_name(f, *id);
+                let text = format!(
+                    "{} {name}; memset(&{name}, 0, sizeof {name});",
+                    self.c_type(&f.locals[*id].ty)
+                );
+                self.line(indent, &text);
+            }
+            StmtKind::Init(id, value) => {
+                let text = format!("{} = {};", local_name(f, *id), operand(f, value));
+                self.line(indent, &text);
+            }
+            StmtKind::StackCheck => {
+                self.line(indent, &format!("PITHY_STACK_CHECK({});", s.line));
+            }
             StmtKind::GlobalInit(id, value) => {
                 let text = format!("{}.value = {};", self.global_names[*id], operand(f, value));
                 self.line(indent, &text);
@@ -1823,6 +1839,33 @@ static void {check}({n} s, int line) {{
                     }
                 }
             }
+            // Each is worked out on 64 unsigned bits, where nothing is
+            // undefined, and cut back to the type: the low bits are the same.
+            Rvalue::Bin(bin, a, b, Ty::Int(t)) if bin.is_bitwise() => {
+                let (a, b) = (op(a), op(b));
+                let wide = |x: &str| format!("(uint64_t){x}");
+                match bin {
+                    BinOp::Shl | BinOp::Shr => {
+                        self.line(
+                            indent,
+                            &format!(
+                                "if ((uint64_t){b} >= {}) pithy_trap(\"shift out of range\", {line});",
+                                t.bits()
+                            ),
+                        );
+                        if *bin == BinOp::Shl {
+                            format!("({c_ty})({} << {b})", wide(&a))
+                        } else {
+                            // Arithmetic for a signed type: the sign is kept.
+                            format!("({c_ty})({a} >> {b})")
+                        }
+                    }
+                    BinOp::WrapAdd => format!("({c_ty})({} + {})", wide(&a), wide(&b)),
+                    BinOp::WrapSub => format!("({c_ty})({} - {})", wide(&a), wide(&b)),
+                    BinOp::WrapMul => format!("({c_ty})({} * {})", wide(&a), wide(&b)),
+                    _ => format!("({c_ty})({a} {} {b})", bin.symbol()),
+                }
+            }
             Rvalue::Bin(bin, a, b, Ty::Str) => {
                 let not = if *bin == BinOp::Ne { "!" } else { "" };
                 format!(
@@ -1846,6 +1889,7 @@ static void {check}({n} s, int line) {{
                 return;
             }
             Rvalue::Neg(value, _) => format!("-{}", op(value)),
+            Rvalue::Not(value) if matches!(ty, Ty::Int(_)) => format!("({c_ty})~{}", op(value)),
             Rvalue::Not(value) => format!("!{}", op(value)),
             Rvalue::Cast { value, from, to } => {
                 let v = op(value);

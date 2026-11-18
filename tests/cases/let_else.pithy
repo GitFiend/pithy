@@ -1,9 +1,9 @@
 enum Lookup {
-    Found(i32, i32)
+    Found(i64, i64)
     Missing
 }
 
-fn find(xs: [i32; 4], wanted: i32): Lookup {
+fn find(xs: [i64; 4], wanted: i64): Lookup {
     for i of 0..4 {
         if xs[i] == wanted {
             return Lookup.Found(i, xs[i])
@@ -12,7 +12,7 @@ fn find(xs: [i32; 4], wanted: i32): Lookup {
     return Lookup.Missing
 }
 
-fn index_of(xs: [i32; 4], wanted: i32): i32 {
+fn index_of(xs: [i64; 4], wanted: i64): i64 {
     let Lookup.Found(index, _) = find(xs, wanted) else {
         return -1
     }

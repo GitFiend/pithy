@@ -1,13 +1,13 @@
 // `Vec<T>` is a value: copying one is cheap, and a copy is unaffected by
 // later changes to the original.
-struct Point { x: i32, y: i32 }
+struct Point { x: i64, y: i64 }
 
 fn or<T>(o: Option<T>, fallback: T): T {
     let Option.Some(value) = o else { return fallback }
     return value
 }
 
-fn sum(v: Vec<i32>): i32 {
+fn sum(v: Vec<i64>): i64 {
     var total = 0
     for x of v {
         total += x
@@ -15,15 +15,15 @@ fn sum(v: Vec<i32>): i32 {
     return total
 }
 
-fn range(n: i32): Vec<i32> {
-    var v: Vec<i32> = []
+fn range(n: i64): Vec<i64> {
+    var v: Vec<i64> = []
     for i of 0..n {
         v.push(i)
     }
     return v
 }
 
-fn double_all(mut v: Vec<i32>) {
+fn double_all(mut v: Vec<i64>) {
     for mut x of v {
         x *= 2
     }
@@ -36,7 +36,7 @@ fn first_or<T>(v: Vec<T>, fallback: T): T {
 
 fn main() {
     // A `[...]` literal is a `Vec` where the context requires one.
-    var a: Vec<i32> = [1, 2, 3]
+    var a: Vec<i64> = [1, 2, 3]
     print(a.len)                    // expect: 3
     print(a[1])                     // expect: 2
     a.push(4)
@@ -52,7 +52,7 @@ fn main() {
 
     print(or(b.pop(), 0))           // expect: 5
     print(b.len)                    // expect: 4
-    var empty: Vec<i32> = []
+    var empty: Vec<i64> = []
     print(empty.len)                // expect: 0
     print(or(empty.pop(), -1))      // expect: -1
     empty.push(7)
@@ -69,7 +69,7 @@ fn main() {
     print(sum(a))                   // expect: 20
 
     // A copy of a nested `Vec` shares every buffer until one side writes.
-    var grid: Vec<Vec<i32>> = [[1, 2], [3, 4]]
+    var grid: Vec<Vec<i64>> = [[1, 2], [3, 4]]
     var copy = grid
     copy[0][0] = 9
     print(grid[0][0])               // expect: 1
@@ -91,7 +91,7 @@ fn main() {
     zeros[4] = 1.5
     print(zeros[4])                 // expect: 1.5
     print(zeros.len)                // expect: 5
-    var rows: Vec<Vec<i32>> = [[1, 2]; 3]
+    var rows: Vec<Vec<i64>> = [[1, 2]; 3]
     rows[0].push(3)
     print(rows[0].len)              // expect: 3
     print(rows[2].len)              // expect: 2
@@ -102,7 +102,7 @@ fn main() {
     // An argument that overlaps the `mut` receiver is copied first.
     a.push(a[0])
     print(a[4])                     // expect: 2
-    var lists: Vec<Vec<i32>> = [[1]]
+    var lists: Vec<Vec<i64>> = [[1]]
     lists.push(lists[0])
     lists[1].push(2)
     print(lists[0].len)             // expect: 1

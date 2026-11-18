@@ -1,28 +1,28 @@
 // `Shared<T>` is one value that every copy of the handle reaches.
-struct State { count: i32, names: Vec<String>, stock: Map<String, i32> }
+struct State { count: i64, names: Vec<String>, stock: Map<String, i64> }
 
 enum Mode {
     Idle
-    Running(i32)
+    Running(i64)
 }
 
-struct Machine { mode: Mode, ticks: i32 }
+struct Machine { mode: Mode, ticks: i64 }
 
 struct Button { label: String, on_click: fn() }
 
-struct Slot { run: fn(): i32 }
+struct Slot { run: fn(): i64 }
 
-fn bump(mut n: i32) {
+fn bump(mut n: i64) {
     n += 1
 }
 
-fn total(v: Vec<i32>): i32 {
+fn total(v: Vec<i64>): i64 {
     var sum = 0
     for x of v { sum += x }
     return sum
 }
 
-fn counter(): fn(): i32 {
+fn counter(): fn(): i64 {
     let n = shared(0)
     return fn() {
         n.value += 1
@@ -38,7 +38,7 @@ fn tick(m: Shared<Machine>) {
     m.value.ticks += 1
 }
 
-fn first_big(list: Shared<Vec<i32>>, limit: i32): i32 {
+fn first_big(list: Shared<Vec<i64>>, limit: i64): i64 {
     for mut x of list.value {
         if x > limit {
             x = 0
@@ -48,7 +48,7 @@ fn first_big(list: Shared<Vec<i32>>, limit: i32): i32 {
     return 0
 }
 
-fn apply(f: fn(i32), x: i32) {
+fn apply(f: fn(i64), x: i64) {
     f(x)
 }
 
@@ -71,7 +71,7 @@ fn main() {
     n.value += 1
     bump(mut n.value)
     print(n.value)                          // expect: 43
-    let list: Shared<Vec<i32>> = shared([1, 2])
+    let list: Shared<Vec<i64>> = shared([1, 2])
     list.value.push(3)
     print(total(list.value))                // expect: 6
     print(list.value.len)                   // expect: 3
@@ -141,7 +141,7 @@ fn main() {
     slot.value.run = fn() { return 0 }
 
     // Handles in collections.
-    var all: Vec<Shared<i32>> = []
+    var all: Vec<Shared<i64>> = []
     for i of 0..3 { all.push(shared(i)) }
     let first = all[0]
     all[0].value = 7
@@ -150,7 +150,7 @@ fn main() {
     print(all[0].value + all[1].value + all[2].value)    // expect: 13
 
     // Leaving a loop early ends its borrow.
-    let big: Shared<Vec<i32>> = shared([1, 50, 3])
+    let big: Shared<Vec<i64>> = shared([1, 50, 3])
     print(first_big(big, 10))               // expect: 1
     print(big.value[1])                     // expect: 0
     for mut x of big.value {
@@ -185,8 +185,4 @@ fn main() {
     print(inner.value)                      // expect: 2
     outer.value = shared(9)
     print(inner.value + outer.value.value)  // expect: 11
-    var boxed = rc(shared(1))
-    let other = boxed
-    boxed.value += 1
-    print(other.value)                      // expect: 2
 }

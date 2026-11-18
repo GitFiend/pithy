@@ -1,25 +1,24 @@
 // A type with a `drop` function has it called on the value of a `Shared`
 // box when the last handle to the box goes.
-struct File { fd: i32, name: String }
+struct File { fd: i64, name: String }
 
-struct Texture { id: i32 }
+struct Texture { id: i64 }
 
-struct Node { id: i32, next: Option<Shared<Node>> }
+struct Node { id: i64, next: Option<Shared<Node>> }
 
 struct Pair<T> { a: T, b: T }
 
-struct Tracked { id: i32, home: Option<Weak<Tracked>> }
+struct Tracked { id: i64, home: Option<Weak<Tracked>> }
 
-struct Key { id: i32, res: Shared<Texture> }
+struct Key { id: i64, res: Shared<Texture> }
 
 check File: Drop
 check Pair<String>: Drop
 
-var closed: Vec<i32> = []
-var dropped: i32 = 0
-var live: Map<Key, i32> = []
+var closed: Vec<i64> = []
+var dropped: i64 = 0
+var live: Map<Key, i64> = []
 var kept: Option<Shared<File>> = Option.None
-var last: Option<File> = Option.None
 
 fn drop(mut f: File) {
     closed.push(f.fd)
@@ -56,7 +55,7 @@ fn unwrap_or<T>(o: Option<T>, fallback: T): T {
     return value
 }
 
-fn open(fd: i32, name: String): Shared<File> {
+fn open(fd: i64, name: String): Shared<File> {
     return shared(File { fd: fd, name: name })
 }
 
@@ -78,12 +77,9 @@ fn main() {
     f = open(4, "d")                // expect: close c
     print(f.value.name)             // expect: d
 
-    // A copy of the value is plain data: no `drop` runs for it, and none
-    // runs for a value that was never in a `Shared`.
-    let copy = f.value
-    let loose = File { fd: 9, name: "loose" }
-    last = Option.Some(copy)
-    print(copy.fd + loose.fd)       // expect: 13
+    // Its fields can be read and changed like any others.
+    f.value.fd += 10
+    print(f.value.fd)               // expect: 14
 
     // In a collection, and in a closure.
     var files: Vec<Shared<File>> = [open(5, "e"), open(6, "f")]

@@ -1,6 +1,6 @@
-var total: i32 = 0
+var total: i64 = 0
 
-fn add(mut n: i32, k: i32) {
+fn add(mut n: i64, k: i64) {
     n += k
     print(total)                    // trap: borrow conflict at
 }

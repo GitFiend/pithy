@@ -1,15 +1,15 @@
 // A long run of stores and removals over a small range of keys, checked
 // against a plain array after every step. The keys collide and wrap around
 // the end of the table, and copies are taken along the way.
-struct Id { n: i32 }
+struct Id { n: i64 }
 
 // A poor hash: many keys share one, and the rest differ only in low bits.
 fn hash(id: Id): u64 { return (id.n / 4) as u64 }
 
-fn check(m: Map<Id, i32>, present: Vec<bool>, values: Vec<i32>): bool {
-    var count: usize = 0
+fn check(m: Map<Id, i64>, present: Vec<bool>, values: Vec<i64>): bool {
+    var count: i64 = 0
     for i of 0..present.len {
-        let id = Id { n: i as i32 }
+        let id = Id { n: i as i64 }
         if m.has(id) != present[i] { return false }
         if present[i] {
             count += 1
@@ -24,15 +24,15 @@ fn check(m: Map<Id, i32>, present: Vec<bool>, values: Vec<i32>): bool {
 
 fn main() {
     let range = 200
-    var m: Map<Id, i32> = []
+    var m: Map<Id, i64> = []
     var present: Vec<bool> = []
-    var values: Vec<i32> = []
+    var values: Vec<i64> = []
     for i of 0..range {
         present.push(false)
         values.push(0)
     }
     var snapshot = m
-    var snapshot_len: usize = 0
+    var snapshot_len: i64 = 0
     var x = 1
     var ok = true
     for step of 0..6000 {
@@ -70,7 +70,7 @@ fn main() {
     print(check(m, present, values))    // expect: true
 }
 
-fn if_remove(x: i32, step: i32): bool {
+fn if_remove(x: i64, step: i64): bool {
     if step / 500 % 3 == 2 { return x % 4 != 0 }
     return x % 3 == 0
 }

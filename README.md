@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
 
-The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String`, `Map<K, V>` and `Rc<T>`, closures, and `Shared<T>`, the one type whose copies see each other's changes.
+The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String` and `Map<K, V>`, recursive types, closures, and `Shared<T>`, the one type whose copies see each other's changes.
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -67,7 +67,7 @@ pithy emit-c examples/tour.pithy
 | `-o <path>` | `build` | Output path. The default is the source path without its extension. |
 | `--sanitize` | `build`, `run` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
 
-A program that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. A compile error exits with code 1.
+A program that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <file>`. A compile error exits with code 1.
 
 ## The language so far
 
@@ -87,7 +87,7 @@ enum Shape {
 fn area(s: Shape): f32 { ... }
 
 const MAX_SHAPES = 64
-var frames: i32 = 0
+var frames: i64 = 0
 ```
 
 - A program is one file. Declarations can appear in any order, and execution starts at `fn main()`.
@@ -99,17 +99,16 @@ var frames: i32 = 0
 
 | Type | Notes |
 | --- | --- |
-| `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `usize` | Arithmetic traps on overflow. |
+| `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `usize` | Arithmetic traps on overflow. `i64` is the everyday integer: an integer literal with no other type, and every `.len`, is one. |
 | `f32` `f64` | |
 | `bool` | |
-| `[T; N]` | Fixed array, stored inline. `N` is a literal or a [constant](#constants) expression. `xs.len` is its length; indexing is bounds-checked. |
+| `[T; N]` | Fixed array, stored inline. `N` is a literal or a [constant](#constants) expression. `xs.len` is its length; indexing takes any integer type and is bounds-checked. |
 | `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
 | `String` | UTF-8 text on the heap. See [String](#string). |
 | `Map<K, V>` | Hash table on the heap. See [Map](#map). |
-| `Rc<T>` | One `T` in a box on the heap. See [Rc](#rc). |
 | `Shared<T>` `Weak<T>` | One `T` that every copy of the handle reaches. See [Shared](#shared). |
 | `fn(A, mut B): R` | A function value. See [Closures](#closures). |
-| Structs and enums | Nominal. A type cannot contain itself, except through an `Rc`, a `Shared`, a `Weak`, a `Vec` or a `Map`. |
+| Structs and enums | Nominal. A type can contain itself; see [Recursive types](#recursive-types). |
 
 Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
 
@@ -136,7 +135,7 @@ let row = [0; WIDTH]
 ```
 
 - A `const` is declared outside any function and is worked out when the program is compiled. Using one costs the same as writing its value.
-- It is an integer, a float or a `bool`. Its type is that of its value, as for `let`, so `WIDTH` above is an `i32`; an annotation gives another.
+- It is an integer, a float or a `bool`. Its type is that of its value, as for `let`, so `WIDTH` above is an `i64`; an annotation gives another.
 - Its value can use numbers, `true` and `false`, other constants, operators and `as`. It cannot call a function or use a variable.
 - Constants can use each other in any order. One that is defined in terms of itself is an error.
 - What would trap in a running program is a compile error in a constant: overflow, division by zero, and a conversion that does not fit. A float constant must be finite.
@@ -157,6 +156,22 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 - Two `mut` arguments of one call may not overlap.
 - `x.f(a)` means `f(x, a)`. If the first parameter of `f` is `mut`, `x` is borrowed mutably without a marker.
 - Arguments are evaluated left to right.
+
+### Operators
+
+| Operators | Work on | Notes |
+| --- | --- | --- |
+| `*` `/` `%` `+` `-` | Numbers; `+` also joins strings | Integer overflow and division by zero trap. |
+| `+%` `-%` `*%` | Integers | Wrap around instead of trapping: `250 as u8 +% 10` is `4`. |
+| `&` `\|` `^` `<<` `>>` | Integers | `>>` keeps the sign of a signed integer. A shift by less than 0 or by the number of bits or more traps, or is a compile error when the amount is a constant. |
+| `!` | `bool` and integers | Flips every bit of an integer. |
+| `==` `!=` `<` `<=` `>` `>=` | | `==` and `!=` work on any type with `eq`; see [Equality and hashing](#equality-and-hashing). Comparisons do not chain. |
+| `&&` `\|\|` | `bool` | The right side runs only if the left side does not decide. |
+
+- Both operands have the same type, and so does the result, apart from a comparison's `bool`. Shifts are no exception: `x << n` needs `n` to have the type of `x`.
+- Precedence is as in Go, from tightest: `*` `/` `%` `*%` `&` `<<` `>>`, then `+` `-` `+%` `-%` `\|` `^`, then comparisons, then `&&`, then `\|\|`. So `flags & MASK == 0` needs no parentheses.
+- Each has an assignment form, such as `+=`, `+%=`, `\|=` and `>>=`.
+- Integers can be written in decimal, hexadecimal (`0xFF`) or binary (`0b1010`), with `_` between digits.
 
 ### Control flow
 
@@ -185,6 +200,18 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 - `match` works on enums and must cover every variant or have a `_` arm. The names in a pattern are read-only copies of the values the variant holds, and the matched value cannot be changed inside the arms.
 - `match mut` makes each name the value itself, so assigning to it changes the matched value, which must be reachable from a `var` or a `mut` parameter. An arm that names a value cannot use the matched value in any other way. An arm that names none can, for example to assign a different variant.
 - `let Pattern = value else { ... }` binds the payload when the value is that variant. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable.
+- An `if` with an `else`, and a `match`, can be used as a value. The last line of the branch that runs is the value, and a branch can instead leave with `return`, `break` or `continue`. An arm that is one expression needs no braces:
+
+  ```
+  let label = if n < 10 { "small" } else { "large" }
+  return match shape {
+      Shape.Circle(_, r) => 3.14 * r * r
+      Shape.Rect(a, b) => {
+          let w = b.x - a.x
+          w * (b.y - a.y)
+      }
+  }
+  ```
 - `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
 - `for key, value of map` goes through a `Map`; see [Map](#map).
@@ -193,7 +220,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 ### Vec
 
 ```
-var v: Vec<i32> = [1, 2, 3]
+var v: Vec<i64> = [1, 2, 3]
 v.push(4)
 v[0] = 10
 print(v.len)                // 4
@@ -201,7 +228,7 @@ print(v.len)                // 4
 var w = v                   // shares v's buffer
 w.push(5)                   // w gets its own buffer first; v still has 4 elements
 
-let last = w.pop()          // Option<i32>
+let last = w.pop()          // Option<i64>
 ```
 
 - A `[...]` literal is a fixed array unless the context requires a `Vec`, such as an annotation or a `Vec` parameter. An empty `[]` always needs a required type.
@@ -235,17 +262,17 @@ let again = bytes as String     // checked to be UTF-8
 ### Map
 
 ```
-var ages = ["ann": 31, "bo": 27]    // Map<String, i32>
+var ages = ["ann": 31, "bo": 27]    // Map<String, i64>
 ages["cy"] = 40                     // adds the key, or replaces its value
 print(ages["ann"])                  // 31
 ages["ann"] += 1                    // changes the value in place
 
 let Option.Some(age) = ages.get("dee") else { return }
-let gone = ages.remove("bo")        // Option<i32>
+let gone = ages.remove("bo")        // Option<i64>
 print(ages.has("cy"))               // true
 print(ages.len)                     // 2
 
-var counts: Map<String, i32> = []
+var counts: Map<String, i64> = []
 for word of words {
     counts[word else 0] += 1        // a missing word starts at 0
 }
@@ -262,36 +289,29 @@ for name, mut age of ages { age += 1 }
 - `for key, value of m` visits every entry once, with `key` and `value` read-only copies. The order is not specified and can change when the map does. With `mut value`, the value is the one in the map and can be changed; a key cannot. Either name can be `_`. The body cannot change `m`, as in a loop over a `Vec`.
 - A `Map` is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 
-### Rc
+### Recursive types
 
 ```
-enum List {
-    Cons(i32, Rc<List>)
-    Nil
+enum Expr {
+    Num(f64)
+    Add(Expr, Expr)
+    Neg(Expr)
 }
 
-struct Big { id: i32, items: Vec<i32> }
+struct Node { value: i64, next: Option<Node> }
 
-var a = rc(Big { id: 1, items: [1, 2, 3] })
-var b = a                       // shares a's box
-b.id = 2                        // b gets its own box first; a.id is still 1
-b.items.push(4)
-
-let plain = a as Big            // a copy of the value in the box
+let e = Expr.Add(Expr.Num(1.0), Expr.Neg(Expr.Num(2.0)))
 ```
 
-- An `Rc<T>` is a `T` stored in a box on the heap. Use it for a type that contains itself, and to make copies of a large value cheap.
-- `rc(value)` puts a value in a new box.
-- An `Rc` is a value, like a `Vec`. Copying one shares the box, and changing one that is shared copies the box first. Two `Rc`s never see each other's changes, so a value cannot end up inside itself.
-- Fields, indexing, `.len`, `for`, `match` and `let ... else` look through the box: with `r: Rc<Point>`, `r.x` is the field and `r.x = 1` changes it. A box in a box is looked through as well.
-- A function call does not look through the box. `r as T` gives a copy of the value, to pass where a `T` is wanted. Passing an `Rc<Vec<i32>>` to `push` is therefore not possible; `r[i] = x` is.
-- `==` and `hash` compare and hash the values in the boxes.
-- Freeing a list of any length uses a fixed amount of stack. The `eq` and `hash` the compiler writes still make one nested call per box, so they can run out of stack on a very long list.
+- A struct or enum can contain itself, directly or through other types. The compiler keeps each field or payload through which a type reaches itself in a box of its own on the heap, which the program never sees: the field is used like any other.
+- The box is copy-on-write, like the buffer of a `Vec`. Copying a value shares its boxes, and changing a copy gives it its own first. Two values never see each other's changes, so a value cannot end up inside itself: after `node.next = Option.Some(node)`, the inner node is the value as it was.
+- Freeing a list of any length uses a fixed amount of stack. The `eq` and `hash` the compiler writes make one nested call per level, so comparing two very long lists traps with `stack overflow`.
+- A type cannot contain itself with ever larger type arguments, as `struct Grow<T> { next: Vec<Grow<[T; 2]>> }` would: that needs an endless series of types.
 
 ### Shared
 
 ```
-struct State { count: i32, names: Vec<String> }
+struct State { count: i64, names: Vec<String> }
 
 let state = shared(State { count: 0, names: [] })
 let alias = state               // the same box, not a copy
@@ -332,7 +352,7 @@ print(parent.value.name)        // root
 A stored closure gets a copy of each variable it uses, and a copy of a handle reaches the same box. That is how a stored closure keeps state:
 
 ```
-fn counter(): fn(): i32 {
+fn counter(): fn(): i64 {
     let n = shared(0)
     return fn() {
         n.value += 1
@@ -346,7 +366,7 @@ A box that stores a closure which captured a handle to that same box is a ring, 
 A type can have a `drop` function, which releases what the value stands for: a file, a socket, a GPU texture.
 
 ```
-struct File { fd: i32 }
+struct File { fd: i64 }
 
 fn drop(mut f: File) {
     close(f.fd)
@@ -354,12 +374,13 @@ fn drop(mut f: File) {
 
 let f = shared(File { fd: 3 })
 let g = f                       // the same box
-let copy = f.value              // a plain copy: no `drop` runs for it
+print(f.value.fd)               // fields are used as usual
+let copy = f.value              // error: a `File` can only be kept in a `Shared`
 ```
 
 - `drop` runs once on the value of a `Shared` box, when the last handle to the box goes: at the end of a scope, when a variable or a field is given another handle, when a collection lets go of it, and for a global when `main` returns. It runs before the value's own fields are released.
-- It is an ordinary function named `drop`, with the value as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop<T>(mut p: Pair<T>)`, cannot have bounds. `check File: Drop` confirms that a type has one.
-- Only a box runs it. A value that was never put in a `Shared`, or was copied out of one, is plain data and is never dropped, so keep a resource in its box and pass the handle around.
+- It is a function named `drop` with a struct or an enum as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop<T>(mut p: Pair<T>)`, cannot have bounds. `check File: Drop` confirms that a type has one. The program cannot call it: it runs by itself.
+- Only a box runs it, so a value of a type with a `drop` is kept only in a `Shared`. It is made as the argument of `shared(...)`, written out there as a struct literal or a variant, and nothing can hold a copy of it outside a box: no variable, field, element, global or return value, and no closure that can be stored. Assigning a whole new value to `f.value` is an error too, because the old one's `drop` would not run. A parameter can take one, because it only borrows, so `f.value` can be passed to a function, and its fields can be read and changed like any others.
 - While it runs, no handle to the box is left: an `upgrade` of a `Weak` for it gives `Option.None`.
 - It can run in the middle of other code, wherever the last handle goes. If that is inside a `mut` borrow of a `Shared` or a global, such as a call that has it as a `mut` argument, then `drop` cannot use that value: doing so traps with `borrow conflict`, as it would for any other code.
 - Nothing runs when the program traps.
@@ -375,7 +396,7 @@ fn each<T>(v: Vec<T>, f: fn(T)) {
 
 fn map<T, U>(v: Vec<T>, f: fn(T): U): Vec<U> { ... }
 
-fn update<T>(mut v: Vec<T>, i: usize, f: fn(mut T)) {
+fn update<T>(mut v: Vec<T>, i: i64, f: fn(mut T)) {
     f(mut v[i])
 }
 
@@ -386,7 +407,7 @@ update(mut points, 0, fn(mut p) { p.x += 1 })
 ```
 
 - A parameter can have a function type: `fn(A, mut B): R`, with the return type left out when there is none. The function calls it like any other function, with `mut` on the arguments for its `mut` parameters.
-- A closure is written `fn(a, b) { ... }`. The types of its parameters and its return type come from the type its context requires: the parameter it is passed to, a field, an annotation or a return type. Either can be written, as in `fn(x: i32): bool { ... }`, which is needed when the context does not settle them.
+- A closure is written `fn(a, b) { ... }`. The types of its parameters and its return type come from the type its context requires: the parameter it is passed to, a field, an annotation or a return type. Either can be written, as in `fn(x: i64): bool { ... }`, which is needed when the context does not settle them.
 - When the return type is not known from the context, the first `return` in the closure decides it.
 - `return` leaves the closure, not the function around it. `break` and `continue` cannot leave a closure.
 - A closure passed to a function uses the variables around it directly. It can read any of them, and change those declared with `var` or borrowed as `mut`, just as code written in the same place could.
@@ -396,18 +417,18 @@ update(mut points, 0, fn(mut p) { p.x += 1 })
 A closure can also be stored and returned:
 
 ```
-struct Button { label: String, on_click: fn(i32): String }
+struct Button { label: String, on_click: fn(i64): String }
 
-fn adder(n: i32): fn(i32): i32 {
+fn adder(n: i64): fn(i64): i64 {
     return fn(x) { return x + n }
 }
 
-fn compose(f: escaping fn(i32): i32, g: escaping fn(i32): i32): fn(i32): i32 {
+fn compose(f: escaping fn(i64): i64, g: escaping fn(i64): i64): fn(i64): i64 {
     return fn(x) { return g(f(x)) }
 }
 
 var base = 10
-let add = fn(x: i32): i32 { return x + base }
+let add = fn(x: i64): i64 { return x + base }
 base = 100
 print(add(1))                               // 11: `add` has its own `base`
 
@@ -419,15 +440,15 @@ print(button.on_click(1))
 - A closure written anywhere but as the argument for a plain `fn(...)` parameter is one that can be stored. It gets its own copy of each variable it uses, made when the closure is. It can read the copies and cannot change them, and later changes to the variables do not reach it. For state that it can change, or that it shares with the code outside, capture a [`Shared`](#shared).
 - A stored function is a value like any other: copying it is cheap, and it is freed with its last owner. It has no `eq` or `hash`.
 - A stored function can be passed to a plain `fn(...)` parameter, which borrows it for the call. A function that was lent cannot be stored, so it cannot be passed to an `escaping` parameter or used inside a closure that is stored.
-- `x.f(a)` calls the function in field `f` of `x` when no function or function-typed variable is named `f`. Otherwise it means `f(x, a)` as usual. A function that is an element or the result of a call is given a name first: `let f = table["inc"]`, then `f(1)`.
+- `x.f(a)` calls the function in field `f` of `x` when no function or function-typed variable is named `f`. Otherwise it means `f(x, a)` as usual. If both exist, `x.f(a)` is an error, because adding or removing a function elsewhere would change which one it calls: write `f(x, a)`, or `let g = x.f` and then `g(a)`. A function that is an element or the result of a call is given a name first: `let f = table["inc"]`, then `f(1)`.
 - A function type can take a function only if that one is `escaping`.
 
 ### Globals
 
 ```
-struct Settings { volume: i32, muted: bool }
+struct Settings { volume: i64, muted: bool }
 
-var frames: i32 = 0
+var frames: i64 = 0
 var settings: Settings = Settings { volume: 7, muted: false }
 var log: Vec<String> = []
 var on_error: fn(String) = fn(msg) { print(msg) }
@@ -456,8 +477,8 @@ fn unwrap_or<T>(o: Option<T>, fallback: T): T {
     return value
 }
 
-let found = Option.Some(5)                  // Option<i32>
-let nothing: Option<i32> = Option.None      // the annotation supplies T
+let found = Option.Some(5)                  // Option<i64>
+let nothing: Option<i64> = Option.None      // the annotation supplies T
 print(unwrap_or(nothing, 7))
 ```
 
@@ -500,15 +521,15 @@ check Circle: Shape
 
 Functions can share a name when their first parameters have different types:
 
-- There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option<T>`, covers all its type arguments, so `show` for `Option<i32>` cannot be added beside it.
+- There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option<T>`, covers all its type arguments, so `show` for `Option<i64>` cannot be added beside it.
 - A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
-- When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i32`, and a `[...]` literal there is a fixed array.
+- When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a fixed array.
 
 ### Equality and hashing
 
 ```
-struct Point { x: i32, y: i32 }
-struct Word { text: String, uses: i32 }
+struct Point { x: i64, y: i64 }
+struct Word { text: String, uses: i64 }
 
 // Replaces the `eq` the compiler would write, here to ignore `uses`.
 fn eq(a: Word, b: Word): bool { return a.text == b.text }
@@ -520,10 +541,10 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 
 - `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. `hash(x)` returns a `u64`.
 - The compiler supplies `eq` for the numeric types, `bool` and `String`, and `hash` for all of those except the floats.
-- A struct, an enum, an array, a `Vec` or an `Rc` gets `eq` when each of its fields, payloads or elements, or the value in its box, has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
+- A struct, an enum, an array or a `Vec` gets `eq` when each of its fields, payloads or elements has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
 - A `Map` gets `eq` when its keys can be looked up and its values have `eq`. Two maps are equal when they hold equal values under the same keys. A `Map` has no `hash`.
 - A type with a float or a `Map` inside has `eq` but no `hash`, so it cannot be a key.
-- A function the program defines replaces the one the compiler would write. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this.
+- A function the program defines replaces the one the compiler would write. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this. Wrapping arithmetic combines hashes without overflow: `return hash(w.text) *% 31 +% hash(w.uses)`.
 - The traits `Eq` (requires `eq`) and `Hash` (requires `hash`) are declared for every program.
 
 ### Type inference
@@ -531,7 +552,7 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 Inference flows from the context into an expression and never from later code:
 
 - A `let` or `var` without an annotation takes the type of its initializer.
-- A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i32` and a float literal is `f64`.
+- A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i64` and a float literal is `f64`.
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
 - A closure takes its parameter types from the type its context requires, and its return type from there or from its first `return`.
 - A `[...]` literal becomes a `Vec` when the required type is one, and an empty `[]` becomes a `Map` when the required type is one.
@@ -540,7 +561,7 @@ Inference flows from the context into an expression and never from later code:
 ### Built-ins
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
-- `push` and `pop` work on a `Vec`, `get`, `has` and `remove` on a `Map`, and `rc` makes an `Rc`. They are declared in [`src/prelude.pithy`](src/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
+- `push` and `pop` work on a `Vec`, and `get`, `has` and `remove` on a `Map`. They are declared in [`src/prelude.pithy`](src/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
 - `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
 
 ### Traps
@@ -553,19 +574,18 @@ Inference flows from the context into an expression and never from later code:
 | `missing key` | `m[key]` on a `Map` that does not have the key |
 | `conversion out of range` | `as` on a value the target type cannot hold |
 | `invalid UTF-8` | `as String` on bytes that are not UTF-8 |
+| `shift out of range` | `<<` or `>>` by less than 0, or by at least the number of bits in the type |
 | `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |
+| `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |
 | `out of memory` | An allocation failed |
 
 ### Not implemented yet
 
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
-- Bitwise operators.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Modules, `extern` and `unsafe`.
 - Type parameters on a trait.
-- A way to combine hashes in a hand-written `hash`. Arithmetic traps on overflow and there are no bitwise operators, so it can only pass on one hash, for example that of a field or of an array of fields.
-- `if` and `match` as expressions, bitwise operators.
 
 ## Tests
 
@@ -578,7 +598,7 @@ The test runner compiles every program in `tests/cases`, builds the generated C 
 | Comment | Meaning |
 | --- | --- |
 | `// expect: <text>` | The next line of standard output. |
-| `// trap: <text>` | The program traps on this line with this message. |
+| `// trap: <text>` | The program traps on this line with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
 | `// error: <text>` | Compilation fails with a diagnostic containing this text. |
 
 A file with `// error:` comments must produce exactly those diagnostics and no others.

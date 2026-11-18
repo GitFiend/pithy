@@ -1,11 +1,11 @@
 // Traits, bounds on type parameters, and functions that share a name.
 // `Option<T>` and the traits `Eq` and `Hash` come from the prelude.
 
-struct Point { x: i32, y: i32 }
+struct Point { x: i64, y: i64 }
 struct Name { text: String }
 struct Circle { r: f32 }
 struct Square { side: f32 }
-struct Counter { n: i32 }
+struct Counter { n: i64 }
 
 // A type satisfies a trait by having the functions. Nothing declares it.
 fn eq(a: Point, b: Point): bool { return a.x == b.x && a.y == b.y }
@@ -45,13 +45,13 @@ fn area(s: Square): f32 { return s.side * s.side }
 fn name(s: Square): String { return "square" }
 
 trait Steps {
-    fn step(mut c: Self, by: i32)
+    fn step(mut c: Self, by: i64)
     fn doubled(c: Self): Self
 }
 
-fn step(mut c: Counter, by: i32) { c.n += by }
+fn step(mut c: Counter, by: i64) { c.n += by }
 fn doubled(c: Counter): Counter { return Counter { n: c.n * 2 } }
-fn step(mut n: i64, by: i32) { n += by as i64 }
+fn step(mut n: i64, by: i64) { n += by as i64 }
 fn doubled(n: i64): i64 { return n * 2 }
 
 // Only one type has `label`, but a trait requires it, so `T` can still call it.
@@ -66,11 +66,11 @@ trait Key {
 trait Anything {}
 
 // Functions that share a name without any trait.
-fn describe(x: i32): String { return "an i32" }
+fn describe(x: i64): String { return "an i64" }
 fn describe(x: bool): String { return "a bool" }
 fn describe(x: Point): String { return "a point" }
 
-fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<usize> {
+fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<i64> {
     for i of 0..xs.len {
         if xs[i] == wanted { return Option.Some(i) }
     }
@@ -81,7 +81,7 @@ fn same_bucket<K: Eq + Hash>(a: K, b: K, buckets: u64): bool {
     return hash(a) % buckets == b.hash() % buckets
 }
 
-fn count<K: Key>(keys: Vec<K>, wanted: K): i32 {
+fn count<K: Key>(keys: Vec<K>, wanted: K): i64 {
     var n = 0
     for k of keys {
         // `K: Key` is enough for a function that wants `Eq`.
@@ -113,7 +113,7 @@ fn tag<T: Labelled + Anything>(x: T): String { return label(x) + "!" }
 
 check Point: Eq + Hash + Key + Labelled
 check Option<Vec<Name>>: Eq
-check i32: Key
+check i64: Key
 check String: Eq + Hash
 check f64: Eq + Anything
 check Counter: Steps
@@ -200,7 +200,7 @@ fn main_two() {
     print(label(p))                                 // expect: point
 
     // The first argument picks the function.
-    print(describe(1))                              // expect: an i32
+    print(describe(1))                              // expect: an i64
     print(describe(1 == 1))                         // expect: a bool
     print(p.describe())                             // expect: a point
 

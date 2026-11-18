@@ -1,6 +1,6 @@
 # Memory Semantics: Value Model for the C Backend
 
-Nov 10, 2026 · @Toby · updated Nov 17, 2026 to match the compiler
+Nov 10, 2026 · @Toby · updated Nov 18, 2026 to match the compiler
 
 ## Summary
 
@@ -9,7 +9,7 @@ Every type is a value, heap data is reference-counted and copy-on-write, and ref
 Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. For what is not built yet (`extern`, threads), syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
-2. **Heap types are values too.** `Vec`, `String`, `Map` and `Rc` own a reference-counted buffer and copy it on write when it is shared.
+2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
 3. **Parameters borrow.** Borrows are immutable by default. `mut` on the declaration and at the call site gives an in-place mutable borrow.
 4. **References are second-class.** They cannot be returned, stored, or captured by a closure that escapes. There is no reference type to write.
 5. **Exclusivity.** While a place is mutably borrowed, nothing else may access it. The compiler checks this at each call site.
@@ -23,8 +23,8 @@ Phases 1 to 4 of the plan are built. The examples for them use the compiler's sy
 | --- | --- |
 | Trap when a Vec resizes while an element is referenced | Static exclusivity check at call sites; no trap |
 | Compiler check for this, maybe after v1 | In v1; second-class references make it a local check |
-| Rc and Arc for heap ownership | One non-atomic count; `Rc` is copy-on-write; `Shared` for aliasable mutation |
-| Vec with a copy-on-write backing buffer | Kept, and extended to `String`, `Map` and `Rc` |
+| Rc and Arc for heap ownership | One non-atomic count; recursive types are boxed by the compiler, copy-on-write; `Shared` for aliasable mutation |
+| Vec with a copy-on-write backing buffer | Kept, and extended to `String`, `Map` and the boxes of recursive types |
 | Second-class references | Kept; extended to closures and `for` loops |
 | Borrow by default, optional mutable borrow | Kept |
 | Move parameters, maybe later | Still later; purely an optimization in this design |
@@ -56,7 +56,7 @@ A copy is a `memcpy` of the value plus one count increment per heap handle insid
 - **Drop.** When a value goes out of scope or is overwritten, each handle inside it is released. Destruction is deterministic.
 - **Equality is structural.** There is no identity comparison except on `Shared`.
 - **`let` is deep.** A `let` binding cannot be mutated through any path. `var` bindings are mutable places.
-- **Recursive types need a box.** A type that contains itself must do so through `Rc`, or through a `Vec` or a `Map`.
+- **Recursive types are boxed for you.** A field through which a type reaches itself is stored in a box that the program never sees.
 
 ### Last-use moves
 
@@ -84,30 +84,34 @@ Every heap type is a handle to a reference-counted buffer and behaves as a value
 | `Vec<T>` | Growable contiguous array of `T` | Copies the buffer, then mutates |
 | `Map<K, V>` | Hash table | Copies the table, then mutates |
 | `String` | UTF-8 bytes, in the same kind of buffer as a `Vec<u8>` | Copies the buffer, then mutates |
-| `Rc<T>` | One boxed `T` | Copies the `T` into a new box, then mutates |
+| Box of a recursive field | One boxed `T` | Copies the `T` into a new box, then mutates |
 | `Slice<T>` | Read-only window onto a `Vec` or `String` buffer | Not mutable |
 
 ### Uniqueness checks
 
-Each mutating primitive (`push`, index assignment, field assignment through `Rc`) checks that the count is 1. The optimizer hoists the check out of loops and merges adjacent checks when no copy of the value can happen in between.
+Each mutating primitive (`push`, index assignment, assignment through the box of a recursive field) checks that the count is 1. The optimizer hoists the check out of loops and merges adjacent checks when no copy of the value can happen in between.
 
-### Rc is a copy-on-write box
+### Recursive types are boxed by the compiler
 
-`Rc<T>` behaves exactly like `T` stored out of line. Use it for recursive types, for cheap copies of large structs, and for sharing immutable data.
+A type that contains itself needs a box somewhere, or it would have infinite size. The compiler puts it there: each field or payload through which a type reaches itself is stored in a reference-counted, copy-on-write box. The program never names the box, and the field behaves exactly like any other.
 
 ```
-struct Node { value: i32, next: Option<Rc<Node>> }
+struct Node { value: i32, next: Option<Node> }   // `next` is boxed
 
-var a = rc(Node { value: 1, next: Option.None })
-var b = a          // count = 2
-b.value = 2        // b gets its own box; a.value is still 1
+var a = Node { value: 1, next: Option.Some(Node { value: 2, next: Option.None }) }
+var b = a          // shares the box of `next`
+match mut b.next {
+    Option.Some(n) => { n.value = 20 }   // b gets its own box first; a is unchanged
+    Option.None => {}
+}
 ```
 
-- **`rc(value)`** makes a box. There are no methods, so it is an ordinary function.
-- **Access is transparent.** Fields, indexing, `for`, `match` and `let ... else` look through the box, and a write makes the box unique first.
-- **`r as T`** copies the value out, for passing to a function that takes a `T`. Calls do not look through the box.
+- **Which fields.** The fields are decided one declaration at a time, in order: a field is boxed if its type still reaches the declaring type without passing through a `Vec`, a `Map`, a handle or a box chosen earlier. For two types that reach each other, only the first gets a box.
+- **Access is transparent.** Every use of the field, as a place or a value, goes through the box, and a write makes the box unique first.
+- **No `Rc` type.** An earlier design had a user-visible `Rc<T>` for recursive types and cheap copies of large values. It needed its own rules (fields looked through it but calls did not, `r as T` copied the value out), and a value copy is already cheap: a `memcpy` plus one count increment per heap handle. It was removed on Nov 18, 2026.
+- **Endless types are rejected.** A type that holds itself with ever larger type arguments, such as `Grow<T>` holding a `Vec<Grow<[T; 2]>>`, would need an endless series of types and is a compile error.
 
-Cycles cannot be built from copy-on-write types. Storing a handle to an object inside itself raises its count to 2, so the store copies the object first. No cycle collector or weak reference is needed for `Vec`, `Map` or `Rc`.
+Cycles cannot be built from copy-on-write types. Storing a handle to an object inside itself raises its count to 2, so the store copies the object first. No cycle collector or weak reference is needed for `Vec`, `Map` or the boxes of recursive types.
 
 ### Slices
 
@@ -129,12 +133,12 @@ print(state.value.count)     // 1
 ```
 
 - **Identity.** Copying a `Shared` copies the handle, not the object. Equality on `Shared` compares identity, and there is no `hash`, because an address is not stable from run to run.
-- **Access is explicit.** `s.value` is the value and the only way to it. Every line that touches shared state shows it, and the whole value is a place, so a `Shared<i32>` can be assigned and a `Shared<Vec<T>>` pushed to. `Rc` stays transparent because it behaves as a plain value. The value can be written through any handle, whether or not the variable holding it is a `var`.
+- **Access is explicit.** `s.value` is the value and the only way to it. Every line that touches shared state shows it, and the whole value is a place, so a `Shared<i32>` can be assigned and a `Shared<Vec<T>>` pushed to. The box of a recursive field stays invisible because it behaves as a plain value. The value can be written through any handle, whether or not the variable holding it is a `var`.
 - **Reads are copies.** Reading `s.value` or part of it copies the value out at that moment, like reading a variable. `for` and `match` on a place in a box therefore work on a copy, and their bodies may change the box. No read lasts, so there is no reader count.
 - **Runtime borrow state.** Each box carries one flag. A `mut` borrow into the box sets it for as long as the borrow lasts: a `mut` argument for the call, `for mut` for the loop, `match mut` for the statement. While it is set, any other read or write of the value traps, and so does a second `mut` borrow, even of a different field. Looking a key up in a `Map` in the box sets the flag for the lookup too, because the key's `hash` and `eq` are user code.
 - **Kept alive while borrowed.** Every use of `s.value` first copies the handle to a temporary, which holds a count until the use ends, so the box cannot be freed mid-call whatever happens to the variable.
 - **Cycles are possible.** `Weak<T>` breaks them: `weak(s)` makes one and `upgrade(w)` returns the `Shared` as an `Option`. There is no cycle collector, so a cycle without a `Weak` leaks.
-- **Resource types live here.** A type with a function `fn drop(mut x: T)` (a file, a GPU texture) has it called on the value of a `Shared<T>` box, once, when the count reaches zero and before the value's fields are released. `drop` belongs to the box, not to the type: `T` stays an ordinary copyable value, a copy read out of the box is plain data, and a `T` that is never put in a `Shared` is never dropped. So there is still no non-copyable type.
+- **Resource types live here.** A struct or enum with a function `fn drop(mut x: T)` (a file, a GPU texture) has it called on the value of a `Shared<T>` box, once, when the count reaches zero and before the value's fields are released. `drop` belongs to the box, so a `T` is only ever kept in one: it is made as the argument of `shared(...)`, and no variable, field, element, global, return value, type argument or stored closure can hold one outside a box. Replacing the whole value in the box, or calling `drop` directly, is an error, as either would skip or repeat it. Parameters can still borrow a `T`, and its fields work as usual. So there is still no non-copyable type, and a resource cannot be lost by copying it out of its box.
 - **`drop` is found by name.** Like a hand-written `eq`, it is whichever function named `drop` takes the type. Its type parameters cannot have bounds, because it must exist for every instance of the type. The prelude's `Drop` trait lets a program `check` for one.
 - **A release can run user code.** The compiler's own code therefore never uses a pointer into a value after releasing something: an assignment stores the new value before it releases the old one, and a `Map` releases a removed key last. What `drop` can reach is its own value, the globals, and other boxes; the stack of the code that triggered it is out of reach. A box or global that is `mut`-borrowed at that moment is locked, so a `drop` that touches it traps instead of invalidating the borrow.
 - **Dead boxes still queue.** A box with a `drop` goes on the same list as any other dead box, and `drop` runs as the list is worked through, so a long chain needs no C stack. A `drop` that kills more boxes while the list is being worked through adds them to it.
@@ -183,7 +187,7 @@ scale(mut shapes[i].origin, 3)   // any place expression works
 ```
 
 - **No returning or storing.** A function returns values. Storing a borrowed parameter into a struct or collection copies it.
-- **`mut` arguments must be places.** A place is a `var` local, a field path, an index path, or a path through `Rc` or `Shared`.
+- **`mut` arguments must be places.** A place is a `var` local, a field path, an index path, or a path through `Shared` or a boxed recursive field.
 - **The marker is required at the call site.** A reader can see every mutation of a local without opening the callee. The one exception is the receiver of `x.f(a)`, which means `f(x, a)` and borrows `x` mutably when the declaration says so.
 - **The ABI is the compiler's choice.** An immutable borrow of a small value is passed by copy, and of a large value by pointer. Exclusivity makes the two indistinguishable.
 - **Returns are moves.** Returning a local transfers it to the caller with no copy.
@@ -283,7 +287,7 @@ A place is a chain of these steps starting from a `var` local or a `mut` paramet
 - `[index]` on a `Vec` or fixed array, bounds-checked
 - `[key]` on a `Map`; reading a missing key traps, and a plain assignment inserts
 - `[key else fallback]` on a `Map`; a read gives the fallback for a missing key, and a write stores it first
-- A step through `Rc`, which is not written and makes the box unique first
+- A step through the box of a recursive field, which is not written and makes the box unique first
 - `.value` on a `Shared`, which is checked against the box's borrow flag when the program runs
 
 A whole chain mutates in place. The compiler makes each copy-on-write buffer along the path unique, outermost first, then writes through a pointer.
@@ -322,7 +326,7 @@ There is one reference count and it is non-atomic. Threads are isolated: no heap
 - **Globals are per-thread.** Each thread has its own copy of every mutable global.
 - **Static constants are immortal.** String literals and constant data live in static memory. Retain and release skip them, so any thread can read them.
 
-This avoids two things: a split between `Rc` and `Arc`, and the sendability rules that split would drag into the type system. If shared-memory parallelism is needed later, the options are atomic counts for a sendable subset of types, or biased reference counting.
+This avoids two things: a split between local and atomic counts, and the sendability rules that split would drag into the type system. If shared-memory parallelism is needed later, the options are atomic counts for a sendable subset of types, or biased reference counting.
 
 ## C interop and GPU primitives
 
@@ -366,7 +370,7 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | `Vec<T>` | One pointer to `{ count, len, cap, data[] }`; `NULL` when empty |
 | `String` | The same buffer as a `Vec<u8>` |
 | `Map<K, V>` | One pointer to `{ count, len, cap, control bytes, slots[] }`; `NULL` when empty |
-| `Rc<T>` | One pointer to `{ count, value }`; never `NULL` |
+| Box of a recursive field | One pointer to `{ count, value }`; never `NULL` |
 | `Shared<T>` | One pointer to `{ count, weak, busy, value }`; never `NULL`. `weak` counts the `Weak` handles, plus one while any `Shared` is left, and the box is freed when it reaches zero |
 | `Weak<T>` | One pointer to the same box |
 | Copy | `memcpy` plus a generated `T_retain`; plain data skips the retain |
@@ -394,12 +398,13 @@ world.entities->data[i].pos.x += 1;
 - **Evaluation order.** C leaves argument order unspecified. Emit explicit temporaries to get left-to-right evaluation.
 - **Signed overflow.** It is undefined in C. Overflow traps, so emit checked arithmetic.
 - **Aliasing.** Emit `restrict` only on `mut` borrows, where exclusivity proves it. Compile with `-fno-strict-aliasing` if `unsafe` allows pointer casts.
-- **Deep release.** Releasing a long `Rc` or `Shared` chain would recurse once per node. A box whose count reaches zero goes on a list, linked through its count field (through the borrow flag for a `Shared`, whose count must stay zero for any `Weak` left), and the outermost release frees the list in a loop. This needs no memory and a fixed amount of stack. The derived `eq` and `hash` still recurse once per box.
+- **Deep release.** Releasing a long chain of boxes or `Shared`s would recurse once per node. A box whose count reaches zero goes on a list, linked through its count field (through the borrow flag for a `Shared`, whose count must stay zero for any `Weak` left), and the outermost release frees the list in a loop. This needs no memory and a fixed amount of stack. The derived `eq` and `hash` still recurse once per box; on a very long chain they trap with a stack overflow.
+- **Stack overflow.** C gives no defined behaviour when the stack runs out. Each function compares its frame address against a limit worked out in `main` from the stack size, and traps before the stack is exhausted.
 - **Sanitizers.** Run the compiler's test suite under ASan and UBSan from the first phase.
 
 ## Runtime traps
 
-Safe code can trap in eight ways. Apart from running out of memory, none of them depends on buffer capacity or allocation timing, so a program that traps does so on the same input every time.
+Safe code can trap in ten ways. Apart from running out of memory or stack, none of them depends on buffer capacity or allocation timing, so a program that traps does so on the same input every time.
 
 | Trap | Cause |
 | --- | --- |
@@ -409,7 +414,9 @@ Safe code can trap in eight ways. Apart from running out of memory, none of them
 | Division by zero | Integer division or remainder |
 | Conversion out of range | `as` on a value the target type cannot hold |
 | Invalid UTF-8 | `as String` on bytes that are not UTF-8 |
+| Shift out of range | `<<` or `>>` by a negative amount, or by at least the width of the type |
 | Borrow conflict | Any use of the value of a `Shared`, or of a mutable global, while a `mut` borrow of it is in progress |
+| Stack overflow | Calls nested deeper than the stack allows |
 | Out of memory | Allocation failure |
 
 There is no null, so there is no null unwrap: an `Option` is taken apart with `match` or `let ... else`.
@@ -425,7 +432,7 @@ Three things are deliberately not traps:
 Each phase leaves a working, memory-safe compiler. The exclusivity check lands in phase 1, before any heap type exists, so every later feature is built on it.
 
 1. **Value core (done).** Primitives, structs, enums and fixed arrays emitted as C. Borrow and `mut` parameters with the call-site overlap check. No heap.
-2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and `Rc`, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
+2. **Copy-on-write heap types (done).** `Vec`, `String`, `Map` and boxed recursive types, with generated retain and release, uniqueness checks, place-expression lowering, and `for` with scoped borrows.
 3. **Closures (done).** Non-escaping closures that capture by borrow, then escaping closures that capture by copy.
 4. **Shared state (done).** `Shared`, `Weak`, the runtime borrow state, mutable globals, and resource types with `drop`.
 5. **Interop.** `extern`, `ptr<T>`, `unsafe`, layout attributes, and lending pointers to C.
@@ -444,5 +451,9 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **Integer overflow.** Traps (decided Nov 10, 2026). This adds a seventh trap and a branch per operation.
 - [x] **String mutability.** Copy-on-write like `Vec` (decided Nov 13, 2026). A `String` is a `Vec<u8>` with its own type.
 - [x] **Map iteration order.** Unspecified (decided Nov 15, 2026). The table is laid out for lookups, and insertion order would cost memory per entry.
-- [x] **Method syntax.** `x.f(a)` means `f(x, a)`, and the receiver takes its mutability from the declaration with no marker (decided Nov 10, 2026).
-- [ ] **Names.** `own` is a placeholder. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. `Rc` and `rc(value)` are in use.
+- [x] **Recursive types.** Boxed by the compiler, with no `Rc` type (decided Nov 18, 2026). See "Recursive types are boxed by the compiler".
+- [x] **Resource values.** A type with a `drop` lives only in a `Shared` (decided Nov 18, 2026). Before, a copy outside a box was allowed and silently never dropped.
+- [x] **Default integer type.** `i64`, for integer literals with no other type and for every `.len` (decided Nov 18, 2026). Before, literals were `i32` and lengths `usize`, which could not be mixed without `as`.
+- [x] **Bitwise and wrapping operators.** `&`, `|`, `^`, `<<`, `>>`, and `+%`, `-%`, `*%` that wrap instead of trapping, with Go's precedence (decided Nov 18, 2026). A shift out of range traps.
+- [x] **Method syntax.** `x.f(a)` means `f(x, a)`, and the receiver takes its mutability from the declaration with no marker (decided Nov 10, 2026). When `x` also has a field `f` holding a function, the call is an error rather than picking one (decided Nov 18, 2026).
+- [ ] **Names.** `own` is a placeholder. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`.

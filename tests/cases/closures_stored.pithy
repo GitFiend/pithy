@@ -1,27 +1,27 @@
 // Closures that are stored and returned. Each holds its own copy of the
 // variables it uses, taken when it is made.
-struct Button { label: String, on_click: fn(i32): String }
+struct Button { label: String, on_click: fn(i64): String }
 
-struct Counter { step: i32, next: fn(i32): i32 }
+struct Counter { step: i64, next: fn(i64): i64 }
 
 enum Op {
-    Unary(fn(i32): i32)
-    Const(i32)
+    Unary(fn(i64): i64)
+    Const(i64)
 }
 
-fn adder(n: i32): fn(i32): i32 {
+fn adder(n: i64): fn(i64): i64 {
     return fn(x) { return x + n }
 }
 
-fn compose(f: escaping fn(i32): i32, g: escaping fn(i32): i32): fn(i32): i32 {
+fn compose(f: escaping fn(i64): i64, g: escaping fn(i64): i64): fn(i64): i64 {
     return fn(x) { return g(f(x)) }
 }
 
-fn apply(f: fn(i32): i32, x: i32): i32 {
+fn apply(f: fn(i64): i64, x: i64): i64 {
     return f(x)
 }
 
-fn each(v: Vec<i32>, f: fn(i32)) {
+fn each(v: Vec<i64>, f: fn(i64)) {
     for x of v { f(x) }
 }
 
@@ -29,7 +29,7 @@ fn constant<T>(value: T): fn(): T {
     return fn() { return value }
 }
 
-fn run(op: Op, x: i32): i32 {
+fn run(op: Op, x: i64): i64 {
     match op {
         Op.Unary(f) => { return f(x) }
         Op.Const(c) => { return c }
@@ -47,7 +47,7 @@ fn rename(mut b: Button, with: fn(mut Button)) {
 fn main() {
     // A stored closure keeps the values it captured.
     var base = 10
-    let add = fn(x: i32): i32 { return x + base }
+    let add = fn(x: i64): i64 { return x + base }
     base = 100
     print(add(1))                   // expect: 11
 
@@ -66,7 +66,7 @@ fn main() {
 
     // Captured heap values are shared until one side changes.
     var names: Vec<String> = ["a", "b"]
-    let count = fn(): usize { return names.len }
+    let count = fn(): i64 { return names.len }
     names.push("c")
     print(count())                  // expect: 2
     print(names.len)                // expect: 3
@@ -92,7 +92,7 @@ fn main() {
         sum += run(op, 3)
     }
     print(sum)                      // expect: 21
-    var table: Map<String, fn(i32): i32> = ["inc": adder(1)]
+    var table: Map<String, fn(i64): i64> = ["inc": adder(1)]
     table["dec"] = adder(-1)
     let dec = table["dec"]
     print(dec(10))                  // expect: 9
@@ -112,7 +112,7 @@ fn main() {
     print(button.on_click(0))       // expect: new
 
     // A stored closure made inside a closure that is lent, and the reverse.
-    var made: Vec<fn(): i32> = []
+    var made: Vec<fn(): i64> = []
     each([1, 2, 3], fn(x) {
         made.push(fn() { return x * 10 })
     })
@@ -122,7 +122,7 @@ fn main() {
     }
     print(total)                    // expect: 60
     let scale = 3
-    let sum_scaled = fn(v: Vec<i32>): i32 {
+    let sum_scaled = fn(v: Vec<i64>): i64 {
         var acc = 0
         each(v, fn(x) { acc += x * scale })
         return acc
@@ -130,8 +130,8 @@ fn main() {
     print(sum_scaled([1, 2]))       // expect: 9
 
     // A closure that captures nothing, and one that captures a closure.
-    let square = fn(x: i32): i32 { return x * x }
-    let fourth = fn(x: i32): i32 { return square(square(x)) }
+    let square = fn(x: i64): i64 { return x * x }
+    let fourth = fn(x: i64): i64 { return square(square(x)) }
     print(fourth(3))                // expect: 81
     var current = square
     current = fourth

@@ -1,4 +1,4 @@
-struct Person { name: String, age: i32 }
+struct Person { name: String, age: i64 }
 
 fn greet(p: Person): String {
     return "hello, " + p.name + "!"
@@ -8,7 +8,7 @@ fn shout(mut s: String) {
     s += "!"
 }
 
-fn repeat(s: String, n: i32): String {
+fn repeat(s: String, n: i64): String {
     var out = ""
     for i of 0..n {
         out += s
@@ -21,7 +21,7 @@ fn first<T>(v: Vec<T>, fallback: T): T {
     return fallback
 }
 
-fn count(s: String, byte: u8): i32 {
+fn count(s: String, byte: u8): i64 {
     var n = 0
     for b of s {
         if b == byte { n += 1 }

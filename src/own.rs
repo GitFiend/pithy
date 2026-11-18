@@ -48,6 +48,10 @@ struct Frame {
     owned: Vec<LocalId>,
     /// The block is a loop body, where `break` and `continue` stop unwinding.
     is_loop: bool,
+    /// Locals declared in the block without a value, which the next
+    /// statement gives one. They are owned once it is done; until then an
+    /// early exit has nothing of theirs to drop.
+    pending: Vec<LocalId>,
 }
 
 struct Cx {
@@ -95,6 +99,7 @@ impl Cx {
         self.frames.push(Frame {
             owned: Vec::new(),
             is_loop,
+            pending: Vec::new(),
         });
         let mut out = Vec::with_capacity(stmts.len());
         let mut line = 0;
@@ -179,8 +184,21 @@ impl Cx {
                 }
                 _ => None,
             };
-            out.push(stmt);
             let frame = self.frames.last_mut().unwrap();
+            if let StmtKind::Declare(id) = stmt.kind
+                && self.managed[id]
+            {
+                frame.pending.push(id);
+            }
+            let given: Vec<LocalId> = frame
+                .pending
+                .iter()
+                .copied()
+                .filter(|id| gives(std::slice::from_ref(&stmt), *id))
+                .collect();
+            frame.pending.retain(|id| !given.contains(id));
+            frame.owned.extend(given);
+            out.push(stmt);
             if let Some((id, is_copy)) = declared {
                 // Reading a place copies the value out of it, and a handle
                 // to a global is one more owner of its box.
@@ -255,6 +273,19 @@ fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
     }
 }
 
+/// Whether the statements give the local declared with `Declare` its value.
+fn gives(stmts: &[Stmt], id: LocalId) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Init(target, _) => *target == id,
+        StmtKind::If(_, then, els) => gives(then, id) || gives(els, id),
+        StmtKind::Switch { arms, default, .. } => {
+            arms.iter().any(|(_, body)| gives(body, id))
+                || default.as_ref().is_some_and(|body| gives(body, id))
+        }
+        _ => false,
+    })
+}
+
 /// Whether control never reaches the statement after this one. Every path
 /// through it has then dropped what was owned.
 fn leaves(stmt: &Stmt) -> bool {
@@ -283,6 +314,7 @@ fn consumed(kind: &StmtKind) -> Vec<LocalId> {
         StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op) | Rvalue::SharedNew(op))
         | StmtKind::Assign(_, op)
         | StmtKind::GlobalInit(_, op)
+        | StmtKind::Init(_, op)
         | StmtKind::Push(_, op) => {
             vec![op]
         }
@@ -429,9 +461,13 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
         | StmtKind::CheckUtf8(op)
         | StmtKind::GlobalInit(_, op) => count_operand(op, c),
         StmtKind::Borrow(_, place) => count_place(place, c),
-        StmtKind::Retain(id) | StmtKind::Drop(id) | StmtKind::Lock(id) => {
+        StmtKind::Retain(id) | StmtKind::Drop(id) | StmtKind::Lock(id) | StmtKind::Declare(id) => {
             *c.entry(*id).or_insert(0) += 1
         }
-        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Init(id, op) => {
+            *c.entry(*id).or_insert(0) += 1;
+            count_operand(op, c);
+        }
+        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::StackCheck => {}
     }
 }

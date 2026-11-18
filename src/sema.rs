@@ -119,6 +119,51 @@ struct Globals<'a> {
     const_decls: Vec<&'a ConstDecl>,
     const_ids: HashMap<String, usize>,
     consts: RefCell<Vec<ConstState>>,
+    /// The prelude's `shared`, `weak` and `upgrade`, which may take a type
+    /// with a `drop`: they put it in a box or work on a handle to one.
+    boxing_fns: HashSet<ir::FuncId>,
+}
+
+impl Globals<'_> {
+    /// Whether the program gives values of the type a `drop` function.
+    fn has_drop(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Struct(..) | Ty::Enum(..))
+            && self
+                .overloads
+                .named("drop")
+                .iter()
+                .any(|(h, _)| *h == ty.head())
+    }
+
+    /// A type with a `drop` that a value of `ty` would hold outside of a
+    /// `Shared` box, where nothing would run the `drop`. The fields of a
+    /// struct or enum are checked where it is declared, so only its type
+    /// arguments are looked at here.
+    fn loose_drop(&self, ty: &Ty) -> Option<Ty> {
+        if self.has_drop(ty) {
+            return Some(ty.clone());
+        }
+        self.loose_drop_inside(ty)
+    }
+
+    /// As `loose_drop`, for what the value holds rather than the value itself.
+    fn loose_drop_inside(&self, ty: &Ty) -> Option<Ty> {
+        match ty {
+            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().find_map(|a| self.loose_drop(a)),
+            Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => self.loose_drop(elem),
+            Ty::Map(key, value) => self.loose_drop(key).or_else(|| self.loose_drop(value)),
+            _ => None,
+        }
+    }
+
+    /// The diagnostic for a value of a type with a `drop` kept outside of a
+    /// `Shared`. `what` says what would hold it.
+    fn loose_drop_msg(&self, what: &str, found: &Ty) -> String {
+        let name = self.tt.name(found);
+        format!(
+            "{what} a `{name}` outside of a `Shared`; `{name}` has a `drop`, which runs only for a value in a `Shared` box, so keep it in one: `shared(...)`"
+        )
+    }
 }
 
 /// A constant is worked out the first time it is needed, so constants can
@@ -150,6 +195,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         const_decls: Vec::new(),
         const_ids: HashMap::new(),
         consts: RefCell::new(Vec::new()),
+        boxing_fns: HashSet::new(),
     };
 
     // Constants first: a type can use one as an array length.
@@ -181,7 +227,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         let built_in = Ty::primitive(&name.name).is_some()
             || matches!(
                 name.name.as_str(),
-                "Vec" | "String" | "Map" | "Rc" | "Shared" | "Weak"
+                "Vec" | "String" | "Map" | "Shared" | "Weak"
             );
         if built_in || g.types.contains_key(&name.name) {
             diags.push(Diag::new(
@@ -257,8 +303,49 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         }
     }
 
-    // A type stored inline inside itself would have infinite size.
-    let mut state = HashMap::new();
+    // A type stored inline inside itself would have infinite size, so a
+    // field or payload through which a type reaches itself is kept in a box
+    // of its own. Nothing about the type changes for the program: the box
+    // is looked through wherever the field is used. Boxing one field can
+    // break the cycle for other types, so the table is updated as it goes.
+    for def in declared.iter().flatten() {
+        let (kind, id) = match *def {
+            TypeDef::Struct(id) => (true, id),
+            TypeDef::Enum(id) => (false, id),
+        };
+        let count = if kind {
+            g.tt.structs[id].fields.len()
+        } else {
+            g.tt.enums[id].variants.len()
+        };
+        for i in 0..count {
+            let slots = if kind {
+                1
+            } else {
+                g.tt.enums[id].variants[i].payload.len()
+            };
+            for j in 0..slots {
+                let ty = if kind {
+                    g.tt.structs[id].fields[i].1.clone()
+                } else {
+                    g.tt.enums[id].variants[i].payload[j].clone()
+                };
+                if !reaches(&ty, *def, &g.tt, 0) {
+                    continue;
+                }
+                let boxed = Ty::Rc(Rc::new(ty));
+                if kind {
+                    g.tt.structs[id].fields[i].1 = boxed;
+                } else {
+                    g.tt.enums[id].variants[i].payload[j] = boxed;
+                }
+            }
+        }
+    }
+
+    // A type that holds itself with larger type arguments, such as
+    // `Grow<T>` holding a `Vec<Grow<[T; 2]>>`, needs an endless series of
+    // types, which cannot be compiled.
     for (item, def) in module.items.iter().zip(&declared) {
         let (Some(def), Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. })) =
             (def, item)
@@ -269,11 +356,11 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             TypeDef::Struct(id) => Ty::Struct(*id, own_params(&g.tt.structs[*id].params)),
             TypeDef::Enum(id) => Ty::Enum(*id, own_params(&g.tt.enums[*id].params)),
         };
-        if contains_itself(&ty, &g.tt, &mut state, 0) {
+        if grows(&ty, &g.tt, &mut HashSet::new()) {
             diags.push(Diag::new(
                 name.span,
                 format!(
-                    "type `{}` contains itself by value; put the inner one in an `Rc`",
+                    "type `{}` holds itself with ever larger type arguments, which would need an endless series of types",
                     name.name
                 ),
             ));
@@ -389,11 +476,11 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         let name = &f.name.name;
         // A `drop` is called by the compiler, for every value of its type.
         if name == "drop" {
-            let fits = matches!(&params[..], [p] if p.is_mut && !matches!(p.ty, Ty::Param(..)))
+            let fits = matches!(&params[..], [p] if p.is_mut && matches!(p.ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Error))
                 && ret == Ty::Unit;
             let why = if !fits {
                 Some(
-                    "a `drop` function takes the value as its one parameter and returns nothing: `fn drop(mut x: Type)`",
+                    "a `drop` function takes a struct or an enum as its one parameter and returns nothing: `fn drop(mut x: Type)`",
                 )
             } else if bounds.iter().any(|b| !b.is_empty()) {
                 Some(
@@ -429,6 +516,9 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             ));
             continue;
         }
+        if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
+            g.boxing_fns.insert(g.sigs.len());
+        }
         g.overloads.add(name, head, g.sigs.len());
         g.sigs.push(Sig {
             type_params,
@@ -437,6 +527,46 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             ret,
         });
         func_decls.push(f);
+    }
+
+    // Now that every `drop` is known: a value of a type with one can only
+    // be kept in a `Shared`, which runs it.
+    for (item, def) in module.items.iter().zip(&declared) {
+        match (item, def) {
+            (Item::Struct(s), Some(TypeDef::Struct(id))) => {
+                for ((_, texpr), (_, ty)) in s.fields.iter().zip(&g.tt.structs[*id].fields) {
+                    if let Some(found) = g.loose_drop(ty) {
+                        diags.push(Diag::new(
+                            texpr.span(),
+                            g.loose_drop_msg("this field would hold", &found),
+                        ));
+                    }
+                }
+            }
+            (Item::Enum(e), Some(TypeDef::Enum(id))) => {
+                for (v, vd) in e.variants.iter().zip(&g.tt.enums[*id].variants) {
+                    for (texpr, ty) in v.payload.iter().zip(&vd.payload) {
+                        if let Some(found) = g.loose_drop(ty) {
+                            diags.push(Diag::new(
+                                texpr.span(),
+                                g.loose_drop_msg("this variant would hold", &found),
+                            ));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (i, f) in func_decls.iter().enumerate() {
+        if let Some(texpr) = &f.ret
+            && let Some(found) = g.loose_drop(&g.sigs[first_user + i].ret)
+        {
+            diags.push(Diag::new(
+                texpr.span(),
+                g.loose_drop_msg("this function would return", &found),
+            ));
+        }
     }
 
     for item in &module.items {
@@ -475,6 +605,12 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
                 format!("`{name}` is already {what}"),
             ));
             continue;
+        }
+        if let Some(found) = g.loose_drop(&ty) {
+            diags.push(Diag::new(
+                d.ty.span(),
+                g.loose_drop_msg("this global would hold", &found),
+            ));
         }
         g.global_ids.insert(name.clone(), g.globals.len());
         g.globals.push(ir::Global {
@@ -667,7 +803,6 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
         ]
     } else {
         let rv = match f.name.name.as_str() {
-            "rc" => Rvalue::RcNew(Operand::Local(0)),
             "shared" => Rvalue::SharedNew(Operand::Local(0)),
             "weak" => Rvalue::WeakNew(Operand::Local(0)),
             "upgrade" => Rvalue::Upgrade(Operand::Local(0)),
@@ -947,12 +1082,6 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                     args.first()
                         .map_or(Ty::Error, |elem| Ty::Vec(Rc::new(elem.clone()))),
                 )
-            } else if id.name == "Rc" {
-                (
-                    1,
-                    args.first()
-                        .map_or(Ty::Error, |inner| Ty::Rc(Rc::new(inner.clone()))),
-                )
             } else if id.name == "Shared" {
                 (
                     1,
@@ -1078,34 +1207,47 @@ fn resolve_fn_type(
     }))
 }
 
-/// Depth-first search over inline containment. `state` is 1 while a type is
-/// being visited and 2 once it is known to be finite. A type whose expansion
-/// keeps producing new types is treated as infinite once it is deep enough.
-fn contains_itself(ty: &Ty, tt: &TypeTable, state: &mut HashMap<Ty, u8>, depth: usize) -> bool {
+/// Whether the types a value of `ty` can hold, directly or through any
+/// handle, keep getting larger.
+fn grows(ty: &Ty, tt: &TypeTable, seen: &mut HashSet<Ty>) -> bool {
+    if ty.depth() > 32 {
+        return true;
+    }
+    if !seen.insert(ty.clone()) {
+        return false;
+    }
+    let parts: Vec<Ty> = match ty {
+        Ty::Struct(..) | Ty::Enum(..) => tt.members(ty),
+        Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) | Ty::Shared(elem) | Ty::Weak(elem) => {
+            vec![(**elem).clone()]
+        }
+        Ty::Map(key, value) => vec![(**key).clone(), (**value).clone()],
+        Ty::Fn(f) => f.parts().cloned().collect(),
+        _ => Vec::new(),
+    };
+    parts.iter().any(|p| grows(p, tt, seen))
+}
+
+/// Whether a value of `ty` holds a value of the declared type `target`
+/// inline: not through a `Vec`, a `Map`, a box or a handle. A chain of type
+/// arguments that keeps producing new types counts once it is deep enough.
+fn reaches(ty: &Ty, target: TypeDef, tt: &TypeTable, depth: usize) -> bool {
     if depth > 64 {
         return true;
     }
-    match state.get(ty) {
-        Some(1) => return true,
-        Some(_) => return false,
-        None => {}
-    }
-    state.insert(ty.clone(), 1);
-    let mut cyclic = false;
-    for member in tt.members(ty) {
-        let mut member = &member;
-        while let Ty::Array(elem, _) = member {
-            member = elem;
-        }
-        if matches!(member, Ty::Struct(..) | Ty::Enum(..))
-            && contains_itself(member, tt, state, depth + 1)
+    match (ty, target) {
+        (Ty::Struct(id, _), TypeDef::Struct(t)) | (Ty::Enum(id, _), TypeDef::Enum(t))
+            if *id == t =>
         {
-            cyclic = true;
-            break;
+            true
         }
+        (Ty::Struct(..) | Ty::Enum(..), _) => tt
+            .members(ty)
+            .iter()
+            .any(|m| reaches(m, target, tt, depth + 1)),
+        (Ty::Array(elem, _), _) => reaches(elem, target, tt, depth + 1),
+        _ => false,
     }
-    state.insert(ty.clone(), 2);
-    cyclic
 }
 
 fn check_func(
@@ -1137,6 +1279,7 @@ fn check_func(
         cx.declare(&p.name, ps.ty.clone(), kind);
     }
     let mut body = Vec::new();
+    cx.push(&mut body, f.name.span, ir::StmtKind::StackCheck);
     cx.block(block, &mut body);
     if sig.ret != Ty::Unit && sig.ret != Ty::Error && !exits(block, false) {
         let msg = format!(
@@ -1232,7 +1375,7 @@ fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
         ExprKind::Unary(_, a) | ExprKind::Cast(a, _) | ExprKind::ArrayRepeat(a, _) => {
             constant(g, a)
         }
-        ExprKind::Binary(op, a, b) if op.is_arithmetic() => {
+        ExprKind::Binary(op, a, b) if op.is_arithmetic() || op.is_bitwise() => {
             constant(g, a)?;
             constant(g, b)
         }
@@ -1420,6 +1563,18 @@ fn const_int(v: Option<i128>, t: IntTy, why: &'static str) -> Result<Operand, &'
     }
 }
 
+/// The value of the type that has the same low bits as `v`: what the C
+/// program gets when a result wraps around.
+fn wrap_int(v: i128, t: IntTy) -> i128 {
+    let bits = t.bits();
+    let low = v & ((1i128 << bits) - 1);
+    if t.signed() && low >= 1i128 << (bits - 1) {
+        low - (1i128 << bits)
+    } else {
+        low
+    }
+}
+
 fn const_rvalue(rv: &Rvalue, env: &ConstEnv) -> Result<Operand, &'static str> {
     let overflow = "integer overflow";
     let range = "conversion out of range";
@@ -1427,6 +1582,7 @@ fn const_rvalue(rv: &Rvalue, env: &ConstEnv) -> Result<Operand, &'static str> {
         Rvalue::Use(op) => const_get(op, env)?,
         Rvalue::Not(op) => match const_get(op, env)? {
             Operand::Bool(b) => Operand::Bool(!b),
+            Operand::Int(v, t) => Operand::Int(wrap_int(!v, t), t),
             _ => return Err(NOT_CONST),
         },
         Rvalue::Neg(op, _) => match const_get(op, env)? {
@@ -1461,10 +1617,23 @@ fn const_rvalue(rv: &Rvalue, env: &ConstEnv) -> Result<Operand, &'static str> {
                 if matches!(op, BinOp::Div | BinOp::Rem) && b == 0 {
                     return Err("division by zero");
                 }
+                let shift_ok = (0..i128::from(t.bits())).contains(&b);
+                if matches!(op, BinOp::Shl | BinOp::Shr) && !shift_ok {
+                    return Err("shift out of range");
+                }
                 let v = match op {
                     BinOp::Add => a.checked_add(b),
                     BinOp::Sub => a.checked_sub(b),
                     BinOp::Mul => a.checked_mul(b),
+                    // Both are in range, and so is the result.
+                    BinOp::BitAnd => Some(a & b),
+                    BinOp::BitOr => Some(a | b),
+                    BinOp::BitXor => Some(a ^ b),
+                    BinOp::Shr => Some(a >> b),
+                    BinOp::Shl => Some(wrap_int(a << b, t)),
+                    BinOp::WrapAdd => Some(wrap_int(a.wrapping_add(b), t)),
+                    BinOp::WrapSub => Some(wrap_int(a.wrapping_sub(b), t)),
+                    BinOp::WrapMul => Some(wrap_int(a.wrapping_mul(b), t)),
                     // Both round towards zero, as C does.
                     BinOp::Div => a.checked_div(b),
                     BinOp::Rem => a.checked_rem(b),
@@ -1495,7 +1664,7 @@ fn const_rvalue(rv: &Rvalue, env: &ConstEnv) -> Result<Operand, &'static str> {
                     BinOp::Le => return Ok(Operand::Bool(x <= y)),
                     BinOp::Gt => return Ok(Operand::Bool(x > y)),
                     BinOp::Ge => return Ok(Operand::Bool(x >= y)),
-                    BinOp::Rem | BinOp::And | BinOp::Or => return Err(NOT_CONST),
+                    _ => return Err(NOT_CONST),
                 };
                 const_float(v, t)?
             }
@@ -1534,7 +1703,9 @@ fn is_untyped(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) => true,
         ExprKind::Unary(UnOp::Neg, inner) => is_untyped(inner),
-        ExprKind::Binary(op, l, r) => op.is_arithmetic() && is_untyped(l) && is_untyped(r),
+        ExprKind::Binary(op, l, r) => {
+            (op.is_arithmetic() || op.is_bitwise()) && is_untyped(l) && is_untyped(r)
+        }
         _ => false,
     }
 }
@@ -1562,6 +1733,8 @@ fn has_call(e: &Expr) -> bool {
         ExprKind::MapLit(entries) => entries.iter().any(|(k, v)| has_call(k) || has_call(v)),
         // Writing a closure runs nothing; the call it is passed to does.
         ExprKind::Closure { .. } => false,
+        // A branch can hold any statement.
+        ExprKind::If { .. } | ExprKind::Match { .. } => true,
     }
 }
 
@@ -1656,6 +1829,19 @@ fn expr_names(e: &Expr, out: &mut Vec<String>) {
             expr_names(v, out);
         }),
         ExprKind::Closure { body, .. } => block_names(body, out),
+        ExprKind::If { cond, then, els } => {
+            expr_names(cond, out);
+            block_names(then, out);
+            block_names(els, out);
+        }
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            expr_names(scrutinee, out);
+            for arm in arms {
+                block_names(&arm.body, out);
+            }
+        }
     }
 }
 
@@ -1863,10 +2049,13 @@ struct FnCx<'a> {
     ret: Ty,
     /// The key type of every `Map` the function looks a key up in.
     map_keys: Vec<Ty>,
+    /// Set while the argument of `shared(...)` is checked: a struct literal
+    /// or variant there may be of a type with a `drop`.
+    into_shared: bool,
 }
 
-/// Steps through any `Rc` to the value in its box. A field, an element, a
-/// loop or a pattern needs the value itself, so each of them looks through.
+/// Steps through the box of a field that its type keeps in one, to the
+/// value in the box. The program never sees the box itself.
 /// The path stays the same: the box counts as part of the variable.
 fn unbox(pi: &mut PlaceInfo) {
     while let Ty::Rc(inner) = &pi.ty {
@@ -1874,6 +2063,23 @@ fn unbox(pi: &mut PlaceInfo) {
         pi.place.proj.push(Proj::Deref);
         pi.ty = inner;
     }
+}
+
+/// The type of a field or payload as the program sees it, and whether the
+/// type keeps it in a box, because through it the type reaches itself.
+fn boxed_field(ty: &Ty) -> (&Ty, bool) {
+    match ty {
+        Ty::Rc(inner) => (inner, true),
+        _ => (ty, false),
+    }
+}
+
+/// Where the branches of an `if` or `match` used as a value put it.
+struct ValueTarget {
+    /// The type the context requires.
+    hint: Option<Ty>,
+    /// The local that holds the value, and its type, once a branch gave one.
+    result: Option<(LocalId, Ty)>,
 }
 
 fn bad() -> (Operand, Ty) {
@@ -1912,6 +2118,7 @@ impl<'a> FnCx<'a> {
             loop_depth: 0,
             ret,
             map_keys: Vec::new(),
+            into_shared: false,
         }
     }
 
@@ -1958,6 +2165,16 @@ impl<'a> FnCx<'a> {
                 name.span,
                 format!("`{}` is already declared in this scope", name.name),
             );
+        }
+        if matches!(
+            kind,
+            VarKind::Let | VarKind::Var | VarKind::MatchBinding | VarKind::LoopVar
+        ) && let Some(found) = self.g.loose_drop(&ty)
+        {
+            let msg = self
+                .g
+                .loose_drop_msg(&format!("`{}` would hold", name.name), &found);
+            self.err(name.span, msg);
         }
         let id = self.new_local(Some(&name.name), ty, Some(kind));
         self.scopes
@@ -2376,7 +2593,7 @@ impl<'a> FnCx<'a> {
                 scrutinee,
                 is_mut,
                 arms,
-            } => self.match_stmt(scrutinee, *is_mut, arms, s.span, out),
+            } => self.match_stmt(scrutinee, *is_mut, arms, None, s.span, out),
             StmtKind::Return(value) => {
                 let ret = self.ret.clone();
                 let op = match value {
@@ -2658,7 +2875,17 @@ impl<'a> FnCx<'a> {
         self.check_writable(&pi, target.span, "assign to");
         match op {
             None => {
+                if let Some(found) = self.g.loose_drop(&pi.ty) {
+                    let name = self.name(&found);
+                    let msg = format!(
+                        "this would replace a `{name}` without running its `drop`; change its fields, or put a new `Shared` where the handle is"
+                    );
+                    self.err(target.span, msg);
+                    // That covers a new value on the right as well.
+                    self.into_shared = true;
+                }
                 let (v, vty) = self.expr(value, Some(&pi.ty), out);
+                self.into_shared = false;
                 self.expect(&vty, &pi.ty, value.span);
                 // `t.kids[0] = t` stores the value `t` had before the write began.
                 let same_root = matches!(v, Operand::Local(id) if id == pi.path.root);
@@ -2808,9 +3035,16 @@ impl<'a> FnCx<'a> {
         for (field, binding) in bindings.iter().enumerate() {
             let Some(binding) = binding else { continue };
             let ty = g.tt.enums[*eid].variants[variant].payload[field].subst(args);
-            let id = self.declare(binding, ty, kind);
             let mut src = place.clone();
             src.proj.push(Proj::Payload { variant, field });
+            let ty = match ty {
+                Ty::Rc(inner) => {
+                    src.proj.push(Proj::Deref);
+                    (*inner).clone()
+                }
+                ty => ty,
+            };
+            let id = self.declare(binding, ty, kind);
             let stmt = if kind.by_ref() {
                 ir::StmtKind::Borrow(id, src)
             } else {
@@ -2838,7 +3072,6 @@ impl<'a> FnCx<'a> {
                 "the `else` block of a pattern binding must end with `return`, `break` or `continue`",
             );
         }
-        // The pattern looks through an `Rc` at the enum in its box.
         let Some(mut pi) = self.temp_place(op, ty, init.span, out) else {
             return;
         };
@@ -2870,6 +3103,145 @@ impl<'a> FnCx<'a> {
         self.bind_payload(&place, &ty, variant, bindings, kind, out);
     }
 
+    /// `if c { a } else { b }` used as a value.
+    fn if_value(
+        &mut self,
+        cond: &Expr,
+        then: &Block,
+        els: &Block,
+        hint: Option<&Ty>,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> (Operand, Ty) {
+        let (c, ty) = self.expr(cond, Some(&Ty::Bool), out);
+        self.expect(&ty, &Ty::Bool, cond.span);
+        let mut target = ValueTarget {
+            hint: hint.cloned(),
+            result: None,
+        };
+        let mut then_ir = Vec::new();
+        self.value_block(then, &mut target, &mut then_ir);
+        let mut else_ir = Vec::new();
+        self.value_block(els, &mut target, &mut else_ir);
+        let line = self.g.sm.line(span.start);
+        let stmt = ir::Stmt {
+            kind: ir::StmtKind::If(c, then_ir, else_ir),
+            line,
+        };
+        self.finish_value(target, stmt, span, out)
+    }
+
+    /// Declares the result of an `if` or `match` used as a value, then adds
+    /// the statement that gives it one.
+    fn finish_value(
+        &mut self,
+        target: ValueTarget,
+        stmt: ir::Stmt,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> (Operand, Ty) {
+        let Some((id, ty)) = target.result else {
+            // Every branch leaves, or had an error.
+            out.push(stmt);
+            if !self.diags.is_empty() {
+                return bad();
+            }
+            self.err(span, "every branch of this leaves, so it gives no value");
+            return bad();
+        };
+        self.push(out, span, ir::StmtKind::Declare(id));
+        out.push(stmt);
+        (Operand::Local(id), ty)
+    }
+
+    /// A branch of an `if` or `match` used as a value. Its last line is the
+    /// value, unless it leaves with `return`, `break` or `continue`.
+    fn value_block(&mut self, b: &Block, target: &mut ValueTarget, out: &mut Vec<ir::Stmt>) {
+        self.scopes.push(HashMap::new());
+        let Some((last, rest)) = b.stmts.split_last() else {
+            self.err(
+                b.span,
+                "this branch is empty; its last line must be the value it gives",
+            );
+            self.scopes.pop();
+            return;
+        };
+        for s in rest {
+            self.stmt(s, out);
+        }
+        let hint = target
+            .result
+            .as_ref()
+            .map(|(_, ty)| ty.clone())
+            .or_else(|| target.hint.clone());
+        let given = match &last.kind {
+            StmtKind::Expr(e) => Some(self.expr(e, hint.as_ref(), out)),
+            StmtKind::If {
+                cond,
+                then,
+                els: Some(els),
+            } => Some(self.if_value(cond, then, els, hint.as_ref(), last.span, out)),
+            StmtKind::Match {
+                scrutinee,
+                is_mut,
+                arms,
+            } => {
+                let mut inner = ValueTarget { hint, result: None };
+                let before = out.len();
+                self.match_stmt(scrutinee, *is_mut, arms, Some(&mut inner), last.span, out);
+                if out.len() == before {
+                    None
+                } else {
+                    let switch = out.pop().unwrap();
+                    Some(self.finish_value(inner, switch, last.span, out))
+                }
+            }
+            StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => {
+                self.stmt(last, out);
+                None
+            }
+            _ => {
+                self.stmt(last, out);
+                self.err(
+                    last.span,
+                    "the last line of a branch that gives a value must be the value, or leave with `return`, `break` or `continue`",
+                );
+                None
+            }
+        };
+        if let Some((op, ty)) = given {
+            self.give(target, op, ty, last.span, out);
+        }
+        self.scopes.pop();
+    }
+
+    /// Stores the value of one branch in the result.
+    fn give(
+        &mut self,
+        target: &mut ValueTarget,
+        op: Operand,
+        ty: Ty,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) {
+        match (&target.result, &ty) {
+            (_, Ty::Error) => {}
+            (_, Ty::Unit) => self.err(span, "this call returns no value"),
+            (None, _) => {
+                let id = self.new_local(None, ty.clone(), None);
+                target.result = Some((id, ty));
+                self.push(out, span, ir::StmtKind::Init(id, op));
+            }
+            (Some((id, want)), _) => {
+                let (id, want) = (*id, want.clone());
+                self.expect(&ty, &want, span);
+                if ty == want {
+                    self.push(out, span, ir::StmtKind::Init(id, op));
+                }
+            }
+        }
+    }
+
     /// `match` copies each payload value into its binding and borrows the
     /// scrutinee for the arms, so they cannot change it. `match mut` makes
     /// each binding the payload value itself. An arm that binds one borrows
@@ -2880,6 +3252,7 @@ impl<'a> FnCx<'a> {
         scrutinee: &Expr,
         is_mut: bool,
         arms: &[Arm],
+        mut value: Option<&mut ValueTarget>,
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) {
@@ -2943,7 +3316,10 @@ impl<'a> FnCx<'a> {
             if locks {
                 self.locked.push((pi.path.clone(), "`match mut` arm"));
             }
-            self.block(&arm.body, &mut body);
+            match value.as_deref_mut() {
+                Some(target) => self.value_block(&arm.body, target, &mut body),
+                None => self.block(&arm.body, &mut body),
+            }
             if locks {
                 self.locked.pop();
             }
@@ -3073,10 +3449,27 @@ impl<'a> FnCx<'a> {
                     }
                 }
             }
+            // `!` negates a `bool`, or flips the bits of an integer.
             ExprKind::Unary(UnOp::Not, inner) => {
-                let (op, ty) = self.expr(inner, Some(&Ty::Bool), out);
-                self.expect(&ty, &Ty::Bool, inner.span);
-                (self.temp(out, Ty::Bool, Rvalue::Not(op), e.span), Ty::Bool)
+                let hint = match hint {
+                    Some(t @ Ty::Int(_)) => t,
+                    _ => &Ty::Bool,
+                };
+                let (op, ty) = self.expr(inner, Some(hint), out);
+                match ty {
+                    Ty::Bool | Ty::Int(_) => {
+                        (self.temp(out, ty.clone(), Rvalue::Not(op), e.span), ty)
+                    }
+                    Ty::Error => bad(),
+                    _ => {
+                        let msg = format!(
+                            "`!` needs a `bool` or an integer, found `{}`",
+                            self.name(&ty)
+                        );
+                        self.err(inner.span, msg);
+                        bad()
+                    }
+                }
             }
             ExprKind::Binary(op @ (BinOp::And | BinOp::Or), lhs, rhs) => {
                 // Short-circuit: the right side runs only when the left side does not decide.
@@ -3101,7 +3494,11 @@ impl<'a> FnCx<'a> {
                 (Operand::Local(result), Ty::Bool)
             }
             ExprKind::Binary(op, lhs, rhs) => {
-                let hint = if op.is_arithmetic() { hint } else { None };
+                let hint = if op.is_arithmetic() || op.is_bitwise() {
+                    hint
+                } else {
+                    None
+                };
                 let ((l, lty), (r, rty)) = self.pair(lhs, rhs, hint, out);
                 self.bin_result(*op, l, &lty, r, &rty, e.span, out)
             }
@@ -3113,15 +3510,6 @@ impl<'a> FnCx<'a> {
                     self.expr(inner, if to == Ty::Str { Some(&bytes) } else { None }, out);
                 if from == Ty::Error || to == Ty::Error {
                     bad()
-                } else if let (Ty::Rc(inner), Operand::Local(local)) = (&from, &op)
-                    && **inner == to
-                {
-                    // A copy of the value in the box.
-                    let place = Place {
-                        local: *local,
-                        proj: vec![Proj::Deref],
-                    };
-                    (self.temp(out, to.clone(), Rvalue::Read(place), e.span), to)
                 } else if (from == Ty::Str && to == bytes) || (from == bytes && to == Ty::Str) {
                     // Both share one representation, so the buffer is handed
                     // over or shared, never copied.
@@ -3147,6 +3535,25 @@ impl<'a> FnCx<'a> {
                     };
                     (self.temp(out, to.clone(), rv, e.span), to)
                 }
+            }
+            ExprKind::If { cond, then, els } => self.if_value(cond, then, els, hint, e.span, out),
+            ExprKind::Match {
+                scrutinee,
+                is_mut,
+                arms,
+            } => {
+                let mut target = ValueTarget {
+                    hint: hint.cloned(),
+                    result: None,
+                };
+                let before = out.len();
+                self.match_stmt(scrutinee, *is_mut, arms, Some(&mut target), e.span, out);
+                if out.len() == before {
+                    return bad();
+                }
+                // The result is declared just before the `match` gives it a value.
+                let switch = out.pop().unwrap();
+                self.finish_value(target, switch, e.span, out)
             }
             ExprKind::Call { callee, args } => {
                 if callee.name == "print" {
@@ -3325,7 +3732,7 @@ impl<'a> FnCx<'a> {
         let t = match hint {
             Some(Ty::Float(ft)) => return (Operand::Float(v as f64, *ft), Ty::Float(*ft)),
             Some(Ty::Int(t)) => *t,
-            _ => IntTy::I32,
+            _ => IntTy::I64,
         };
         if v < t.min() || v > t.max() {
             self.err(
@@ -3397,6 +3804,7 @@ impl<'a> FnCx<'a> {
         }
         let ok = match op {
             BinOp::Rem => matches!(lty, Ty::Int(_)),
+            _ if op.is_bitwise() => matches!(lty, Ty::Int(_)),
             BinOp::Eq | BinOp::Ne => lty.is_numeric() || matches!(lty, Ty::Bool | Ty::Str),
             BinOp::Add => lty.is_numeric() || *lty == Ty::Str,
             _ => lty.is_numeric(),
@@ -3406,6 +3814,20 @@ impl<'a> FnCx<'a> {
                 "`{}` cannot be applied to `{}`",
                 op.symbol(),
                 self.name(lty)
+            );
+            self.err(span, msg);
+            return bad();
+        }
+        // A shift by a constant that is out of range is caught here, where
+        // it can be reported, rather than when the program runs.
+        if let (BinOp::Shl | BinOp::Shr, Ty::Int(t), Operand::Int(n, _)) = (op, lty, &r)
+            && (*n < 0 || *n >= i128::from(t.bits()))
+        {
+            let article = if t.signed() { "an" } else { "a" };
+            let msg = format!(
+                "a shift of {article} `{}` must be by 0 to {} bits",
+                t.name(),
+                t.bits() - 1
             );
             self.err(span, msg);
             return bad();
@@ -3605,6 +4027,13 @@ impl<'a> FnCx<'a> {
     ) -> (Operand, Ty) {
         let g = self.g;
         let name = callee.name.as_str();
+        if name == "drop" {
+            self.err(
+                callee.span,
+                "`drop` runs by itself when the last handle to a `Shared` box goes; calling it as well would run it twice",
+            );
+            return bad();
+        }
 
         let fns = g.overloads.named(name);
         let by_first_arg = fns.len() > 1 || g.required.contains(name);
@@ -3816,6 +4245,10 @@ impl<'a> FnCx<'a> {
         // The types of a function value are those of this function, with
         // nothing left to infer.
         let concrete = matches!(target, Callee::Value(_));
+        // `shared(...)` makes a box, which is the one place for a value of a
+        // type with a `drop`.
+        let new_box =
+            name == "shared" && matches!(&target, Callee::User(fid) if g.boxing_fns.contains(fid));
         let mut inf = Infer::new(sig.type_params.len(), &sig.ret, hint);
         let mut ir_args = Vec::new();
         let mut mut_paths: Vec<Path> = Vec::new();
@@ -3850,22 +4283,32 @@ impl<'a> FnCx<'a> {
                         ir_args.push(ir::Arg::Value(op));
                         continue;
                     }
-                    None => self.expr(
-                        arg,
-                        Some(
-                            &(if concrete {
-                                param.ty.clone()
-                            } else {
-                                inf.hint(&param.ty)
-                            }),
-                        ),
-                        out,
-                    ),
+                    None => {
+                        let want = if concrete {
+                            param.ty.clone()
+                        } else {
+                            inf.hint(&param.ty)
+                        };
+                        self.into_shared = new_box;
+                        let r = self.expr(arg, Some(&want), out);
+                        self.into_shared = false;
+                        if new_box && self.g.has_drop(&r.1) && !self.is_literal(arg) {
+                            let ty = self.name(&r.1);
+                            let msg = format!(
+                                "a `{ty}` has a `drop`, so the value put in a new box must be new as well, written out here; a copy of one in another box would have its `drop` run twice"
+                            );
+                            self.err(arg.span, msg);
+                        }
+                        r
+                    }
                 };
                 if concrete {
                     self.expect(&ty, &param.ty, arg.span);
                 } else {
                     self.unify(&mut inf, &param.ty, &ty, arg.span);
+                }
+                if i == 0 && recv.is_some() {
+                    self.check_field_call(&ty, callee);
                 }
                 // An immutable argument is lent to the callee without a copy.
                 // A variable that this call also borrows mutably is copied
@@ -3893,6 +4336,9 @@ impl<'a> FnCx<'a> {
                 continue;
             };
             self.check_writable(&pi, arg.span, "mutably borrow");
+            if i == 0 && recv.is_some() {
+                self.check_field_call(&pi.ty, callee);
+            }
             if concrete {
                 self.expect(&pi.ty, &param.ty, arg.span);
             } else {
@@ -3941,6 +4387,13 @@ impl<'a> FnCx<'a> {
         let rv = match target {
             Callee::User(fid) => {
                 self.check_bounds(sig, &type_args, span);
+                if !g.boxing_fns.contains(&fid)
+                    && let Some(found) = type_args.iter().find_map(|t| g.loose_drop(t))
+                {
+                    let msg =
+                        g.loose_drop_msg(&format!("this call would have `{name}` work on"), &found);
+                    self.err(span, msg);
+                }
                 Rvalue::Call(fid, type_args, ir_args)
             }
             Callee::Value(place) => Rvalue::CallValue(place, ir_args),
@@ -3956,6 +4409,69 @@ impl<'a> FnCx<'a> {
             (Operand::Bool(false), Ty::Unit)
         } else {
             (self.temp(out, ret.clone(), rv, span), ret)
+        }
+    }
+
+    /// The value for a field or payload: in a new box of its own if the
+    /// type keeps that field in one.
+    fn box_field(
+        &mut self,
+        op: Operand,
+        ty: &Ty,
+        boxed: bool,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Operand {
+        if !boxed || *ty == Ty::Error {
+            return op;
+        }
+        let rc = Ty::Rc(Rc::new(ty.clone()));
+        self.temp(out, rc, Rvalue::RcNew(op), span)
+    }
+
+    /// Whether the expression is a struct literal or an enum constructor.
+    fn is_literal(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::StructLit { .. } => true,
+            ExprKind::MethodCall { recv, .. } => self.enum_named(recv).is_some(),
+            _ => false,
+        }
+    }
+
+    /// The diagnostic for a new value of a type with a `drop` made anywhere
+    /// but as the argument of `shared(...)`. A value that only holds one is
+    /// reported where it is kept.
+    fn check_new_value(&mut self, ty: &Ty, boxed: bool, span: Span) {
+        if self.g.has_drop(ty) && !boxed {
+            let name = self.name(ty);
+            let msg = format!(
+                "`{name}` has a `drop`, which runs only for a value in a `Shared` box, so a new one is made in one: `shared({name} {{ ... }})`"
+            );
+            self.err(span, msg);
+        }
+    }
+
+    /// `x.f(a)` reached a function `f`, or a variable `f` that holds one.
+    /// If `x` also has a field `f` that holds a function, which one the call
+    /// reaches would change when a function is added or removed elsewhere.
+    fn check_field_call(&mut self, recv: &Ty, callee: &Ident) {
+        let mut ty = recv;
+        while let Ty::Rc(inner) = ty {
+            ty = inner;
+        }
+        let Ty::Struct(sid, _) = ty else { return };
+        let def = &self.g.tt.structs[*sid];
+        if def
+            .fields
+            .iter()
+            .any(|(n, t)| *n == callee.name && matches!(t, Ty::Fn(_)))
+        {
+            let name = &callee.name;
+            let msg = format!(
+                "`.{name}(...)` could call the function `{name}` or the function in field `{name}` of `{}`; write `{name}(x, ...)` for the first, or `let f = x.{name}` and then `f(...)` for the second",
+                def.name
+            );
+            self.err(callee.span, msg);
         }
     }
 
@@ -4115,6 +4631,7 @@ impl<'a> FnCx<'a> {
             self.declare(&p.name, ty.clone(), kind);
         }
         let mut body_ir = Vec::new();
+        self.push(&mut body_ir, e.span, ir::StmtKind::StackCheck);
         self.block(body, &mut body_ir);
         if self.infer_ret {
             // The body has no `return`.
@@ -4149,6 +4666,17 @@ impl<'a> FnCx<'a> {
                     ok = false;
                     continue;
                 }
+                if let Some(found) = self.g.loose_drop(&ty) {
+                    let msg = self.g.loose_drop_msg(
+                        &format!(
+                            "this closure can be stored, so its own copy of `{name}` would be"
+                        ),
+                        &found,
+                    );
+                    self.err(e.span, msg);
+                    ok = false;
+                    continue;
+                }
                 // The closure gets the value the variable has now.
                 let pi = PlaceInfo {
                     place: Place {
@@ -4175,6 +4703,11 @@ impl<'a> FnCx<'a> {
             }
         } else {
             captured.extend(&outer_ids);
+        }
+        if let Some(found) = self.g.loose_drop(&done.ret) {
+            let msg = self.g.loose_drop_msg("this closure would return", &found);
+            self.err(e.span, msg);
+            ok = false;
         }
         if !ok || done.ret == Ty::Error {
             return bad();
@@ -4214,6 +4747,7 @@ impl<'a> FnCx<'a> {
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
         let g = self.g;
+        let boxed = std::mem::take(&mut self.into_shared);
         let def = &g.tt.enums[eid];
         let Some(idx) = def.variants.iter().position(|v| v.name == name.name) else {
             self.err(
@@ -4247,16 +4781,19 @@ impl<'a> FnCx<'a> {
                     "a variant stores a copy of its value; remove `mut`",
                 );
             }
+            let (ty, boxed) = boxed_field(ty);
             let (op, got) = self.expr(&arg.expr, Some(&inf.hint(ty)), out);
             self.unify(&mut inf, ty, &got, arg.expr.span);
             let later_calls = args[i + 1..].iter().any(|a| has_call(&a.expr));
-            ops.push(self.pin(op, &got, later_calls, arg.expr.span, out));
+            let op = self.pin(op, &got, later_calls, arg.expr.span, out);
+            ops.push(self.box_field(op, &got, boxed, arg.expr.span, out));
         }
         let what = format!("{}.{}", def.name, name.name);
         let Some(type_args) = self.type_args(inf, &def.params, &what, span) else {
             return bad();
         };
         let ty = Ty::Enum(eid, type_args);
+        self.check_new_value(&ty, boxed, span);
         (
             self.temp(out, ty.clone(), Rvalue::Variant(idx, ops), span),
             ty,
@@ -4272,6 +4809,7 @@ impl<'a> FnCx<'a> {
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
         let g = self.g;
+        let boxed = std::mem::take(&mut self.into_shared);
         let Some(TypeDef::Struct(sid)) = g.types.get(&name.name) else {
             self.err(name.span, format!("unknown struct `{}`", name.name));
             return bad();
@@ -4296,11 +4834,12 @@ impl<'a> FnCx<'a> {
             if ops[idx].is_some() {
                 self.err(fname.span, format!("field `{}` is set twice", fname.name));
             }
-            let fty = &def.fields[idx].1;
+            let (fty, boxed) = boxed_field(&def.fields[idx].1);
             let (op, got) = self.expr(value, Some(&inf.hint(fty)), out);
             self.unify(&mut inf, fty, &got, value.span);
             let later_calls = fields[i + 1..].iter().any(|(_, v)| has_call(v));
-            ops[idx] = Some(self.pin(op, &got, later_calls, value.span, out));
+            let op = self.pin(op, &got, later_calls, value.span, out);
+            ops[idx] = Some(self.box_field(op, &got, boxed, value.span, out));
         }
         let missing: Vec<String> = def
             .fields
@@ -4320,6 +4859,7 @@ impl<'a> FnCx<'a> {
             return bad();
         };
         let ty = Ty::Struct(*sid, type_args);
+        self.check_new_value(&ty, boxed, span);
         let ops = ops.into_iter().flatten().collect();
         (self.temp(out, ty.clone(), Rvalue::Struct(ops), span), ty)
     }
@@ -4468,11 +5008,14 @@ impl<'a> FnCx<'a> {
                         pi.place.proj.push(Proj::Field(idx));
                         pi.path.steps.push(Step::Field(idx));
                         pi.ty = field_ty;
+                        unbox(&mut pi);
                         Some(pi)
                     }
+                    // A length is an `i64`, like an integer literal with no
+                    // other type, so the two mix without conversions.
                     Ty::Array(_, len) if field.name == "len" => {
-                        let len = Operand::Int(*len as i128, IntTy::Usize);
-                        self.temp_place(len, Ty::Int(IntTy::Usize), e.span, out)
+                        let len = Operand::Int(*len as i128, IntTy::I64);
+                        self.temp_place(len, Ty::Int(IntTy::I64), e.span, out)
                     }
                     Ty::Vec(_) | Ty::Str | Ty::Map(..) if field.name == "len" => {
                         // The length is read here, so the borrow check cannot
@@ -4480,9 +5023,9 @@ impl<'a> FnCx<'a> {
                         if !self.check_unlocked(&pi, e.span) {
                             return None;
                         }
-                        let usize_ty = Ty::Int(IntTy::Usize);
-                        let len = self.temp(out, usize_ty.clone(), Rvalue::Len(pi.place), e.span);
-                        self.temp_place(len, usize_ty, e.span, out)
+                        let len_ty = Ty::Int(IntTy::I64);
+                        let len = self.temp(out, len_ty.clone(), Rvalue::Len(pi.place), e.span);
+                        self.temp_place(len, len_ty, e.span, out)
                     }
                     other => {
                         let msg =
@@ -4548,14 +5091,8 @@ impl<'a> FnCx<'a> {
                     }
                 };
                 pi.string_byte = pi.ty == Ty::Str;
-                // Any integer type can index, so only a literal is steered to `usize`.
-                let usize_ty = Ty::Int(IntTy::Usize);
-                let hint = if is_untyped(index) {
-                    Some(&usize_ty)
-                } else {
-                    None
-                };
-                let (op, ity) = self.expr(index, hint, out);
+                // Any integer type can index; a negative index is out of bounds.
+                let (op, ity) = self.expr(index, None, out);
                 if !matches!(ity, Ty::Int(_) | Ty::Error) {
                     let msg = format!(
                         "an array index must be an integer, found `{}`",

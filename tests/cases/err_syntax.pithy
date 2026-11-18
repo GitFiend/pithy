@@ -19,3 +19,7 @@ fn fourth() {
 
 // Only the prelude declares functions without a body.
 fn fifth(x: i32): i32           // error: expected `{`, found end of line
+
+fn no_else(c: bool): i64 {
+    return if c { 1 }                   // error: an `if` that gives a value needs an `else`
+}

@@ -1,8 +1,8 @@
-fn inc(mut n: i32) { n += 1 }
-fn show(n: i32) { print(n) }
-fn five(): i32 { return 5 }
+fn inc(mut n: i64) { n += 1 }
+fn show(n: i64) { print(n) }
+fn five(): i64 { return 5 }
 
-fn frozen(n: i32) {
+fn frozen(n: i64) {
     inc(mut n)          // error: `n` is an immutable parameter
     n = 2               // error: cannot assign to this place: `n` is an immutable parameter
 }

@@ -1,8 +1,8 @@
 // `Map<K, V>`: literals, lookups, changes in place, and loops.
-struct Point { x: i32, y: i32 }
-struct Stock { count: i32, tags: Vec<String> }
+struct Point { x: i64, y: i64 }
+struct Stock { count: i64, tags: Vec<String> }
 
-fn total(m: Map<String, i32>): i32 {
+fn total(m: Map<String, i64>): i64 {
     var sum = 0
     for _, n of m {
         sum += n
@@ -10,15 +10,15 @@ fn total(m: Map<String, i32>): i32 {
     return sum
 }
 
-fn count_words(words: Vec<String>): Map<String, i32> {
-    var counts: Map<String, i32> = []
+fn count_words(words: Vec<String>): Map<String, i64> {
+    var counts: Map<String, i64> = []
     for w of words {
         counts[w else 0] += 1
     }
     return counts
 }
 
-fn or_zero(m: Map<String, i32>, key: String): i32 {
+fn or_zero(m: Map<String, i64>, key: String): i64 {
     let Option.Some(n) = m.get(key) else { return 0 }
     return n
 }
@@ -65,7 +65,7 @@ fn main() {
     // The literal's types come from the required type, or the first entry.
     let wide: Map<i64, f32> = [1: 2, 3: 4]
     print(wide[3])                      // expect: 4
-    let empty: Map<i32, i32> = []
+    let empty: Map<i64, i64> = []
     print(empty.len)                    // expect: 0
     print(empty.has(1))                 // expect: false
     print(empty[1 else 7])              // expect: 7
@@ -92,13 +92,13 @@ fn main() {
     print(shop["nails"].count)          // expect: 7
     print(shop["nails"].tags[0])        // expect: steel
     print(shop["glue"].tags.len)        // expect: 1
-    var groups: Map<i32, Vec<String>> = []
+    var groups: Map<i64, Vec<String>> = []
     for w of ["a", "bb", "cc", "d", "eee"] {
-        groups[w.len as i32 else []].push(w)
+        groups[w.len as i64 else []].push(w)
     }
     print(groups[2].len)                // expect: 2
     print(groups[2][1])                 // expect: cc
-    var nested: Map<String, Map<i32, i32>> = []
+    var nested: Map<String, Map<i64, i64>> = []
     nested["x" else []][5] = 50
     nested["x"][6] = 60
     nested["x"][5] += 1
@@ -111,7 +111,7 @@ fn main() {
     var keys = 0
     var sum = 0
     for word, n of counts {
-        keys += word.len as i32
+        keys += word.len as i64
         sum += n
     }
     print(keys)                         // expect: 3
@@ -124,7 +124,7 @@ fn main() {
     print(shop["glue"].tags[1])         // expect: sale
     var names = 0
     for name, _ of shop {
-        names += name.len as i32
+        names += name.len as i64
     }
     print(names)                        // expect: 9
     for tag of shop["nails"].tags {
@@ -133,7 +133,7 @@ fn main() {
     }
 
     // Many entries, so the table grows and removals close their gaps.
-    var squares: Map<i32, i32> = []
+    var squares: Map<i64, i64> = []
     for i of 0..1000 {
         squares[i] = i * i
     }

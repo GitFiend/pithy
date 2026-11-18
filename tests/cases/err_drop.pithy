@@ -3,12 +3,40 @@ struct Sock { fd: i32 }
 struct Pipe { fd: i32 }
 struct Wrap<T> { inner: T }
 struct Plain { n: i32 }
+struct Res { id: i32 }
+struct Game { res: Res }            // error: this field would hold a `Res` outside of a `Shared`
+enum Slot {
+    Full(Option<Res>)               // error: this variant would hold a `Res` outside of a `Shared`
+    Empty
+}
 
-fn drop(f: File) {}                 // error: a `drop` function takes the value as its one parameter and returns nothing
-fn drop(mut s: Sock): i32 { return 0 }  // error: 8:4: error: a `drop` function takes the value as its one parameter
-fn drop(mut p: Pipe, n: i32) {}     // error: 9:4: error: a `drop` function takes the value as its one parameter
+fn drop(f: File) {}                 // error: a `drop` function takes a struct or an enum as its one parameter and returns nothing
+fn drop(mut s: Sock): i32 { return 0 }  // error: 14:4: error: a `drop` function takes a struct or an enum
+fn drop(mut p: Pipe, n: i32) {}     // error: 15:4: error: a `drop` function takes a struct or an enum
 fn drop<T: Eq>(mut w: Wrap<T>) {}   // error: its type parameters cannot have bounds
+fn drop(mut n: i32) {}              // error: 17:4: error: a `drop` function takes a struct or an enum
+
+fn drop(mut r: Res) {}
 
 check Plain: Drop                   // error: `Plain` does not satisfy `Drop`: there is no `fn drop(mut x: Plain)`
 
-fn main() {}
+var spare: Option<Res> = Option.None    // error: this global would hold a `Res` outside of a `Shared`
+
+fn make(): Res {                    // error: this function would return a `Res` outside of a `Shared`
+    return Res { id: 1 }            // error: so a new one is made in one: `shared(Res { ... })`
+}
+
+fn keep<T>(x: T): i32 { return 0 }
+
+fn id(r: Res): i32 { return r.id }  // a parameter only borrows the value
+
+fn main() {
+    let s = shared(Res { id: 1 })
+    let t = shared(s.value)         // error: the value put in a new box must be new as well
+    let copy = s.value              // error: `copy` would hold a `Res` outside of a `Shared`
+    print(keep(s.value))            // error: this call would have `keep` work on a `Res`
+    print(id(s.value))
+    s.value = Res { id: 2 }         // error: this would replace a `Res` without running its `drop`
+    s.value.id = 2
+    drop(mut s.value)               // error: calling it as well would run it twice
+}

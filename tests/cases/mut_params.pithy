@@ -1,6 +1,6 @@
 // `mut` parameters mutate the caller's place.
 struct Point { x: f32, y: f32 }
-struct Shape { origin: Point, sides: i32 }
+struct Shape { origin: Point, sides: i64 }
 
 fn scale(mut p: Point, k: f32) {
     p.x *= k
@@ -19,7 +19,7 @@ fn grow(mut s: Shape) {
     s.sides += 1
 }
 
-fn bump(mut n: i32): i32 {
+fn bump(mut n: i64): i64 {
     n += 1
     return n
 }

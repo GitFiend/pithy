@@ -1,40 +1,40 @@
 // A top-level `var` is one variable that every function can use.
 struct Point { x: f32, y: f32 }
 
-struct Config { name: String, size: i32, origin: Point }
+struct Config { name: String, size: i64, origin: Point }
 
 enum Mode {
     Idle
-    Running(i32)
+    Running(i64)
 }
 
-struct Node { value: i32, next: Option<Rc<Node>> }
+struct Node { value: i64, next: Option<Node> }
 
-var count: i32 = 0
-var limit: i32 = 4 * 10 - 2
+var count: i64 = 0
+var limit: i64 = 4 * 10 - 2
 var ratio: f64 = -1.5
 var names: Vec<String> = []
-var primes: Vec<i32> = [2, 3, 5]
+var primes: Vec<i64> = [2, 3, 5]
 var grid: [u8; 4] = [7; 4]
-var stock: Map<String, i32> = []
+var stock: Map<String, i64> = []
 var config: Config = Config { name: "main", size: 3, origin: Point { x: 1, y: 2 } }
 var mode: Mode = Mode.Idle
-var best: Option<i32> = Option.Some(9)
-var list: Option<Rc<Node>> = Option.None
-var on_tick: Option<fn(i32): i32> = Option.None
+var best: Option<i64> = Option.Some(9)
+var list: Option<Node> = Option.None
+var on_tick: Option<fn(i64): i64> = Option.None
 var handle: Option<Shared<Point>> = Option.None
 var title: String = "pithy"
 
-fn bump(mut n: i32) {
+fn bump(mut n: i64) {
     n += 1
 }
 
-fn next_id(): i32 {
+fn next_id(): i64 {
     count += 1
     return count
 }
 
-fn total(v: Vec<i32>): i32 {
+fn total(v: Vec<i64>): i64 {
     var sum = 0
     for x of v { sum += x }
     return sum
@@ -44,15 +44,15 @@ fn remember(name: String) {
     names.push(name)
 }
 
-fn grow(mut v: Vec<i32>, from: Vec<i32>) {
+fn grow(mut v: Vec<i64>, from: Vec<i64>) {
     for x of from { v.push(x * 10) }
 }
 
-fn each(v: Vec<i32>, f: fn(i32)) {
+fn each(v: Vec<i64>, f: fn(i64)) {
     for x of v { f(x) }
 }
 
-fn reader(): fn(): i32 {
+fn reader(): fn(): i64 {
     // A function that is stored reaches the global itself, not a copy.
     return fn() { return count }
 }
@@ -138,8 +138,8 @@ fn main() {
     let Option.Some(b) = best else { return }
     print(b)                        // expect: 9
 
-    list = Option.Some(rc(Node { value: 1, next: list }))
-    list = Option.Some(rc(Node { value: 2, next: list }))
+    list = Option.Some(Node { value: 1, next: list })
+    list = Option.Some(Node { value: 2, next: list })
     let Option.Some(head) = list else { return }
     print(head.value)               // expect: 2
 
@@ -149,7 +149,7 @@ fn main() {
     let read = reader()
     count = 50
     print(read())                   // expect: 50
-    on_tick = Option.Some(fn(x: i32): i32 {
+    on_tick = Option.Some(fn(x: i64): i64 {
         count += x
         return count
     })

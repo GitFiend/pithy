@@ -1,12 +1,12 @@
-fn seven(): i32 { return 7 }
+fn seven(): i64 { return 7 }
 fn taken() {}
 
-var counter: i32 = 0
+var counter: i64 = 0
 
 const A = 1
 const A = 2                         // error: `A` is already defined
 const taken = 3                     // error: `taken` is already a function
-var A: i32 = 0                      // error: 9:5: error: `A` is already defined
+var A: i64 = 0                      // error: 9:5: error: `A` is already defined
 const B = seven()                   // error: this must be known when the program is compiled
 const C = counter + 1               // error: 11:11: error: this must be known when the program is compiled
 const D = "text"                    // error: 12:11: error: this must be known when the program is compiled
@@ -18,9 +18,9 @@ const I: u8 = 255 + 1               // error: integer overflow in a constant
 const J = 1 / (A - 1)               // error: division by zero in a constant
 const K = 300 as u8                 // error: conversion out of range in a constant
 const L = 1.0 / 0.0                 // error: a result that is not a finite number in a constant
-const M: i32 = 1.5                  // error: expected `i32`, found `f64`
+const M: i64 = 1.5                  // error: expected `i64`, found `f64`
 const N: String = 1                 // error: a constant is a number or a `bool`
-const O = 2147483647 + A            // error: 23:11: error: integer overflow in a constant
+const O = 9223372036854775807 + A   // error: 23:11: error: integer overflow in a constant
 const P = 1e300 as i64              // error: 24:11: error: conversion out of range in a constant
 const Q = A + 1.5                   // error: `+` needs operands of the same type
 const R = -2
@@ -35,5 +35,5 @@ fn main() {
     A += 1                          // error: 35:5: error: cannot assign to this place: `A` is a constant
     let n = 3
     let a = [0; n]                  // error: 37:17: error: this must be known when the program is compiled
-    let b: usize = A                // error: expected `usize`, found `i32`
+    let b: u64 = A                // error: expected `u64`, found `i64`
 }
