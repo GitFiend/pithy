@@ -39,6 +39,8 @@ use crate::ir::*;
 use crate::types::*;
 
 const RUNTIME: &str = include_str!("runtime.h");
+/// The C side of the library in `os.pithy`, whose symbols start `pithy_os_`.
+const OS_C: &str = include_str!("os.c");
 
 pub fn emit(program: &Program, file: &str) -> String {
     let mut g = Gen {
@@ -57,6 +59,14 @@ pub fn emit(program: &Program, file: &str) -> String {
     };
     let escaped = file.replace('\\', "\\\\").replace('"', "\\\"");
     writeln!(g.out, "#define PITHY_FILE \"{escaped}\"\n{RUNTIME}").unwrap();
+    let uses_os = program.funcs.iter().any(|f| {
+        f.extern_sym
+            .as_ref()
+            .is_some_and(|s| s.starts_with("pithy_os_"))
+    });
+    if uses_os {
+        writeln!(g.out, "{OS_C}").unwrap();
+    }
 
     // Reserve the names of local variables, so no global name can equal one.
     for f in &program.funcs {
@@ -158,11 +168,23 @@ pub fn emit(program: &Program, file: &str) -> String {
         g.out.push_str("}\n");
     }
     let main = &g.fn_names[program.main];
-    let mut text = "\nint main(void) {\n    pithy_stack_init();\n".to_string();
+    let mut text = "\nint main(int argc, char **argv) {\n    pithy_argc = argc;\n    pithy_argv = argv;\n    pithy_stack_init();\n".to_string();
     if let Some(init) = program.init {
         writeln!(text, "    {}();", g.fn_names[init]).unwrap();
     }
-    writeln!(text, "    {main}();").unwrap();
+    let returns = program.funcs[program.main].ret != Ty::Unit;
+    let status = if returns { "int32_t status = " } else { "" };
+    match program.args_fn {
+        Some(args_fn) => {
+            let ty = &program.funcs[args_fn].ret;
+            let c_ty = g.c_type(ty);
+            let args = &g.fn_names[args_fn];
+            writeln!(text, "    {c_ty} args = {args}();").unwrap();
+            writeln!(text, "    {status}{main}(args);").unwrap();
+            writeln!(text, "    {}", g.count_call("release", ty, "args")).unwrap();
+        }
+        None => writeln!(text, "    {status}{main}();").unwrap(),
+    }
     // Globals give up their values in the reverse of the order they got them.
     for (global, name) in program.globals.iter().zip(&g.global_names).rev() {
         let release = g.count_call("release", &global.ty, &format!("{name}.value"));
@@ -170,7 +192,11 @@ pub fn emit(program: &Program, file: &str) -> String {
             writeln!(text, "    {release}").unwrap();
         }
     }
-    text.push_str("    return 0;\n}\n");
+    text.push_str(if returns {
+        "    return status;\n}\n"
+    } else {
+        "    return 0;\n}\n"
+    });
     g.out.push_str(&text);
     g.out
 }

@@ -277,6 +277,7 @@ impl Parser {
                     body: None,
                     extern_sym: Some(sym),
                     is_unsafe,
+                    in_prelude: self.bodiless_fns,
                 }))
             }
             Tok::Enum => {
@@ -329,6 +330,7 @@ impl Parser {
                     body,
                     extern_sym: None,
                     is_unsafe,
+                    in_prelude: self.bodiless_fns,
                 }))
             }
             Tok::Trait => {

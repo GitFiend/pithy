@@ -51,13 +51,20 @@ impl<'a> SourceMap<'a> {
         }
     }
 
-    /// 1-based line number of a byte offset.
+    /// 1-based line number of a byte offset, or 0 for code that is not in
+    /// the program's source: the prelude's spans start past its end.
     pub fn line(&self, offset: u32) -> u32 {
+        if offset as usize > self.src.len() {
+            return 0;
+        }
         self.line_starts.partition_point(|&s| s <= offset) as u32
     }
 
     pub fn render(&self, d: &Diag) -> String {
         let line = self.line(d.span.start);
+        if line == 0 {
+            return format!("{}: error in the prelude: {}\n", self.file, d.msg);
+        }
         let line_start = self.line_starts[line as usize - 1] as usize;
         let text = self.src[line_start..].lines().next().unwrap_or("");
         let col = d.span.start as usize - line_start;

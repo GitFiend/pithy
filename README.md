@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
 
-The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String` and `Map<K, V>`, recursive types, closures, `Shared<T>`, the one type whose copies see each other's changes, and calls to C functions that take and return plain data.
+The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String` and `Map<K, V>`, recursive types, closures, `Shared<T>`, the one type whose copies see each other's changes, calls to C functions that take plain data and pointers, and a small library for the command line, files, standard input and output, and time.
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -68,8 +68,9 @@ pithy emit-c examples/tour.pithy
 | `--sanitize` | `build`, `run` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
 | `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run` | Compiled and linked with the program, for [calling C](#calling-c). |
 | `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. |
+| `-- <args>` | `run` | Passes the rest of the arguments to the program. |
 
-A program that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <file>`. A compile error exits with code 1.
+A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. In code the compiler wrote, such as a derived `eq`, or in the prelude's library, there is no line, and the message is `trap: <reason> in <file>`. A compile error exits with code 1. `pithy run` exits with the program's status.
 
 ## The language so far
 
@@ -549,6 +550,50 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 - A function the program defines replaces the one the compiler would write. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this. Wrapping arithmetic combines hashes without overflow: `return hash(w.text) *% 31 +% hash(w.uses)`.
 - The traits `Eq` (requires `eq`) and `Hash` (requires `hash`) are declared for every program.
 
+### The program and the operating system
+
+```
+fn main(args: Vec<String>): i32 {
+    if args.len < 2 {
+        eprint("usage: count <file>")
+        return 2
+    }
+    match read_file(args[1]) {
+        Result.Ok(text) => print(text.len)
+        Result.Err(e) => {
+            eprint(args[1] + ": " + e.message)
+            return 1
+        }
+    }
+    return 0
+}
+```
+
+`main` is `fn main()` or `fn main(args: Vec<String>)`, and either may return an `i32`, which becomes the exit status. `args[0]` is the name the program was run by. The rest of what a program needs from the operating system is a library written in Pithy over the C library, in [`src/os.pithy`](src/os.pithy) with its C side in [`src/os.c`](src/os.c). It is compiled with the prelude, and only what a program calls ends up in it.
+
+| Function | Does |
+| --- | --- |
+| `args(): Vec<String>` | The command-line arguments, as `main` gets them |
+| `env(name): Option<String>` | An environment variable, or `None` when it is not set |
+| `exit(status: i32)` | Ends the program at once. Standard output is flushed, but no value is released and no `drop` runs |
+| `read_file(path): Result<String, OsError>` | A file's contents as text. Bytes that are not UTF-8 are an error |
+| `read_bytes(path): Result<Vec<u8>, OsError>` | A file's contents as bytes |
+| `write_file(path, text): Option<OsError>` | Replaces a file's contents, creating it if needed, and returns the error if there is one |
+| `write_bytes(path, data): Option<OsError>` | The same, for a `Vec<u8>` |
+| `append_file(path, text): Option<OsError>` | Adds to the end of a file, creating it if needed |
+| `remove_file(path): Option<OsError>` | Deletes a file |
+| `file_exists(path): bool` | Whether something is at the path |
+| `read_line(): Option<String>` | The next line of standard input, without its line ending, or `None` at the end |
+| `write_stdout(text)` | Writes to standard output with no newline |
+| `write_stderr(text)`, `eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
+| `unix_time_ns(): i64` | Nanoseconds since 1970 by the system clock, which can be set back |
+| `monotonic_ns(): i64` | Nanoseconds on a clock that never goes back, for measuring time |
+| `sleep_ms(ms: i64)` | Waits at least that many milliseconds |
+
+- `Result<T, E>` is an enum with the variants `Ok(T)` and `Err(E)`. `OsError` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
+- An argument, an environment variable or a line of input that is not UTF-8 traps with `invalid UTF-8`, and so does a path or name containing a zero byte, with `zero byte in C string`. A program that needs raw bytes calls C itself.
+- Until there are modules, these names belong to every program: a function with the same name and first parameter type is an error. The library's C bindings start with `os_`.
+
 ### Calling C
 
 ```
@@ -705,8 +750,11 @@ The test runner compiles every program in `tests/cases`, builds the generated C 
 | `// trap: <text>` | The program traps on this line with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
 | `// error: <text>` | Compilation fails with a diagnostic containing this text. |
 | `// link: <inputs>` | C files next to the program, and flags such as `-lm`, to compile and link with it. |
+| `// args: <words>` | Command-line arguments for the program. |
+| `// stdin: <text>` | The next line of standard input. |
+| `// status: <n>` | The exit status the program must end with, instead of 0. |
 
-A file with `// error:` comments must produce exactly those diagnostics and no others.
+A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
 ## Source layout
 
@@ -719,5 +767,6 @@ A file with `// error:` comments must produce exactly those diagnostics and no o
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
 | `src/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
+| `src/os.pithy`, `src/os.c` | The library for the command line, files, standard input and output, and time, compiled with the prelude, and its C side. |
 | `src/diag.rs` | Source positions and error rendering. |
 | `src/main.rs` | The command line. |

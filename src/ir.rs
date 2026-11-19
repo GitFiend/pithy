@@ -21,6 +21,8 @@ pub struct Program {
     pub types: TypeTable,
     pub funcs: Vec<Func>,
     pub main: FuncId,
+    /// The library's `args`, when `main` takes the command-line arguments.
+    pub args_fn: Option<FuncId>,
     pub globals: Vec<Global>,
     /// The function that gives every global its first value. It runs before
     /// `main`, and is absent when there are no globals.

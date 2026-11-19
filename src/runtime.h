@@ -1,3 +1,9 @@
+// `-std=c11` hides POSIX functions on some C libraries; the library over
+// the C library needs a few, such as `clock_gettime`.
+#if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -60,6 +66,10 @@ static _Noreturn void pithy_out_of_memory(void) {
     fflush(stderr);
     _Exit(101);
 }
+
+// The command line, for the library's `args`.
+static int pithy_argc;
+static char **pithy_argv;
 
 #define PITHY_MAX(a, b) ((a) > (b) ? (a) : (b))
 

@@ -1,0 +1,9 @@
+// The forms `main` can take.
+
+fn main(args: Vec<String>, n: i64): i64 {      // error: `main` is `fn main()` or `fn main(args: Vec<String>)`
+    return 0
+}
+
+fn env(name: String): i64 {                    // error: function `env` is already defined for `String` by the prelude
+    return 0
+}

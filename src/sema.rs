@@ -587,9 +587,19 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             None
         };
         if let Some(detail) = clash {
+            // Until there are modules, the prelude's names are every program's.
+            let by_prelude = !f.in_prelude
+                && others
+                    .iter()
+                    .all(|&(_, id)| id < first_user || func_decls[id - first_user].in_prelude);
+            let by = if by_prelude { " by the prelude" } else { "" };
             diags.push(Diag::new(
                 f.name.span,
-                format!("function `{name}` is already defined{detail}"),
+                if detail.starts_with(';') {
+                    format!("function `{name}` is already defined{by}{detail}")
+                } else {
+                    format!("function `{name}` is already defined{detail}{by}")
+                },
             ));
             continue;
         }
@@ -790,14 +800,31 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         funcs.len() - 1
     });
 
+    // `main` may take the command-line arguments, which the library's `args`
+    // makes, and may return the exit status.
+    let mut args_fn = None;
     let main = match g.overloads.named("main") {
         [(_, id), ..] => {
             let sig = &g.sigs[*id];
-            if !sig.params.is_empty() || sig.ret != Ty::Unit || !sig.type_params.is_empty() {
-                diags.push(Diag::new(
+            let takes_args = match &sig.params[..] {
+                [] => Some(false),
+                [p] if !p.is_mut && p.ty == Ty::Vec(Rc::new(Ty::Str)) => Some(true),
+                _ => None,
+            };
+            let ret_ok = matches!(sig.ret, Ty::Unit | Ty::Int(IntTy::I32));
+            match takes_args {
+                Some(takes) if ret_ok && sig.type_params.is_empty() => {
+                    if takes {
+                        args_fn = g.overloads.named("args").iter().map(|&(_, f)| f).find(|&f| {
+                            g.sigs[f].params.is_empty() && g.sigs[f].ret == sig.params[0].ty
+                        });
+                        assert!(args_fn.is_some(), "the library declares `fn args(): Vec<String>`");
+                    }
+                }
+                _ => diags.push(Diag::new(
                     func_decls[*id - first_user].name.span,
-                    "`main` takes no parameters and returns no value",
-                ));
+                    "`main` is `fn main()` or `fn main(args: Vec<String>)`, and may return an `i32` exit status",
+                )),
             }
             *id
         }
@@ -813,6 +840,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             types: g.tt,
             funcs,
             main,
+            args_fn,
             globals: g.globals,
             init,
             option,
@@ -1586,7 +1614,7 @@ fn check_func(
         name: f.name.name.clone(),
         span: f.name.span,
         overloaded: g.overloads.named(&f.name.name).len() > 1,
-        builtin: false,
+        builtin: f.in_prelude,
         type_params: sig.type_params.len(),
         type_args: Vec::new(),
         params: f.params.len(),

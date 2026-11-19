@@ -142,6 +142,9 @@ pub struct FuncDecl {
     pub extern_sym: Option<String>,
     /// `unsafe fn`: a call to it must be inside `unsafe`.
     pub is_unsafe: bool,
+    /// Declared by the prelude or the library compiled with it, so it is
+    /// compiled only when a program calls it.
+    pub in_prelude: bool,
 }
 
 #[derive(Debug)]

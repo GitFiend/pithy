@@ -1,0 +1,51 @@
+// Reading and writing files, and the errors they report.
+
+fn main() {
+    let Option.Some(dir) = env("PITHY_TEST_DIR") else {
+        print("no PITHY_TEST_DIR")
+        return
+    }
+    print(env("PITHY_SURELY_NOT_SET") == Option.None)      // expect: true
+    let path = dir + "/os_files.txt"
+
+    if file_exists(path) {
+        remove_file(path)
+    }
+    print(file_exists(path))                    // expect: false
+    print(write_file(path, "hello\n") == Option.None)      // expect: true
+    print(file_exists(path))                    // expect: true
+    print(append_file(path, "world") == Option.None)       // expect: true
+    match read_file(path) {
+        Result.Ok(text) => {
+            print(text.len)                     // expect: 11
+            write_stdout(text + "\n")           // expect: hello
+        }                                       // expect: world
+        Result.Err(e) => print(e.message)
+    }
+
+    // Bytes that are not UTF-8 read as bytes, but not as text.
+    let bad: Vec<u8> = [104, 255, 105]
+    print(write_bytes(path, bad) == Option.None)            // expect: true
+    match read_bytes(path) {
+        Result.Ok(bytes) => print(bytes[1])     // expect: 255
+        Result.Err(e) => print(e.message)
+    }
+    match read_file(path) {
+        Result.Ok(text) => print(text)
+        Result.Err(e) => print(e.code != 0 && e.message.len > 0)   // expect: true
+    }
+
+    print(remove_file(path) == Option.None)     // expect: true
+    match read_file(path) {
+        Result.Ok(text) => print(text)
+        Result.Err(e) => print(e.code)          // expect: 2
+    }
+    let Option.Some(e) = remove_file(path) else { return }
+    print(e.message)                            // expect: No such file or directory
+
+    // An empty file reads as empty text.
+    write_file(path, "")
+    let Result.Ok(empty) = read_file(path) else { return }
+    print(empty.len)                            // expect: 0
+    remove_file(path)
+}

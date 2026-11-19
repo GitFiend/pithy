@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
-const USAGE: &str = "usage: pithy <command> <file.pithy> [C inputs] [options]
+const USAGE: &str =
+    "usage: pithy <command> <file.pithy> [C inputs] [options] [-- program arguments]
 
 commands:
   build     compile to an executable
@@ -17,6 +18,7 @@ options:
   -l<name>      link the C library `name`, as `-lm`
   -L<dir>       look for libraries in `dir`
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
+  -- <args>     for `run`: pass the rest of the arguments to the program
 
 The C compiler is taken from $CC, or `cc` if unset.";
 
@@ -40,9 +42,14 @@ fn run() -> Result<ExitCode, String> {
     let mut sanitize = false;
     // Passed on to the C compiler after the generated C, in order.
     let mut link: Vec<String> = Vec::new();
+    let mut program_args: Vec<String> = Vec::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--" => {
+                program_args.extend(args.by_ref());
+                break;
+            }
             "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
             "--sanitize" => sanitize = true,
             "-l" | "-L" => {
@@ -68,6 +75,9 @@ fn run() -> Result<ExitCode, String> {
         fs::read_to_string(&input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
     let c_source = pithy::compile(&input.to_string_lossy(), &src)?;
 
+    if !program_args.is_empty() && command != "run" {
+        return Err(format!("only `run` takes program arguments\n\n{USAGE}"));
+    }
     match command.as_str() {
         "emit-c" => {
             print!("{c_source}");
@@ -81,7 +91,7 @@ fn run() -> Result<ExitCode, String> {
         "run" => {
             let exe = env::temp_dir().join(format!("pithy-{}", std::process::id()));
             cc(&c_source, &exe, sanitize, &link)?;
-            let status = Command::new(&exe).status();
+            let status = Command::new(&exe).args(&program_args).status();
             let _ = fs::remove_file(&exe);
             let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
             // A program killed by a signal has no exit code.

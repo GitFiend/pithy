@@ -1,0 +1,183 @@
+// The library over the C library: the command line, the environment, files,
+// standard input and output, and time. It is compiled with the prelude, and
+// a function is emitted only when a program calls it. Its C side is `os.c`.
+
+// What a call to the operating system that failed reports: C's `errno` code,
+// and its description.
+struct OsError {
+    code: i32
+    message: String
+}
+
+// A value, or the error that kept it from being made.
+enum Result<T, E> {
+    Ok(T)
+    Err(E)
+}
+
+// ---- the command line and the process ----
+
+// The command-line arguments, starting with the name the program was run
+// by. An argument that is not UTF-8 traps.
+fn args(): Vec<String> {
+    var out: Vec<String> = []
+    let n = os_argc()
+    var i: i32 = 0
+    while i < n {
+        out.push(unsafe { from_cstr(os_argv(i)) })
+        i += 1
+    }
+    return out
+}
+
+// The value of an environment variable, or `None` when it is not set. A
+// value that is not UTF-8 traps.
+fn env(name: String): Option<String> {
+    let value = os_getenv(name)
+    if is_null(value) {
+        return Option.None
+    }
+    return Option.Some(unsafe { from_cstr(value) })
+}
+
+// Ends the program at once with an exit status. Standard output is flushed,
+// but values are not released, so no `drop` runs.
+extern fn exit(status: i32)
+
+// ---- files ----
+
+// The contents of a file, which must be UTF-8 text.
+fn read_file(path: String): Result<String, OsError> {
+    return match read_bytes(path) {
+        Result.Ok(bytes) => {
+            let code = os_check_utf8(bytes, bytes.len as usize)
+            if code == 0 { Result.Ok(bytes as String) } else { Result.Err(os_error(code)) }
+        }
+        Result.Err(e) => Result.Err(e)
+    }
+}
+
+// The contents of a file, as bytes.
+fn read_bytes(path: String): Result<Vec<u8>, OsError> {
+    var size: usize = 0
+    var code: i32 = 0
+    let data = os_read(path, mut size, mut code)
+    if is_null(data) {
+        return Result.Err(os_error(code))
+    }
+    let bytes = unsafe { copy_to_vec(data, size) }
+    os_free(data)
+    return Result.Ok(bytes)
+}
+
+// Replaces a file's contents, creating it if needed. Returns the error, if
+// there is one.
+fn write_file(path: String, text: String): Option<OsError> {
+    return os_result(os_write(path, text, text.len as usize, false))
+}
+
+fn write_bytes(path: String, data: Vec<u8>): Option<OsError> {
+    return os_result(os_write(path, data, data.len as usize, false))
+}
+
+// Adds to the end of a file, creating it if needed.
+fn append_file(path: String, text: String): Option<OsError> {
+    return os_result(os_write(path, text, text.len as usize, true))
+}
+
+fn remove_file(path: String): Option<OsError> {
+    return os_result(os_remove(path))
+}
+
+fn file_exists(path: String): bool {
+    return os_exists(path)
+}
+
+// ---- standard input and output ----
+
+// The next line of standard input, without its line ending, or `None` at
+// the end of the input. A line that is not UTF-8 traps.
+fn read_line(): Option<String> {
+    var size: usize = 0
+    let line = os_read_line(mut size)
+    if is_null(line) {
+        return Option.None
+    }
+    let bytes = unsafe { copy_to_vec(line, size) }
+    os_free(line)
+    return Option.Some(bytes as String)
+}
+
+// Writes text to standard output, as `print` does but with no newline.
+fn write_stdout(text: String) {
+    os_write_stream(false, text, text.len as usize)
+}
+
+// Writes text to standard error, after what has been written to standard
+// output.
+fn write_stderr(text: String) {
+    os_write_stream(true, text, text.len as usize)
+}
+
+// Writes a line to standard error.
+fn eprint(text: String) {
+    write_stderr(text + "\n")
+}
+
+// ---- time ----
+
+// Nanoseconds since 1970 began, in UTC, by the system's clock, which can be
+// set back or forward.
+fn unix_time_ns(): i64 {
+    return os_clock(false)
+}
+
+// Nanoseconds since some fixed point, on a clock that never goes back: for
+// measuring how long something takes.
+fn monotonic_ns(): i64 {
+    return os_clock(true)
+}
+
+// Waits at least `ms` milliseconds.
+@name("pithy_os_sleep_ms")
+extern fn sleep_ms(ms: i64)
+
+// ---- the C side ----
+
+fn os_error(code: i32): OsError {
+    return OsError { code: code, message: unsafe { from_cstr(os_strerror(code)) } }
+}
+
+fn os_result(code: i32): Option<OsError> {
+    if code == 0 {
+        return Option.None
+    }
+    return Option.Some(os_error(code))
+}
+
+@name("pithy_os_argc")
+extern fn os_argc(): i32
+@name("pithy_os_argv")
+extern fn os_argv(i: i32): ptr<u8>
+@name("getenv")
+extern fn os_getenv(name: cstr): ptr<u8>
+@name("free")
+extern fn os_free(p: ptr<u8>)
+@name("pithy_os_strerror")
+extern fn os_strerror(code: i32): ptr<u8>
+@name("pithy_os_read")
+extern fn os_read(path: cstr, mut size: ptr<usize>, mut err: ptr<i32>): ptr<u8>
+@name("pithy_os_write")
+extern fn os_write(path: cstr, data: ptr<u8>, size: usize, append: bool): i32
+@name("pithy_os_remove")
+extern fn os_remove(path: cstr): i32
+@name("pithy_os_exists")
+extern fn os_exists(path: cstr): bool
+@name("pithy_os_check_utf8")
+extern fn os_check_utf8(data: ptr<u8>, size: usize): i32
+@name("pithy_os_read_line")
+extern fn os_read_line(mut size: ptr<usize>): ptr<u8>
+@name("pithy_os_write_stream")
+extern fn os_write_stream(to_stderr: bool, data: ptr<u8>, size: usize)
+@name("pithy_os_clock")
+extern fn os_clock(monotonic: bool): i64

@@ -1,0 +1,19 @@
+// `exit` ends the program at once, after flushing standard output.
+
+struct Big { items: Vec<i64> }
+
+fn finish(code: i32) {
+    write_stdout("done\n")
+    exit(code)
+}
+
+fn main(): i32 {
+    let b = Big { items: [1, 2, 3] }
+    print(b.items.len)                  // expect: 3
+    finish(4)
+    print("not reached")
+    return 0
+}
+
+// expect: done
+// status: 4

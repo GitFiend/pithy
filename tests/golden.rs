@@ -5,11 +5,15 @@
 //! - `// error: <text>` — compilation must fail with a diagnostic containing the text.
 //! - `// link: <inputs>` — C files, next to the case, and flags such as `-lm`
 //!   to compile and link with it.
+//! - `// args: <words>` — command-line arguments for the program.
+//! - `// stdin: <text>` — one line of standard input, in order.
+//! - `// status: <n>` — the exit status the program must end with (default 0).
 //!
 //! Generated C is built with warnings as errors and run under ASan and UBSan.
 
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::{fs, thread};
 
 fn expectations<'a>(src: &'a str, marker: &str) -> Vec<&'a str> {
@@ -96,7 +100,31 @@ fn run_case(path: &Path) -> Result<(), String> {
         ));
     }
 
-    let run = Command::new(&exe).output().map_err(|e| e.to_string())?;
+    let stdin: String = expectations(&src, "// stdin:")
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let mut child = Command::new(&exe)
+        .args(
+            expectations(&src, "// args:")
+                .iter()
+                .flat_map(|l| l.split_whitespace()),
+        )
+        // Where a case may write files.
+        .env("PITHY_TEST_DIR", dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // A program that ends without reading its input closes the pipe early.
+    let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    let run = child.wait_with_output().map_err(|e| e.to_string())?;
+    let status: i32 = match expectations(&src, "// status:").as_slice() {
+        [] => 0,
+        [n] => n.parse().map_err(|_| format!("bad status `{n}`"))?,
+        _ => return Err("a case can expect at most one status".to_string()),
+    };
     let stdout = String::from_utf8_lossy(&run.stdout);
     let stderr = String::from_utf8_lossy(&run.stderr);
     if stdout != expected_out {
@@ -105,8 +133,11 @@ fn run_case(path: &Path) -> Result<(), String> {
         ));
     }
     match traps.as_slice() {
-        [] if run.status.success() => Ok(()),
-        [] => Err(format!("exited with {}\n{stderr}", run.status)),
+        [] if run.status.code() == Some(status) => Ok(()),
+        [] => Err(format!(
+            "exited with {}, not {status}\n{stderr}",
+            run.status
+        )),
         [trap] => {
             // The trap comment sits on the line that must be reported. Code
             // the compiler wrote has no line, and its traps end with `in`.

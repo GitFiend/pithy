@@ -520,6 +520,15 @@ void normalize(Vec3 *v);
 
 `fn main(args: Vec<String>)` receives the command-line arguments, and `fn main(): i32` returns the exit status. Both are optional and can be combined. An argument that is not UTF-8 traps; a program that needs raw bytes uses a C wrapper. Everything else a program needs from the operating system, such as files, time and the environment, is a library of `extern` declarations over libc, written in Pithy with a small C file for the macros.
 
+As built in step 4:
+
+- **The library is part of the prelude.** With no modules yet, `os.pithy` is compiled after `prelude.pithy`, and its names are every program's. Its functions are compiled only when called, like the C functions they bind, so a program that uses none of it carries none of it. Its spans start past the end of any program, so its traps report no line, and a clash with one of its names says "by the prelude".
+- **The C side goes into the generated C.** `os.c` is emitted after `runtime.h` when a program calls a function bound to a `pithy_os_` symbol, so `emit-c` stays one self-contained file and no second object is built. Its functions are not `static`, which matters only once `--lib` links two Pithy objects together; step 6 should make them `static` or weak.
+- **`args()` is also a function.** `main(args)` gets its arguments from the library's `args()`, which the generated C `main` calls, so code far from `main` can read them too. `args[0]` is the program name, as in C.
+- **Errors are values.** The library adds `enum Result<T, E>` and `struct OsError { code: i32, message: String }`. An action with no result returns `Option<OsError>`, because there is no unit type to write `Result<(), OsError>`.
+- **What is in it:** `args`, `env`, `exit`, `read_file`, `read_bytes`, `write_file`, `write_bytes`, `append_file`, `remove_file`, `file_exists`, `read_line`, `write_stdout`, `write_stderr`, `eprint`, `unix_time_ns`, `monotonic_ns` and `sleep_ms`. Directories, file handles for streaming, processes and number formatting are left for when a program needs them.
+- **POSIX on `-std=c11`.** `runtime.h` defines `_POSIX_C_SOURCE` everywhere but macOS, where it would hide more than it shows, so that `clock_gettime` and `getline` are declared.
+
 ### What phase 5 does not decide
 
 Lending passes a data pointer, never a `Vec` handle, and no non-plain type crosses the boundary. The buffer header and the reference count therefore stay private to the compiler after phase 5, and the choice between atomic counts and biased reference counting for threads stays open until phase 7.
@@ -612,7 +621,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     1. `extern fn` with plain types, `@name`, the layout guarantee with `@align` and `@packed`, and passing C files and libraries to the build (done).
     2. Lending places and `Vec`s to `ptr<T>` parameters, and `cstr` (done; `ptr<T>` is so far only a parameter type).
     3. `extern type`, `ptr<T>` operations, `unsafe` blocks and `unsafe fn` (done; `Shared` handles as pointers move to step 5).
-    4. `main` with arguments and an exit status, and a libc-backed library for files, time and the environment.
+    4. `main` with arguments and an exit status, and a libc-backed library for files, time and the environment (done).
     5. Callbacks through `extern fn` types, and `Shared` handles as user-data pointers.
     6. `@export`, `emit-h` and `--lib`.
 6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
@@ -637,4 +646,4 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **Method syntax.** `x.f(a)` means `f(x, a)`, and the receiver takes its mutability from the declaration with no marker (decided Nov 10, 2026). When `x` also has a field `f` holding a function, the call is an error rather than picking one (decided Nov 18, 2026).
 - [ ] **Library setup.** Whether constant globals become static data, which would remove `pithy_init()` for `--lib` builds and make the start of `main` cheaper.
 - [ ] **Checked lengths for C.** A parameter annotation tying a size argument to a lent `Vec`, such as `mut out: ptr<u8> @len(size)`, so that the compiler can check the size against `len`, or pass it.
-- [ ] **Names.** `own` is a placeholder. For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`.
+- [ ] **Names.** `own` is a placeholder. For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. The library's names, such as `OsError`, `read_file`, `eprint` and `unix_time_ns`, are placeholders.
