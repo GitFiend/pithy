@@ -1,0 +1,46 @@
+// An `unsafe fn` cannot be called where no `unsafe` is written: by a
+// bound, by `==`, by `Map` keys, by `drop`, or at the start of the program.
+
+trait Area {
+    fn area(s: Self): i64
+}
+
+struct Square { side: i64 }
+struct Token { id: i64 }
+struct Handle { p: ptr<i32> }
+
+unsafe fn area(s: Square): i64 {
+    return s.side * s.side
+}
+
+unsafe fn eq(a: Token, b: Token): bool {             // error: `eq` is called by `==`
+    return a.id == b.id
+}
+
+unsafe fn hash(t: Token): u64 {                      // error: `hash` is called for `Map` keys
+    return t.id as u64
+}
+
+unsafe fn drop(mut h: Handle) {                      // error: `drop` runs by itself
+    print(h.p.value)
+}
+
+fn total<T: Area>(shapes: Vec<T>): i64 {
+    var sum = 0
+    for s of shapes {
+        sum += area(s)
+    }
+    return sum
+}
+
+unsafe fn main() {                                   // error: `main` is called when the program starts
+    run()
+}
+
+fn run() {
+    let squares: Vec<Square> = [Square { side: 2 }]
+    print(total(squares))                            // error: `Square` does not satisfy `Area`: its `area` is an `unsafe fn`, which a bound cannot require
+    let f = area                                     // error: unknown variable `area`
+    print(squares[0].area())                         // error: calling the `unsafe fn` `area` needs `unsafe`
+    print(unsafe { area(squares[0]) })
+}

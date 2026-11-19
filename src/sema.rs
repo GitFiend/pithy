@@ -561,6 +561,16 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
                 continue;
             }
         }
+        // The compiler calls these by itself, where no `unsafe` is written.
+        if f.is_unsafe && matches!(name.as_str(), "main" | "drop" | "eq" | "hash") {
+            let why = match name.as_str() {
+                "main" => "`main` is called when the program starts, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
+                "drop" => "`drop` runs by itself, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
+                "eq" => "`eq` is called by `==`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
+                _ => "`hash` is called for `Map` keys, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
+            };
+            diags.push(Diag::new(f.name.span, why));
+        }
         let first = params.first().map(|p| &p.ty);
         let head = first.and_then(Ty::head);
         let others = g.overloads.named(name);
@@ -1219,6 +1229,13 @@ fn missing_requirement(
                     Ok(()) => continue,
                     Err(why) => return Some(why),
                 }
+            }
+            // A call through a bound does not write `unsafe`.
+            Some(Found::Func(fid)) if g.unsafe_fns.contains(&fid) => {
+                return Some(format!(
+                    "its `{}` is an `unsafe fn`, which a bound cannot require",
+                    req.name
+                ));
             }
             Some(Found::Func(fid)) => fid,
             None if matches!(ty, Ty::Param(..)) => {

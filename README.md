@@ -627,7 +627,7 @@ let rest = unsafe { copy_to_vec(offset(t, 1), 4) }
 
 - `T` is plain data, another `ptr`, or an `extern type`. An `extern type` has no size Pithy knows, so it only appears as `ptr<Name>`: C makes it, uses it and frees it.
 - `unsafe { ... }` is a block, written as a statement or used as a value like `if`. Nothing else is relaxed inside it.
-- `unsafe fn` declares a function whose calls must be inside `unsafe`; its body is unsafe code. `unsafe extern fn` marks a C function the same way.
+- `unsafe fn` declares a function whose calls must be inside `unsafe`; its body is unsafe code. `unsafe extern fn` marks a C function the same way. Since every call must be written inside `unsafe`, an `unsafe fn` cannot meet a trait's requirement, and `main`, `drop`, `eq` and `hash` cannot be `unsafe fn`s, because the compiler calls them itself.
 - An `extern fn` parameter of type `ptr<T>` takes a `ptr<T>` value as it is, and lends anything else, as above. To have C fill in a pointer, lend a pointer variable to a `mut out: ptr<ptr<T>>` parameter.
 - A `ptr` is not tracked: what it points at can be freed while it is kept. Keep a C object that must be freed in a struct with a `drop`, inside a `Shared`, so that it is freed with the last handle.
 
