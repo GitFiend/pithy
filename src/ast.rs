@@ -43,6 +43,9 @@ pub enum Item {
     Check(CheckDecl),
     Global(GlobalDecl),
     Const(ConstDecl),
+    /// `extern type Name`: a C type whose contents Pithy cannot see, used
+    /// behind a pointer.
+    ExternType(Ident),
 }
 
 /// `const NAME = init`: a value that is worked out when the program is
@@ -137,6 +140,8 @@ pub struct FuncDecl {
     /// For an `extern fn`: the C symbol it calls, which is its own name
     /// unless `@name("...")` gives another.
     pub extern_sym: Option<String>,
+    /// `unsafe fn`: a call to it must be inside `unsafe`.
+    pub is_unsafe: bool,
 }
 
 #[derive(Debug)]
@@ -222,6 +227,8 @@ pub enum StmtKind {
     Return(Option<Expr>),
     Break,
     Continue,
+    /// `unsafe { ... }`: a block whose code may use raw pointers.
+    Unsafe(Block),
 }
 
 #[derive(Debug)]
@@ -305,6 +312,8 @@ pub enum ExprKind {
         ret: Option<TypeExpr>,
         body: Block,
     },
+    /// `unsafe { ... }` used as a value: its last line is the value.
+    Unsafe(Block),
 }
 
 #[derive(Debug)]

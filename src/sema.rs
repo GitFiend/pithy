@@ -73,6 +73,8 @@ struct TraitDef {
 enum TypeDef {
     Struct(usize),
     Enum(usize),
+    /// An `extern type`, which only a `ptr` can name.
+    Extern(usize),
 }
 
 /// What a call resolves to.
@@ -122,6 +124,16 @@ struct Globals<'a> {
     /// The prelude's `shared`, `weak` and `upgrade`, which may take a type
     /// with a `drop`: they put it in a box or work on a handle to one.
     boxing_fns: HashSet<ir::FuncId>,
+    /// The functions declared `unsafe fn`, which only `unsafe` code calls.
+    unsafe_fns: HashSet<ir::FuncId>,
+    /// `offset` and `copy_to_vec`, which count in elements, so the size of
+    /// the element must be known.
+    sized_ptr_fns: HashSet<ir::FuncId>,
+    /// The prelude's functions for pointers, which a call does in place, so
+    /// that a trap in one reports the line of the call.
+    ptr_builtins: HashSet<ir::FuncId>,
+    /// The `extern fn`s, whose `ptr` and `cstr` parameters take lends.
+    extern_fns: HashSet<ir::FuncId>,
 }
 
 impl Globals<'_> {
@@ -196,6 +208,10 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         const_ids: HashMap::new(),
         consts: RefCell::new(Vec::new()),
         boxing_fns: HashSet::new(),
+        unsafe_fns: HashSet::new(),
+        sized_ptr_fns: HashSet::new(),
+        ptr_builtins: HashSet::new(),
+        extern_fns: HashSet::new(),
     };
 
     // Constants first: a type can use one as an array length.
@@ -219,6 +235,20 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         let (name, type_params) = match item {
             Item::Struct(s) => (&s.name, &s.type_params),
             Item::Enum(e) => (&e.name, &e.type_params),
+            Item::ExternType(name) => {
+                if Ty::primitive(&name.name).is_some() || g.types.contains_key(&name.name) {
+                    diags.push(Diag::new(
+                        name.span,
+                        format!("type `{}` is already defined", name.name),
+                    ));
+                } else {
+                    g.types
+                        .insert(name.name.clone(), TypeDef::Extern(g.tt.externs.len()));
+                    g.tt.externs.push(name.name.clone());
+                }
+                declared.push(None);
+                continue;
+            }
             _ => {
                 declared.push(None);
                 continue;
@@ -288,7 +318,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
                     {
                         diags.push(Diag::new(
                             fty.span(),
-                            "a field of a `@packed` struct may be misaligned, so it can only be a number, a `bool`, or a fixed array of `u8`, `i8` or `bool`",
+                            "a field of a `@packed` struct may be misaligned, so it can only be a number, a `bool`, a `ptr`, or a fixed array of `u8`, `i8` or `bool`",
                         ));
                     }
                     fields.push((fname.name.clone(), ty));
@@ -343,6 +373,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         let (kind, id) = match *def {
             TypeDef::Struct(id) => (true, id),
             TypeDef::Enum(id) => (false, id),
+            TypeDef::Extern(_) => continue,
         };
         let count = if kind {
             g.tt.structs[id].fields.len()
@@ -386,6 +417,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         let ty = match def {
             TypeDef::Struct(id) => Ty::Struct(*id, own_params(&g.tt.structs[*id].params)),
             TypeDef::Enum(id) => Ty::Enum(*id, own_params(&g.tt.enums[*id].params)),
+            TypeDef::Extern(_) => continue,
         };
         if grows(&ty, &g.tt, &mut HashSet::new()) {
             diags.push(Diag::new(
@@ -554,6 +586,23 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
             g.boxing_fns.insert(g.sigs.len());
         }
+        if f.body.is_none() && f.extern_sym.is_none() {
+            if matches!(name.as_str(), "offset" | "copy_to_vec") {
+                g.sized_ptr_fns.insert(g.sigs.len());
+            }
+            if matches!(
+                name.as_str(),
+                "null" | "is_null" | "offset" | "copy_to_vec" | "from_cstr"
+            ) {
+                g.ptr_builtins.insert(g.sigs.len());
+            }
+        }
+        if f.is_unsafe {
+            g.unsafe_fns.insert(g.sigs.len());
+        }
+        if f.extern_sym.is_some() {
+            g.extern_fns.insert(g.sigs.len());
+        }
         g.overloads.add(name, head, g.sigs.len());
         g.sigs.push(Sig {
             type_params,
@@ -576,10 +625,6 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
         }
         for (p, ps) in f.params.iter().zip(&sig.params) {
             let why = match &ps.ty {
-                Ty::Ptr(elem) if !is_plain(&g.tt, elem) => Some(format!(
-                    "a `{}` cannot be lent to C: a `ptr` points at numbers, `bool`, structs of these, or arrays of them",
-                    g.tt.name(elem)
-                )),
                 Ty::Ptr(_) => None,
                 Ty::CStr if p.is_mut => {
                     Some("C only reads a `cstr`, so it cannot be `mut`".to_string())
@@ -878,6 +923,11 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
             "weak" => Rvalue::WeakNew(Operand::Local(0)),
             "upgrade" => Rvalue::Upgrade(Operand::Local(0)),
             "pop" => Rvalue::Pop(first),
+            "null" => Rvalue::PtrNull,
+            "is_null" => Rvalue::PtrIsNull(Operand::Local(0)),
+            "offset" => Rvalue::PtrOffset(Operand::Local(0), second),
+            "copy_to_vec" => Rvalue::PtrToVec(Operand::Local(0), second),
+            "from_cstr" => Rvalue::FromCStr(Operand::Local(0)),
             "get" => Rvalue::MapGet(first, second),
             "has" => Rvalue::MapHas(first, second),
             "remove" => Rvalue::MapRemove(first, second),
@@ -886,7 +936,9 @@ fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func {
             }
         };
         // The three for a `Map` look a key up, of the type of their second parameter.
-        if let (Ty::Map(..), Some(key)) = (&sig.params[0].ty, sig.params.get(1)) {
+        if let (Some(Ty::Map(..)), Some(key)) =
+            (sig.params.first().map(|p| &p.ty), sig.params.get(1))
+        {
             map_keys.push(key.ty.clone());
         }
         let result = locals.len();
@@ -974,7 +1026,7 @@ fn not_plain(tt: &TypeTable, ty: &Ty, verb: &str) -> Option<String> {
 /// Plain data: laid out as in C, with no handle the compiler counts.
 fn is_plain(tt: &TypeTable, ty: &Ty) -> bool {
     match ty {
-        Ty::Int(_) | Ty::Float(_) | Ty::Bool => true,
+        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_) => true,
         Ty::Array(elem, _) => is_plain(tt, elem),
         // C has no struct without fields.
         Ty::Struct(id, args) => {
@@ -991,7 +1043,7 @@ fn is_plain(tt: &TypeTable, ty: &Ty) -> bool {
 fn packable(ty: &Ty, top: bool) -> bool {
     match ty {
         Ty::Int(IntTy::U8 | IntTy::I8) | Ty::Bool => true,
-        Ty::Int(_) | Ty::Float(_) => top,
+        Ty::Int(_) | Ty::Float(_) | Ty::Ptr(_) => top,
         Ty::Array(elem, _) => packable(elem, false),
         _ => false,
     }
@@ -1024,6 +1076,7 @@ fn head_name(tt: &TypeTable, head: Head) -> String {
         Head::Weak => "Weak".to_string(),
         Head::Ptr => "ptr".to_string(),
         Head::CStr => "cstr".to_string(),
+        Head::Extern(id) => tt.externs[id].clone(),
         Head::Array(len) => format!("arrays of length {len}"),
         Head::Struct(id) => tt.structs[id].name.clone(),
         Head::Enum(id) => tt.enums[id].name.clone(),
@@ -1061,7 +1114,7 @@ fn find_fn<'g>(g: &'g Globals, bounds: &[Vec<usize>], name: &str, first: &Ty) ->
         }
         // The entries of a map have no order to hash them in. A `Shared` is
         // equal only to itself, and where its box lies is not a stable hash.
-        Ty::Map(..) | Ty::Shared(_) => name == "eq",
+        Ty::Map(..) | Ty::Shared(_) | Ty::Ptr(_) => name == "eq",
         _ => false,
     };
     derived.then_some(Found::Derived)
@@ -1096,7 +1149,7 @@ fn derivable(
     let members = match ty {
         Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => vec![(**elem).clone()],
         // Two handles are compared, not the values they reach.
-        Ty::Shared(_) => Vec::new(),
+        Ty::Shared(_) | Ty::Ptr(_) => Vec::new(),
         _ => g.tt.members(ty),
     };
     members
@@ -1230,6 +1283,39 @@ fn type_param_names<'a>(
 /// Resolves a written type. `params` are the type parameters in scope.
 fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
     match t {
+        TypeExpr::Name(id, arg_exprs) if id.name == "ptr" => {
+            let [arg] = &arg_exprs[..] else {
+                let msg = format!(
+                    "`ptr` takes 1 type argument(s), but {} were given",
+                    arg_exprs.len()
+                );
+                diags.push(Diag::new(id.span, msg));
+                return Ty::Error;
+            };
+            // A C type can be named only here, behind a pointer.
+            if let TypeExpr::Name(name, args) = arg
+                && args.is_empty()
+                && let Some(TypeDef::Extern(eid)) = g.types.get(&name.name)
+            {
+                return Ty::Ptr(Rc::new(Ty::Extern(*eid)));
+            }
+            let elem = resolve_type(g, params, arg, diags);
+            match elem {
+                Ty::Error => Ty::Error,
+                // A generic function can take any pointer; going through one
+                // needs `unsafe`.
+                Ty::Param(..) | Ty::Ptr(_) => Ty::Ptr(Rc::new(elem)),
+                _ if is_plain(&g.tt, &elem) => Ty::Ptr(Rc::new(elem)),
+                _ => {
+                    let msg = format!(
+                        "a `ptr` points at plain data or an `extern type`, not a `{}`",
+                        g.tt.name(&elem)
+                    );
+                    diags.push(Diag::new(arg.span(), msg));
+                    Ty::Error
+                }
+            }
+        }
         TypeExpr::Name(id, arg_exprs) => {
             let args: Vec<Ty> = arg_exprs
                 .iter()
@@ -1259,13 +1345,11 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                     args.first()
                         .map_or(Ty::Error, |inner| Ty::Weak(Rc::new(inner.clone()))),
                 )
-            } else if id.name == "ptr" || id.name == "cstr" {
-                let msg = if id.name == "ptr" {
-                    "`ptr<T>` can only be the type of an `extern fn` parameter so far"
-                } else {
-                    "`cstr` can only be the type of an `extern fn` parameter; elsewhere, text is a `String`"
-                };
-                diags.push(Diag::new(id.span, msg));
+            } else if id.name == "cstr" {
+                diags.push(Diag::new(
+                    id.span,
+                    "`cstr` can only be the type of an `extern fn` parameter; elsewhere, text is a `String`",
+                ));
                 return Ty::Error;
             } else if id.name == "Map" {
                 let ty = match &args[..] {
@@ -1281,6 +1365,14 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
                     ),
                     Some(TypeDef::Enum(eid)) => {
                         (g.tt.enums[*eid].params.len(), Ty::Enum(*eid, args.clone()))
+                    }
+                    Some(TypeDef::Extern(_)) => {
+                        let msg = format!(
+                            "`{0}` is a C type whose size Pithy does not know, so it can only be used behind a pointer: `ptr<{0}>`",
+                            id.name
+                        );
+                        diags.push(Diag::new(id.span, msg));
+                        return Ty::Error;
                     }
                     None => {
                         let msg = if g.trait_ids.contains_key(&id.name) {
@@ -1334,20 +1426,6 @@ fn resolve_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Di
 /// `ptr<T>` or a `cstr`.
 fn resolve_extern_param(g: &Globals, t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
     match t {
-        TypeExpr::Name(id, args) if id.name == "ptr" => {
-            let [elem] = &args[..] else {
-                let msg = format!(
-                    "`ptr` takes 1 type argument(s), but {} were given",
-                    args.len()
-                );
-                diags.push(Diag::new(id.span, msg));
-                return Ty::Error;
-            };
-            match resolve_type(g, &[], elem, diags) {
-                Ty::Error => Ty::Error,
-                elem => Ty::Ptr(Rc::new(elem)),
-            }
-        }
         TypeExpr::Name(id, args) if id.name == "cstr" && args.is_empty() => Ty::CStr,
         _ => resolve_param_type(g, &[], t, diags),
     }
@@ -1466,6 +1544,8 @@ fn check_func(
         &sig.bounds,
         sig.ret.clone(),
     );
+    // The body of an `unsafe fn` is unsafe code throughout.
+    cx.unsafe_depth = u32::from(f.is_unsafe);
     for (p, ps) in f.params.iter().zip(&sig.params) {
         let kind = if ps.is_mut {
             VarKind::MutParam
@@ -1527,7 +1607,7 @@ fn check_globals(
         if let Err(span) = constant(g, &d.init) {
             cx.err(
                 span,
-                "a global starts as a constant: a literal, a `const`, a closure, a struct, an enum, an array or a `Vec` of constants, or an empty `Map`; set anything else from a function",
+                "a global starts as a constant: a literal, a `const`, a closure, `null()`, a struct, an enum, an array or a `Vec` of constants, or an empty `Map`; set anything else from a function",
             );
             continue;
         }
@@ -1582,6 +1662,8 @@ fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
             fields.iter().try_for_each(|(_, value)| constant(g, value))
         }
         ExprKind::Field(base, _) if is_enum(base) => Ok(()),
+        // The prelude's `null`, the only one that takes no arguments.
+        ExprKind::Call { callee, args } if callee.name == "null" && args.is_empty() => Ok(()),
         ExprKind::MethodCall { recv, args, .. } if is_enum(recv) => {
             args.iter().try_for_each(|arg| constant(g, &arg.expr))
         }
@@ -1891,6 +1973,7 @@ fn exits(b: &Block, loop_exits: bool) -> bool {
         Some(StmtKind::Match { arms, .. }) => {
             !arms.is_empty() && arms.iter().all(|a| exits(&a.body, loop_exits))
         }
+        Some(StmtKind::Unsafe(body)) => exits(body, loop_exits),
         _ => false,
     }
 }
@@ -1932,7 +2015,7 @@ fn has_call(e: &Expr) -> bool {
         // Writing a closure runs nothing; the call it is passed to does.
         ExprKind::Closure { .. } => false,
         // A branch can hold any statement.
-        ExprKind::If { .. } | ExprKind::Match { .. } => true,
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Unsafe(_) => true,
     }
 }
 
@@ -1988,6 +2071,7 @@ fn block_names(b: &Block, out: &mut Vec<String>) {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Unsafe(body) => block_names(body, out),
         }
     }
 }
@@ -2026,7 +2110,7 @@ fn expr_names(e: &Expr, out: &mut Vec<String>) {
             expr_names(k, out);
             expr_names(v, out);
         }),
-        ExprKind::Closure { body, .. } => block_names(body, out),
+        ExprKind::Closure { body, .. } | ExprKind::Unsafe(body) => block_names(body, out),
         ExprKind::If { cond, then, els } => {
             expr_names(cond, out);
             block_names(then, out);
@@ -2254,6 +2338,9 @@ struct FnCx<'a> {
     /// Set while the argument of `shared(...)` is checked: a struct literal
     /// or variant there may be of a type with a `drop`.
     into_shared: bool,
+    /// How many `unsafe` blocks enclose the code being checked, counting
+    /// the body of an `unsafe fn` as one.
+    unsafe_depth: u32,
 }
 
 /// Steps through the box of a field that its type keeps in one, to the
@@ -2321,6 +2408,7 @@ impl<'a> FnCx<'a> {
             ret,
             map_keys: Vec::new(),
             into_shared: false,
+            unsafe_depth: 0,
         }
     }
 
@@ -2490,6 +2578,62 @@ impl<'a> FnCx<'a> {
 
     /// Copies a variable operand into a temporary when `needed`, so that code
     /// evaluated later cannot change the value that was read.
+    /// The start of a place reached through a pointer: a temporary holding
+    /// the pointer, whose `Deref` or `Index` the caller adds. The place can
+    /// be written whatever variable the pointer came from, like the value of
+    /// a `Shared`, and nothing about it is checked.
+    fn through_ptr(
+        &mut self,
+        pi: PlaceInfo,
+        inner: &Ty,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Option<PlaceInfo> {
+        self.require_unsafe(span, "going through a pointer");
+        if let Ty::Extern(eid) = inner {
+            let msg = format!(
+                "`{0}` is a C type whose contents Pithy cannot see; only C can go through a `ptr<{0}>`",
+                self.g.tt.externs[*eid]
+            );
+            self.err(span, msg);
+            return None;
+        }
+        if !self.check_unlocked(&pi, span) {
+            return None;
+        }
+        let name = pi
+            .var
+            .as_ref()
+            .map_or("pointer".to_string(), |(_, n)| n.clone());
+        let handle = self.new_local(None, pi.ty.clone(), None);
+        self.push(out, span, ir::StmtKind::Let(handle, Rvalue::Read(pi.place)));
+        Some(PlaceInfo {
+            place: Place {
+                local: handle,
+                proj: Vec::new(),
+            },
+            ty: pi.ty,
+            var: Some((VarKind::Var, name)),
+            path: Path {
+                root: handle,
+                steps: Vec::new(),
+            },
+            string_byte: false,
+            shared: false,
+            packed: false,
+        })
+    }
+
+    /// Reports an error unless the code is inside `unsafe`.
+    fn require_unsafe(&mut self, span: Span, what: &str) {
+        if self.unsafe_depth == 0 {
+            let msg = format!(
+                "{what} needs `unsafe`, because the compiler cannot check it; write it inside `unsafe {{ ... }}`"
+            );
+            self.err(span, msg);
+        }
+    }
+
     /// Reports an error unless a value of type `ty` can be lent to an
     /// `extern fn` parameter of type `param`, a `ptr<T>` or a `cstr`.
     fn check_lend(&mut self, ty: &Ty, param: &Ty, is_mut: bool, span: Span) {
@@ -2498,6 +2642,8 @@ impl<'a> FnCx<'a> {
         }
         let tt = &self.g.tt;
         let msg = match param {
+            // A pointer is passed as it is.
+            Ty::Ptr(_) if ty == param => return,
             Ty::CStr if *ty == Ty::Str => return,
             Ty::CStr => format!("a `cstr` parameter takes a `String`, not a `{}`", self.name(ty)),
             Ty::Ptr(_) if *ty == Ty::Str && is_mut => {
@@ -2735,6 +2881,13 @@ impl<'a> FnCx<'a> {
 
     fn stmt(&mut self, s: &Stmt, out: &mut Vec<ir::Stmt>) {
         match &s.kind {
+            StmtKind::Unsafe(b) => {
+                self.unsafe_depth += 1;
+                let mut body = Vec::new();
+                self.block(b, &mut body);
+                self.unsafe_depth -= 1;
+                self.push(out, s.span, ir::StmtKind::Block(body));
+            }
             StmtKind::Let {
                 name,
                 mutable,
@@ -3771,8 +3924,14 @@ impl<'a> FnCx<'a> {
                 let to = self.resolve(ty);
                 // Only bytes convert to a `String`, so a `[...]` literal is taken as bytes.
                 let bytes = Ty::bytes();
-                let (op, from) =
-                    self.expr(inner, if to == Ty::Str { Some(&bytes) } else { None }, out);
+                let usize_ty = Ty::Int(IntTy::Usize);
+                let hint = match &to {
+                    Ty::Str => Some(&bytes),
+                    // An address is a `usize`.
+                    Ty::Ptr(_) => Some(&usize_ty),
+                    _ => None,
+                };
+                let (op, from) = self.expr(inner, hint, out);
                 if from == Ty::Error || to == Ty::Error {
                     bad()
                 } else if (from == Ty::Str && to == bytes) || (from == bytes && to == Ty::Str) {
@@ -3782,6 +3941,34 @@ impl<'a> FnCx<'a> {
                         self.push(out, e.span, ir::StmtKind::CheckUtf8(op.clone()));
                     }
                     (self.temp(out, to.clone(), Rvalue::Use(op), e.span), to)
+                } else if matches!(from, Ty::Ptr(_)) || matches!(to, Ty::Ptr(_)) {
+                    let address = |t: &Ty| matches!(t, Ty::Int(IntTy::Usize | IntTy::U64));
+                    let to_address = matches!(from, Ty::Ptr(_)) && address(&to);
+                    let fits = to_address
+                        || (matches!(from, Ty::Ptr(_)) && matches!(to, Ty::Ptr(_)))
+                        || (address(&from) && matches!(to, Ty::Ptr(_)));
+                    if !fits {
+                        let msg = format!(
+                            "a pointer converts only to another `ptr`, or to and from a `usize` or `u64`, not `{}` to `{}`",
+                            self.name(&from),
+                            self.name(&to)
+                        );
+                        self.err(e.span, msg);
+                        return bad();
+                    }
+                    // Reading an address is safe; making a pointer is not.
+                    if !to_address {
+                        self.require_unsafe(e.span, "making a pointer from another value");
+                    }
+                    if from == to {
+                        return (op, to);
+                    }
+                    let rv = Rvalue::Cast {
+                        value: op,
+                        from,
+                        to: to.clone(),
+                    };
+                    (self.temp(out, to.clone(), rv, e.span), to)
                 } else if !from.is_numeric() || !to.is_numeric() {
                     let msg = format!(
                         "cannot convert `{}` to `{}`",
@@ -3802,6 +3989,21 @@ impl<'a> FnCx<'a> {
                 }
             }
             ExprKind::If { cond, then, els } => self.if_value(cond, then, els, hint, e.span, out),
+            ExprKind::Unsafe(b) => {
+                let mut target = ValueTarget {
+                    hint: hint.cloned(),
+                    result: None,
+                };
+                self.unsafe_depth += 1;
+                let mut body = Vec::new();
+                self.value_block(b, &mut target, &mut body);
+                self.unsafe_depth -= 1;
+                let stmt = ir::Stmt {
+                    kind: ir::StmtKind::Block(body),
+                    line: self.g.sm.line(e.span.start),
+                };
+                self.finish_value(target, stmt, e.span, out)
+            }
             ExprKind::Match {
                 scrutinee,
                 is_mut,
@@ -4514,6 +4716,9 @@ impl<'a> FnCx<'a> {
         // type with a `drop`.
         let new_box =
             name == "shared" && matches!(&target, Callee::User(fid) if g.boxing_fns.contains(fid));
+        // Only C takes a lend: a Pithy function with a `ptr` parameter
+        // takes a pointer.
+        let is_extern = matches!(target, Callee::User(fid) if g.extern_fns.contains(&fid));
         let mut inf = Infer::new(sig.type_params.len(), &sig.ret, hint);
         let mut ir_args = Vec::new();
         let mut mut_paths: Vec<Path> = Vec::new();
@@ -4549,7 +4754,8 @@ impl<'a> FnCx<'a> {
                         continue;
                     }
                     // A literal is C text as it stands.
-                    None if param.ty == Ty::CStr
+                    None if is_extern
+                        && param.ty == Ty::CStr
                         && let ExprKind::Str(text) = &arg.kind =>
                     {
                         if text.contains('\0') {
@@ -4564,7 +4770,7 @@ impl<'a> FnCx<'a> {
                     }
                     None => {
                         let want = match &param.ty {
-                            Ty::Ptr(elem) => (**elem).clone(),
+                            Ty::Ptr(elem) if is_extern => (**elem).clone(),
                             Ty::CStr => Ty::Str,
                             _ if concrete => param.ty.clone(),
                             _ => inf.hint(&param.ty),
@@ -4582,7 +4788,7 @@ impl<'a> FnCx<'a> {
                         r
                     }
                 };
-                let lends = matches!(param.ty, Ty::Ptr(_) | Ty::CStr);
+                let lends = is_extern && matches!(param.ty, Ty::Ptr(_) | Ty::CStr);
                 if lends {
                     self.check_lend(&ty, &param.ty, false, arg.span);
                 } else if concrete {
@@ -4616,6 +4822,13 @@ impl<'a> FnCx<'a> {
                 inf.tainted = true;
                 continue;
             };
+            if is_extern && matches!(param.ty, Ty::Ptr(_)) && pi.ty == param.ty {
+                // A pointer is passed as it is; `mut` says that C writes
+                // through it.
+                let (op, _) = self.read(pi, arg.span, out);
+                ir_args.push(ir::Arg::Value(op));
+                continue;
+            }
             self.check_writable(&pi, arg.span, "mutably borrow");
             if pi.packed {
                 self.err(
@@ -4626,7 +4839,7 @@ impl<'a> FnCx<'a> {
             if i == 0 && recv.is_some() {
                 self.check_field_call(&pi.ty, callee);
             }
-            if let Ty::Ptr(_) = param.ty {
+            if is_extern && let Ty::Ptr(_) = param.ty {
                 self.check_lend(&pi.ty, &param.ty, true, arg.span);
             } else if concrete {
                 self.expect(&pi.ty, &param.ty, arg.span);
@@ -4675,6 +4888,19 @@ impl<'a> FnCx<'a> {
         }
         let rv = match target {
             Callee::User(fid) => {
+                if g.unsafe_fns.contains(&fid) {
+                    let what = format!("calling the `unsafe fn` `{name}`");
+                    self.require_unsafe(span, &what);
+                }
+                if g.sized_ptr_fns.contains(&fid)
+                    && let Some(Ty::Extern(eid)) = type_args.first()
+                {
+                    let msg = format!(
+                        "`{name}` counts in elements, and the size of the C type `{}` is not known",
+                        g.tt.externs[*eid]
+                    );
+                    self.err(span, msg);
+                }
                 self.check_bounds(sig, &type_args, span);
                 if !g.boxing_fns.contains(&fid)
                     && let Some(found) = type_args.iter().find_map(|t| g.loose_drop(t))
@@ -4683,7 +4909,21 @@ impl<'a> FnCx<'a> {
                         g.loose_drop_msg(&format!("this call would have `{name}` work on"), &found);
                     self.err(span, msg);
                 }
-                Rvalue::Call(fid, type_args, ir_args)
+                let value = |i: usize| match &ir_args[i] {
+                    ir::Arg::Value(op) => op.clone(),
+                    ir::Arg::Mut(_) => unreachable!("pointer builtins borrow"),
+                };
+                if g.ptr_builtins.contains(&fid) {
+                    match name {
+                        "null" => Rvalue::PtrNull,
+                        "is_null" => Rvalue::PtrIsNull(value(0)),
+                        "offset" => Rvalue::PtrOffset(value(0), value(1)),
+                        "copy_to_vec" => Rvalue::PtrToVec(value(0), value(1)),
+                        _ => Rvalue::FromCStr(value(0)),
+                    }
+                } else {
+                    Rvalue::Call(fid, type_args, ir_args)
+                }
             }
             Callee::Value(place) => Rvalue::CallValue(place, ir_args),
             Callee::Required => Rvalue::Required {
@@ -5242,6 +5482,20 @@ impl<'a> FnCx<'a> {
                 }
                 let mut pi = self.place_steps(base, pin_indices, out)?;
                 unbox(&mut pi);
+                if let Ty::Ptr(inner) = pi.ty.clone() {
+                    if field.name != "value" {
+                        let msg = format!(
+                            "a `ptr` has no field `{0}`; the value it points at is `.value`, as in `p.value.{0}`",
+                            field.name
+                        );
+                        self.err(field.span, msg);
+                        return None;
+                    }
+                    let mut pi = self.through_ptr(pi, &inner, e.span, out)?;
+                    pi.place.proj.push(Proj::Deref);
+                    pi.ty = (*inner).clone();
+                    return Some(pi);
+                }
                 match &pi.ty {
                     Ty::Shared(inner) if field.name == "value" => {
                         // The handle is copied here, which keeps the box
@@ -5332,6 +5586,22 @@ impl<'a> FnCx<'a> {
             ExprKind::Index(base, index, fallback) => {
                 let mut pi = self.place_steps(base, pin_indices, out)?;
                 unbox(&mut pi);
+                if let Ty::Ptr(inner) = pi.ty.clone()
+                    && fallback.is_none()
+                {
+                    let mut pi = self.through_ptr(pi, &inner, e.span, out)?;
+                    let (op, ity) = self.expr(index, None, out);
+                    if !matches!(ity, Ty::Int(_) | Ty::Error) {
+                        let msg =
+                            format!("an index must be an integer, found `{}`", self.name(&ity));
+                        self.err(index.span, msg);
+                        return None;
+                    }
+                    let op = self.pin(op, &ity, pin_indices, index.span, out);
+                    pi.place.proj.push(Proj::Index(op));
+                    pi.ty = (*inner).clone();
+                    return Some(pi);
+                }
                 if let Ty::Map(key_ty, value_ty) = &pi.ty {
                     let (key_ty, value_ty) = ((**key_ty).clone(), (**value_ty).clone());
                     let (key, got) = self.expr(index, Some(&key_ty), out);

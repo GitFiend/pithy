@@ -321,7 +321,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
             d.member(&mut body, inner, Proj::Deref);
         }
         // Two handles are equal when they are for the same box.
-        Ty::Shared(_) => {
+        Ty::Shared(_) | Ty::Ptr(_) => {
             let handles = [Operand::Local(0), Operand::Local(1)];
             start(&mut d, &mut body, &handles, ty);
         }
@@ -507,7 +507,9 @@ fn retarget_calls(
                 retarget_calls(then, visit)?;
                 retarget_calls(els, visit)?;
             }
-            StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => retarget_calls(body, visit)?,
+            StmtKind::Loop(body) | StmtKind::ForRange { body, .. } | StmtKind::Block(body) => {
+                retarget_calls(body, visit)?
+            }
             StmtKind::Switch { arms, default, .. } => {
                 for (_, body) in arms {
                     retarget_calls(body, visit)?;

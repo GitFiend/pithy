@@ -106,9 +106,13 @@ pub enum Ty {
     /// A function passed as an argument: a pointer to its code and one to
     /// the variables it uses from where it was written.
     Fn(Rc<FnTy>),
-    /// `ptr<T>`, a C pointer to `T`. So far it is only the type of an
-    /// `extern fn` parameter, to which a place is lent for the call.
+    /// `ptr<T>`, a C pointer to `T`: a plain value. Going through it needs
+    /// `unsafe`. As the type of an `extern fn` parameter, it also takes a
+    /// place lent for the call.
     Ptr(Rc<Ty>),
+    /// `extern type Name`, a C type whose size and contents are unknown.
+    /// It is only ever behind a `ptr`.
+    Extern(usize),
     /// `cstr`, C's `const char *`: the type of an `extern fn` parameter that
     /// takes a `String` as NUL-terminated text.
     CStr,
@@ -163,6 +167,7 @@ pub enum Head {
     Weak,
     Ptr,
     CStr,
+    Extern(usize),
     /// Arrays of one length; there is no way to be generic over the length.
     Array(u64),
     Struct(usize),
@@ -184,6 +189,7 @@ impl Ty {
             Ty::Weak(_) => Head::Weak,
             Ty::Ptr(_) => Head::Ptr,
             Ty::CStr => Head::CStr,
+            Ty::Extern(id) => Head::Extern(*id),
             Ty::Array(_, len) => Head::Array(*len),
             Ty::Struct(id, _) => Head::Struct(*id),
             Ty::Enum(id, _) => Head::Enum(*id),
@@ -405,6 +411,8 @@ pub struct EnumDef {
 pub struct TypeTable {
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
+    /// The name of each `extern type`.
+    pub externs: Vec<String>,
 }
 
 impl TypeTable {
@@ -434,6 +442,7 @@ impl TypeTable {
             Ty::Weak(inner) => format!("Weak<{}>", self.name(inner)),
             Ty::Ptr(inner) => format!("ptr<{}>", self.name(inner)),
             Ty::CStr => "cstr".to_string(),
+            Ty::Extern(id) => self.externs[*id].clone(),
             Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
             Ty::Str => "String".to_string(),
             Ty::Fn(f) => {

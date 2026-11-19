@@ -6,7 +6,7 @@ Nov 10, 2026 · @Toby · updated Nov 18, 2026 to match the compiler, with the ph
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first two steps are built: `extern fn` with plain data, `@name`, `@packed`, `@align`, and lending places, `Vec`s and `String`s to `ptr<T>` and `cstr` parameters. For the rest of it and for threads, syntax and names are still placeholders.
+Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first three steps are built: `extern fn` with plain data, `@name`, `@packed`, `@align`, lending places, `Vec`s and `String`s to `ptr<T>` and `cstr` parameters, `extern type`, pointer values, and `unsafe`. For the rest of it and for threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -422,7 +422,7 @@ get_size(win, mut w, mut h)
 
 ### Raw pointers and `unsafe`
 
-`ptr<T>` is a plain value with the layout of `T *`: it is copied, stored in fields and `Vec`s, and compared with `==`. `T` must be plain or an `extern type`. Holding a pointer is safe; using it is not.
+`ptr<T>` is a plain value with the layout of `T *`: it is copied, stored in fields, `Vec`s and globals, passed to and returned from any function, and compared with `==`. Like a `Shared`, it has no `hash`. `T` must be plain, another `ptr`, or an `extern type`; a generic function can also take a `ptr<T>` of its own type parameter. Holding a pointer is safe; using it is not.
 
 | Operation | Form | Needs `unsafe` |
 | --- | --- | --- |
@@ -431,10 +431,11 @@ get_size(win, mut w, mut h)
 | The pointee, as a place | `p.value` | Yes |
 | An element, as a place, not bounds-checked | `p[i]` | Yes |
 | Pointer arithmetic | `offset(p, n)`, in elements | Yes |
-| Pointer casts | `p as ptr<U>`, `p as usize`, `n as ptr<T>` | Yes |
+| Reading the address | `p as usize`, `p as u64` | No |
+| Pointer casts | `p as ptr<U>`, `n as ptr<T>` from a `usize` or `u64` | Yes |
 | Copying memory into a `Vec` | `copy_to_vec(p, n): Vec<T>` | Yes |
 | Copying a C string | `from_cstr(p): String` | Yes |
-| A handle to a `Shared` box as a pointer, or back | `s as ptr<u8>`, `p as Shared<T>` | Yes |
+| A handle to a `Shared` box as a pointer, or back (step 5) | `s as ptr<u8>`, `p as Shared<T>` | Yes |
 
 ```
 let p = fopen("data.bin", "rb")
@@ -447,8 +448,12 @@ fclose(p)
 let header = unsafe { (mapped as ptr<Header>).value }   // a copy of the pointee
 ```
 
-- **`unsafe { ... }`** is a block expression. Inside it, the operations above are allowed and nothing else changes: the exclusivity check, overflow checks and bounds checks on `Vec`s still apply.
-- **`unsafe fn`** declares a function whose callers must be in `unsafe`, for wrappers whose safety depends on their arguments.
+- **`unsafe { ... }`** is a block, used as a statement or as a value like `if`. Inside it, the operations above are allowed and nothing else changes: the exclusivity check, overflow checks and bounds checks on `Vec`s still apply. A closure written inside it is unsafe code too.
+- **`unsafe fn`** declares a function whose callers must be in `unsafe`, for wrappers whose safety depends on their arguments. Its body is unsafe code. `unsafe extern fn` does the same for a C function, such as `memcpy`, that is only safe with the right arguments.
+- **`extern type Name`** names a C type whose size and contents Pithy does not know. It appears only as `ptr<Name>`, which C creates, uses and frees; Pithy cannot go through one or count along one.
+- **Places through a pointer** can be written whatever variable holds the pointer, as with `.value` on a `Shared`, and are not part of the exclusivity check. `p[i]` takes any integer, including a negative one.
+- **The builtins are done at the call,** so that `from_cstr`, which traps on text that is not UTF-8, reports the line of the call.
+- **A `ptr` as a lend or a value.** An `extern fn` parameter `p: ptr<T>` takes a `ptr<T>` value as it is, and lends anything else. `mut p: ptr<T>` takes a `ptr<T>` value marked `mut` at the call, to show that C writes through it, and `mut out: ptr<ptr<T>>` lends a pointer variable for C to fill in.
 - **`p.value` reuses the word from `Shared`.** In both, `.value` is the step from a handle to the value it names. On a pointer it is not checked.
 - **`p as Shared<T>` makes a new handle,** and increments the count; `s as ptr<u8>` does not. Together they carry Pithy state through a C user-data pointer, as below.
 
@@ -606,7 +611,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 5. **Interop.** Designed under C interop and GPU primitives, and built in this order, each step usable on its own:
     1. `extern fn` with plain types, `@name`, the layout guarantee with `@align` and `@packed`, and passing C files and libraries to the build (done).
     2. Lending places and `Vec`s to `ptr<T>` parameters, and `cstr` (done; `ptr<T>` is so far only a parameter type).
-    3. `extern type`, `ptr<T>` operations, `unsafe` blocks and `unsafe fn`.
+    3. `extern type`, `ptr<T>` operations, `unsafe` blocks and `unsafe fn` (done; `Shared` handles as pointers move to step 5).
     4. `main` with arguments and an exit status, and a libc-backed library for files, time and the environment.
     5. Callbacks through `extern fn` types, and `Shared` handles as user-data pointers.
     6. `@export`, `emit-h` and `--lib`.

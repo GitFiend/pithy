@@ -11,12 +11,10 @@ extern fn put(s: cstr)
 extern fn bump(mut p: ptr<u32>)
 extern fn two(mut a: ptr<i32>, mut b: ptr<i32>)
 
-extern fn gives(): ptr<u8>                         // error: `ptr<T>` can only be the type of an `extern fn` parameter so far
 extern fn edits(mut s: cstr)                       // error: C only reads a `cstr`, so it cannot be `mut`
-extern fn strings(p: ptr<String>)                  // error: a `String` cannot be lent to C
+extern fn strings(p: ptr<String>)                  // error: a `ptr` points at plain data or an `extern type`, not a `String`
 extern fn ptr_count(p: ptr<i32, i32>)              // error: `ptr` takes 1 type argument(s), but 2 were given
 
-struct Holder { p: ptr<u8> }                       // error: `ptr<T>` can only be the type of an `extern fn` parameter so far
 fn takes(s: cstr) {}                               // error: `cstr` can only be the type of an `extern fn` parameter
 
 fn main() {
@@ -34,5 +32,4 @@ fn main() {
     bump(mut h.size)                               // error: cannot be a `mut` argument
     var n = 1 as i32
     two(mut n, mut n)                              // error: overlaps another `mut` argument
-    let x: ptr<u8> = 0                             // error: `ptr<T>` can only be the type of an `extern fn` parameter so far
 }

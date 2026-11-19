@@ -245,7 +245,7 @@ fn c_string(text: &str) -> String {
     s
 }
 
-const VEC_HELPERS: [&str; 10] = [
+const VEC_HELPERS: [&str; 11] = [
     "retain",
     "release",
     "vec_len",
@@ -256,6 +256,7 @@ const VEC_HELPERS: [&str; 10] = [
     "vec_push",
     "vec_pop",
     "vec_lend",
+    "vec_from_ptr",
 ];
 /// The last eleven look a key up, so they exist only for a key type with a `hash`.
 const MAP_HELPERS: [&str; 18] = [
@@ -287,9 +288,10 @@ const SHARED_HELPERS: [&str; 5] = [
     "shared_dead",
 ];
 const WEAK_HELPERS: [&str; 1] = ["weak_upgrade"];
-const STRING_HELPERS: [&str; 7] = [
+const STRING_HELPERS: [&str; 8] = [
     "str_lit",
     "str_cstr",
+    "str_from_c",
     "str_append",
     "str_eq",
     "str_hash",
@@ -324,6 +326,7 @@ impl Gen<'_> {
             Ty::Unit => "void".to_string(),
             Ty::Ptr(inner) => format!("{} *", self.c_type(inner)),
             Ty::CStr => "const char *".to_string(),
+            Ty::Extern(_) => self.type_names[ty].clone(),
             Ty::Struct(..)
             | Ty::Enum(..)
             | Ty::Array(..)
@@ -360,6 +363,7 @@ impl Gen<'_> {
             Ty::Weak(inner) => format!("Weak_{}", self.mangle(inner)),
             Ty::Ptr(inner) => format!("Ptr_{}", self.mangle(inner)),
             Ty::CStr => "cstr".to_string(),
+            Ty::Extern(id) => self.p.types.externs[*id].clone(),
             Ty::Fn(f) => {
                 let mut s = "Fn".to_string();
                 for (param, is_mut) in &f.params {
@@ -400,6 +404,15 @@ impl Gen<'_> {
     fn define(&mut self, ty: &Ty) {
         if let Ty::Ptr(inner) = ty {
             self.define(inner);
+            return;
+        }
+        // A C type is declared and never defined: only its pointers are used.
+        if let Ty::Extern(_) = ty {
+            if !self.type_names.contains_key(ty) {
+                let name = self.unique(format!("X_{}", self.mangle(ty)));
+                writeln!(self.out, "typedef struct {name} {name};").unwrap();
+                self.type_names.insert(ty.clone(), name);
+            }
             return;
         }
         if *ty == Ty::Str && !self.type_names.contains_key(ty) {
@@ -987,6 +1000,7 @@ static {opt} {upgrade}({n} b) {{
         );
         let (retain, release) = (h("retain"), h("release"));
         let lend = h("vec_lend");
+        let from_ptr = h("vec_from_ptr");
         let retain_copy = self.count_call("retain", elem, "v->data[i]");
         let release_elem = self.count_call("release", elem, "v->data[i]");
         let mut text = format!(
@@ -1034,6 +1048,18 @@ static inline {e} *{at_mut}({n} *h, uint64_t i, int line) {{
 static inline void *{lend}({n} *h) {{
     {unique}(h);
     return *h ? (void *)(*h)->data : (void *)pithy_empty;
+}}
+
+// A copy of `count` elements that C keeps at `p`.
+static {n} {from_ptr}({e} const *p, size_t count) {{
+    if (count == 0) return NULL;
+    {n} v = {alloc}(count);
+    for (size_t i = 0; i < count; i++) {{
+        v->data[i] = p[i];
+        {retain_copy}
+    }}
+    v->len = count;
+    return v;
 }}
 
 static void {push}({n} *h, {e} value) {{
@@ -1371,6 +1397,7 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
         let n = &self.type_names[&Ty::Str];
         let h = |kind| self.helper(kind, &Ty::Str);
         let cstr = h("str_cstr");
+        let from_c = h("str_from_c");
         let (alloc, lit, append, eq, print, check) = (
             h("vec_alloc"),
             h("str_lit"),
@@ -1434,6 +1461,15 @@ static void {print}({n} s) {{
 
 static void {check}({n} s, int line) {{
     if (s && !pithy_utf8(s->data, s->len)) pithy_trap("invalid UTF-8", line);
+}}
+
+// The text C keeps at `p`, up to its zero byte.
+static {n} {from_c}(const uint8_t *p, int line) {{
+    size_t len = strlen((const char *)p);
+    if (len == 0) return NULL;
+    {n} v = {lit}((const char *)p, len);
+    {check}(v, line);
+    return v;
 }}
 
 // The text followed by a zero byte, to lend to C. The zero goes after the
@@ -1598,6 +1634,14 @@ static {n} {cstr}({n} s, int line) {{
                     };
                     (**value).clone()
                 }
+                (Proj::Deref, Ty::Ptr(inner)) => {
+                    s = format!("(*{s})");
+                    (**inner).clone()
+                }
+                (Proj::Index(index), Ty::Ptr(inner)) => {
+                    write!(s, "[{}]", operand(f, index)).unwrap();
+                    (**inner).clone()
+                }
                 (Proj::Deref, Ty::Rc(inner)) => {
                     s = if write {
                         format!("(*{}(&{s}))", self.helper("rc_mut", &ty))
@@ -1756,6 +1800,11 @@ static {n} {cstr}({n} s, int line) {{
                 }
                 self.line(indent, "}");
             }
+            StmtKind::Block(body) => {
+                self.line(indent, "{");
+                self.block(f, body, indent + 1);
+                self.line(indent, "}");
+            }
             StmtKind::Loop(body) => {
                 self.line(indent, "for (;;) {");
                 self.block(f, body, indent + 1);
@@ -1845,7 +1894,9 @@ static {n} {cstr}({n} s, int line) {{
             .iter()
             .enumerate()
             .map(|(i, arg)| match (&callee.locals[i].ty, arg) {
-                (Ty::Ptr(_) | Ty::CStr, Arg::Value(Operand::Local(id))) => {
+                (param, Arg::Value(Operand::Local(id)))
+                    if matches!(param, Ty::Ptr(_) | Ty::CStr) =>
+                {
                     let local = &f.locals[*id];
                     let name = local_name(f, *id);
                     let value = if local.by_ref {
@@ -1853,7 +1904,12 @@ static {n} {cstr}({n} s, int line) {{
                     } else {
                         name
                     };
-                    self.lend(&value, &local.ty, false)
+                    // A pointer is passed as it is.
+                    if local.ty == *param {
+                        value
+                    } else {
+                        self.lend(&value, &local.ty, false)
+                    }
                 }
                 (Ty::Ptr(_), Arg::Mut(place)) => {
                     let (value, ty) = self.place_typed(f, place, line, true);
@@ -2179,6 +2235,15 @@ static {n} {cstr}({n} s, int line) {{
                 format!("{upgrade}({})", op(value))
             }
             Rvalue::CLit(text) => c_string(text),
+            Rvalue::PtrNull => "NULL".to_string(),
+            Rvalue::PtrIsNull(p) => format!("{} == NULL", op(p)),
+            Rvalue::PtrOffset(p, n) => format!("{} + {}", op(p), op(n)),
+            Rvalue::PtrToVec(p, n) => {
+                format!("{}({}, {})", self.helper("vec_from_ptr", ty), op(p), op(n))
+            }
+            Rvalue::FromCStr(p) => {
+                format!("{}({}, {line})", self.helper("str_from_c", ty), op(p))
+            }
             Rvalue::ToCStr(value) => {
                 format!(
                     "{}({}, {line})",

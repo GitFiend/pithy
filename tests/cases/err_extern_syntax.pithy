@@ -10,6 +10,8 @@ extern fn with_body() { }                        // error: an `extern fn` has no
 @align("4") struct U { x: u8 }                   // error: `@align` takes a number of bytes
 @packed @packed struct V { x: u8 }               // error: `@packed` is given twice
 struct W { @packed x: u8 }                       // error: `@packed` does not apply to a field
-extern struct X { x: u8 }                        // error: expected `fn`, found `struct`
+extern struct X { x: u8 }                        // error: expected `fn` or `type`, found `struct`
 
 fn main() {}
+unsafe struct Y { x: u8 }                        // error: expected `fn` or `extern fn` after `unsafe`
+extern type Z<T>                                 // error: an `extern type` cannot have type parameters

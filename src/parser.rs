@@ -45,7 +45,13 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
                 // is a closure or a function type, not one.
                 while !matches!(
                     p.peek(),
-                    Tok::Struct | Tok::Enum | Tok::Trait | Tok::Extern | Tok::At | Tok::Eof
+                    Tok::Struct
+                        | Tok::Enum
+                        | Tok::Trait
+                        | Tok::Extern
+                        | Tok::Unsafe
+                        | Tok::At
+                        | Tok::Eof
                 ) && !(*p.peek() == Tok::Fn && matches!(p.peek2(), Tok::Ident(_)))
                 {
                     p.bump();
@@ -178,6 +184,13 @@ impl Parser {
 
     fn item(&mut self) -> PResult<Item> {
         let mut attrs = self.attrs()?;
+        let is_unsafe = self.eat(&Tok::Unsafe);
+        if is_unsafe
+            && !(*self.peek() == Tok::Fn
+                || (*self.peek() == Tok::Extern && *self.peek2() == Tok::Fn))
+        {
+            return self.unexpected("`fn` or `extern fn` after `unsafe`");
+        }
         let item = match self.peek() {
             Tok::Struct => {
                 self.bump();
@@ -211,8 +224,23 @@ impl Parser {
             }
             Tok::Extern => {
                 self.bump();
+                // `type` is a word only here.
+                if matches!(self.peek(), Tok::Ident(word) if word == "type") {
+                    self.bump();
+                    let name = self.ident("a type name")?;
+                    if *self.peek() == Tok::Lt {
+                        return Err(Diag::new(
+                            self.span(),
+                            "an `extern type` cannot have type parameters",
+                        ));
+                    }
+                    if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+                        return self.unexpected("the end of the line");
+                    }
+                    return no_attrs(&attrs, "this declaration").map(|()| Item::ExternType(name));
+                }
                 if *self.peek() != Tok::Fn {
-                    return self.unexpected("`fn`");
+                    return self.unexpected("`fn` or `type`");
                 }
                 self.bump();
                 let name = self.ident("a function name")?;
@@ -248,6 +276,7 @@ impl Parser {
                     ret,
                     body: None,
                     extern_sym: Some(sym),
+                    is_unsafe,
                 }))
             }
             Tok::Enum => {
@@ -299,6 +328,7 @@ impl Parser {
                     ret,
                     body,
                     extern_sym: None,
+                    is_unsafe,
                 }))
             }
             Tok::Trait => {
@@ -548,6 +578,10 @@ impl Parser {
         let kind = match self.peek() {
             Tok::Let | Tok::Var => self.let_stmt()?,
             Tok::If => self.if_stmt()?,
+            Tok::Unsafe if *self.peek2() == Tok::LBrace => {
+                self.bump();
+                StmtKind::Unsafe(self.block()?)
+            }
             Tok::While => {
                 self.bump();
                 let cond = self.head_expr()?;
@@ -1062,6 +1096,10 @@ impl Parser {
                 }
             }
             Tok::If => self.if_expr()?,
+            Tok::Unsafe => {
+                self.bump();
+                ExprKind::Unsafe(self.block()?)
+            }
             Tok::Match => {
                 let (scrutinee, is_mut, arms) = self.match_parts()?;
                 ExprKind::Match {

@@ -132,6 +132,7 @@ impl Cx {
                 StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => {
                     *body = self.block(take(body), true)
                 }
+                StmtKind::Block(body) => *body = self.block(take(body), false),
                 StmtKind::Switch { arms, default, .. } => {
                     for (_, body) in arms {
                         *body = self.block(take(body), false);
@@ -259,7 +260,9 @@ fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
                 find_closures(then, out);
                 find_closures(els, out);
             }
-            StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => find_closures(body, out),
+            StmtKind::Loop(body) | StmtKind::ForRange { body, .. } | StmtKind::Block(body) => {
+                find_closures(body, out)
+            }
             StmtKind::Switch { arms, default, .. } => {
                 for (_, body) in arms {
                     find_closures(body, out);
@@ -278,6 +281,7 @@ fn gives(stmts: &[Stmt], id: LocalId) -> bool {
     stmts.iter().any(|s| match &s.kind {
         StmtKind::Init(target, _) => *target == id,
         StmtKind::If(_, then, els) => gives(then, id) || gives(els, id),
+        StmtKind::Block(body) => gives(body, id),
         StmtKind::Switch { arms, default, .. } => {
             arms.iter().any(|(_, body)| gives(body, id))
                 || default.as_ref().is_some_and(|body| gives(body, id))
@@ -293,6 +297,7 @@ fn leaves(stmt: &Stmt) -> bool {
     match &stmt.kind {
         StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
         StmtKind::If(_, then, els) => block(then) && block(els),
+        StmtKind::Block(body) => block(body),
         // Without a default the arms cover every variant.
         StmtKind::Switch { arms, default, .. } => {
             (default.is_some() || !arms.is_empty())
@@ -365,7 +370,13 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
         | Rvalue::SharedNew(op)
         | Rvalue::WeakNew(op)
         | Rvalue::Upgrade(op)
-        | Rvalue::ToCStr(op) => count_operand(op, c),
+        | Rvalue::ToCStr(op)
+        | Rvalue::PtrIsNull(op)
+        | Rvalue::FromCStr(op) => count_operand(op, c),
+        Rvalue::PtrOffset(a, b) | Rvalue::PtrToVec(a, b) => {
+            count_operand(a, c);
+            count_operand(b, c);
+        }
         Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
         Rvalue::Read(place)
         | Rvalue::Tag(place)
@@ -389,7 +400,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
             count_operand(a, c);
             count_operand(b, c);
         }
-        Rvalue::Str(_) | Rvalue::CLit(_) | Rvalue::Global(_) => {}
+        Rvalue::Str(_) | Rvalue::CLit(_) | Rvalue::PtrNull | Rvalue::Global(_) => {}
         Rvalue::Closure(_, _, captures, _) => {
             for id in captures {
                 *c.entry(*id).or_insert(0) += 1;
@@ -440,7 +451,7 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
             count_block(then, c);
             count_block(els, c);
         }
-        StmtKind::Loop(body) => count_block(body, c),
+        StmtKind::Loop(body) | StmtKind::Block(body) => count_block(body, c),
         StmtKind::ForRange {
             start, end, body, ..
         } => {

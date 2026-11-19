@@ -24,7 +24,7 @@ In priority order:
 1. **Small.** The whole language fits in a model's context window with room to spare, and one person can hold it in their head. A feature that does not earn its size is left out.
 2. **Safe.** No undefined behaviour in safe code. Overflow, out-of-range indexing and lossy conversions trap instead of continuing.
 3. **Easy to review.** A reader can tell what a line does without looking elsewhere: values copy, mutation is marked with `mut` at the call, and function signatures are always written.
-4. **Compatible with C.** The compiler emits C, and calling C and being called from C should take no glue code. Calling C functions with plain data works; pointers and being called from C are not implemented yet.
+4. **Compatible with C.** The compiler emits C, and calling C and being called from C should take no glue code. Calling C functions with plain data and pointers works; callbacks and being called from C are not implemented yet.
 5. **Fast.** Performance should be good, but it gives way to the goals above whenever they conflict.
 
 ## Requirements
@@ -570,7 +570,7 @@ pithy build game.pithy glue.c -lSDL2
 ```
 
 - An `extern fn` has no body. It calls the C function with its name, or with the one `@name("...")` gives. Its declaration is a promise the compiler cannot check: if the C function takes other types, the program's behaviour is undefined.
-- It takes and returns only plain data: numbers, `bool`, and structs whose fields are plain data or fixed arrays of it. A fixed array is not passed alone, because C passes arrays by pointer; put it in a struct.
+- It takes and returns only plain data: numbers, `bool`, `ptr`s, and structs whose fields are plain data or fixed arrays of it. A fixed array is not passed alone, because C passes arrays by pointer; put it in a struct.
 - A parameter without `mut` is passed by value. A `mut` parameter is a pointer to one value, `T *` in C, and the argument is marked `mut` at the call like any other.
 - No C header is needed. The compiler writes the declaration itself and binds it to the symbol. Macros, variadic functions such as `printf`, and variables such as `errno` have no such symbol; wrap them in a C file and pass it to the build.
 - An `extern fn` that is never called is left out, so a binding to a function the platform lacks does no harm.
@@ -594,7 +594,42 @@ puts(name + "!")
 - Without `mut`, C may only read. With `mut`, the parameter is `mut p: ptr<T>`, the argument is marked `mut`, and C may change the elements in place. A `Vec` gets a buffer of its own first, so its copies keep their value. A `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8.
 - The length is not passed for you, and C must stay within it.
 - A `cstr` is C's `const char *`. A string literal is passed as it stands. Any other `String` gets a zero byte after its text: in its own buffer when there is room, which it usually has after it has grown, and otherwise in a copy for the call. Text that contains a zero byte traps, because C would see only the part before it.
-- So far, `ptr<T>` and `cstr` are only parameter types of an `extern fn`. A pointer that C returns, or that outlives the call, is not supported yet.
+- `cstr` is only a parameter type of an `extern fn`; elsewhere, text is a `String`.
+
+A `ptr<T>` is also a value: C can return one, and a program can keep it in a variable, a field, a `Vec` or a global, compare two with `==`, and pass it back. Going through one needs `unsafe`, because the compiler cannot check it:
+
+```
+extern type FILE                        // a C type known only by name
+extern fn fopen(path: cstr, mode: cstr): ptr<FILE>
+extern fn fclose(f: ptr<FILE>): i32
+extern fn table(): ptr<i32>
+
+var log: ptr<FILE> = null()
+
+let f = fopen("out.txt", "w")
+if !is_null(f) { fclose(f) }
+
+let t = table()
+let third = unsafe { t[2] }
+let rest = unsafe { copy_to_vec(offset(t, 1), 4) }
+```
+
+| Form | Does | Needs `unsafe` |
+| --- | --- | --- |
+| `null()` | The null pointer, of the type the context requires | No |
+| `is_null(p)` | Whether it is null | No |
+| `p as usize` | Its address | No |
+| `p.value`, `p[i]` | What it points at, as a place to read or write. `p[i]` is not bounds-checked, and `i` may be negative | Yes |
+| `offset(p, n)` | The pointer `n` elements on | Yes |
+| `p as ptr<U>`, `n as ptr<T>` | Another pointer, or one made from an address | Yes |
+| `copy_to_vec(p, n)` | A `Vec` holding copies of `n` elements | Yes |
+| `from_cstr(p)` | A `String` holding the C text at a `ptr<u8>`; traps if it is not UTF-8 | Yes |
+
+- `T` is plain data, another `ptr`, or an `extern type`. An `extern type` has no size Pithy knows, so it only appears as `ptr<Name>`: C makes it, uses it and frees it.
+- `unsafe { ... }` is a block, written as a statement or used as a value like `if`. Nothing else is relaxed inside it.
+- `unsafe fn` declares a function whose calls must be inside `unsafe`; its body is unsafe code. `unsafe extern fn` marks a C function the same way.
+- An `extern fn` parameter of type `ptr<T>` takes a `ptr<T>` value as it is, and lends anything else, as above. To have C fill in a pointer, lend a pointer variable to a `mut out: ptr<ptr<T>>` parameter.
+- A `ptr` is not tracked: what it points at can be freed while it is kept. Keep a C object that must be freed in a struct with a `drop`, inside a `Shared`, so that it is freed with the last handle.
 
 A struct is laid out in declaration order with C's padding, so it matches a C struct with the same fields. Two attributes change the layout:
 
@@ -653,7 +688,7 @@ Inference flows from the context into an expression and never from later code:
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
-- Modules, pointers as values, `unsafe`, callbacks from C, and calling Pithy from C.
+- Modules, callbacks from C, and calling Pithy from C.
 - Type parameters on a trait.
 
 ## Tests

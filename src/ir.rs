@@ -113,6 +113,8 @@ pub enum StmtKind {
     /// A call whose result is unused or absent.
     Eval(Rvalue),
     If(Operand, Vec<Stmt>, Vec<Stmt>),
+    /// A nested block, whose locals end with it: the body of `unsafe`.
+    Block(Vec<Stmt>),
     Loop(Vec<Stmt>),
     /// Counts `var` from `start` up to but not including `end`.
     ForRange {
@@ -221,6 +223,17 @@ pub enum Rvalue {
     Use(Operand),
     /// A string literal as C text, of type `cstr`, for an `extern fn`.
     CLit(String),
+    /// The null pointer, of the local's `ptr` type.
+    PtrNull,
+    PtrIsNull(Operand),
+    /// The pointer moved by a number of elements, which may be negative.
+    PtrOffset(Operand, Operand),
+    /// A new `Vec` holding copies of the elements a pointer points at, and
+    /// how many there are, as a `usize`.
+    PtrToVec(Operand, Operand),
+    /// A new `String` with the bytes before the first zero byte that a
+    /// `ptr<u8>` points at. Traps if they are not UTF-8.
+    FromCStr(Operand),
     /// A `String` whose bytes are followed by a zero byte, for lending as C
     /// text. It is the same buffer when that has room, and traps if the
     /// text holds a zero byte.
