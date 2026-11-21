@@ -1,0 +1,675 @@
+//! The state of the function being checked (`FnCx`): its variables and
+//! scopes, temporaries, type matching and inference, and lending to C.
+
+use super::*;
+
+/// Whether control never reaches the end of the block. With `loop_exits`,
+/// `break` and `continue` count as leaving it.
+pub(super) fn exits(b: &Block, loop_exits: bool) -> bool {
+    match b.stmts.last().map(|s| &s.kind) {
+        Some(StmtKind::Return(_)) => true,
+        Some(StmtKind::Break | StmtKind::Continue) => loop_exits,
+        Some(StmtKind::If {
+            then,
+            els: Some(els),
+            ..
+        }) => exits(then, loop_exits) && exits(els, loop_exits),
+        Some(StmtKind::Match { arms, .. }) => {
+            !arms.is_empty() && arms.iter().all(|a| exits(&a.body, loop_exits))
+        }
+        Some(StmtKind::Unsafe(body)) => exits(body, loop_exits),
+        _ => false,
+    }
+}
+
+/// A numeric literal expression, which has no type of its own until its
+/// context supplies one.
+pub(super) fn is_untyped(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) => true,
+        ExprKind::Unary(UnOp::Neg, inner) => is_untyped(inner),
+        ExprKind::Binary(op, l, r) => {
+            (op.is_arithmetic() || op.is_bitwise()) && is_untyped(l) && is_untyped(r)
+        }
+        _ => false,
+    }
+}
+
+/// Whether evaluating the expression can run user code, and so can change a
+/// variable that an earlier operand has already read.
+pub(super) fn has_call(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Call { .. } | ExprKind::MethodCall { .. } => true,
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Name(_) => false,
+        ExprKind::Field(base, _) | ExprKind::Unary(_, base) | ExprKind::Cast(base, _) => {
+            has_call(base)
+        }
+        ExprKind::ArrayRepeat(value, _) => has_call(value),
+        ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
+        ExprKind::Index(a, b, fallback) => {
+            has_call(a) || has_call(b) || fallback.as_deref().is_some_and(has_call)
+        }
+        ExprKind::StructLit { fields, .. } => fields.iter().any(|(_, v)| has_call(v)),
+        ExprKind::ArrayLit(elems) => elems.iter().any(has_call),
+        ExprKind::MapLit(entries) => entries.iter().any(|(k, v)| has_call(k) || has_call(v)),
+        // Writing a closure runs nothing; the call it is passed to does.
+        ExprKind::Closure { .. } => false,
+        // A branch can hold any statement.
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Unsafe(_) => true,
+    }
+}
+
+/// Every name the statements of a block use that could be a variable.
+pub(super) fn block_names(b: &Block, out: &mut Vec<String>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let { init, .. } => expr_names(init, out),
+            StmtKind::LetElse {
+                init, else_block, ..
+            } => {
+                expr_names(init, out);
+                block_names(else_block, out);
+            }
+            StmtKind::Assign { target, value, .. } => {
+                expr_names(target, out);
+                expr_names(value, out);
+            }
+            StmtKind::Expr(e) => expr_names(e, out),
+            StmtKind::If { cond, then, els } => {
+                expr_names(cond, out);
+                block_names(then, out);
+                if let Some(els) = els {
+                    block_names(els, out);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                expr_names(cond, out);
+                block_names(body, out);
+            }
+            StmtKind::For {
+                start, end, body, ..
+            } => {
+                expr_names(start, out);
+                expr_names(end, out);
+                block_names(body, out);
+            }
+            StmtKind::ForEach { iter, body, .. } | StmtKind::ForMap { iter, body, .. } => {
+                expr_names(iter, out);
+                block_names(body, out);
+            }
+            StmtKind::Match {
+                scrutinee, arms, ..
+            } => {
+                expr_names(scrutinee, out);
+                for arm in arms {
+                    block_names(&arm.body, out);
+                }
+            }
+            StmtKind::Return(value) => {
+                if let Some(value) = value {
+                    expr_names(value, out);
+                }
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Unsafe(body) => block_names(body, out),
+        }
+    }
+}
+
+pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+        ExprKind::Name(n) => out.push(n.clone()),
+        ExprKind::Field(base, _) | ExprKind::Unary(_, base) | ExprKind::Cast(base, _) => {
+            expr_names(base, out)
+        }
+        ExprKind::ArrayRepeat(value, _) => expr_names(value, out),
+        ExprKind::Binary(_, a, b) => {
+            expr_names(a, out);
+            expr_names(b, out);
+        }
+        ExprKind::Index(a, b, fallback) => {
+            expr_names(a, out);
+            expr_names(b, out);
+            if let Some(fallback) = fallback {
+                expr_names(fallback, out);
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            out.push(callee.name.clone());
+            args.iter().for_each(|a| expr_names(&a.expr, out));
+        }
+        ExprKind::MethodCall { recv, name, args } => {
+            out.push(name.name.clone());
+            expr_names(recv, out);
+            args.iter().for_each(|a| expr_names(&a.expr, out));
+        }
+        ExprKind::StructLit { fields, .. } => fields.iter().for_each(|(_, v)| expr_names(v, out)),
+        ExprKind::ArrayLit(elems) => elems.iter().for_each(|v| expr_names(v, out)),
+        ExprKind::MapLit(entries) => entries.iter().for_each(|(k, v)| {
+            expr_names(k, out);
+            expr_names(v, out);
+        }),
+        ExprKind::Closure { body, .. } | ExprKind::Unsafe(body) => block_names(body, out),
+        ExprKind::If { cond, then, els } => {
+            expr_names(cond, out);
+            block_names(then, out);
+            block_names(els, out);
+        }
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            expr_names(scrutinee, out);
+            for arm in arms {
+                block_names(&arm.body, out);
+            }
+        }
+    }
+}
+
+// ---- type parameter inference ----
+
+/// The signature type with the known parameters filled in. An unknown
+/// parameter stays as it is, or becomes `Ty::Error` when `blank_unknown`.
+pub(super) fn fill(pattern: &Ty, bindings: &[Option<Ty>], blank_unknown: bool) -> Ty {
+    let sub = |t: &Ty| fill(t, bindings, blank_unknown);
+    match pattern {
+        Ty::Param(i, _) => match &bindings[*i] {
+            Some(bound) => bound.clone(),
+            None if blank_unknown => Ty::Error,
+            None => pattern.clone(),
+        },
+        Ty::Struct(id, args) => Ty::Struct(*id, args.iter().map(sub).collect()),
+        Ty::Enum(id, args) => Ty::Enum(*id, args.iter().map(sub).collect()),
+        Ty::Array(elem, len) => Ty::Array(Rc::new(sub(elem)), *len),
+        Ty::Vec(elem) => Ty::Vec(Rc::new(sub(elem))),
+        Ty::Rc(inner) => Ty::Rc(Rc::new(sub(inner))),
+        Ty::Shared(inner) => Ty::Shared(Rc::new(sub(inner))),
+        Ty::Weak(inner) => Ty::Weak(Rc::new(sub(inner))),
+        Ty::Ptr(inner) => Ty::Ptr(Rc::new(sub(inner))),
+        Ty::Map(key, value) => Ty::Map(Rc::new(sub(key)), Rc::new(sub(value))),
+        Ty::Fn(f) => f.map(sub),
+        _ => pattern.clone(),
+    }
+}
+
+/// The type arguments being worked out for one call, literal or constructor.
+pub(super) struct Infer {
+    pub(super) bindings: Vec<Option<Ty>>,
+    /// An error was already reported, so a missing binding needs no second one.
+    pub(super) tainted: bool,
+}
+
+impl Infer {
+    /// Starts with whatever the required result type (`hint`) determines.
+    pub(super) fn new(type_params: usize, result: &Ty, hint: Option<&Ty>) -> Infer {
+        let mut bindings = vec![None; type_params];
+        if type_params > 0
+            && let Some(hint) = hint
+        {
+            let mut trial = bindings.clone();
+            if bind(result, hint, &mut trial) {
+                bindings = trial;
+            }
+        }
+        Infer {
+            bindings,
+            tainted: false,
+        }
+    }
+
+    /// The type an argument must have, as far as it is known at this point.
+    /// Parts that depend on a still unknown type parameter are `Ty::Error`,
+    /// so `Vec<T>` still tells a `[...]` literal to build a `Vec`.
+    pub(super) fn hint(&self, pattern: &Ty) -> Ty {
+        fill(pattern, &self.bindings, true)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum VarKind {
+    /// Declared with `let`: read-only.
+    Let,
+    /// Declared with `var`.
+    Var,
+    Param,
+    MutParam,
+    MatchBinding,
+    LoopVar,
+    /// The variable of a `for mut` loop: the element itself, not a copy.
+    ForMut,
+    /// Bound by a `match mut` pattern: the payload value itself.
+    MatchMut,
+    /// In a closure that can be stored: its own copy of a variable.
+    Captured,
+    /// A `const`, which has a value and no place.
+    Const,
+}
+
+impl VarKind {
+    pub(super) fn writable(self) -> bool {
+        matches!(
+            self,
+            VarKind::Var | VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut
+        )
+    }
+
+    /// Whether the variable is a pointer to a value that lives elsewhere.
+    pub(super) fn by_ref(self) -> bool {
+        matches!(
+            self,
+            VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut
+        )
+    }
+
+    pub(super) fn why_read_only(self, name: &str) -> String {
+        match self {
+            VarKind::Let => {
+                format!("`{name}` is declared with `let`; declare it with `var` to change it")
+            }
+            VarKind::Param => {
+                format!("`{name}` is an immutable parameter; declare it `mut {name}` to change it")
+            }
+            VarKind::MatchBinding => {
+                format!(
+                    "`{name}` is a copy bound by a `match` pattern; use `match mut` to change the value itself"
+                )
+            }
+            VarKind::Captured => format!(
+                "`{name}` is the closure's own copy, made when the closure was; a change would not reach the variable outside. Keep the value in a `Shared` to change it from both"
+            ),
+            VarKind::LoopVar => format!("`{name}` is a loop variable"),
+            VarKind::Const => format!("`{name}` is a constant"),
+            VarKind::Var | VarKind::MutParam | VarKind::ForMut | VarKind::MatchMut => {
+                unreachable!()
+            }
+        }
+    }
+}
+
+pub(super) struct FnCx<'a> {
+    pub(super) g: &'a Globals<'a>,
+    pub(super) diags: &'a mut Vec<Diag>,
+    /// The name of the declared function, which its closures are named after.
+    pub(super) fn_name: &'a str,
+    /// The id of the first function in `closures`.
+    pub(super) closure_base: usize,
+    /// The function each closure body became, for the whole program.
+    pub(super) closures: &'a mut Vec<ir::Func>,
+    /// While a closure body is checked: the functions around it, outermost
+    /// first. The fields below then describe the closure.
+    pub(super) enclosing: Vec<Enclosing>,
+    /// In a closure: each captured variable, as its local in the function
+    /// around the closure and the `by_ref` local that stands for it here.
+    pub(super) captures: Vec<(LocalId, LocalId)>,
+    /// In a closure with no stated return type: the first `return` decides it.
+    pub(super) infer_ret: bool,
+    /// In a closure that can be stored: it holds copies of its captures.
+    pub(super) boxed: bool,
+    pub(super) type_params: &'a [String],
+    /// The traits that bound each type parameter.
+    pub(super) bounds: &'a [Vec<usize>],
+    pub(super) locals: Vec<ir::Local>,
+    /// Kind of each local that is a source variable, parallel to `locals`.
+    pub(super) vars: Vec<Option<VarKind>>,
+    pub(super) scopes: Vec<HashMap<String, LocalId>>,
+    /// Places borrowed immutably by an enclosing `match` or `for`, with the
+    /// keyword to name in a diagnostic. Writes to them are rejected.
+    pub(super) frozen: Vec<(Path, &'static str)>,
+    /// Places borrowed mutably by an enclosing `for mut` loop or `match mut`
+    /// arm, with what to call it in a diagnostic. Any use is rejected.
+    pub(super) locked: Vec<(Path, &'static str)>,
+    pub(super) loop_depth: u32,
+    pub(super) ret: Ty,
+    /// The key type of every `Map` the function looks a key up in.
+    pub(super) map_keys: Vec<Ty>,
+    /// Set while the argument of `shared(...)` is checked: a struct literal
+    /// or variant there may be of a type with a `drop`.
+    pub(super) into_shared: bool,
+    /// How many `unsafe` blocks enclose the code being checked, counting
+    /// the body of an `unsafe fn` as one.
+    pub(super) unsafe_depth: u32,
+}
+
+pub(super) fn bad() -> (Operand, Ty) {
+    (Operand::Bool(false), Ty::Error)
+}
+
+impl<'a> FnCx<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        g: &'a Globals<'a>,
+        diags: &'a mut Vec<Diag>,
+        fn_name: &'a str,
+        closure_base: usize,
+        closures: &'a mut Vec<ir::Func>,
+        type_params: &'a [String],
+        bounds: &'a [Vec<usize>],
+        ret: Ty,
+    ) -> FnCx<'a> {
+        FnCx {
+            g,
+            diags,
+            fn_name,
+            closure_base,
+            closures,
+            enclosing: Vec::new(),
+            captures: Vec::new(),
+            infer_ret: false,
+            boxed: false,
+            type_params,
+            bounds,
+            locals: Vec::new(),
+            vars: Vec::new(),
+            scopes: vec![HashMap::new()],
+            frozen: Vec::new(),
+            locked: Vec::new(),
+            loop_depth: 0,
+            ret,
+            map_keys: Vec::new(),
+            into_shared: false,
+            unsafe_depth: 0,
+        }
+    }
+
+    /// The value and type of a constant, used at `span`.
+    pub(super) fn const_operand(&mut self, name: &str, span: Span) -> (Operand, Ty) {
+        let id = self
+            .g
+            .find(&self.g.const_ids, span, name)
+            .expect("a constant");
+        match const_value(self.g, id, span, self.diags) {
+            Some(op) => {
+                let ty = operand_type(&op);
+                (op, ty)
+            }
+            None => bad(),
+        }
+    }
+
+    pub(super) fn err(&mut self, span: Span, msg: impl Into<String>) {
+        self.diags.push(Diag::new(span, msg));
+    }
+
+    pub(super) fn name(&self, ty: &Ty) -> String {
+        self.g.tt.name(ty)
+    }
+
+    pub(super) fn push(&self, out: &mut Vec<ir::Stmt>, span: Span, kind: ir::StmtKind) {
+        out.push(ir::Stmt {
+            kind,
+            line: self.g.sm.loc(span.start),
+        });
+    }
+
+    pub(super) fn new_local(
+        &mut self,
+        name: Option<&str>,
+        ty: Ty,
+        var: Option<VarKind>,
+    ) -> LocalId {
+        self.locals.push(ir::Local {
+            name: name.map(str::to_string),
+            ty,
+            by_ref: var.is_some_and(VarKind::by_ref),
+            guard: false,
+        });
+        self.vars.push(var);
+        self.locals.len() - 1
+    }
+
+    pub(super) fn declare(&mut self, name: &Ident, ty: Ty, kind: VarKind) -> LocalId {
+        // `pkg.x` would mean the package's `x`, never this variable's field.
+        if self.g.scope(name.span).imports.contains_key(&name.name) {
+            self.err(
+                name.span,
+                format!("`{}` is the name of an imported package", name.name),
+            );
+        }
+        if self.scopes.last().unwrap().contains_key(&name.name) {
+            self.err(
+                name.span,
+                format!("`{}` is already declared in this scope", name.name),
+            );
+        }
+        if matches!(
+            kind,
+            VarKind::Let | VarKind::Var | VarKind::MatchBinding | VarKind::LoopVar
+        ) && let Some(found) = self.g.loose_drop(&ty)
+        {
+            let msg = self
+                .g
+                .loose_drop_msg(&format!("`{}` would hold", name.name), &found);
+            self.err(name.span, msg);
+        }
+        let id = self.new_local(Some(&name.name), ty, Some(kind));
+        self.scopes
+            .last_mut()
+            .unwrap()
+            .insert(name.name.clone(), id);
+        id
+    }
+
+    /// Whether the name is a variable here or in a function around a closure.
+    pub(super) fn visible(&self, name: &str) -> bool {
+        let has = |scopes: &[HashMap<String, LocalId>]| scopes.iter().any(|s| s.contains_key(name));
+        has(&self.scopes) || self.enclosing.iter().any(|f| has(&f.scopes))
+    }
+
+    /// The local for a variable name. In a closure, a variable of a function
+    /// around it is captured: it gets a local here that points at it.
+    pub(super) fn lookup(&mut self, name: &str) -> Option<LocalId> {
+        let find = |scopes: &[HashMap<String, LocalId>]| {
+            scopes.iter().rev().find_map(|s| s.get(name).copied())
+        };
+        if let Some(id) = find(&self.scopes) {
+            return Some(id);
+        }
+        let (owner, mut id) = self
+            .enclosing
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, f)| find(&f.scopes).map(|id| (i, id)))?;
+        // Each function between the variable's own and this one captures it
+        // from the function around it.
+        for level in owner + 1..=self.enclosing.len() {
+            let current = level == self.enclosing.len();
+            if !current {
+                self.swap_state(level);
+            }
+            id = self.capture(level - 1, id, name);
+            if !current {
+                self.swap_state(level);
+            }
+        }
+        Some(id)
+    }
+
+    /// Stores an rvalue in a fresh temporary.
+    pub(super) fn temp(
+        &mut self,
+        out: &mut Vec<ir::Stmt>,
+        ty: Ty,
+        rv: Rvalue,
+        span: Span,
+    ) -> Operand {
+        let id = self.new_local(None, ty, None);
+        self.push(out, span, ir::StmtKind::Let(id, rv));
+        Operand::Local(id)
+    }
+
+    /// Reports an error unless the code is inside `unsafe`.
+    pub(super) fn require_unsafe(&mut self, span: Span, what: &str) {
+        if self.unsafe_depth == 0 {
+            let msg = format!(
+                "{what} needs `unsafe`, because the compiler cannot check it; write it inside `unsafe {{ ... }}`"
+            );
+            self.err(span, msg);
+        }
+    }
+
+    /// Reports an error unless a value of type `ty` can be lent to an
+    /// `extern fn` parameter of type `param`, a `ptr<T>` or a `cstr`.
+    pub(super) fn check_lend(&mut self, ty: &Ty, param: &Ty, is_mut: bool, span: Span) {
+        if *ty == Ty::Error {
+            return;
+        }
+        let tt = &self.g.tt;
+        let msg = match param {
+            // A pointer is passed as it is.
+            Ty::Ptr(_) if ty == param => return,
+            Ty::CStr if *ty == Ty::Str => return,
+            Ty::CStr => format!("a `cstr` parameter takes a `String`, not a `{}`", self.name(ty)),
+            Ty::Ptr(_) if *ty == Ty::Str && is_mut => {
+                "a `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8"
+                    .to_string()
+            }
+            Ty::Ptr(elem) => {
+                let fits = match ty {
+                    Ty::Vec(e) | Ty::Array(e, _) => e == elem,
+                    Ty::Str => **elem == Ty::Int(IntTy::U8),
+                    _ => ty == &**elem,
+                };
+                // `ptr<u8>` is also C's `void *`, which points at any data.
+                let bytes = **elem == Ty::Int(IntTy::U8)
+                    && match ty {
+                        Ty::Vec(e) => is_plain(tt, e),
+                        _ => is_plain(tt, ty),
+                    };
+                if fits || bytes {
+                    return;
+                }
+                let elem = self.name(elem);
+                let also = if elem == "u8" {
+                    " or any other plain data"
+                } else {
+                    ""
+                };
+                format!(
+                    "a `ptr<{elem}>` parameter takes a `{elem}`, a `Vec<{elem}>` or a `[{elem}; n]`{also}, not a `{}`",
+                    self.name(ty)
+                )
+            }
+            _ => unreachable!("only a `ptr` or a `cstr` is lent"),
+        };
+        self.err(span, msg);
+    }
+
+    /// The local an immutable lend points at: a `String` with a zero byte
+    /// after its text for a `cstr`, and otherwise the value itself, which
+    /// must be in a local to have an address.
+    pub(super) fn lend_operand(
+        &mut self,
+        op: Operand,
+        ty: &Ty,
+        param: &Ty,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Operand {
+        match (param, op) {
+            (Ty::CStr, op) => self.temp(out, Ty::Str, Rvalue::ToCStr(op), span),
+            (_, Operand::Local(id)) => Operand::Local(id),
+            (_, op) => self.temp(out, ty.clone(), Rvalue::Use(op), span),
+        }
+    }
+
+    /// Checks that a type can be the key of a `Map` that is searched: it
+    /// needs `eq` and `hash`. Notes the type, so that both get compiled.
+    pub(super) fn map_key(&mut self, key: &Ty, span: Span) -> bool {
+        let g = self.g;
+        for trait_id in [g.eq_trait, g.hash_trait] {
+            if let Err(why) = satisfies(g, self.bounds, key, trait_id, &mut Vec::new()) {
+                self.err(
+                    span,
+                    format!("a `Map` key needs `eq` and `hash`, but {why}"),
+                );
+                return false;
+            }
+        }
+        if !self.map_keys.contains(key) {
+            self.map_keys.push(key.clone());
+        }
+        true
+    }
+
+    pub(super) fn mismatch(&mut self, want: &Ty, got: &Ty, span: Span) {
+        let msg = if *got == Ty::Unit {
+            format!(
+                "expected `{}`, but this call returns no value",
+                self.name(want)
+            )
+        } else {
+            format!("expected `{}`, found `{}`", self.name(want), self.name(got))
+        };
+        self.err(span, msg);
+    }
+
+    pub(super) fn expect(&mut self, got: &Ty, want: &Ty, span: Span) {
+        if got != want && *got != Ty::Error && *want != Ty::Error {
+            self.mismatch(want, got, span);
+        }
+    }
+
+    /// Checks an argument type against a signature type, binding any type
+    /// parameters the signature mentions.
+    pub(super) fn unify(&mut self, inf: &mut Infer, pattern: &Ty, got: &Ty, span: Span) {
+        if *got == Ty::Error || *pattern == Ty::Error {
+            inf.tainted = true;
+            return;
+        }
+        let mut trial = inf.bindings.clone();
+        if *got != Ty::Unit && bind(pattern, got, &mut trial) {
+            inf.bindings = trial;
+        } else {
+            inf.tainted = true;
+            let want = fill(pattern, &inf.bindings, false);
+            self.mismatch(&want, got, span);
+        }
+    }
+
+    /// The inferred type arguments, or an error naming the first unknown one.
+    pub(super) fn type_args(
+        &mut self,
+        inf: Infer,
+        params: &[String],
+        what: &str,
+        span: Span,
+    ) -> Option<Vec<Ty>> {
+        if let Some(i) = inf.bindings.iter().position(Option::is_none) {
+            if !inf.tainted {
+                let msg = format!(
+                    "cannot infer the type parameter `{}` of `{what}`; nothing here says what it is, so give the result a type, for example with `let x: ... =`",
+                    params[i]
+                );
+                self.err(span, msg);
+            }
+            return None;
+        }
+        Some(inf.bindings.into_iter().flatten().collect())
+    }
+
+    pub(super) fn resolve(&mut self, t: &TypeExpr) -> Ty {
+        resolve_type(self.g, self.type_params, t, self.diags)
+    }
+
+    /// An enum named by a bare identifier that no variable shadows.
+    pub(super) fn enum_named(&self, e: &Expr) -> Option<usize> {
+        let ExprKind::Name(n) = &e.kind else {
+            return None;
+        };
+        if self.visible(n) {
+            return None;
+        }
+        match self.g.find(&self.g.types, e.span, n) {
+            Some(TypeDef::Enum(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    // ---- statements ----
+}
