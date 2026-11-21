@@ -1,0 +1,10 @@
+pub struct Thing { pub n: i64 }
+pub struct Other { pub n: i64 }
+pub struct Box2 { pub n: i64 }
+
+pub fn make(): Thing { return Thing { n: 1 } }
+pub fn show(t: Thing): i64 { return t.n }
+fn show(o: Other): i64 { return o.n }
+fn secret(): i64 { return 1 }
+
+pub var counter: i64 = 0

@@ -1,0 +1,9 @@
+import "app/geom"
+
+pub struct Meters { pub v: i64 }
+
+pub struct Pair { pub left: geom.Tree, pub right: geom.Tree }
+
+pub fn to_point(m: Meters): geom.Point {
+    return geom.Point { x: m.v, y: 0 }
+}

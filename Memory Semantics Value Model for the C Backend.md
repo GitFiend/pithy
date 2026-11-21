@@ -647,7 +647,33 @@ As built in step 1:
 - **One span space.** Each file gets a base offset past the end of the file before it, so a `Span` stays two numbers and needs no file field. The prelude and the library are the first two files.
 - **Traps carry a packed location.** The `line` of an IR statement holds the file's index above the low 20 bits and the line in them, so no part of the IR or the C helpers changed shape. The generated C has a table of file names that `pithy_trap` reads. A file past a million lines reports its last line.
 - **A trap with no line names the program,** the file or directory the compiler was given.
+
+As built in step 2:
+
+- **The parser resolves package names.** Imports come first in a file, so the parser knows the names they give, and turns `geom.Point`, `geom.f` and `geom.Shape.Circle` into one dotted name, in expressions, types, patterns and bounds. A local variable with a package's name is an error, so the parse never hides a variable's field.
+- **Declarations are kept under a key per package.** Each map of names in the checker is keyed by `<package>:<name>`, and the prelude's names by the name alone. One lookup finds a name written in a file: a dotted name in its package, and a plain name in the file's package and then the prelude. The file comes from the name's span, so nothing threads a scope through the checker.
+- **Declaring a name the prelude has is still an error,** as before modules, rather than shadowing it.
+- **Built-in types meet bounds only with the prelude's functions.** Before, the program could give `i64` a function that met its own trait, or replace the derived `eq` of `Option` and `Vec`. Both would now mean different things in different packages, so the first is called but meets no bound, and the second is an error, as is an `eq`, `hash` or `drop` declared outside its type's package. Two tests changed for this.
+- **The loader reads imports from tokens.** `pithy::load` finds `pithy.mod`, lexes the `import` lines at the top of each file and reads each imported directory once, so a cycle ends when it reaches a package already read. A path it cannot find is reported before anything is compiled.
+- **Not yet:** a bound checked in another package should be met only by `pub` functions, and is met by any. (The library's struct fields counted as `pub` until step 4 made it `os`.)
 - **C names carry the package:** `p_<package>_<name>`. Two packages may bind the same C symbol. An `extern type` declared in two packages is two types, as in Go's cgo.
+
+As built in step 3:
+
+- **A listed name is one more key to try.** A name alone is looked up in the file's package, then among the names the file lists, then in the prelude. The order does not matter, since a listed name may not be declared in the package or the prelude.
+- **A listed function is called as `pkg.f` is,** in its package only, except that on a type parameter the bound's requirement is still found first. So listing `size` does not hide what `T: Draw` requires.
+- **What a list may hold is checked at the import,** once: that the name exists, is `pub`, and is no variable, and that the file's name for it clashes with nothing. Uses of a listed name are not checked again. A listed function name with both `pub` and private functions brings the `pub` ones; a call that picks a private one is an error at the call.
+- **The list may span lines,** and the loader skips to its closing brace when it reads a file's imports. A name listed twice in a file is a parse error, as is an empty list.
+
+As built in step 4:
+
+- **The standard library is compiled with every program,** as the prelude is, and its packages come after the program's. A file sees one only through `import "os"`, but `fn main(args: Vec<String>)` always has `os.args` to call, with no import. The loader does not look for these paths on disk, so a single file may import them with no `pithy.mod`, and a module may not take one of their names.
+- **The sources are in `src/std`,** one directory per package, and the compiler embeds them. Their functions are emitted only when reached, as the prelude's are.
+- **A standard package's C is included in the generated file,** as `os.c` was, when the program reaches an `extern fn` whose symbol starts `pithy_<package>_`. `time` has its own `time.c`, and `c` has none.
+- **A program's own packages give `cc` their `.c` files** as separate inputs, ahead of those on the command line, the main package's included. Compiled apart from the generated C, each keeps its own `#include`s and warnings.
+- **Two renames, beyond the table:** `file_exists` and `remove_file` became `os.exists` and `os.remove`. `os.remove` shares a name with the prelude's `remove` for a `Map`, which its `String` first parameter tells apart.
+- **The pointer builtins are known by their declared names,** so `c.null()` and a `null` listed in an import both work, in a global's first value too.
+- **A name that would be a standard package's,** used without its import, says which import to write.
 
 ## Lowering to C
 
@@ -742,9 +768,9 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     6. `@export`, `emit-h` and `--lib` (after phase 6).
 6. **Modules.** Designed under Modules, and built in this order:
     1. A table of source files: diagnostics and traps name the file, and the golden tests take a directory as a case (done).
-    2. Packages: `pithy.mod`, the package loader with cycles allowed, `import` and `as`, names written with their package, `pub` on declarations and fields, the rules for methods and bounds, and C names that carry the package.
-    3. Named imports.
-    4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it.
+    2. Packages: `pithy.mod`, the package loader with cycles allowed, `import` and `as`, names written with their package, `pub` on declarations and fields, the rules for methods and bounds, and C names that carry the package (done).
+    3. Named imports (done).
+    4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it (done).
 7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
 8. **Threads.** Isolated threads with send by copy or transfer.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.

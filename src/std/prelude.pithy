@@ -5,6 +5,12 @@ enum Option<T> {
     None
 }
 
+// A value, or the error that kept it from being made.
+enum Result<T, E> {
+    Ok(T)
+    Err(E)
+}
+
 // `a == b` means `eq(a, b)`. The compiler supplies `eq` for numbers, `bool`
 // and `String`, and `hash` for all of those but floats. It writes both for a
 // struct, an enum, an array or a `Vec` whose members have them, unless the
@@ -43,14 +49,3 @@ fn shared<T>(value: T): Shared<T>
 // back, or `None` once every `Shared` for the box is gone.
 fn weak<T>(s: Shared<T>): Weak<T>
 fn upgrade<T>(w: Weak<T>): Option<Shared<T>>
-
-// Pointers, for C. Making one is safe, and so is testing it; going through
-// one, or counting along it, needs `unsafe`.
-fn null<T>(): ptr<T>
-fn is_null<T>(p: ptr<T>): bool
-// The pointer `n` elements further on, or back when `n` is negative.
-unsafe fn offset<T>(p: ptr<T>, n: i64): ptr<T>
-// A new `Vec` holding copies of the `n` elements at `p`.
-unsafe fn copy_to_vec<T>(p: ptr<T>, n: usize): Vec<T>
-// A new `String` holding the text at `p`, up to its zero byte.
-unsafe fn from_cstr(p: ptr<u8>): String

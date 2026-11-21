@@ -12,27 +12,7 @@ fn eq(a: Point, b: Point): bool { return a.x == b.x && a.y == b.y }
 fn hash(p: Point): u64 { return hash(p.x) }
 fn eq(a: Name, b: Name): bool { return a.text == b.text }
 
-// One generic function covers every `Option`, and needs `T` to have `eq`.
-fn eq<T: Eq>(a: Option<T>, b: Option<T>): bool {
-    match a {
-        Option.Some(x) => {
-            let Option.Some(y) = b else { return false }
-            return x == y
-        }
-        Option.None => {
-            let Option.Some(_) = b else { return true }
-            return false
-        }
-    }
-}
-
-fn eq<T: Eq>(a: Vec<T>, b: Vec<T>): bool {
-    if a.len != b.len { return false }
-    for i of 0..a.len {
-        if a[i] != b[i] { return false }
-    }
-    return true
-}
+// `Option` and `Vec` have the `eq` the compiler writes from their members.
 
 trait Shape {
     fn area(s: Self): f32
@@ -191,10 +171,11 @@ fn main_two() {
     var c = Counter { n: 1 }
     print(advance(mut c).n)                         // expect: 8
     print(c.n)                                      // expect: 4
+    // A function for a built-in type is a method in its own package, but it
+    // meets no bound: the type's package is the prelude.
     var big: i64 = 10
-    print(advance(mut big))                         // expect: 26
     big.step(1)
-    print(big)                                      // expect: 14
+    print(big)                                      // expect: 11
 
     print(tag(p))                                   // expect: point!
     print(label(p))                                 // expect: point

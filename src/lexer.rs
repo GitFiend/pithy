@@ -42,6 +42,8 @@ pub enum Tok {
     As,
     Extern,
     Unsafe,
+    Pub,
+    Import,
 
     LParen,
     RParen,
@@ -121,6 +123,8 @@ const KEYWORDS: &[(&str, Tok)] = &[
     ("as", Tok::As),
     ("extern", Tok::Extern),
     ("unsafe", Tok::Unsafe),
+    ("pub", Tok::Pub),
+    ("import", Tok::Import),
 ];
 
 /// Longest first, so `==` wins over `=`.

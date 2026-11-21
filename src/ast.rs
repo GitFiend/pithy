@@ -44,14 +44,30 @@ pub enum Item {
     Global(GlobalDecl),
     Const(ConstDecl),
     /// `extern type Name`: a C type whose contents Pithy cannot see, used
-    /// behind a pointer.
-    ExternType(Ident),
+    /// behind a pointer. The flag is `pub`.
+    ExternType(Ident, bool),
+    Import(ImportDecl),
+}
+
+/// `import "game/geom"` or `import "game/geom" as g`, at the top of a file,
+/// optionally followed by names to use alone: `{ Point, distance as dist }`.
+#[derive(Debug)]
+pub struct ImportDecl {
+    pub path: String,
+    /// The name the file uses for the package: the one after `as`, or the
+    /// last part of the path.
+    pub name: Ident,
+    /// The names listed in braces: each name in the package, and the name
+    /// the file uses for it.
+    pub names: Vec<(Ident, Ident)>,
+    pub span: Span,
 }
 
 /// `const NAME = init`: a value that is worked out when the program is
 /// compiled.
 #[derive(Debug)]
 pub struct ConstDecl {
+    pub is_pub: bool,
     pub name: Ident,
     pub ty: Option<TypeExpr>,
     pub init: Expr,
@@ -61,6 +77,7 @@ pub struct ConstDecl {
 /// function can use.
 #[derive(Debug)]
 pub struct GlobalDecl {
+    pub is_pub: bool,
     pub name: Ident,
     pub ty: TypeExpr,
     pub init: Expr,
@@ -76,6 +93,7 @@ pub struct TypeParam {
 /// `trait Name { fn f(x: Self): T ... }`: the functions a type must have.
 #[derive(Debug)]
 pub struct TraitDecl {
+    pub is_pub: bool,
     pub name: Ident,
     pub funcs: Vec<TraitFunc>,
 }
@@ -97,9 +115,12 @@ pub struct CheckDecl {
 
 #[derive(Debug)]
 pub struct StructDecl {
+    pub is_pub: bool,
     pub name: Ident,
     pub type_params: Vec<Ident>,
     pub fields: Vec<(Ident, TypeExpr)>,
+    /// Whether each field is `pub`, in the order of `fields`.
+    pub field_pubs: Vec<bool>,
     /// The `@align(n)` of each field, in the order of `fields`.
     pub field_aligns: Vec<Option<Align>>,
     /// `@packed`: no padding between fields.
@@ -117,6 +138,7 @@ pub struct Align {
 
 #[derive(Debug)]
 pub struct EnumDecl {
+    pub is_pub: bool,
     pub name: Ident,
     pub type_params: Vec<Ident>,
     pub variants: Vec<VariantDecl>,
@@ -130,6 +152,7 @@ pub struct VariantDecl {
 
 #[derive(Debug)]
 pub struct FuncDecl {
+    pub is_pub: bool,
     pub name: Ident,
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
@@ -142,8 +165,8 @@ pub struct FuncDecl {
     pub extern_sym: Option<String>,
     /// `unsafe fn`: a call to it must be inside `unsafe`.
     pub is_unsafe: bool,
-    /// Declared by the prelude or the library compiled with it, so it is
-    /// compiled only when a program calls it.
+    /// Declared by the prelude or a package of the standard library, so it
+    /// is compiled only when a program calls it.
     pub in_prelude: bool,
 }
 

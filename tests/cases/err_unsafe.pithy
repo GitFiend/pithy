@@ -1,5 +1,7 @@
 // What needs `unsafe`, and what a pointer cannot do.
 
+import "c"
+
 extern type FILE
 extern fn fopen(path: cstr, mode: cstr): ptr<FILE>
 
@@ -10,14 +12,14 @@ unsafe fn risky(p: ptr<i32>): i32 {
 }
 
 fn main() {
-    let p: ptr<i32> = null()
+    let p: ptr<i32> = c.null()
     let f = fopen("x", "r")
 
     print(p.value)                                 // error: going through a pointer needs `unsafe`
     print(p[1])                                    // error: going through a pointer needs `unsafe`
     let q = 8 as ptr<i32>                          // error: making a pointer from another value needs `unsafe`
     let r = p as ptr<u8>                           // error: making a pointer from another value needs `unsafe`
-    let s = offset(p, 1)                           // error: calling the `unsafe fn` `offset` needs `unsafe`
+    let s = c.offset(p, 1)                         // error: calling the `unsafe fn` `c.offset` needs `unsafe`
     print(risky(p))                                // error: calling the `unsafe fn` `risky` needs `unsafe`
     let a = p as usize
     print(a)
@@ -27,7 +29,7 @@ fn main() {
     let file: FILE = f                             // error: `FILE` is a C type whose size Pithy does not know
     unsafe {
         let inside = f.value                       // error: `FILE` is a C type whose contents Pithy cannot see
-        let next = offset(f, 1)                    // error: `offset` counts in elements, and the size of the C type `FILE` is not known
+        let next = c.offset(f, 1)                  // error: `c.offset` counts in elements, and the size of the C type `FILE` is not known
     }
     let bad: ptr<Vec<i32>> = p                     // error: a `ptr` points at plain data or an `extern type`, not a `Vec<i32>`
     var keys: Map<ptr<i32>, i32> = []

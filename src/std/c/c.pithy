@@ -1,0 +1,13 @@
+// Pointers, for C, as Go's `unsafe` is for Go: a file that works with them
+// says so with `import "c"`. Making a pointer is safe, and so is testing
+// it; going through one, or counting along it, needs `unsafe`. The
+// compiler implements each of these where it is called.
+
+pub fn null<T>(): ptr<T>
+pub fn is_null<T>(p: ptr<T>): bool
+// The pointer `n` elements further on, or back when `n` is negative.
+pub unsafe fn offset<T>(p: ptr<T>, n: i64): ptr<T>
+// A new `Vec` holding copies of the `n` elements at `p`.
+pub unsafe fn copy_to_vec<T>(p: ptr<T>, n: usize): Vec<T>
+// A new `String` holding the text at `p`, up to its zero byte.
+pub unsafe fn from_cstr(p: ptr<u8>): String

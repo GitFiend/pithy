@@ -1,0 +1,8 @@
+// A package that wraps C carries its C with it.
+
+@name("hashing_fnv1a")
+extern fn fnv1a(data: ptr<u8>, size: usize): u64
+
+pub fn fnv(text: String): u64 {
+    return fnv1a(text, text.len as usize)
+}

@@ -85,11 +85,15 @@ impl SourceMap {
     }
 
     fn file(&self, offset: u32) -> (usize, &SourceFile) {
-        let i = self
-            .files
-            .partition_point(|f| f.base <= offset)
-            .saturating_sub(1);
+        let i = self.file_index(offset);
         (i, &self.files[i])
+    }
+
+    /// The index of the file an offset is in.
+    pub fn file_index(&self, offset: u32) -> usize {
+        self.files
+            .partition_point(|f| f.base <= offset)
+            .saturating_sub(1)
     }
 
     /// The file and 1-based line of an offset, packed as `LINE_BITS` says.

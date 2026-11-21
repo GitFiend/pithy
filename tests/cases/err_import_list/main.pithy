@@ -1,0 +1,7 @@
+// The syntax of an import's list of names.
+
+import "bad/lib" { a, b as a }      // error: `a` is already imported; give one another name with `as`
+import "bad/lib" as l2 {}           // error: the braces of an import list the names to use
+import "bad/lib" as l3 { a b }      // error: expected `,` or `}`
+
+fn main() {}

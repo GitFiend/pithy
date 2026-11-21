@@ -1,0 +1,15 @@
+// The standard library's names are in its packages, which a file imports.
+
+import "os"
+
+fn main() {
+    let text = read_file("x")                   // error: unknown function `read_file`
+    let p: ptr<u8> = null()                     // error: unknown function `null`
+    var size: usize = 0
+    var code: i32 = 0
+    let data = os.os_read("x", mut size, mut code)  // error: `os_read` is not `pub` in package `os`
+    let e = os.error(2)                         // error: `error` is not `pub` in package `os`
+    let made = os.Error { code: 1, message: "made" }
+    print(made.code)
+    time.sleep_ms(1)                            // error: unknown variable `time`; to use the standard library's package, write `import "time"`
+}

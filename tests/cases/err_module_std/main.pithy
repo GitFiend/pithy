@@ -1,0 +1,3 @@
+// error: the module `os` has the name of a package of the standard library
+
+fn main() {}

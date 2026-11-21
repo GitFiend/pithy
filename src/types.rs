@@ -363,6 +363,18 @@ impl Overloads {
         self.by_name.get(name).map_or(&[], Vec::as_slice)
     }
 
+    /// The function of this name for a type in its own package, or else in
+    /// the prelude: the one a bound reaches, and the `drop`, `eq` and `hash`
+    /// that the compiler calls.
+    pub fn find_for(&self, tt: &TypeTable, name: &str, first: &Ty) -> Option<usize> {
+        let pkg = tt.pkg_of(first);
+        self.find(&key(pkg, name), first).or_else(|| {
+            (pkg != PRELUDE_PKG)
+                .then(|| self.find(name, first))
+                .flatten()
+        })
+    }
+
     /// The function of this name that takes a first argument of type `first`.
     pub fn find(&self, name: &str, first: &Ty) -> Option<usize> {
         let fns = self.named(name);
@@ -385,9 +397,15 @@ pub fn own_params(names: &[String]) -> Vec<Ty> {
 
 /// Field and payload types may mention the declaration's type parameters.
 pub struct StructDef {
+    /// The name as diagnostics show it: after its package's name, unless
+    /// that is the prelude or the main package.
     pub name: String,
+    /// The package that declares it, where its methods are.
+    pub pkg: usize,
     pub params: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// Whether each field is `pub`, in the order of `fields`.
+    pub field_pubs: Vec<bool>,
     /// `@packed`: C lays the fields out with no padding.
     pub packed: bool,
     /// `@align(n)` on the struct, which raises its alignment to `n` bytes.
@@ -403,6 +421,7 @@ pub struct VariantDef {
 
 pub struct EnumDef {
     pub name: String,
+    pub pkg: usize,
     pub params: Vec<String>,
     pub variants: Vec<VariantDef>,
 }
@@ -411,8 +430,37 @@ pub struct EnumDef {
 pub struct TypeTable {
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
-    /// The name of each `extern type`.
+    /// The name of each `extern type`, and the package of each.
     pub externs: Vec<String>,
+    pub extern_pkgs: Vec<usize>,
+}
+
+/// The package of the prelude, whose names every package sees.
+pub const PRELUDE_PKG: usize = 0;
+
+/// The key a package's declaration of `name` is kept under. The prelude's
+/// names are kept as they are.
+pub fn key(pkg: usize, name: &str) -> String {
+    if pkg == PRELUDE_PKG {
+        name.to_string()
+    } else {
+        format!("{pkg}:{name}")
+    }
+}
+
+impl TypeTable {
+    /// The package that declares a type, where its methods, and the
+    /// functions that meet a bound for it, are. The built-in types are the
+    /// prelude's.
+    pub fn pkg_of(&self, ty: &Ty) -> usize {
+        match ty {
+            Ty::Struct(id, _) => self.structs[*id].pkg,
+            Ty::Enum(id, _) => self.enums[*id].pkg,
+            Ty::Extern(id) => self.extern_pkgs[*id],
+            Ty::Rc(inner) => self.pkg_of(inner),
+            _ => PRELUDE_PKG,
+        }
+    }
 }
 
 impl TypeTable {

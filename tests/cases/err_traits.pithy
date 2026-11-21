@@ -21,8 +21,8 @@ fn eq(a: Point, b: Point): bool { return true }     // error: function `eq` is a
 fn eq(a: i64, b: i64): bool { return true }         // error: function `eq` is already defined for `i64`
 fn hash(s: String): u64 { return 0 }                // error: function `hash` is already defined for `String`
 fn eq<T>(a: T, b: T): bool { return true }          // error: function `eq` is already defined; functions can share a name only when their first parameters have different types
-fn eq<T: Eq>(a: Option<T>, b: Option<T>): bool { return true }
-fn eq(a: Option<i64>, b: Option<i64>): bool { return true }     // error: function `eq` is already defined for `Option`
+fn eq<T: Eq>(a: Option<T>, b: Option<T>): bool { return true }     // error: `eq` for `Option<T>` is found in the package of its type
+fn eq(a: Option<i64>, b: Option<i64>): bool { return true }     // error: `eq` for `Option<i64>` is found in the package of its type
 fn eq(a: Odd, b: i64): bool { return true }
 fn hash(mut o: Odd): u64 { return 0 }
 fn grow(x: Plain) {}

@@ -39,12 +39,17 @@ use crate::ir::*;
 use crate::types::*;
 
 const RUNTIME: &str = include_str!("runtime.h");
-/// The C side of the library in `os.pithy`, whose symbols start `pithy_os_`.
-const OS_C: &str = include_str!("os.c");
-
 /// `program` names the program in traps with no line, and `files` are the
-/// names of its source files, in the order the source map has them.
-pub fn emit(program: &Program, program_name: &str, files: &[&str]) -> String {
+/// names of its source files, in the order the source map has them. `std_c`
+/// is the C side of each package of the standard library that has one, with
+/// the prefix of its symbols: it is included when the program reaches an
+/// `extern fn` bound to one of them.
+pub fn emit(
+    program: &Program,
+    program_name: &str,
+    files: &[&str],
+    std_c: &[(String, &str)],
+) -> String {
     let mut g = Gen {
         p: program,
         out: String::new(),
@@ -69,13 +74,15 @@ pub fn emit(program: &Program, program_name: &str, files: &[&str]) -> String {
         names.join(", ")
     )
     .unwrap();
-    let uses_os = program.funcs.iter().any(|f| {
-        f.extern_sym
-            .as_ref()
-            .is_some_and(|s| s.starts_with("pithy_os_"))
-    });
-    if uses_os {
-        writeln!(g.out, "{OS_C}").unwrap();
+    for (prefix, c) in std_c {
+        let reached = program.funcs.iter().any(|f| {
+            f.extern_sym
+                .as_ref()
+                .is_some_and(|s| s.starts_with(prefix.as_str()))
+        });
+        if reached {
+            writeln!(g.out, "{c}").unwrap();
+        }
     }
 
     // Reserve the names of local variables, so no global name can equal one.
@@ -422,6 +429,9 @@ impl Gen<'_> {
 
     /// Reserves a C identifier, adding a numeric suffix if it is taken.
     fn unique(&mut self, base: String) -> String {
+        // A name from another package, such as `geom.Point`, carries its
+        // package.
+        let base = base.replace('.', "_");
         let mut name = base.clone();
         let mut n = 1;
         while !self.used.insert(name.clone()) {

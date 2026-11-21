@@ -1,0 +1,3 @@
+import "game/geom"                  // error: cannot find package `game/geom`: there is no pithy.mod
+
+fn main() {}

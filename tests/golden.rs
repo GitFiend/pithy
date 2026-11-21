@@ -24,34 +24,49 @@ fn expectations<'a>(src: &'a str, marker: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The files of a case, named as diagnostics show them: a file by its own
-/// name, and a directory's files by the directory and their names.
-fn sources(path: &Path, name: &str) -> Result<Vec<pithy::Source>, String> {
-    let read = |path: &Path, name: String| {
-        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        Ok(pithy::Source { name, text })
-    };
-    if !path.is_dir() {
-        return Ok(vec![read(path, name.to_string())?]);
+/// The packages of a case, with each file named as diagnostics show it: by
+/// its path from `tests/cases`.
+fn load(path: &Path) -> Result<Vec<pithy::Package>, String> {
+    let cases = path.parent().unwrap().canonicalize().unwrap();
+    let mut packages = pithy::load(path)?;
+    for f in packages.iter_mut().flat_map(|p| &mut p.files) {
+        let full = Path::new(&f.name)
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        f.name = full
+            .strip_prefix(&cases)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
     }
-    let mut files: Vec<_> = fs::read_dir(path)
-        .map_err(|e| e.to_string())?
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "pithy"))
-        .collect();
-    files.sort();
-    files
-        .iter()
-        .map(|f| {
-            let file = f.file_name().unwrap().to_string_lossy();
-            read(f, format!("{name}/{file}"))
-        })
-        .collect()
+    Ok(packages)
 }
 
 fn run_case(path: &Path) -> Result<(), String> {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
-    let files = sources(path, &name)?;
+    let packages = match load(path) {
+        Ok(packages) => packages,
+        // A package that cannot be found is reported before anything is
+        // compiled, as one message. The case's own files give the errors.
+        Err(msg) => {
+            let src = if path.is_dir() {
+                fs::read_dir(path)
+                    .map_err(|e| e.to_string())?
+                    .map(|e| e.unwrap().path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "pithy"))
+                    .map(|p| fs::read_to_string(p).unwrap())
+                    .collect()
+            } else {
+                fs::read_to_string(path).map_err(|e| e.to_string())?
+            };
+            let errors = expectations(&src, "// error:");
+            return match errors.iter().all(|e| msg.contains(e)) && !errors.is_empty() {
+                true => Ok(()),
+                false => Err(format!("cannot load: {msg}")),
+            };
+        }
+    };
+    let files: Vec<&pithy::Source> = packages.iter().flat_map(|p| &p.files).collect();
     let src: String = files
         .iter()
         .map(|f| f.text.as_str())
@@ -64,7 +79,7 @@ fn run_case(path: &Path) -> Result<(), String> {
         .map(|l| format!("{l}\n"))
         .collect();
 
-    let c_source = match pithy::compile(&name, &files) {
+    let c_source = match pithy::compile(&name, &packages) {
         Ok(_) if !errors.is_empty() => return Err("compiled, but errors were expected".to_string()),
         Ok(c) => c,
         Err(diags) => {
@@ -110,6 +125,7 @@ fn run_case(path: &Path) -> Result<(), String> {
         .arg("-o")
         .arg(&exe)
         .arg(&c_path)
+        .args(packages.iter().flat_map(|p| &p.c_files))
         .args(
             expectations(&src, "// link:")
                 .iter()

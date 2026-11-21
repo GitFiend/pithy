@@ -1,0 +1,27 @@
+// The `.c` files of a package's directory are compiled and linked with the
+// program, for the main package and for one it imports.
+
+import "app/hashing"
+import "os"
+
+extern fn twice(n: i64): i64
+
+// The standard library's names are in their packages, so a program may use
+// them for its own.
+fn read_file(path: String): String { return "mine: " + path }
+fn exists(n: i64): bool { return n > 0 }
+
+fn main() {
+    print(hashing.fnv(""))              // expect: 14695981039346656037
+    print(hashing.fnv("a"))             // expect: 12638187200555641996
+    print(twice(21))                    // expect: 42
+    print(read_file("x"))               // expect: mine: x
+    print(exists(1))                    // expect: true
+    print(os.exists("/surely/not/here")) // expect: false
+    // `Result` is the prelude's.
+    let r: Result<i64, os.Error> = Result.Ok(1)
+    match r {
+        Result.Ok(n) => print(n)        // expect: 1
+        Result.Err(e) => print(e.message)
+    }
+}

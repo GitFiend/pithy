@@ -25,15 +25,70 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
         pos: 0,
         no_struct_lit: false,
         bodiless_fns,
+        imports: Vec::new(),
     };
     let mut items = Vec::new();
     let mut diags = Vec::new();
+    // Imports come first, so that the names of the packages are known when
+    // the rest is parsed.
+    let mut named: Vec<String> = Vec::new();
+    loop {
+        p.skip_terminators();
+        if *p.peek() != Tok::Import {
+            break;
+        }
+        match p.import() {
+            Ok(import) => {
+                if p.imports.contains(&import.name.name) {
+                    diags.push(Diag::new(
+                        import.name.span,
+                        format!("a package named `{}` is already imported; give one another name with `as`", import.name.name),
+                    ));
+                }
+                p.imports.push(import.name.name.clone());
+                for (_, local) in &import.names {
+                    if named.contains(&local.name) {
+                        diags.push(Diag::new(
+                            local.span,
+                            format!(
+                                "`{}` is already imported; give one another name with `as`",
+                                local.name
+                            ),
+                        ));
+                    }
+                    named.push(local.name.clone());
+                }
+                items.push(Item::Import(import));
+            }
+            Err(d) => {
+                diags.push(d);
+                // Skip the rest of the import, whose list of names may go on
+                // for several lines.
+                let mut depth = 0;
+                while !matches!(p.peek(), Tok::Eof) && !(depth == 0 && *p.peek() == Tok::Newline) {
+                    match p.bump().tok {
+                        Tok::LBrace => depth += 1,
+                        Tok::RBrace => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
     loop {
         p.skip_terminators();
         if *p.peek() == Tok::Eof {
             break;
         }
         let start = p.pos;
+        if *p.peek() == Tok::Import {
+            diags.push(Diag::new(
+                p.span(),
+                "imports come before the other declarations of a file",
+            ));
+            p.bump();
+            continue;
+        }
         match p.item() {
             Ok(item) => items.push(item),
             Err(d) => {
@@ -46,6 +101,7 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
                 while !matches!(
                     p.peek(),
                     Tok::Struct
+                        | Tok::Pub
                         | Tok::Enum
                         | Tok::Trait
                         | Tok::Extern
@@ -70,6 +126,10 @@ struct Parser {
     no_struct_lit: bool,
     /// A `fn` may end after its signature.
     bodiless_fns: bool,
+    /// The names this file gives the packages it imports. `name.x` with one
+    /// of them is parsed as one name, `name.x`, which sema looks up in the
+    /// package.
+    imports: Vec<String>,
 }
 
 impl Parser {
@@ -125,6 +185,86 @@ impl Parser {
             Ok(self.bump().span)
         } else {
             self.unexpected(&tok.describe())
+        }
+    }
+
+    /// `import "path"` or `import "path" as name`, then `{ a, b as c }`.
+    fn import(&mut self) -> PResult<ImportDecl> {
+        let start = self.bump().span;
+        let Tok::Str(path) = self.peek().clone() else {
+            return self.unexpected("the package's path in quotes");
+        };
+        let path_span = self.bump().span;
+        let name = if self.eat(&Tok::As) {
+            self.ident("a name for the package")?
+        } else {
+            let last = path.rsplit('/').next().unwrap_or("");
+            let is_name = last
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && last.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !is_name {
+                return Err(Diag::new(
+                    path_span,
+                    format!("`{last}` is not a name; give the package one with `as`"),
+                ));
+            }
+            Ident {
+                name: last.to_string(),
+                span: path_span,
+            }
+        };
+        let mut names = Vec::new();
+        if self.eat(&Tok::LBrace) {
+            loop {
+                self.skip_separators();
+                if self.eat(&Tok::RBrace) {
+                    break;
+                }
+                let orig = self.ident("a name in the package")?;
+                let local = if self.eat(&Tok::As) {
+                    self.ident("the name to use for it")?
+                } else {
+                    orig.clone()
+                };
+                names.push((orig, local));
+                if !matches!(self.peek(), Tok::Newline | Tok::Comma | Tok::RBrace) {
+                    return self.unexpected("`,` or `}`");
+                }
+            }
+            if names.is_empty() {
+                return Err(Diag::new(
+                    self.span_from(start),
+                    "the braces of an import list the names to use; leave them out to list none",
+                ));
+            }
+        }
+        if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+            return self.unexpected("the end of the line");
+        }
+        Ok(ImportDecl {
+            path,
+            name,
+            names,
+            span: self.span_from(start),
+        })
+    }
+
+    /// `pkg.name` when `pkg` is a package this file imports, as one name.
+    fn qualified(&mut self, first: Ident) -> Ident {
+        if self.imports.contains(&first.name)
+            && *self.peek() == Tok::Dot
+            && let Tok::Ident(name) = self.peek2().clone()
+        {
+            self.bump();
+            let end = self.bump().span;
+            Ident {
+                name: format!("{}.{name}", first.name),
+                span: first.span.to(end),
+            }
+        } else {
+            first
         }
     }
 
@@ -184,6 +324,8 @@ impl Parser {
 
     fn item(&mut self) -> PResult<Item> {
         let mut attrs = self.attrs()?;
+        let pub_span = self.span();
+        let is_pub = self.eat(&Tok::Pub);
         let is_unsafe = self.eat(&Tok::Unsafe);
         if is_unsafe
             && !(*self.peek() == Tok::Fn
@@ -201,12 +343,14 @@ impl Parser {
                 self.expect(Tok::LBrace)?;
                 let mut fields = Vec::new();
                 let mut field_aligns = Vec::new();
+                let mut field_pubs = Vec::new();
                 loop {
                     self.skip_separators();
                     if self.eat(&Tok::RBrace) {
                         break;
                     }
                     let mut field_attrs = self.attrs()?;
+                    field_pubs.push(self.eat(&Tok::Pub));
                     let field = self.ident("a field name")?;
                     self.expect(Tok::Colon)?;
                     fields.push((field, self.type_expr()?));
@@ -214,9 +358,11 @@ impl Parser {
                     no_attrs(&field_attrs, "a field")?;
                 }
                 Ok(Item::Struct(StructDecl {
+                    is_pub,
                     name,
                     type_params,
                     fields,
+                    field_pubs,
                     field_aligns,
                     packed,
                     align,
@@ -237,7 +383,8 @@ impl Parser {
                     if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
                         return self.unexpected("the end of the line");
                     }
-                    return no_attrs(&attrs, "this declaration").map(|()| Item::ExternType(name));
+                    return no_attrs(&attrs, "this declaration")
+                        .map(|()| Item::ExternType(name, is_pub));
                 }
                 if *self.peek() != Tok::Fn {
                     return self.unexpected("`fn` or `type`");
@@ -270,6 +417,7 @@ impl Parser {
                     None => name.name.clone(),
                 };
                 Ok(Item::Func(FuncDecl {
+                    is_pub,
                     name,
                     type_params: Vec::new(),
                     params,
@@ -307,6 +455,7 @@ impl Parser {
                     });
                 }
                 Ok(Item::Enum(EnumDecl {
+                    is_pub,
                     name,
                     type_params,
                     variants,
@@ -323,6 +472,7 @@ impl Parser {
                     Some(self.block()?)
                 };
                 Ok(Item::Func(FuncDecl {
+                    is_pub,
                     name,
                     type_params,
                     params,
@@ -355,10 +505,17 @@ impl Parser {
                         ret,
                     });
                 }
-                Ok(Item::Trait(TraitDecl { name, funcs }))
+                Ok(Item::Trait(TraitDecl {
+                    is_pub,
+                    name,
+                    funcs,
+                }))
             }
             // `check` is a keyword only here, so it stays usable as a name.
             Tok::Ident(word) if word == "check" => {
+                if is_pub {
+                    return Err(Diag::new(pub_span, "a `check` has nothing to make `pub`"));
+                }
                 self.bump();
                 let ty = self.type_expr()?;
                 self.expect(Tok::Colon)?;
@@ -383,7 +540,12 @@ impl Parser {
                 if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
                     return self.unexpected("the end of the line");
                 }
-                Ok(Item::Global(GlobalDecl { name, ty, init }))
+                Ok(Item::Global(GlobalDecl {
+                    is_pub,
+                    name,
+                    ty,
+                    init,
+                }))
             }
             Tok::Const => {
                 self.bump();
@@ -398,7 +560,12 @@ impl Parser {
                 if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
                     return self.unexpected("the end of the line");
                 }
-                Ok(Item::Const(ConstDecl { name, ty, init }))
+                Ok(Item::Const(ConstDecl {
+                    is_pub,
+                    name,
+                    ty,
+                    init,
+                }))
             }
             _ => self.unexpected(
                 "`fn`, `extern fn`, `struct`, `enum`, `trait`, `var`, `const` or `check`",
@@ -469,9 +636,11 @@ impl Parser {
 
     /// One or more trait names joined by `+`.
     fn bounds(&mut self) -> PResult<Vec<Ident>> {
-        let mut traits = vec![self.ident("a trait name")?];
+        let first = self.ident("a trait name")?;
+        let mut traits = vec![self.qualified(first)];
         while self.eat(&Tok::Plus) {
-            traits.push(self.ident("a trait name")?);
+            let next = self.ident("a trait name")?;
+            traits.push(self.qualified(next));
         }
         Ok(traits)
     }
@@ -512,6 +681,7 @@ impl Parser {
             Ok(TypeExpr::Fn(params, ret, escaping, self.span_from(start)))
         } else {
             let name = self.ident("a type")?;
+            let name = self.qualified(name);
             let mut args = Vec::new();
             // These take no arguments, so in `x as i32 < y` the `<` is a comparison.
             let plain = Ty::primitive(&name.name).is_some() || name.name == "String";
@@ -836,6 +1006,7 @@ impl Parser {
     fn pattern(&mut self) -> PResult<Pattern> {
         let start = self.span();
         let first = self.ident("a pattern")?;
+        let first = self.qualified(first);
         if first.name == "_" {
             return Ok(Pattern {
                 kind: PatKind::Wildcard,
@@ -1069,6 +1240,7 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 let span = self.bump().span;
+                let Ident { name, span } = self.qualified(Ident { name, span });
                 if *self.peek() == Tok::LParen {
                     let args = self.args()?;
                     ExprKind::Call {

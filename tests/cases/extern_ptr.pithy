@@ -2,6 +2,8 @@
 // through them in `unsafe`.
 // link: extern_ptr.c
 
+import "c" { null, is_null, offset, copy_to_vec, from_cstr }
+
 extern type Counter
 
 extern fn counter_new(start: i64): ptr<Counter>
@@ -44,25 +46,25 @@ fn first<T>(p: ptr<T>): T {
 }
 
 fn main() {
-    let c = counter_new(10)
-    counter_add(c, 5)
-    print(counter_get(c))                          // expect: 15
-    print(is_null(c))                              // expect: false
+    let ctr = counter_new(10)
+    counter_add(ctr, 5)
+    print(counter_get(ctr))                          // expect: 15
+    print(is_null(ctr))                              // expect: false
 
     // An out-parameter: C writes a pointer into a variable.
     var opened: ptr<Counter> = null()
     print(is_null(opened))                         // expect: true
     print(counter_open(mut opened, 100))           // expect: 0
     print(counter_get(opened))                     // expect: 100
-    print(opened == c)                             // expect: false
-    let same = c
-    print(same == c)                               // expect: true
+    print(opened == ctr)                             // expect: false
+    let same = ctr
+    print(same == ctr)                               // expect: true
 
     // Pointers in structs, `Vec`s and globals.
-    print(weighted_total(Weighted { counter: c, weight: 3 }))   // expect: 45
-    let w1 = Weighted { counter: c, weight: 1 }
+    print(weighted_total(Weighted { counter: ctr, weight: 3 }))   // expect: 45
+    let w1 = Weighted { counter: ctr, weight: 1 }
     print(w1 == Weighted { counter: same, weight: 1 })          // expect: true
-    let all: Vec<ptr<Counter>> = [c, opened]
+    let all: Vec<ptr<Counter>> = [ctr, opened]
     print(counter_get(all[1]))                     // expect: 100
     current = opened
     counter_add(current, 1)
@@ -106,10 +108,10 @@ fn main() {
     let before = counters_freed()
     if true {
         let h = shared(Handle { c: counter_new(1) })
-        print(counter_get(h.value.c))              // expect: 1
+        print(counter_get(h.value.c))               // expect: 1
     }
     print(counters_freed() - before)               // expect: 1
-    counter_free(c)
+    counter_free(ctr)
 }
 
 fn map_bytes(p: ptr<u8>, f: fn(i64): i64): i64 {

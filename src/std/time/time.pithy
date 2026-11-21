@@ -1,0 +1,20 @@
+// Clocks and waiting. Its C side is `time.c`.
+
+// Nanoseconds since 1970 began, in UTC, by the system's clock, which can be
+// set back or forward.
+pub fn now_ns(): i64 {
+    return clock(false)
+}
+
+// Nanoseconds since some fixed point, on a clock that never goes back: for
+// measuring how long something takes.
+pub fn monotonic_ns(): i64 {
+    return clock(true)
+}
+
+// Waits at least `ms` milliseconds.
+@name("pithy_time_sleep_ms")
+pub extern fn sleep_ms(ms: i64)
+
+@name("pithy_time_clock")
+extern fn clock(monotonic: bool): i64

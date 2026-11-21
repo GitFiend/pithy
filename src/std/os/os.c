@@ -1,10 +1,9 @@
-// The C side of the library in `os.pithy`: what needs a macro, a variable
-// such as `errno` or `stdin`, or a loop that is simpler in C. The generated
-// code includes it after `runtime.h` when a program calls one of these.
-// Each returns plain data, and reports a failure as an `errno` code.
+// The C side of the `os` package: what needs a macro, a variable such as
+// `errno` or `stdin`, or a loop that is simpler in C. The generated code
+// includes it after `runtime.h` when a program reaches one of these. Each
+// returns plain data, and reports a failure as an `errno` code.
 
 #include <errno.h>
-#include <time.h>
 #include <unistd.h>
 
 int32_t pithy_os_argc(void) {
@@ -99,18 +98,5 @@ void pithy_os_write_stream(bool to_stderr, const uint8_t *data, size_t size) {
         fwrite(data, 1, size, stderr);
     } else {
         fwrite(data, 1, size, stdout);
-    }
-}
-
-int64_t pithy_os_clock(bool monotonic) {
-    struct timespec ts;
-    clock_gettime(monotonic ? CLOCK_MONOTONIC : CLOCK_REALTIME, &ts);
-    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
-}
-
-void pithy_os_sleep_ms(int64_t ms) {
-    if (ms <= 0) return;
-    struct timespec ts = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000};
-    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
     }
 }

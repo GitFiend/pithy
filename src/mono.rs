@@ -160,25 +160,28 @@ impl Mono<'_> {
         if self.drops.contains_key(ty) {
             return;
         }
-        let found = self.overloads.find("drop", ty).and_then(|id| {
-            let f = &self.sources[id];
-            let own = f.locals[..f.params].iter().map(|l| &l.ty);
-            let args = instantiate(
-                f.type_params,
-                own,
-                &f.ret,
-                std::slice::from_ref(ty),
-                &Ty::Unit,
-            )?;
-            Some(self.instance(id, args))
-        });
+        let found = self
+            .overloads
+            .find_for(self.types, "drop", ty)
+            .and_then(|id| {
+                let f = &self.sources[id];
+                let own = f.locals[..f.params].iter().map(|l| &l.ty);
+                let args = instantiate(
+                    f.type_params,
+                    own,
+                    &f.ret,
+                    std::slice::from_ref(ty),
+                    &Ty::Unit,
+                )?;
+                Some(self.instance(id, args))
+            });
         self.drops.insert(ty.clone(), found);
     }
 
     /// The source of the function with this name that takes these parameter
     /// types, and the type arguments that give it them.
     fn required(&mut self, name: &str, params: &[Ty], ret: &Ty) -> (FuncId, Vec<Ty>) {
-        if let Some(id) = self.overloads.find(name, &params[0]) {
+        if let Some(id) = self.overloads.find_for(self.types, name, &params[0]) {
             return (id, type_args_for(&self.sources[id], params, ret));
         }
         // The checker allowed the call, so the function is one to derive.

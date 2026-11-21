@@ -77,7 +77,7 @@ pithy emit-c examples/tour.pithy
 | `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. |
 | `-- <args>` | `run` | Passes the rest of the arguments to the program. |
 
-A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the library is `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1. `pithy run` exits with the program's status.
+A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the standard library is a file such as `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1. `pithy run` exits with the program's status.
 
 ## The language so far
 
@@ -523,7 +523,8 @@ check Circle: Shape
 ```
 
 - A trait is a named list of function signatures written with `Self`. The first parameter of each must have the type `Self`.
-- A type satisfies a trait when a function with each signature exists for it. There is nothing to declare, and the function can be generic: `fn show<T: Show>(o: Option<T>): String` covers every `Option` whose contents have `show`.
+- A type satisfies a trait when a function with each signature exists for it in the type's own [package](#packages). There is nothing to declare, and the function can be generic: `fn show<T: Show>(b: Bag<T>): String` covers every `Bag` whose contents have `show`.
+- The built-in types, and the prelude's `Option`, belong to the prelude, so a program's own function for one of them can be called but meets no bound.
 - A bound is written on a function's type parameter, as `T: Shape` or `T: Eq + Hash`. Inside the function, a value of type `T` can be passed to the functions its bounds require. Each call is checked against the trait once, and each use of the function is checked against the type it is given.
 - Only the signatures count, not the trait's name. A `T: Key` can be passed where `T: Eq` is wanted if `Key` requires the same `eq`.
 - Structs and enums take no bounds on their type parameters. The functions that need one carry it.
@@ -554,21 +555,57 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 - A struct, an enum, an array or a `Vec` gets `eq` when each of its fields, payloads or elements has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
 - A `Map` gets `eq` when its keys can be looked up and its values have `eq`. Two maps are equal when they hold equal values under the same keys. A `Map` has no `hash`.
 - A type with a float or a `Map` inside has `eq` but no `hash`, so it cannot be a key.
-- A function the program defines replaces the one the compiler would write. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this. Wrapping arithmetic combines hashes without overflow: `return hash(w.text) *% 31 +% hash(w.uses)`.
+- A function the program defines replaces the one the compiler would write. It goes in the package of its type, like a `drop`, so that every package compares and hashes the type the same way, and a `Map` built in one works in another. A built-in type, `Option` included, has only the compiler's. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this. Wrapping arithmetic combines hashes without overflow: `return hash(w.text) *% 31 +% hash(w.uses)`.
 - The traits `Eq` (requires `eq`) and `Hash` (requires `hash`) are declared for every program.
+
+### Packages
+
+```
+// game/pithy.mod
+module game
+
+// game/geom/geom.pithy
+pub struct Point { pub x: f64, pub y: f64 }
+
+pub fn length(p: Point): f64 { return sqrt(p.x * p.x + p.y * p.y) }
+
+pub struct Handle { id: i64 }            // other packages see no `id`
+
+// game/main.pithy
+import "game/geom"
+
+fn main() {
+    let p = geom.Point { x: 3, y: 4 }
+    print(p.length())                    // `length` is found through the type of `p`
+    print(geom.length(p))
+}
+```
+
+- **A package is a directory.** Every `.pithy` file in it is part of it, and a declaration in one file is visible in the others. The package's name is the last part of its directory's path.
+- **`pithy.mod`** marks the root of a project with one line, `module game`. The package in the directory `geom` under it is imported as `"game/geom"`. `pithy run game` builds the package in `game` as the program, and its `main` starts it. A single file can still be run alone, and it can import packages when it is inside a project. The standard library's packages, `import "os"`, `"time"` and `"c"`, need no project, and a module cannot take one of their names.
+- **A package's `.c` files are part of it.** They are compiled and linked with any program that has the package, the main one included, so a package that wraps a C library carries its glue with it.
+- **`import "game/geom"`** goes at the top of a file and lets that file write `geom.Point`, `geom.length(p)`, `geom.Shape.Circle(r)` in an expression or a pattern, `geom.LIMIT` for a `const`, and `geom.count` for a `pub var`, which can also be assigned. `import "game/geom" as g` gives the package another name. A local variable cannot have the name of an imported package.
+- **An import can list names to use alone:** `import "game/geom" { Point, length as len }`. The list can span lines. The package's name is still bound, so `geom.other()` works too. A listed function name brings every `pub` function of that name. Variables are not listed: a `pub var` is always written `geom.count`. A listed name may not also be declared in the file's package, be a prelude name, or be the name of an imported package; `as` renames it. Methods need no listing.
+- **Packages may import each other,** in a cycle or not. No code runs before `main`, so there is no order to start them in.
+- **`pub`** makes a declaration usable from other packages: `pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub var`, `pub extern fn` and `pub extern type`. Each struct field is `pub` on its own, and a struct with a field that is not can only be written as a literal in its own package. The variants of a `pub enum` are all public.
+- **A type's methods are in its package.** `x.f()` finds `f` in the current package, or else in the package of the type of `x`, so `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`.
+- **A bound is met in the type's package.** `T: Measure` for a `Crate` is met by a `measure` in the package that declares `Crate`. `eq`, `hash` and `drop` are found the same way, whether `pub` or not, and declaring one in another package is an error.
+- **Generated C names carry the package,** as `p_geom_length`. Diagnostics and traps show a name from another package as `geom.Point`.
 
 ### The program and the operating system
 
 ```
+import "os"
+
 fn main(args: Vec<String>): i32 {
     if args.len < 2 {
-        eprint("usage: count <file>")
+        os.eprint("usage: count <file>")
         return 2
     }
-    match read_file(args[1]) {
+    match os.read_file(args[1]) {
         Result.Ok(text) => print(text.len)
         Result.Err(e) => {
-            eprint(args[1] + ": " + e.message)
+            os.eprint(args[1] + ": " + e.message)
             return 1
         }
     }
@@ -576,30 +613,34 @@ fn main(args: Vec<String>): i32 {
 }
 ```
 
-`main` is `fn main()` or `fn main(args: Vec<String>)`, and either may return an `i32`, which becomes the exit status. `args[0]` is the name the program was run by. The rest of what a program needs from the operating system is a library written in Pithy over the C library, in [`src/os.pithy`](src/os.pithy) with its C side in [`src/os.c`](src/os.c). It is compiled with the prelude, and only what a program calls ends up in it.
+`main` is `fn main()` or `fn main(args: Vec<String>)`, and either may return an `i32`, which becomes the exit status. `args[0]` is the name the program was run by, and `main` gets them with no import. The rest of what a program needs from the operating system is in the standard library's packages, written in Pithy over the C library, in [`src/std`](src/std). They are embedded in the compiler and compiled with every program, but a file sees a package's names only when it imports it, and only the functions a program calls end up in it.
 
-| Function | Does |
+| `import "os"` | Does |
 | --- | --- |
-| `args(): Vec<String>` | The command-line arguments, as `main` gets them |
-| `env(name): Option<String>` | An environment variable, or `None` when it is not set |
-| `exit(status: i32)` | Ends the program at once. Standard output is flushed, but no value is released and no `drop` runs |
-| `read_file(path): Result<String, OsError>` | A file's contents as text. Bytes that are not UTF-8 are an error |
-| `read_bytes(path): Result<Vec<u8>, OsError>` | A file's contents as bytes |
-| `write_file(path, text): Option<OsError>` | Replaces a file's contents, creating it if needed, and returns the error if there is one |
-| `write_bytes(path, data): Option<OsError>` | The same, for a `Vec<u8>` |
-| `append_file(path, text): Option<OsError>` | Adds to the end of a file, creating it if needed |
-| `remove_file(path): Option<OsError>` | Deletes a file |
-| `file_exists(path): bool` | Whether something is at the path |
-| `read_line(): Option<String>` | The next line of standard input, without its line ending, or `None` at the end |
-| `write_stdout(text)` | Writes to standard output with no newline |
-| `write_stderr(text)`, `eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
-| `unix_time_ns(): i64` | Nanoseconds since 1970 by the system clock, which can be set back |
-| `monotonic_ns(): i64` | Nanoseconds on a clock that never goes back, for measuring time |
-| `sleep_ms(ms: i64)` | Waits at least that many milliseconds |
+| `os.args(): Vec<String>` | The command-line arguments, as `main` gets them |
+| `os.env(name): Option<String>` | An environment variable, or `None` when it is not set |
+| `os.exit(status: i32)` | Ends the program at once. Standard output is flushed, but no value is released and no `drop` runs |
+| `os.read_file(path): Result<String, os.Error>` | A file's contents as text. Bytes that are not UTF-8 are an error |
+| `os.read_bytes(path): Result<Vec<u8>, os.Error>` | A file's contents as bytes |
+| `os.write_file(path, text): Option<os.Error>` | Replaces a file's contents, creating it if needed, and returns the error if there is one |
+| `os.write_bytes(path, data): Option<os.Error>` | The same, for a `Vec<u8>` |
+| `os.append_file(path, text): Option<os.Error>` | Adds to the end of a file, creating it if needed |
+| `os.remove(path): Option<os.Error>` | Deletes a file |
+| `os.exists(path): bool` | Whether something is at the path |
+| `os.read_line(): Option<String>` | The next line of standard input, without its line ending, or `None` at the end |
+| `os.write_stdout(text)` | Writes to standard output with no newline |
+| `os.write_stderr(text)`, `os.eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
 
-- `Result<T, E>` is an enum with the variants `Ok(T)` and `Err(E)`. `OsError` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
+| `import "time"` | Does |
+| --- | --- |
+| `time.now_ns(): i64` | Nanoseconds since 1970 by the system clock, which can be set back |
+| `time.monotonic_ns(): i64` | Nanoseconds on a clock that never goes back, for measuring time |
+| `time.sleep_ms(ms: i64)` | Waits at least that many milliseconds |
+
+- `Result<T, E>` is the prelude's: an enum with the variants `Ok(T)` and `Err(E)`. `os.Error` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
 - An argument, an environment variable or a line of input that is not UTF-8 traps with `invalid UTF-8`, and so does a path or name containing a zero byte, with `zero byte in C string`. A program that needs raw bytes calls C itself.
-- Until there are modules, these names belong to every program: a function with the same name and first parameter type is an error. The library's C bindings start with `os_`.
+- A program may declare these names for itself, since they are in their packages. The packages' C bindings are private to them.
+- A package of the standard library that has a C side, `os.c` or `time.c`, has it included in the generated C when a program reaches one of its functions.
 
 ### Calling C
 
@@ -648,34 +689,36 @@ puts(name + "!")
 - A `cstr` is C's `const char *`. A string literal is passed as it stands. Any other `String` gets a zero byte after its text: in its own buffer when there is room, which it usually has after it has grown, and otherwise in a copy for the call. Text that contains a zero byte traps, because C would see only the part before it.
 - `cstr` is only a parameter type of an `extern fn`; elsewhere, text is a `String`.
 
-A `ptr<T>` is also a value: C can return one, and a program can keep it in a variable, a field, a `Vec` or a global, compare two with `==`, and pass it back. Going through one needs `unsafe`, because the compiler cannot check it:
+A `ptr<T>` is also a value: C can return one, and a program can keep it in a variable, a field, a `Vec` or a global, compare two with `==`, and pass it back. Going through one needs `unsafe`, because the compiler cannot check it. The functions for pointers are in the standard library's `c` package, as Go's are in `unsafe`, so a file that works with pointers says so:
 
 ```
+import "c"
+
 extern type FILE                        // a C type known only by name
 extern fn fopen(path: cstr, mode: cstr): ptr<FILE>
 extern fn fclose(f: ptr<FILE>): i32
 extern fn table(): ptr<i32>
 
-var log: ptr<FILE> = null()
+var log: ptr<FILE> = c.null()
 
 let f = fopen("out.txt", "w")
-if !is_null(f) { fclose(f) }
+if !c.is_null(f) { fclose(f) }
 
 let t = table()
 let third = unsafe { t[2] }
-let rest = unsafe { copy_to_vec(offset(t, 1), 4) }
+let rest = unsafe { c.copy_to_vec(c.offset(t, 1), 4) }
 ```
 
 | Form | Does | Needs `unsafe` |
 | --- | --- | --- |
-| `null()` | The null pointer, of the type the context requires | No |
-| `is_null(p)` | Whether it is null | No |
+| `c.null()` | The null pointer, of the type the context requires | No |
+| `c.is_null(p)` | Whether it is null | No |
 | `p as usize` | Its address | No |
 | `p.value`, `p[i]` | What it points at, as a place to read or write. `p[i]` is not bounds-checked, and `i` may be negative | Yes |
-| `offset(p, n)` | The pointer `n` elements on | Yes |
+| `c.offset(p, n)` | The pointer `n` elements on | Yes |
 | `p as ptr<U>`, `n as ptr<T>` | Another pointer, or one made from an address | Yes |
-| `copy_to_vec(p, n)` | A `Vec` holding copies of `n` elements | Yes |
-| `from_cstr(p)` | A `String` holding the C text at a `ptr<u8>`; traps if it is not UTF-8 | Yes |
+| `c.copy_to_vec(p, n)` | A `Vec` holding copies of `n` elements | Yes |
+| `c.from_cstr(p)` | A `String` holding the C text at a `ptr<u8>`; traps if it is not UTF-8 | Yes |
 
 - `T` is plain data, another `ptr`, or an `extern type`. An `extern type` has no size Pithy knows, so it only appears as `ptr<Name>`: C makes it, uses it and frees it.
 - `unsafe { ... }` is a block, written as a statement or used as a value like `if`. Nothing else is relaxed inside it.
@@ -716,7 +759,7 @@ Inference flows from the context into an expression and never from later code:
 ### Built-ins
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
-- `push` and `pop` work on a `Vec`, and `get`, `has` and `remove` on a `Map`. They are declared in [`src/prelude.pithy`](src/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
+- `push` and `pop` work on a `Vec`, and `get`, `has` and `remove` on a `Map`. They are declared in [`src/std/prelude.pithy`](src/std/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
 - `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
 
 ### Traps
@@ -740,7 +783,7 @@ Inference flows from the context into an expression and never from later code:
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
 - For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
-- Modules, callbacks from C, and calling Pithy from C.
+- Callbacks from C, and calling Pithy from C.
 - Type parameters on a trait.
 
 ## Tests
@@ -761,6 +804,8 @@ The test runner compiles every program in `tests/cases`, each a `.pithy` file or
 | `// stdin: <text>` | The next line of standard input. |
 | `// status: <n>` | The exit status the program must end with, instead of 0. |
 
+A directory case with a `pithy.mod` is a project, and its subdirectories are its packages.
+
 A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
 ## Source layout
@@ -773,7 +818,8 @@ A directory's comments are read from its files in name order. A file with `// er
 | `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. Writes the derived `eq` and `hash`. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
-| `src/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
-| `src/os.pithy`, `src/os.c` | The library for the command line, files, standard input and output, and time, compiled with the prelude, and its C side. |
+| `src/std/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
+| `src/std/os`, `src/std/time`, `src/std/c` | The standard library's packages: the command line, files, and standard input and output; clocks; and the functions for pointers. Each `.c` file is its package's C side. |
 | `src/diag.rs` | The table of source files, positions, and error rendering. |
+| `src/lib.rs` | Finding a program's packages from `pithy.mod`, and the steps from source to C. |
 | `src/main.rs` | The command line. |

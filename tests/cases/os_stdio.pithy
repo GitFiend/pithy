@@ -1,22 +1,25 @@
 // Standard input and output, and time.
 
+import "os"
+import "time"
+
 fn main() {
     var count = 0
     while true {
-        let Option.Some(line) = read_line() else { break }
+        let Option.Some(line) = os.read_line() else { break }
         count += 1
-        write_stdout("[" + line + "]\n")       // expect: [first]
+        os.write_stdout("[" + line + "]\n")       // expect: [first]
                                                 // expect: []
                                                 // expect: [third line]
     }
     print(count)                                // expect: 3
-    eprint("to standard error")
+    os.eprint("to standard error")
 
-    let start = monotonic_ns()
-    sleep_ms(2)
-    print(monotonic_ns() - start >= 2000000)    // expect: true
+    let start = time.monotonic_ns()
+    time.sleep_ms(2)
+    print(time.monotonic_ns() - start >= 2000000)    // expect: true
     // Later than the start of 2025.
-    print(unix_time_ns() > 1735689600 * 1000000000)    // expect: true
+    print(time.now_ns() > 1735689600 * 1000000000)    // expect: true
 }
 
 // stdin: first

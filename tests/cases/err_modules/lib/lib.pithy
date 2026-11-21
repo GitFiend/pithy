@@ -1,0 +1,13 @@
+pub struct Thing { size: i64, pub name: String }
+struct Hidden { n: i64 }
+
+pub fn make(): Thing { return Thing { size: 1, name: "t" } }
+pub fn make_hidden(): Hidden { return Hidden { n: 1 } }
+fn secret(): i64 { return 1 }
+fn tidy(t: Thing) {}
+
+const LIMIT: i64 = 3
+var counter: i64 = 0
+
+pub trait Measure { fn measure(x: Self): i64 }
+pub fn total<T: Measure>(xs: Vec<T>): i64 { return 0 }

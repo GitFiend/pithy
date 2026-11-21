@@ -1,0 +1,3 @@
+import "imp/missing"                // error: cannot find package `imp/missing`: there is no directory
+
+fn main() {}

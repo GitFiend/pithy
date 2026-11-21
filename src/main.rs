@@ -6,6 +6,7 @@ const USAGE: &str =
     "usage: pithy <command> <file.pithy | dir> [C inputs] [options] [-- program arguments]
 
 A directory is one program: every .pithy file in it, compiled together.
+The .c files of the program's packages are compiled and linked with it.
 
 commands:
   build     compile to an executable
@@ -73,8 +74,15 @@ fn run() -> Result<ExitCode, String> {
         return Err(USAGE.to_string());
     };
 
-    let sources = read_sources(&input)?;
-    let c_source = pithy::compile(&input.to_string_lossy(), &sources)?;
+    let packages = pithy::load(&input)?;
+    let c_source = pithy::compile(&input.to_string_lossy(), &packages)?;
+    // The `.c` files of the program's packages come before the C inputs
+    // given on the command line.
+    let package_c = packages
+        .iter()
+        .flat_map(|p| &p.c_files)
+        .map(|f| f.to_string_lossy().into_owned());
+    link.splice(0..0, package_c);
 
     if !program_args.is_empty() && command != "run" {
         return Err(format!("only `run` takes program arguments\n\n{USAGE}"));
@@ -114,35 +122,6 @@ fn run() -> Result<ExitCode, String> {
         }
         other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
     }
-}
-
-/// The source of a program: one file, or every `.pithy` file in a directory,
-/// which together are one package.
-fn read_sources(input: &Path) -> Result<Vec<pithy::Source>, String> {
-    let read = |path: &Path| {
-        fs::read_to_string(path)
-            .map(|text| pithy::Source {
-                name: path.to_string_lossy().into_owned(),
-                text,
-            })
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))
-    };
-    if !input.is_dir() {
-        return Ok(vec![read(input)?]);
-    }
-    let entries =
-        fs::read_dir(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "pithy"))
-        .collect();
-    if paths.is_empty() {
-        return Err(format!("{} has no .pithy files", input.display()));
-    }
-    // Sorted, so that the order of declarations does not depend on the
-    // file system.
-    paths.sort();
-    paths.iter().map(|p| read(p)).collect()
 }
 
 fn is_c_input(arg: &str) -> bool {

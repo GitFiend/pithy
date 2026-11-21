@@ -1,0 +1,2 @@
+pub fn a(): i64 { return 1 }
+pub fn b(): i64 { return 2 }
