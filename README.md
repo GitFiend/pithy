@@ -1,6 +1,6 @@
 # Pithy
 
-Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model is described in [Memory Semantics: Value Model for the C Backend](Memory%20Semantics%20Value%20Model%20for%20the%20C%20Backend.md).
+Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model, and the design of the rest of the language, are described in [the design document](design.md).
 
 The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String` and `Map<K, V>`, recursive types, closures, `Shared<T>`, the one type whose copies see each other's changes, calls to C functions that take plain data and pointers, and a small library for the command line, files, standard input and output, and time.
 
@@ -100,7 +100,7 @@ const MAX_SHAPES = 64
 var frames: i64 = 0
 ```
 
-- A program is one file. Declarations can appear in any order, and execution starts at `fn main()`.
+- A program is a file or a directory of files; see [Packages](#packages). Declarations can appear in any order, and execution starts at `fn main()`.
 - Function parameters and return types are always written. A function with no return type returns nothing.
 - A `const` is a [constant](#constants), and a `var` outside any function is a [global](#globals).
 - Statements end at the end of the line; `;` also works.
@@ -713,7 +713,7 @@ let rest = unsafe { c.copy_to_vec(c.offset(t, 1), 4) }
 | --- | --- | --- |
 | `c.null()` | The null pointer, of the type the context requires | No |
 | `c.is_null(p)` | Whether it is null | No |
-| `p as usize` | Its address | No |
+| `p as usize`, `p as u64` | Its address | No |
 | `p.value`, `p[i]` | What it points at, as a place to read or write. `p[i]` is not bounds-checked, and `i` may be negative | Yes |
 | `c.offset(p, n)` | The pointer `n` elements on | Yes |
 | `p as ptr<U>`, `n as ptr<T>` | Another pointer, or one made from an address | Yes |
@@ -814,7 +814,7 @@ A directory's comments are read from its files in name order. A file with `// er
 | --- | --- |
 | `src/lexer.rs` | Source text to tokens, including where statements end. |
 | `src/parser.rs` | Tokens to the syntax tree in `src/ast.rs`. |
-| `src/sema.rs` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. |
+| `src/sema/` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. `mod.rs` collects the declarations and runs the passes; `decls.rs`, `traits.rs` and `consts.rs` handle types, traits and constants; `fncx.rs` holds the state of the function being checked, and `stmt.rs`, `expr.rs`, `call.rs`, `closure.rs` and `place.rs` check and lower its body. |
 | `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. Writes the derived `eq` and `hash`. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
