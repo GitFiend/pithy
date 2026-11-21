@@ -42,7 +42,9 @@ const RUNTIME: &str = include_str!("runtime.h");
 /// The C side of the library in `os.pithy`, whose symbols start `pithy_os_`.
 const OS_C: &str = include_str!("os.c");
 
-pub fn emit(program: &Program, file: &str) -> String {
+/// `program` names the program in traps with no line, and `files` are the
+/// names of its source files, in the order the source map has them.
+pub fn emit(program: &Program, program_name: &str, files: &[&str]) -> String {
     let mut g = Gen {
         p: program,
         out: String::new(),
@@ -57,8 +59,16 @@ pub fn emit(program: &Program, file: &str) -> String {
         drain: String::new(),
         draining: String::new(),
     };
-    let escaped = file.replace('\\', "\\\\").replace('"', "\\\"");
-    writeln!(g.out, "#define PITHY_FILE \"{escaped}\"\n{RUNTIME}").unwrap();
+    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let names: Vec<String> = files.iter().map(|f| quote(f)).collect();
+    writeln!(
+        g.out,
+        "#define PITHY_PROGRAM {}\n#define PITHY_LINE_BITS {}\nstatic const char *const pithy_files[] = {{{}}};\n{RUNTIME}",
+        quote(program_name),
+        crate::diag::LINE_BITS,
+        names.join(", ")
+    )
+    .unwrap();
     let uses_os = program.funcs.iter().any(|f| {
         f.extern_sym
             .as_ref()

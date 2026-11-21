@@ -1,0 +1,11 @@
+// Errors are reported in the file they are in, and a name declared in two
+// files is declared twice.
+
+fn helper(n: i64): i64 {
+    return n + true                     // error: `+` needs operands of the same type
+}
+
+fn main() {
+    print(helper(1))
+    print(missing())                    // error: unknown function `missing`
+}

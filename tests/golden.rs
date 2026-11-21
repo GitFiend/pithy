@@ -1,4 +1,6 @@
-//! Runs every program in `tests/cases`. Expectations are comments in the source:
+//! Runs every program in `tests/cases`: each `.pithy` file, and each
+//! directory, whose `.pithy` files are one program. Expectations are comments
+//! in the source, read from a directory's files in name order:
 //!
 //! - `// expect: <text>` — one line of standard output, in order.
 //! - `// trap: <text>` — the program must trap with a message containing the text.
@@ -22,9 +24,39 @@ fn expectations<'a>(src: &'a str, marker: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// The files of a case, named as diagnostics show them: a file by its own
+/// name, and a directory's files by the directory and their names.
+fn sources(path: &Path, name: &str) -> Result<Vec<pithy::Source>, String> {
+    let read = |path: &Path, name: String| {
+        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        Ok(pithy::Source { name, text })
+    };
+    if !path.is_dir() {
+        return Ok(vec![read(path, name.to_string())?]);
+    }
+    let mut files: Vec<_> = fs::read_dir(path)
+        .map_err(|e| e.to_string())?
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "pithy"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|f| {
+            let file = f.file_name().unwrap().to_string_lossy();
+            read(f, format!("{name}/{file}"))
+        })
+        .collect()
+}
+
 fn run_case(path: &Path) -> Result<(), String> {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
-    let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let files = sources(path, &name)?;
+    let src: String = files
+        .iter()
+        .map(|f| f.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     let errors = expectations(&src, "// error:");
     let traps = expectations(&src, "// trap:");
     let expected_out: String = expectations(&src, "// expect:")
@@ -32,7 +64,7 @@ fn run_case(path: &Path) -> Result<(), String> {
         .map(|l| format!("{l}\n"))
         .collect();
 
-    let c_source = match pithy::compile(&name, &src) {
+    let c_source = match pithy::compile(&name, &files) {
         Ok(_) if !errors.is_empty() => return Err("compiled, but errors were expected".to_string()),
         Ok(c) => c,
         Err(diags) => {
@@ -85,6 +117,8 @@ fn run_case(path: &Path) -> Result<(), String> {
                 .map(|input| {
                     if input.starts_with('-') {
                         input.into()
+                    } else if path.is_dir() {
+                        path.join(input).into_os_string()
                     } else {
                         path.with_file_name(input).into_os_string()
                     }
@@ -141,11 +175,17 @@ fn run_case(path: &Path) -> Result<(), String> {
         [trap] => {
             // The trap comment sits on the line that must be reported. Code
             // the compiler wrote has no line, and its traps end with `in`.
-            let line = src.lines().position(|l| l.contains("// trap:")).unwrap() + 1;
             let wanted = if trap.ends_with(" in") {
                 format!("trap: {trap} {name}\n")
             } else {
-                format!("trap: {trap} {name}:{line}\n")
+                let (file, line) = files
+                    .iter()
+                    .find_map(|f| {
+                        let line = f.text.lines().position(|l| l.contains("// trap:"))?;
+                        Some((&f.name, line + 1))
+                    })
+                    .unwrap();
+                format!("trap: {trap} {file}:{line}\n")
             };
             if run.status.code() == Some(101) && stderr == wanted {
                 Ok(())
@@ -166,7 +206,7 @@ fn golden() {
     let mut cases: Vec<_> = fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "pithy"))
+        .filter(|p| p.is_dir() || p.extension().is_some_and(|e| e == "pithy"))
         .collect();
     cases.sort();
     assert!(!cases.is_empty(), "no test cases in {}", dir.display());

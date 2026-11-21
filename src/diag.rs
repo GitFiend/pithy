@@ -30,44 +30,82 @@ impl Diag {
     }
 }
 
-pub struct SourceMap<'a> {
-    pub file: &'a str,
-    pub src: &'a str,
+/// One source file, at its own range of offsets.
+struct SourceFile {
+    name: String,
+    src: String,
+    base: u32,
     line_starts: Vec<u32>,
 }
 
-impl<'a> SourceMap<'a> {
-    pub fn new(file: &'a str, src: &'a str) -> SourceMap<'a> {
+/// Every file of a program, the prelude's first. Each file's spans start at
+/// its own base, past the end of the file before it, so a span alone says
+/// which file it is in.
+pub struct SourceMap {
+    files: Vec<SourceFile>,
+}
+
+/// A source location packed into one number for the generated C: the file's
+/// index plus one in the bits above `LINE_BITS`, and the line below them.
+/// Zero is code with no line, such as a derived `eq`.
+pub const LINE_BITS: u32 = 20;
+const MAX_FILES: usize = (1 << (31 - LINE_BITS)) - 1;
+
+impl SourceMap {
+    pub fn new() -> SourceMap {
+        SourceMap { files: Vec::new() }
+    }
+
+    /// Adds a file and returns the offset its spans start at.
+    pub fn add(&mut self, name: &str, src: &str) -> u32 {
+        assert!(self.files.len() < MAX_FILES, "too many source files");
+        let base = self.end() + 1;
         let mut line_starts = vec![0];
         for (i, b) in src.bytes().enumerate() {
             if b == b'\n' {
                 line_starts.push(i as u32 + 1);
             }
         }
-        SourceMap {
-            file,
-            src,
+        self.files.push(SourceFile {
+            name: name.to_string(),
+            src: src.to_string(),
+            base,
             line_starts,
-        }
+        });
+        base
     }
 
-    /// 1-based line number of a byte offset, or 0 for code that is not in
-    /// the program's source: the prelude's spans start past its end.
-    pub fn line(&self, offset: u32) -> u32 {
-        if offset as usize > self.src.len() {
-            return 0;
-        }
-        self.line_starts.partition_point(|&s| s <= offset) as u32
+    /// The offset just past the last file.
+    pub fn end(&self) -> u32 {
+        self.files.last().map_or(0, |f| f.base + f.src.len() as u32)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|f| f.name.as_str())
+    }
+
+    fn file(&self, offset: u32) -> (usize, &SourceFile) {
+        let i = self
+            .files
+            .partition_point(|f| f.base <= offset)
+            .saturating_sub(1);
+        (i, &self.files[i])
+    }
+
+    /// The file and 1-based line of an offset, packed as `LINE_BITS` says.
+    pub fn loc(&self, offset: u32) -> u32 {
+        let (i, f) = self.file(offset);
+        let line = f.line_starts.partition_point(|&s| s <= offset - f.base) as u32;
+        ((i as u32 + 1) << LINE_BITS) | line.min((1 << LINE_BITS) - 1)
     }
 
     pub fn render(&self, d: &Diag) -> String {
-        let line = self.line(d.span.start);
-        if line == 0 {
-            return format!("{}: error in the prelude: {}\n", self.file, d.msg);
-        }
-        let line_start = self.line_starts[line as usize - 1] as usize;
-        let text = self.src[line_start..].lines().next().unwrap_or("");
-        let col = d.span.start as usize - line_start;
+        let (_, f) = self.file(d.span.start);
+        let start = (d.span.start - f.base) as usize;
+        let line = f.line_starts.partition_point(|&s| s as usize <= start);
+        let line_start = f.line_starts[line - 1] as usize;
+        let text = f.src[line_start..].lines().next().unwrap_or("");
+        let col = start - line_start;
         let width = (d.span.end.saturating_sub(d.span.start) as usize)
             .min(text.len().saturating_sub(col))
             .max(1);
@@ -79,7 +117,7 @@ impl<'a> SourceMap<'a> {
             .collect();
         format!(
             "{}:{}:{}: error: {}\n    {}\n    {}{}\n",
-            self.file,
+            f.name,
             line,
             col + 1,
             d.msg,
@@ -87,5 +125,11 @@ impl<'a> SourceMap<'a> {
             pad,
             "^".repeat(width)
         )
+    }
+}
+
+impl Default for SourceMap {
+    fn default() -> Self {
+        SourceMap::new()
     }
 }

@@ -1,0 +1,3 @@
+fn pick(xs: Vec<i64>, i: i64): i64 {
+    return xs[i]                        // trap: index out of bounds at
+}

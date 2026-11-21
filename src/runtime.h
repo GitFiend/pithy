@@ -20,14 +20,18 @@ _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 #define PITHY_STR(x) PITHY_STR2(x)
 #define PITHY_SYM(name) __asm__(PITHY_STR(__USER_LABEL_PREFIX__) name)
 
-// A trap ends the program at once, without running exit handlers.
-static _Noreturn void pithy_trap(const char *what, int line) {
+// A trap ends the program at once, without running exit handlers. `loc`
+// holds the index of the file in `pithy_files`, plus one, above its low
+// PITHY_LINE_BITS bits, and the line in them.
+static _Noreturn void pithy_trap(const char *what, int loc) {
     fflush(stdout);
     // Code the compiler wrote, such as a derived `eq`, has no line of its own.
-    if (line > 0) {
-        fprintf(stderr, "trap: %s at %s:%d\n", what, PITHY_FILE, line);
+    if (loc > 0) {
+        const char *file = pithy_files[(loc >> PITHY_LINE_BITS) - 1];
+        int line = loc & ((1 << PITHY_LINE_BITS) - 1);
+        fprintf(stderr, "trap: %s at %s:%d\n", what, file, line);
     } else {
-        fprintf(stderr, "trap: %s in %s\n", what, PITHY_FILE);
+        fprintf(stderr, "trap: %s in %s\n", what, PITHY_PROGRAM);
     }
     fflush(stderr);
     _Exit(101);

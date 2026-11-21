@@ -99,7 +99,7 @@ enum Found<'g> {
 }
 
 struct Globals<'a> {
-    sm: &'a SourceMap<'a>,
+    sm: &'a SourceMap,
     types: HashMap<String, TypeDef>,
     tt: TypeTable,
     overloads: Overloads,
@@ -189,7 +189,7 @@ enum ConstState {
     Done(Option<Operand>),
 }
 
-pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Program, Vec<Diag>> {
+pub fn check<'a>(module: &'a Module, sm: &'a SourceMap) -> Result<ir::Program, Vec<Diag>> {
     let mut diags = Vec::new();
     let mut g = Globals {
         sm,
@@ -829,7 +829,7 @@ pub fn check<'a>(module: &'a Module, sm: &'a SourceMap<'a>) -> Result<ir::Progra
             *id
         }
         [] => {
-            let end = sm.src.len() as u32;
+            let end = sm.end();
             diags.push(Diag::new(Span { start: end, end }, "no `main` function"));
             0
         }
@@ -2479,7 +2479,7 @@ impl<'a> FnCx<'a> {
     fn push(&self, out: &mut Vec<ir::Stmt>, span: Span, kind: ir::StmtKind) {
         out.push(ir::Stmt {
             kind,
-            line: self.g.sm.line(span.start),
+            line: self.g.sm.loc(span.start),
         });
     }
 
@@ -2992,7 +2992,7 @@ impl<'a> FnCx<'a> {
                 self.expect(&ty, &Ty::Bool, cond.span);
                 let stop = vec![ir::Stmt {
                     kind: ir::StmtKind::Break,
-                    line: self.g.sm.line(cond.span.start),
+                    line: self.g.sm.loc(cond.span.start),
                 }];
                 self.push(
                     &mut body_ir,
@@ -3275,7 +3275,7 @@ impl<'a> FnCx<'a> {
         let live = self.temp(&mut body_ir, Ty::Bool, live, span);
         let skip = vec![ir::Stmt {
             kind: ir::StmtKind::Continue,
-            line: self.g.sm.line(span.start),
+            line: self.g.sm.loc(span.start),
         }];
         self.push(&mut body_ir, span, ir::StmtKind::If(live, Vec::new(), skip));
         self.scopes.push(HashMap::new());
@@ -3586,7 +3586,7 @@ impl<'a> FnCx<'a> {
         self.value_block(then, &mut target, &mut then_ir);
         let mut else_ir = Vec::new();
         self.value_block(els, &mut target, &mut else_ir);
-        let line = self.g.sm.line(span.start);
+        let line = self.g.sm.loc(span.start);
         let stmt = ir::Stmt {
             kind: ir::StmtKind::If(c, then_ir, else_ir),
             line,
@@ -4045,7 +4045,7 @@ impl<'a> FnCx<'a> {
                 self.unsafe_depth -= 1;
                 let stmt = ir::Stmt {
                     kind: ir::StmtKind::Block(body),
-                    line: self.g.sm.line(e.span.start),
+                    line: self.g.sm.loc(e.span.start),
                 };
                 self.finish_value(target, stmt, e.span, out)
             }

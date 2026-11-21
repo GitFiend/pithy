@@ -56,6 +56,13 @@ pithy build examples/tour.pithy -o tour
 ./tour
 ```
 
+A directory is one program: every `.pithy` file in it is compiled together, and a declaration in one file is visible in the others without an import. `pithy build game` writes `./game`:
+
+```sh
+pithy run game
+pithy build game -o bin/game
+```
+
 Print the generated C without compiling it:
 
 ```sh
@@ -70,7 +77,7 @@ pithy emit-c examples/tour.pithy
 | `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. |
 | `-- <args>` | `run` | Passes the rest of the arguments to the program. |
 
-A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. In code the compiler wrote, such as a derived `eq`, or in the prelude's library, there is no line, and the message is `trap: <reason> in <file>`. A compile error exits with code 1. `pithy run` exits with the program's status.
+A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the library is `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1. `pithy run` exits with the program's status.
 
 ## The language so far
 
@@ -742,19 +749,19 @@ Inference flows from the context into an expression and never from later code:
 cargo test
 ```
 
-The test runner compiles every program in `tests/cases`, builds the generated C with warnings as errors under AddressSanitizer and UndefinedBehaviorSanitizer, and runs it. A leak, a double free or a use of freed memory in a test program fails the run. Expectations are comments in each program:
+The test runner compiles every program in `tests/cases`, each a `.pithy` file or a directory of them, builds the generated C with warnings as errors under AddressSanitizer and UndefinedBehaviorSanitizer, and runs it. A leak, a double free or a use of freed memory in a test program fails the run. Expectations are comments in each program:
 
 | Comment | Meaning |
 | --- | --- |
 | `// expect: <text>` | The next line of standard output. |
-| `// trap: <text>` | The program traps on this line with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
+| `// trap: <text>` | The program traps on this line, in this file, with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
 | `// error: <text>` | Compilation fails with a diagnostic containing this text. |
 | `// link: <inputs>` | C files next to the program, and flags such as `-lm`, to compile and link with it. |
 | `// args: <words>` | Command-line arguments for the program. |
 | `// stdin: <text>` | The next line of standard input. |
 | `// status: <n>` | The exit status the program must end with, instead of 0. |
 
-A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
+A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
 ## Source layout
 
@@ -768,5 +775,5 @@ A file with `// error:` comments must produce exactly those diagnostics and no o
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
 | `src/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
 | `src/os.pithy`, `src/os.c` | The library for the command line, files, standard input and output, and time, compiled with the prelude, and its C side. |
-| `src/diag.rs` | Source positions and error rendering. |
+| `src/diag.rs` | The table of source files, positions, and error rendering. |
 | `src/main.rs` | The command line. |

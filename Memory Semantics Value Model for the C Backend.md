@@ -1,12 +1,12 @@
 # Memory Semantics: Value Model for the C Backend
 
-Nov 10, 2026 · @Toby · updated Nov 18, 2026 to match the compiler, with the phase 5 design added
+Nov 10, 2026 · @Toby · updated Nov 21, 2026 to match the compiler, with the phase 5 and phase 6 designs added
 
 ## Summary
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first three steps are built: `extern fn` with plain data, `@name`, `@packed`, `@align`, lending places, `Vec`s and `String`s to `ptr<T>` and `cstr` parameters, `extern type`, pointer values, and `unsafe`. For the rest of it and for threads, syntax and names are still placeholders.
+Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first four steps are built: `extern fn` with plain data, `@name`, `@packed`, `@align`, lending places, `Vec`s and `String`s to `ptr<T>` and `cstr` parameters, `extern type`, pointer values, `unsafe`, and `main` with a library over libc. Phase 6, modules, is designed and comes next, before the rest of phase 5. For the rest of phase 5 and for threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared<T>` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -522,8 +522,8 @@ void normalize(Vec3 *v);
 
 As built in step 4:
 
-- **The library is part of the prelude.** With no modules yet, `os.pithy` is compiled after `prelude.pithy`, and its names are every program's. Its functions are compiled only when called, like the C functions they bind, so a program that uses none of it carries none of it. Its spans start past the end of any program, so its traps report no line, and a clash with one of its names says "by the prelude".
-- **The C side goes into the generated C.** `os.c` is emitted after `runtime.h` when a program calls a function bound to a `pithy_os_` symbol, so `emit-c` stays one self-contained file and no second object is built. Its functions are not `static`, which matters only once `--lib` links two Pithy objects together; step 6 should make them `static` or weak.
+- **The library is part of the prelude, until modules.** With no modules yet, `os.pithy` is compiled after `prelude.pithy`, and its names are every program's. Its functions are compiled only when called, like the C functions they bind, so a program that uses none of it carries none of it. A clash with one of its names says "by the prelude".
+- **The C side goes into the generated C.** `os.c` is emitted after `runtime.h` when a program calls a function bound to a `pithy_os_` symbol, so `emit-c` stays one self-contained file and no second object is built. Its functions are not `static`, which matters only once `--lib` links two Pithy objects together; step 6 of this phase should make them `static` or weak.
 - **`args()` is also a function.** `main(args)` gets its arguments from the library's `args()`, which the generated C `main` calls, so code far from `main` can read them too. `args[0]` is the program name, as in C.
 - **Errors are values.** The library adds `enum Result<T, E>` and `struct OsError { code: i32, message: String }`. An action with no result returns `Option<OsError>`, because there is no unit type to write `Result<(), OsError>`.
 - **What is in it:** `args`, `env`, `exit`, `read_file`, `read_bytes`, `write_file`, `write_bytes`, `append_file`, `remove_file`, `file_exists`, `read_line`, `write_stdout`, `write_stderr`, `eprint`, `unix_time_ns`, `monotonic_ns` and `sleep_ms`. Directories, file handles for streaming, processes and number formatting are left for when a program needs them.
@@ -531,7 +531,123 @@ As built in step 4:
 
 ### What phase 5 does not decide
 
-Lending passes a data pointer, never a `Vec` handle, and no non-plain type crosses the boundary. The buffer header and the reference count therefore stay private to the compiler after phase 5, and the choice between atomic counts and biased reference counting for threads stays open until phase 7.
+Lending passes a data pointer, never a `Vec` handle, and no non-plain type crosses the boundary. The buffer header and the reference count therefore stay private to the compiler after phase 5, and the choice between atomic counts and biased reference counting for threads stays open until phase 8.
+
+## Modules
+
+Without modules, every name a program or the library declares lands in one namespace, and the C bindings of the library are visible to every program. This section is the design for phase 6. It follows Go's packages, with three changes: `pub` instead of capital letters, named imports, and import cycles allowed.
+
+### Packages
+
+- **A package is a directory.** Every `.pithy` file in it shares one namespace, and its name is the last element of its path. There is no `package` line to write.
+- **A project root holds `pithy.mod`,** with one line naming the module: `module game`. A package of the project is imported by its path from there, `import "game/render"`. The standard library's packages have paths with no module name: `import "os"`.
+- **`pithy build dir` builds the package in `dir` as the program,** and its `main` is the program's start. `pithy run file.pithy` still works: the file alone is the package, and it can import the standard library. Every test written so far is such a file.
+- **Imports are per file,** as in Go. Declarations are per package: a function in one file of a package is visible in its other files without an import.
+
+### `pub`
+
+A declaration is private to its package unless it is marked `pub`: `pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub var`, `pub extern fn` and `pub extern type`.
+
+```
+// game/geom/geom.pithy
+pub struct Point { pub x: f64, pub y: f64 }
+
+pub fn distance(a: Point, b: Point): f64 { ... }
+
+pub struct Handle { p: ptr<Ctx> }      // outside geom: no literal, no `.p`
+fn drop(mut h: Handle) { ... }
+```
+
+- **Struct fields are `pub` one at a time.** Outside the package, a field without `pub` cannot be read or assigned, and a struct with one cannot be written as a literal. This is what makes a resource type safe to export: a `Handle` around a `ptr` can only be made, and freed, by its own package.
+- **The variants of a `pub enum` are all public,** as are their payloads. An enum whose variants must stay private goes in a struct with a private field.
+- Capital letters already mean a type, so Go's rule would make an exported function look like one. `pub` also shows at the declaration what other packages depend on.
+
+### Using another package
+
+```
+import "game/geom"
+import "os"
+
+fn main(args: Vec<String>): i32 {
+    let a = geom.Point { x: 0, y: 0 }
+    let d = a.distance(geom.Point { x: 3, y: 4 })
+    match os.read_file(args[1]) {
+        Result.Ok(text) => print(text.len)
+        Result.Err(e) => os.eprint(e.message)
+    }
+    return 0
+}
+```
+
+- **A package's names are written with its name in front:** `geom.Point` as a type, in a literal and in a pattern; `geom.Shape.Circle(r)` for a variant; `geom.distance(a, b)` for a call; `geom.ORIGIN` for a `const`; `geom.count` for a `pub var`, read or assigned.
+- **`import "game/render" as r`** gives the package another name, for two packages with the same last element or a long one.
+- **A local variable may not have the name of an imported package,** so `geom.f()` always means the same thing in a file. In the parser, `geom.f()` is a method call; sema reads it as a package's function when `geom` is no local.
+
+### Named imports
+
+A GUI or a game engine is used through dozens of names, and writing the package before each one buries the code that matters. An import can name what it brings in:
+
+```
+import "gui" { Window, Widget, button, column, label }
+import "game/geom" { Point as P, distance }
+
+fn settings(): Window {
+    let body = column([label("Volume"), button("Save"), button("Cancel")])
+    return Window { title: "Settings", body: body }
+}
+```
+
+- **Each name is listed.** There is no wildcard, so every unqualified name in a file is declared in the package or listed in one of the file's imports.
+- **The package's name is still bound,** so `gui.rarely_used()` works without listing it.
+- **A function name brings every `pub` function of that name,** since functions of one name differ by their first parameter.
+- **A named name may not clash** with a name the package declares, with another name the file imports, or with the prelude. `as` renames it.
+- **Variables are not imported by name.** A `pub var` is always written `render.frame`, so a change to another package's state is visible where it happens.
+- **Methods need no import.** `p.distance(q)` finds `distance` through the type of `p`, as below, whatever the file imports.
+
+### Methods and bounds
+
+Method syntax and structural traits are what make modules more than namespaces in Pithy. `x.f(a)` means `f(x, a)`, and a bound such as `K: Hash` is met by a function named `hash` whose first parameter is `K`. With packages, there must be one answer to which `f` and which `hash`, the same from every package. Otherwise a `Map` built in one package and searched in another could hash its keys two ways.
+
+The rule is Go's: **a type's methods are in the type's package.**
+
+- **A function whose first parameter is a type declared in package `geom` is a method of that type.** `p.distance(q)` reaches it from any package that can see it: from the same package, or, when it is `pub`, from any other.
+- **A bound on `T` is met only by functions in `T`'s package,** which must be `pub` when the bound is checked in another package, or by a derived `eq` or `hash`. A package cannot give another package's type a method or make it meet a trait; it wraps the type in a struct of its own instead.
+- **`eq`, `hash` and `drop` are always found in the type's package, `pub` or not,** because the compiler calls them. So every package sees the same `eq` for a type, and a `Map` works across packages.
+- **The built-in types, such as `Vec`, `String` and the numbers, are the prelude's.** A function in another package whose first parameter is one of them is a method only inside that package. Elsewhere it is called by name: `text.words(s)`.
+- **Within a package, functions can share a name when their first parameters differ,** as now. Packages do not clash with each other: `geom.length` and `audio.length` are different names.
+
+### Import cycles are allowed
+
+Go forbids them for three reasons, and none of them holds here:
+
+1. **Start-up order.** Go runs package initialisers before `main`, in import order. Pithy runs no user code before `main`: a global starts as a constant. There is no order to define.
+2. **Separate compilation.** Pithy compiles the whole program to one C file, and generics need the whole program anyway.
+3. **Checking in order.** The checker collects every declaration before it checks any body. With packages, it collects every package's declarations first.
+
+A type in one package can hold a type of another that holds the first. Boxing is decided over the whole program, as now. What a cycle gives up is the layering Go forces. If packages are ever compiled separately, the unit is a set of packages that import each other rather than one package.
+
+### The standard library
+
+| Now | After |
+| --- | --- |
+| The prelude: `Option`, `Eq`, `Hash`, `Drop`, `print`, `push`, `pop`, `get`, `has`, `remove`, `shared`, `weak`, `upgrade` | Stays in the prelude, which needs no import |
+| `Result`, from the library | Moves to the prelude |
+| `args`, `env`, `exit`, the file functions, `read_line`, `write_stdout`, `write_stderr`, `eprint`, `OsError` | `os`: `os.args()`, `os.read_file(path)`, `os.exists(path)`, `os.Error` |
+| `unix_time_ns`, `monotonic_ns`, `sleep_ms` | `time`: `time.now_ns()`, `time.monotonic_ns()`, `time.sleep_ms(ms)` |
+| The library's `os_` C bindings | Private to `os` |
+| `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr` | `c`, like Go's `unsafe`: `c.null()`, `c.offset(p, 1)`. `ptr` and `cstr` stay built-in type names |
+
+- **A package's `.c` files are part of it.** They are compiled and linked with any program that imports the package, as `os.c` is now. A Pithy package that wraps a C library carries its glue with it, instead of each program passing it to the build.
+- **The standard library stays embedded in the compiler,** so the compiler is still one file.
+- **Every file has its own positions.** Spans index a table of files, so diagnostics and traps name the right file and line, including in the standard library, whose files are named `<std>/os.pithy` and so on.
+
+As built in step 1:
+
+- **A directory is already one package.** `pithy build dir` compiles every `.pithy` file in it together, in name order, with no imports yet. `build` writes the program to the current directory, named after the package, as Go does, and refuses to overwrite a directory.
+- **One span space.** Each file gets a base offset past the end of the file before it, so a `Span` stays two numbers and needs no file field. The prelude and the library are the first two files.
+- **Traps carry a packed location.** The `line` of an IR statement holds the file's index above the low 20 bits and the line in them, so no part of the IR or the C helpers changed shape. The generated C has a table of file names that `pithy_trap` reads. A file past a million lines reports its last line.
+- **A trap with no line names the program,** the file or directory the compiler was given.
+- **C names carry the package:** `p_<package>_<name>`. Two packages may bind the same C symbol. An `extern type` declared in two packages is two types, as in Go's cgo.
 
 ## Lowering to C
 
@@ -622,13 +738,18 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     2. Lending places and `Vec`s to `ptr<T>` parameters, and `cstr` (done; `ptr<T>` is so far only a parameter type).
     3. `extern type`, `ptr<T>` operations, `unsafe` blocks and `unsafe fn` (done; `Shared` handles as pointers move to step 5).
     4. `main` with arguments and an exit status, and a libc-backed library for files, time and the environment (done).
-    5. Callbacks through `extern fn` types, and `Shared` handles as user-data pointers.
-    6. `@export`, `emit-h` and `--lib`.
-6. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
-7. **Threads.** Isolated threads with send by copy or transfer.
-8. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
+    5. Callbacks through `extern fn` types, and `Shared` handles as user-data pointers (after phase 6).
+    6. `@export`, `emit-h` and `--lib` (after phase 6).
+6. **Modules.** Designed under Modules, and built in this order:
+    1. A table of source files: diagnostics and traps name the file, and the golden tests take a directory as a case (done).
+    2. Packages: `pithy.mod`, the package loader with cycles allowed, `import` and `as`, names written with their package, `pub` on declarations and fields, the rules for methods and bounds, and C names that carry the package.
+    3. Named imports.
+    4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it.
+7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
+8. **Threads.** Isolated threads with send by copy or transfer.
+9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
 
-Phase 6 changes no program's meaning, so it can move earlier if benchmarks demand it.
+Phase 7 changes no program's meaning, so it can move earlier if benchmarks demand it.
 
 Generics, structural traits and derived `eq`/`hash` were built alongside phase 2, because `Map` needs them. `match mut` was built right after phase 2 as well: a recursive type always goes through an enum, and without it a value inside a variant could only be changed by copying it out and storing a new variant.
 
@@ -645,5 +766,9 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **Bitwise and wrapping operators.** `&`, `|`, `^`, `<<`, `>>`, and `+%`, `-%`, `*%` that wrap instead of trapping, with Go's precedence (decided Nov 18, 2026). A shift out of range traps.
 - [x] **Method syntax.** `x.f(a)` means `f(x, a)`, and the receiver takes its mutability from the declaration with no marker (decided Nov 10, 2026). When `x` also has a field `f` holding a function, the call is an error rather than picking one (decided Nov 18, 2026).
 - [ ] **Library setup.** Whether constant globals become static data, which would remove `pithy_init()` for `--lib` builds and make the start of `main` cheaper.
+- [x] **Modules.** Go's packages, with `pub` instead of capital letters, named imports with no wildcard, and import cycles allowed (decided Nov 21, 2026). See Modules.
+- [ ] **Unused imports.** Whether an import, or a name it lists, that the file does not use is an error, as in Go. It keeps imports honest, at the cost of edits while code is being written.
+- [ ] **Marking C use.** Whether a file that declares an `extern fn` or uses `unsafe` must `import "c"`, as Go requires `import "C"` for cgo, so that every file that touches C can be found from its imports.
+- [ ] **Linking from source.** Whether a package names the C libraries it needs, such as `@link("SDL2")`, so that a program using it does not pass `-lSDL2` itself.
 - [ ] **Checked lengths for C.** A parameter annotation tying a size argument to a lent `Vec`, such as `mut out: ptr<u8> @len(size)`, so that the compiler can check the size against `len`, or pass it.
-- [ ] **Names.** `own` is a placeholder. For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. The library's names, such as `OsError`, `read_file`, `eprint` and `unix_time_ns`, are placeholders.
+- [ ] **Names.** `own` is a placeholder. For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. The standard library's names, such as `os.Error`, `os.read_file`, `os.eprint` and `time.now_ns`, and `pithy.mod`, are placeholders.

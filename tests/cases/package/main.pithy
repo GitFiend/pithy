@@ -1,0 +1,14 @@
+// A directory is one package: its files see each other's declarations,
+// in any order, without an import.
+
+fn main() {
+    var s = Shape.Circle(2)
+    print(s.area())                     // expect: 12
+    grow(mut s)
+    print(area(s))                      // expect: 27
+    print(LIMIT)                        // expect: 100
+    count += 1
+    print(count)                        // expect: 1
+    let r = Rect { w: 2, h: 5 }
+    print(r.area())                     // expect: 10
+}

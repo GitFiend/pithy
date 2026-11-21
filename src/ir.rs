@@ -103,7 +103,8 @@ pub struct Local {
 #[derive(Clone)]
 pub struct Stmt {
     pub kind: StmtKind,
-    /// Source line, reported by traps.
+    /// Source file and line, reported by traps, packed as
+    /// `diag::LINE_BITS` describes.
     pub line: u32,
 }
 
