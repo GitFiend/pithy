@@ -34,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::rc::Rc;
 
-use crate::ast::BinOp;
+use crate::ast::{BinOp, UNIT};
 use crate::ir::*;
 use crate::types::*;
 
@@ -117,7 +117,8 @@ pub fn emit(
     }
 
     for f in &program.funcs {
-        let mut name = format!("p_{}", f.name);
+        // A derived `eq` or `hash` is named after its type, which may be `()`.
+        let mut name = format!("p_{}", f.name.replace(UNIT, "unit"));
         if f.overloaded {
             // Functions that share a name are told apart by their first parameter.
             write!(name, "_{}", g.mangle(&f.locals[0].ty)).unwrap();
@@ -331,7 +332,13 @@ const SHARED_HELPERS: [&str; 5] = [
     "shared_dead",
 ];
 const WEAK_HELPERS: [&str; 1] = ["weak_upgrade"];
-const STRING_HELPERS: [&str; 8] = [
+const STRING_HELPERS: [&str; 14] = [
+    "str_of_int",
+    "str_of_uint",
+    "str_of_float",
+    "str_of_bool",
+    "str_parse_int",
+    "str_parse_float",
     "str_lit",
     "str_cstr",
     "str_from_c",
@@ -396,7 +403,10 @@ impl Gen<'_> {
             s
         };
         match ty {
-            Ty::Struct(i, args) => generic(&self.p.types.structs[*i].name, args),
+            Ty::Struct(i, args) => {
+                let name = &self.p.types.structs[*i].name;
+                generic(if name == UNIT { "unit" } else { name }, args)
+            }
             Ty::Enum(i, args) => generic(&self.p.types.enums[*i].name, args),
             Ty::Array(elem, len) => format!("Arr_{}_{len}", self.mangle(elem)),
             Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
@@ -1453,6 +1463,70 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
             h("str_check"),
         );
         let hash = h("str_hash");
+        let (of_int, of_uint, of_float, of_bool) = (
+            h("str_of_int"),
+            h("str_of_uint"),
+            h("str_of_float"),
+            h("str_of_bool"),
+        );
+        // A parse returns an `Option`, which exists only if the program uses it.
+        let mut parses = String::new();
+        let variants = &self.p.types.enums[self.p.option].variants;
+        let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+        let (some, none) = (tag("Some"), tag("None"));
+        for (kind, c_ty, parse, ty) in [
+            (
+                "str_parse_int",
+                "int64_t",
+                "pithy_parse_int",
+                Ty::Int(IntTy::I64),
+            ),
+            (
+                "str_parse_float",
+                "double",
+                "pithy_parse_float",
+                Ty::Float(FloatTy::F64),
+            ),
+        ] {
+            let option = Ty::Enum(self.p.option, vec![ty]);
+            let Some(opt) = self.type_names.get(&option) else {
+                continue;
+            };
+            let name = h(kind);
+            write!(
+                parses,
+                r#"
+static {opt} {name}({n} s) {{
+    {c_ty} v;
+    if (!s || !{parse}(s->data, s->len, &v)) return ({opt}){{ .tag = {none} }};
+    return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ v }} }} }};
+}}
+"#
+            )
+            .unwrap();
+        }
+        let numbers = format!(
+            r#"
+static {n} {of_int}(long long v) {{
+    char buf[32];
+    return {lit}(buf, (size_t)snprintf(buf, sizeof buf, "%lld", v));
+}}
+
+static {n} {of_uint}(unsigned long long v) {{
+    char buf[32];
+    return {lit}(buf, (size_t)snprintf(buf, sizeof buf, "%llu", v));
+}}
+
+static {n} {of_float}(double v, bool single) {{
+    char buf[32];
+    return {lit}(buf, (size_t)pithy_float_text(buf, v, single));
+}}
+
+static {n} {of_bool}(bool v) {{
+    return v ? {lit}("true", 4) : {lit}("false", 5);
+}}
+{parses}"#
+        );
         format!(
             r#"
 static {n} {lit}(const char *text, size_t len) {{
@@ -1534,7 +1608,7 @@ static {n} {cstr}({n} s, int line) {{
     v->len = len;
     return v;
 }}
-"#
+{numbers}"#
         )
     }
 
@@ -1910,7 +1984,10 @@ static {n} {cstr}({n} s, int line) {{
                 let text = match ty {
                     Ty::Int(t) if t.signed() => format!("printf(\"%lld\\n\", (long long){v});"),
                     Ty::Int(_) => format!("printf(\"%llu\\n\", (unsigned long long){v});"),
-                    Ty::Float(_) => format!("printf(\"%g\\n\", (double){v});"),
+                    Ty::Float(t) => format!(
+                        "{{ char b_[32]; fwrite(b_, 1, pithy_float_text(b_, {v}, {}), stdout); putchar('\\n'); }}",
+                        *t == FloatTy::F32
+                    ),
                     Ty::Str => format!("{}({v});", self.helper("str_print", ty)),
                     _ => format!("puts({v} ? \"true\" : \"false\");"),
                 };
@@ -2289,6 +2366,20 @@ static {n} {cstr}({n} s, int line) {{
             }
             Rvalue::FromCStr(p) => {
                 format!("{}({}, {line})", self.helper("str_from_c", ty), op(p))
+            }
+            Rvalue::ToStr(value, from) => {
+                let v = op(value);
+                let h = |kind| self.helper(kind, &Ty::Str);
+                match from {
+                    Ty::Int(t) if t.signed() => format!("{}((long long){v})", h("str_of_int")),
+                    Ty::Int(_) => format!("{}((unsigned long long){v})", h("str_of_uint")),
+                    Ty::Float(t) => format!("{}({v}, {})", h("str_of_float"), *t == FloatTy::F32),
+                    _ => format!("{}({v})", h("str_of_bool")),
+                }
+            }
+            Rvalue::ParseInt(s) => format!("{}({})", self.helper("str_parse_int", &Ty::Str), op(s)),
+            Rvalue::ParseFloat(s) => {
+                format!("{}({})", self.helper("str_parse_float", &Ty::Str), op(s))
             }
             Rvalue::ToCStr(value) => {
                 format!(

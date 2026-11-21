@@ -1,0 +1,110 @@
+// Counts the words in a file, or in standard input, and prints each with
+// its count, most common first.
+//
+//     cargo run -- run examples/wc.pithy -- README.md
+//     echo "the cat and the hat" | cargo run -- run examples/wc.pithy
+
+import "os"
+
+struct Count {
+    word: String
+    n: i64
+}
+
+fn main(args: Vec<String>): i32 {
+    match run(args) {
+        Result.Ok(_) => { return 0 }
+        Result.Err(e) => {
+            os.eprint("wc: " + e.message)
+            return 1
+        }
+    }
+}
+
+fn run(args: Vec<String>): Result<(), os.Error> {
+    let text = try input(args)
+    var counts: Map<String, i64> = []
+    for word of text.words() {
+        counts[word.trim_punctuation().lower() else 0] += 1
+    }
+
+    // A `Map` has no order, so the counts go into a `Vec` to be sorted.
+    var sorted: Vec<Count> = []
+    for word, n of counts {
+        if word.len > 0 {
+            sorted.push(Count { word: word, n: n })
+        }
+    }
+    sorted.sort(fn(a, b) { return a.n > b.n || (a.n == b.n && a.word.before(b.word)) })
+
+    for c of sorted {
+        os.write_stdout(c.n.str() + " " + c.word + "\n")
+    }
+    return Result.Ok(())
+}
+
+// The file named on the command line, or else all of standard input.
+fn input(args: Vec<String>): Result<String, os.Error> {
+    if args.len > 1 {
+        return os.read_file(args[1])
+    }
+    var text = ""
+    while true {
+        let Option.Some(line) = os.read_line() else { break }
+        text += line + "\n"
+    }
+    return Result.Ok(text)
+}
+
+// The word without punctuation at either end, so "end." counts as "end".
+fn trim_punctuation(word: String): String {
+    var start = 0
+    var end = word.len
+    while start < end && !letter(word[start]) {
+        start += 1
+    }
+    while end > start && !letter(word[end - 1]) {
+        end -= 1
+    }
+    return word.slice(start, end)
+}
+
+// The word with ASCII capitals made small, so "The" counts as "the".
+fn lower(word: String): String {
+    var bytes = word as Vec<u8>
+    for mut b of bytes {
+        if b >= 'A' && b <= 'Z' {
+            b += 'a' - 'A'
+        }
+    }
+    return bytes as String
+}
+
+// Letters, digits and anything not ASCII count as part of a word.
+fn letter(b: u8): bool {
+    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 128
+}
+
+// Whether `a` sorts before `b`, byte by byte.
+fn before(a: String, b: String): bool {
+    for i of 0..a.len {
+        if i == b.len {
+            return false
+        }
+        if a[i] != b[i] {
+            return a[i] < b[i]
+        }
+    }
+    return a.len < b.len
+}
+
+// stdin: The cat sat on the mat.
+// stdin: The mat was flat; the cat was not.
+// expect: 4 the
+// expect: 2 cat
+// expect: 2 mat
+// expect: 2 was
+// expect: 1 flat
+// expect: 1 not
+// expect: 1 on
+// expect: 1 sat

@@ -51,6 +51,15 @@ impl<'a> FnCx<'a> {
                 )
             }
             ExprKind::Int(v) => self.int_literal(*v as i128, hint, e.span),
+            // A character is a byte: it takes an integer type from the
+            // context, and is a `u8` otherwise, never a float.
+            ExprKind::Char(v) => {
+                let hint = match hint {
+                    Some(t @ Ty::Int(_)) => t,
+                    _ => &Ty::Int(IntTy::U8),
+                };
+                self.int_literal(*v as i128, Some(hint), e.span)
+            }
             ExprKind::Float(v) => {
                 let ft = match hint {
                     Some(Ty::Float(ft)) => *ft,
@@ -223,6 +232,7 @@ impl<'a> FnCx<'a> {
                 }
             }
             ExprKind::If { cond, then, els } => self.if_value(cond, then, els, hint, e.span, out),
+            ExprKind::Try(inner) => self.try_expr(inner, e.span, out),
             ExprKind::Unsafe(b) => {
                 let mut target = ValueTarget {
                     hint: hint.cloned(),
@@ -797,6 +807,128 @@ impl<'a> FnCx<'a> {
             self.temp(out, ty.clone(), Rvalue::Variant(idx, ops), span),
             ty,
         )
+    }
+
+    /// `try e` on a `Result` or `Option`: the value of an `Ok` or `Some`, or
+    /// else a return of the `Err`, or of `None`, from the function. The
+    /// function returns the same kind of enum, and for a `Result` the same
+    /// error type: there is no conversion.
+    fn try_expr(&mut self, inner: &Expr, span: Span, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
+        let g = self.g;
+        let (op, ty) = self.expr(inner, None, out);
+        if ty == Ty::Error {
+            return bad();
+        }
+        let enum_named = |name: &str| match g.types.get(name) {
+            Some(TypeDef::Enum(id)) => *id,
+            _ => panic!("the prelude must declare `{name}`"),
+        };
+        let (option, result) = (enum_named("Option"), enum_named("Result"));
+        let (eid, args) = match &ty {
+            Ty::Enum(eid, args) if *eid == option || *eid == result => (*eid, args.clone()),
+            _ => {
+                let msg = format!(
+                    "`try` needs a `Result` or an `Option`, found `{}`",
+                    self.name(&ty)
+                );
+                self.err(inner.span, msg);
+                return bad();
+            }
+        };
+        let is_result = eid == result;
+        let variant = |name: &str| {
+            g.tt.enums[eid]
+                .variants
+                .iter()
+                .position(|v| v.name == name)
+                .unwrap()
+        };
+        let (ok, fail) = if is_result {
+            (variant("Ok"), variant("Err"))
+        } else {
+            (variant("Some"), variant("None"))
+        };
+        // What the function returns on failure: the same kind of enum, and
+        // for a `Result`, the same error type.
+        let ret = self.ret.clone();
+        let fits = match &ret {
+            _ if self.infer_ret => {
+                self.err(
+                    span,
+                    "`try` returns from this closure, so write its return type: `fn(...): Result<T, E> { ... }`",
+                );
+                return bad();
+            }
+            Ty::Error => true,
+            Ty::Enum(rid, rargs) if *rid == eid => !is_result || rargs[1] == args[1],
+            _ => false,
+        };
+        if !fits {
+            let want = if is_result {
+                format!("Result<_, {}>", self.name(&args[1]))
+            } else {
+                "Option<_>".to_string()
+            };
+            let found = if ret == Ty::Unit {
+                "returns nothing".to_string()
+            } else {
+                format!("returns `{}`", self.name(&ret))
+            };
+            let msg = format!(
+                "`try` returns the {} from the function, which needs to return `{want}`, but it {found}",
+                if is_result { "`Err`" } else { "`None`" },
+            );
+            self.err(span, msg);
+            return bad();
+        }
+        let Some(mut pi) = self.temp_place(op, ty, inner.span, out) else {
+            return bad();
+        };
+        unbox(&mut pi);
+        let (place, ty) = (pi.place, pi.ty);
+        let Ty::Enum(_, args) = &ty else {
+            unreachable!()
+        };
+        // Reads the payload of a variant of the value, looking through a box.
+        let payload = |this: &mut Self, variant: usize, out: &mut Vec<ir::Stmt>| {
+            let mut src = place.clone();
+            src.proj.push(Proj::Payload { variant, field: 0 });
+            let ty = match g.tt.enums[eid].variants[variant].payload[0].subst(args) {
+                Ty::Rc(inner) => {
+                    src.proj.push(Proj::Deref);
+                    (*inner).clone()
+                }
+                ty => ty,
+            };
+            let op = this.temp(out, ty.clone(), Rvalue::Read(src), span);
+            (op, ty)
+        };
+        let tag_ty = Ty::Int(IntTy::U32);
+        let tag = self.temp(out, tag_ty.clone(), Rvalue::Tag(place.clone()), span);
+        let differs = self.temp(
+            out,
+            Ty::Bool,
+            Rvalue::Bin(BinOp::Ne, tag, Operand::Int(ok as i128, IntTy::U32), tag_ty),
+            span,
+        );
+        let mut leave = Vec::new();
+        if ret != Ty::Error {
+            let ops = if is_result {
+                let (err, err_ty) = payload(self, fail, &mut leave);
+                let Ty::Enum(_, rargs) = &ret else {
+                    unreachable!()
+                };
+                let (_, boxed) =
+                    boxed_field(&g.tt.enums[eid].variants[fail].payload[0].subst(rargs));
+                vec![self.box_field(err, &err_ty, boxed, span, &mut leave)]
+            } else {
+                Vec::new()
+            };
+            let value = self.temp(&mut leave, ret.clone(), Rvalue::Variant(fail, ops), span);
+            self.push(&mut leave, span, ir::StmtKind::Return(Some(value)));
+        }
+        self.push(out, span, ir::StmtKind::If(differs, leave, Vec::new()));
+        payload(self, ok, out)
     }
 
     pub(super) fn struct_literal(

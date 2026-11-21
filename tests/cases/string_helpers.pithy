@@ -1,0 +1,26 @@
+// The prelude's functions for `String`, which count in bytes.
+
+fn show(v: Vec<String>): String {
+    return "[" + v.join("|") + "]"
+}
+
+fn main() {
+    let s = "  hello, wide world \n"
+    print("<" + s.trim() + ">")                 // expect: <hello, wide world>
+    print("<" + "   ".trim() + ">")             // expect: <>
+    print(show("a,b,,c".split(",")))            // expect: [a|b||c]
+    print(show("a--b--".split("--")))           // expect: [a|b|]
+    print(show("abc".split("")))                // expect: [abc]
+    print(show(s.words()))                      // expect: [hello,|wide|world]
+    print("".words().len)                       // expect: 0
+    print(s.find("wide") == Option.Some(9))     // expect: true
+    print("abc".find("abcd") == Option.None)    // expect: true
+    print(s.contains("world") && !s.contains("xyz"))   // expect: true
+    print("hello".starts_with("he") && !"hello".starts_with("hello!"))  // expect: true
+    print("hello".ends_with("llo") && !"lo".ends_with("hello"))         // expect: true
+    print("héllo".slice(0, 3))                  // expect: hé
+    print("a.b.c".replace(".", "::"))           // expect: a::b::c
+    print("<" + "aaa".replace("a", "") + ">")   // expect: <>
+    let parts: Vec<String> = ["x", "y", "z"]
+    print(parts.join(", "))                     // expect: x, y, z
+}

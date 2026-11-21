@@ -120,6 +120,53 @@ static inline size_t pithy_idx(uint64_t i, uint64_t len, int line) {
     return (size_t)i;
 }
 
+// The shortest text that reads back as the same float, for `print` and
+// `str`: `%.{p}g` for the least precision `p` that round-trips. A whole
+// number below 1e17 keeps all its digits, so 30 is "30" and not "3e+01".
+// `buf` holds at least 32 bytes; returns the length.
+static int pithy_float_text(char *buf, double v, bool single) {
+    if (v != v) return snprintf(buf, 32, "nan");
+    int digits = 1;
+    for (double a = v < 0 ? -v : v; a >= 10 && digits < 17; a /= 10) digits++;
+    for (int p = digits; p < 17; p++) {
+        int n = snprintf(buf, 32, "%.*g", p, v);
+        if (single ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v) return n;
+    }
+    return snprintf(buf, 32, "%.17g", v);
+}
+
+// An optional `-` and decimal digits, the whole text, as an `i64`. False
+// for anything else, including a value out of range.
+static bool pithy_parse_int(const uint8_t *p, size_t len, int64_t *out) {
+    size_t i = 0;
+    bool neg = len > 0 && p[0] == '-';
+    if (neg) i++;
+    if (i == len) return false;
+    int64_t v = 0;
+    for (; i < len; i++) {
+        if (p[i] < '0' || p[i] > '9') return false;
+        int64_t d = p[i] - '0';
+        // Built downwards, so that the most negative value fits.
+        if (__builtin_mul_overflow(v, 10, &v) || __builtin_sub_overflow(v, d, &v)) return false;
+    }
+    if (!neg && __builtin_mul_overflow(v, -1, &v)) return false;
+    *out = v;
+    return true;
+}
+
+// A float in C's decimal or exponent notation, the whole text, as an `f64`.
+// `inf` and `nan` are accepted as C spells them; leading spaces are not.
+static bool pithy_parse_float(const uint8_t *p, size_t len, double *out) {
+    if (len == 0 || len > 1000 || p[0] == ' ' || (p[0] >= '\t' && p[0] <= '\r')) return false;
+    char buf[1001];
+    memcpy(buf, p, len);
+    buf[len] = 0;
+    if (strlen(buf) != len) return false;
+    char *end;
+    *out = strtod(buf, &end);
+    return end == buf + len;
+}
+
 // Whether the bytes are well-formed UTF-8: no overlong forms, no surrogates,
 // nothing above U+10FFFF.
 static bool pithy_utf8(const uint8_t *p, size_t len) {

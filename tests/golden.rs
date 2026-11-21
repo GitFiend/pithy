@@ -1,5 +1,5 @@
-//! Runs every program in `tests/cases`: each `.pithy` file, and each
-//! directory, whose `.pithy` files are one program. Expectations are comments
+//! Runs every program in `tests/cases` and `examples`: each `.pithy` file,
+//! and each directory, whose `.pithy` files are one program. Expectations are comments
 //! in the source, read from a directory's files in name order:
 //!
 //! - `// expect: <text>` — one line of standard output, in order.
@@ -218,14 +218,19 @@ fn run_case(path: &Path) -> Result<(), String> {
 
 #[test]
 fn golden() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases");
-    let mut cases: Vec<_> = fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|p| p.is_dir() || p.extension().is_some_and(|e| e == "pithy"))
-        .collect();
-    cases.sort();
-    assert!(!cases.is_empty(), "no test cases in {}", dir.display());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut cases = Vec::new();
+    for dir in ["tests/cases", "examples"] {
+        let dir = root.join(dir);
+        let mut found: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.is_dir() || p.extension().is_some_and(|e| e == "pithy"))
+            .collect();
+        found.sort();
+        assert!(!found.is_empty(), "no programs in {}", dir.display());
+        cases.append(&mut found);
+    }
 
     let results: Vec<_> = thread::scope(|scope| {
         let handles: Vec<_> = cases

@@ -19,6 +19,8 @@ pub enum Tok {
     Int(u64),
     Float(f64),
     Str(String),
+    /// A character literal, `'a'`: one ASCII byte.
+    Char(u8),
 
     Fn,
     Struct,
@@ -42,6 +44,7 @@ pub enum Tok {
     As,
     Extern,
     Unsafe,
+    Try,
     Pub,
     Import,
 
@@ -123,6 +126,7 @@ const KEYWORDS: &[(&str, Tok)] = &[
     ("as", Tok::As),
     ("extern", Tok::Extern),
     ("unsafe", Tok::Unsafe),
+    ("try", Tok::Try),
     ("pub", Tok::Pub),
     ("import", Tok::Import),
 ];
@@ -186,6 +190,7 @@ impl Tok {
                 | Tok::Int(_)
                 | Tok::Float(_)
                 | Tok::Str(_)
+                | Tok::Char(_)
                 | Tok::True
                 | Tok::False
                 | Tok::Return
@@ -203,6 +208,7 @@ impl Tok {
             Tok::Ident(n) => format!("`{n}`"),
             Tok::Int(_) | Tok::Float(_) => "a number".into(),
             Tok::Str(_) => "a string".into(),
+            Tok::Char(_) => "a character".into(),
             Tok::Newline => "end of line".into(),
             Tok::Eof => "end of file".into(),
             _ => {
@@ -261,6 +267,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             }
         } else if c == b'"' {
             let tok = lex_string(src, &mut i)
+                .map_err(|(at, len, msg)| Diag::new(span(at, at + len), msg))?;
+            toks.push(Token {
+                tok,
+                span: span(start, i),
+                after_break: take(&mut dropped_newline),
+            });
+        } else if c == b'\'' {
+            let tok = lex_char(src, &mut i)
                 .map_err(|(at, len, msg)| Diag::new(span(at, at + len), msg))?;
             toks.push(Token {
                 tok,
@@ -354,6 +368,58 @@ fn lex_string(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
         }
     }
     Err((start, 1, "this string has no closing `\"`".to_string()))
+}
+
+/// Lexes a character literal starting at its opening quote: one ASCII
+/// character or escape. An error gives the offset and length of the text at
+/// fault.
+fn lex_char(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
+    let start = *i;
+    let rest = &src[start + 1..];
+    let mut chars = rest.chars();
+    let (value, len) = match chars.next() {
+        Some('\\') => {
+            let escaped = match chars.next() {
+                Some('n') => b'\n',
+                Some('t') => b'\t',
+                Some('r') => b'\r',
+                Some('0') => b'\0',
+                Some('\\') => b'\\',
+                Some('\'') => b'\'',
+                Some(other) if other != '\n' => {
+                    let msg = format!("unknown escape `\\{other}` in a character");
+                    return Err((start + 1, 1 + other.len_utf8(), msg));
+                }
+                _ => return Err((start, 1, "this character has no closing `'`".to_string())),
+            };
+            (escaped, 2)
+        }
+        Some('\'') => {
+            return Err((
+                start,
+                2,
+                "a character literal needs a character".to_string(),
+            ));
+        }
+        Some(c) if c.is_ascii() && c != '\n' => (c as u8, 1),
+        Some(c) if c != '\n' => {
+            let msg = format!(
+                "`{c}` is not ASCII; a character literal is one byte, so write the text as a string"
+            );
+            return Err((start + 1, c.len_utf8(), msg));
+        }
+        _ => return Err((start, 1, "this character has no closing `'`".to_string())),
+    };
+    if rest[len..].starts_with('\'') {
+        *i = start + 1 + len + 1;
+        Ok(Tok::Char(value))
+    } else {
+        Err((
+            start,
+            1,
+            "this character has no closing `'`, or holds more than one character".to_string(),
+        ))
+    }
 }
 
 fn lex_number(src: &str, i: &mut usize) -> Result<Tok, String> {

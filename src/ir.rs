@@ -237,6 +237,12 @@ pub enum Rvalue {
     /// A new `String` with the bytes before the first zero byte that a
     /// `ptr<u8>` points at. Traps if they are not UTF-8.
     FromCStr(Operand),
+    /// The text of a number or a `bool` of the type given, as `str` makes it.
+    ToStr(Operand, Ty),
+    /// The `i64` a `String` spells, as an `Option<i64>`.
+    ParseInt(Operand),
+    /// The `f64` a `String` spells, as an `Option<f64>`.
+    ParseFloat(Operand),
     /// A `String` whose bytes are followed by a zero byte, for lending as C
     /// text. It is the same buffer when that has room, and traps if the
     /// text holds a zero byte.

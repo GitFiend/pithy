@@ -1,0 +1,46 @@
+// `try e` gives the value in an `Ok` or `Some`, or returns the `Err` or
+// `None` from the function.
+
+struct Err { code: i64, what: String }
+
+fn half(n: i64): Result<i64, Err> {
+    if n % 2 != 0 { return Result.Err(Err { code: n, what: "odd" }) }
+    return Result.Ok(n / 2)
+}
+
+fn quarter(n: i64): Result<i64, Err> {
+    let h = try half(n)
+    return Result.Ok(try half(h))
+}
+
+fn first_word(words: Vec<String>): Option<String> {
+    var v = words
+    let w = try v.pop()
+    return Option.Some(w + "!")
+}
+
+fn sum(xs: Vec<i64>): Result<i64, Err> {
+    var total = 0
+    for x of xs {
+        total += try half(x)
+    }
+    return Result.Ok(total)
+}
+
+fn each(xs: Vec<i64>, f: fn(i64): Result<i64, Err>): Result<(), Err> {
+    for x of xs { try f(x) }
+    return Result.Ok(())
+}
+
+fn main() {
+    print(quarter(8) == Result.Ok(2))    // expect: true
+    match quarter(6) {
+        Result.Ok(_) => print("no")
+        Result.Err(e) => print(e.what + " " + e.what)    // expect: odd odd
+    }
+    print(first_word(["a", "b"]) == Option.Some("b!"))    // expect: true
+    print(first_word([]) == Option.None)    // expect: true
+    print(sum([2, 4, 6]) == Result.Ok(6))    // expect: true
+    print(sum([2, 3, 6]) == Result.Ok(6))    // expect: false
+    print(each([2, 4], fn(x: i64): Result<i64, Err> { return Result.Ok(try half(x)) }) == Result.Ok(()))    // expect: true
+}

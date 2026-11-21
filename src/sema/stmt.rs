@@ -62,7 +62,16 @@ impl<'a> FnCx<'a> {
             } => self.let_else(pat, *mutable, init, else_block, s.span, out),
             StmtKind::Assign { target, op, value } => self.assign(target, *op, value, s.span, out),
             StmtKind::Expr(e) => {
-                if !matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. }) {
+                // `try f(x)` alone checks a call for failure and drops what
+                // it gave back, such as the `()` of a `Result<(), E>`.
+                let call = |e: &Expr| {
+                    matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. })
+                };
+                let used = match &e.kind {
+                    ExprKind::Try(inner) => call(inner),
+                    _ => call(e),
+                };
+                if !used {
                     self.err(
                         e.span,
                         "this expression is not used; only calls can be statements",

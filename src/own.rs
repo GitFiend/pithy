@@ -372,7 +372,10 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
         | Rvalue::Upgrade(op)
         | Rvalue::ToCStr(op)
         | Rvalue::PtrIsNull(op)
-        | Rvalue::FromCStr(op) => count_operand(op, c),
+        | Rvalue::FromCStr(op)
+        | Rvalue::ToStr(op, _)
+        | Rvalue::ParseInt(op)
+        | Rvalue::ParseFloat(op) => count_operand(op, c),
         Rvalue::PtrOffset(a, b) | Rvalue::PtrToVec(a, b) => {
             count_operand(a, c);
             count_operand(b, c);

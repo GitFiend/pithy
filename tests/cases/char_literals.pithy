@@ -1,0 +1,28 @@
+// A character literal is one ASCII byte: an integer literal that is a `u8`
+// unless its context gives another integer type.
+
+const SPACE = ' '
+
+fn main() {
+    print('a')                                  // expect: 97
+    print('\n' + '\t' + '\r' + '\0')            // expect: 32
+    print('\'' == 39 && '\\' == 92)             // expect: true
+
+    var spaces = 0
+    var quotes = 0
+    for b of "it's a test\n" {
+        if b == SPACE || b == '\n' {
+            spaces += 1
+        }
+        if b == '\'' {
+            quotes += 1
+        }
+    }
+    print(spaces)                               // expect: 3
+    print(quotes)                               // expect: 1
+
+    let offset: i64 = 'z' - 'a'
+    print(offset)                               // expect: 25
+    let big: u32 = 'A'
+    print(big + 1000)                           // expect: 1065
+}

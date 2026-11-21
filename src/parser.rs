@@ -336,7 +336,17 @@ impl Parser {
         let item = match self.peek() {
             Tok::Struct => {
                 self.bump();
-                let name = self.ident("a struct name")?;
+                // The prelude declares the unit type, whose name is `()`.
+                let name = if self.bodiless_fns && *self.peek() == Tok::LParen {
+                    let start = self.bump().span;
+                    self.expect(Tok::RParen)?;
+                    Ident {
+                        name: UNIT.to_string(),
+                        span: self.span_from(start),
+                    }
+                } else {
+                    self.ident("a struct name")?
+                };
                 let type_params = self.plain_type_params()?;
                 let packed = take_flag(&mut attrs, "packed")?;
                 let align = take_align(&mut attrs)?;
@@ -679,6 +689,16 @@ impl Parser {
                 None
             };
             Ok(TypeExpr::Fn(params, ret, escaping, self.span_from(start)))
+        } else if *self.peek() == Tok::LParen && *self.peek2() == Tok::RParen {
+            let start = self.bump().span;
+            self.bump();
+            Ok(TypeExpr::Name(
+                Ident {
+                    name: UNIT.to_string(),
+                    span: self.span_from(start),
+                },
+                Vec::new(),
+            ))
         } else {
             let name = self.ident("a type")?;
             let name = self.qualified(name);
@@ -1149,6 +1169,15 @@ impl Parser {
         let op = match self.peek() {
             Tok::Minus => UnOp::Neg,
             Tok::Bang => UnOp::Not,
+            Tok::Try => {
+                let start = self.bump().span;
+                let operand = self.unary()?;
+                let span = start.to(operand.span);
+                return Ok(Expr {
+                    kind: ExprKind::Try(Box::new(operand)),
+                    span,
+                });
+            }
             _ => return self.postfix(),
         };
         let start = self.bump().span;
@@ -1221,6 +1250,10 @@ impl Parser {
             Tok::Int(v) => {
                 self.bump();
                 ExprKind::Int(v)
+            }
+            Tok::Char(v) => {
+                self.bump();
+                ExprKind::Char(v)
             }
             Tok::Float(v) => {
                 self.bump();
@@ -1314,7 +1347,22 @@ impl Parser {
                 }
             }
             Tok::LParen => {
-                self.bump();
+                let open = self.bump().span;
+                // `()` is the one value of the unit type.
+                if *self.peek() == Tok::RParen {
+                    self.bump();
+                    let span = self.span_from(open);
+                    return Ok(Expr {
+                        kind: ExprKind::StructLit {
+                            name: Ident {
+                                name: UNIT.to_string(),
+                                span,
+                            },
+                            fields: Vec::new(),
+                        },
+                        span,
+                    });
+                }
                 let inner = self.nested_expr()?;
                 self.expect(Tok::RParen)?;
                 return Ok(Expr {

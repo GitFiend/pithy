@@ -1,0 +1,24 @@
+fn a(): Result<i64, String> {
+    return Result.Ok(1)
+}
+
+fn b(): Result<i64, i64> {
+    return Result.Ok(try a())       // error: `try` returns the `Err` from the function, which needs to return `Result<_, String>`, but it returns `Result<i64, i64>`
+}
+
+fn c(): Option<i64> {
+    return Option.Some(try a())     // error: `try` returns the `Err` from the function, which needs to return `Result<_, String>`, but it returns `Option<i64>`
+}
+
+fn d() {
+    let x = try a()                 // error: but it returns nothing
+}
+
+fn e(): i64 {
+    return try 5                    // error: `try` needs a `Result` or an `Option`, found `i64`
+}
+
+fn main() {
+    let f = fn() { let x = try a() }    // error: `try` returns from this closure, so write its return type
+    let g = try a                   // error: unknown variable `a`
+}

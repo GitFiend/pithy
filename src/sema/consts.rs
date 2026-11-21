@@ -11,6 +11,7 @@ pub(super) fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
     match &e.kind {
         // A closure has nothing to capture here, and making one calls nothing.
         ExprKind::Int(_)
+        | ExprKind::Char(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::Str(_)
@@ -144,7 +145,7 @@ pub(super) fn const_eval(
 /// gives the part that is not.
 pub(super) fn const_form(g: &Globals, e: &Expr) -> Result<(), Span> {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => Ok(()),
+        ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Float(_) | ExprKind::Bool(_) => Ok(()),
         ExprKind::Name(n) if g.find(&g.const_ids, e.span, n).is_some() => Ok(()),
         ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => const_form(g, a),
         ExprKind::Binary(_, a, b) => {

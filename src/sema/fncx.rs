@@ -26,7 +26,7 @@ pub(super) fn exits(b: &Block, loop_exits: bool) -> bool {
 /// context supplies one.
 pub(super) fn is_untyped(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) => true,
+        ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Float(_) => true,
         ExprKind::Unary(UnOp::Neg, inner) => is_untyped(inner),
         ExprKind::Binary(op, l, r) => {
             (op.is_arithmetic() || op.is_bitwise()) && is_untyped(l) && is_untyped(r)
@@ -41,13 +41,15 @@ pub(super) fn has_call(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { .. } | ExprKind::MethodCall { .. } => true,
         ExprKind::Int(_)
+        | ExprKind::Char(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::Str(_)
         | ExprKind::Name(_) => false,
-        ExprKind::Field(base, _) | ExprKind::Unary(_, base) | ExprKind::Cast(base, _) => {
-            has_call(base)
-        }
+        ExprKind::Field(base, _)
+        | ExprKind::Unary(_, base)
+        | ExprKind::Try(base)
+        | ExprKind::Cast(base, _) => has_call(base),
         ExprKind::ArrayRepeat(value, _) => has_call(value),
         ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
         ExprKind::Index(a, b, fallback) => {
@@ -122,11 +124,16 @@ pub(super) fn block_names(b: &Block, out: &mut Vec<String>) {
 
 pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::Char(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_) => {}
         ExprKind::Name(n) => out.push(n.clone()),
-        ExprKind::Field(base, _) | ExprKind::Unary(_, base) | ExprKind::Cast(base, _) => {
-            expr_names(base, out)
-        }
+        ExprKind::Field(base, _)
+        | ExprKind::Unary(_, base)
+        | ExprKind::Try(base)
+        | ExprKind::Cast(base, _) => expr_names(base, out),
         ExprKind::ArrayRepeat(value, _) => expr_names(value, out),
         ExprKind::Binary(_, a, b) => {
             expr_names(a, out);

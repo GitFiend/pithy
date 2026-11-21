@@ -112,6 +112,7 @@ var frames: i64 = 0
 | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `usize` | Arithmetic traps on overflow. `i64` is the everyday integer: an integer literal with no other type, and every `.len`, is one. |
 | `f32` `f64` | |
 | `bool` | |
+| `()` | The unit type, whose one value is also written `()`. It is what a `Result<(), E>` holds when there is nothing to give back. |
 | `[T; N]` | Fixed array, stored inline. `N` is a literal or a [constant](#constants) expression. `xs.len` is its length; indexing takes any integer type and is bounds-checked. |
 | `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
 | `String` | UTF-8 text on the heap. See [String](#string). |
@@ -182,6 +183,7 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 - Precedence is as in Go, from tightest: `*` `/` `%` `*%` `&` `<<` `>>`, then `+` `-` `+%` `-%` `\|` `^`, then comparisons, then `&&`, then `\|\|`. So `flags & MASK == 0` needs no parentheses.
 - Each has an assignment form, such as `+=`, `+%=`, `\|=` and `>>=`.
 - Integers can be written in decimal, hexadecimal (`0xFF`) or binary (`0b1010`), with `_` between digits.
+- A character literal such as `'a'` is one ASCII byte, written as an integer literal: it takes the integer type its context requires, and is a `u8` otherwise, so `b == ' '` works on the bytes of a `String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\` and `\'`.
 
 ### Control flow
 
@@ -243,6 +245,7 @@ let last = w.pop()          // Option<i64>
 
 - A `[...]` literal is a fixed array unless the context requires a `Vec`, such as an annotation or a `Vec` parameter. An empty `[]` always needs a required type.
 - `push(mut v, value)` appends, and `pop(mut v)` removes the last element and returns it as an `Option`. Both are usually written `v.push(x)` and `v.pop()`.
+- The prelude also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.reverse()`, and `v.sort(less)`, which takes a function such as `fn(a, b) { return a < b }` and keeps equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
@@ -261,6 +264,11 @@ print(s[0])                     // 104, a u8
 var bytes = s as Vec<u8>        // the same buffer, seen as bytes
 bytes[0] = 72
 let again = bytes as String     // checked to be UTF-8
+
+let line = "  width = 40 "
+let parts = line.split("=")     // ["  width ", " 40 "]
+let Option.Some(width) = parse_int(parts[1].trim()) else { return }
+print("width is " + width.str())    // width is 40
 ```
 
 - A `String` is UTF-8 text held in the same kind of buffer as a `Vec<u8>`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
@@ -268,6 +276,22 @@ let again = bytes as String     // checked to be UTF-8
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, and `==` and `!=` compare the bytes.
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s as Vec<u8>` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
+- `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way.
+- `parse_int(s)` and `parse_float(s)` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
+- The prelude has these functions on text, all counting in bytes:
+
+  | Function | Gives |
+  | --- | --- |
+  | `s.split(sep)` | The parts between each `sep`, as a `Vec<String>`. Two in a row give an empty part. |
+  | `s.words()` | The runs of text between spaces, tabs and line endings, with no empty ones. |
+  | `s.trim()` | `s` without spaces, tabs and line endings at either end. |
+  | `s.find(sub)` | Where `sub` first starts, as an `Option<i64>`. |
+  | `s.contains(sub)`, `s.starts_with(p)`, `s.ends_with(p)` | A `bool`. |
+  | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
+  | `s.replace(old, new)` | `s` with each `old` replaced. |
+  | `parts.join(sep)` | The `String`s of a `Vec` with `sep` between them. |
+
+  A range out of bounds traps as indexing does, and so does a `slice` that cuts a character in two. Such a trap names the line in `<std>/prelude.pithy`, not the caller's.
 
 ### Map
 
@@ -497,6 +521,29 @@ print(unwrap_or(nothing, 7))
 - Without a bound, a function can only copy, pass and return a value of type `T`. A bound lets it call functions on one; see [Traits and bounds](#traits-and-bounds).
 - `Option<T>`, with variants `Some(T)` and `None`, is declared for every program.
 
+### Errors and `try`
+
+```
+fn backup(path: String): Result<i64, os.Error> {
+    let text = try os.read_file(path)       // returns the `Err` if there is one
+    try os.write_file(path + ".bak", text)  // a `Result<(), os.Error>`
+    return Result.Ok(text.len)
+}
+
+fn last_word(text: String): Option<String> {
+    var words = text.words()
+    let word = try words.pop()              // returns `None` if there is none
+    return Option.Some(word)
+}
+```
+
+- A function that can fail returns a `Result<T, E>`, the prelude's enum with variants `Ok(T)` and `Err(E)`. One with nothing to give back returns a `Result<(), E>`.
+- `try e` takes apart a `Result`. For `Ok(x)` its value is `x`. For `Err(e)` it returns `Result.Err(e)` from the function, which must return a `Result` with the same error type. Nothing converts one error type into another.
+- On an `Option`, `try` gives the value of a `Some` and returns `Option.None` from a function that returns an `Option`.
+- `try f(x)` can stand alone as a statement, which checks the call and drops what it gave back.
+- In a closure, `try` returns from the closure, whose return type must then be written.
+- To handle an error rather than pass it on, use `match` or `let ... else`.
+
 ### Traits and bounds
 
 ```
@@ -622,10 +669,10 @@ fn main(args: Vec<String>): i32 {
 | `os.exit(status: i32)` | Ends the program at once. Standard output is flushed, but no value is released and no `drop` runs |
 | `os.read_file(path): Result<String, os.Error>` | A file's contents as text. Bytes that are not UTF-8 are an error |
 | `os.read_bytes(path): Result<Vec<u8>, os.Error>` | A file's contents as bytes |
-| `os.write_file(path, text): Option<os.Error>` | Replaces a file's contents, creating it if needed, and returns the error if there is one |
-| `os.write_bytes(path, data): Option<os.Error>` | The same, for a `Vec<u8>` |
-| `os.append_file(path, text): Option<os.Error>` | Adds to the end of a file, creating it if needed |
-| `os.remove(path): Option<os.Error>` | Deletes a file |
+| `os.write_file(path, text): Result<(), os.Error>` | Replaces a file's contents, creating it if needed |
+| `os.write_bytes(path, data): Result<(), os.Error>` | The same, for a `Vec<u8>` |
+| `os.append_file(path, text): Result<(), os.Error>` | Adds to the end of a file, creating it if needed |
+| `os.remove(path): Result<(), os.Error>` | Deletes a file |
 | `os.exists(path): bool` | Whether something is at the path |
 | `os.read_line(): Option<String>` | The next line of standard input, without its line ending, or `None` at the end |
 | `os.write_stdout(text)` | Writes to standard output with no newline |
@@ -759,6 +806,7 @@ Inference flows from the context into an expression and never from later code:
 ### Built-ins
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
+- `str(x)`, `parse_int(s)` and `parse_float(s)` convert between numbers and text; see [String](#string). The prelude's other functions on `String` and `Vec` are listed in [String](#string) and [Vec](#vec), and are written in Pithy in [`src/std/prelude.pithy`](src/std/prelude.pithy).
 - `push` and `pop` work on a `Vec`, and `get`, `has` and `remove` on a `Map`. They are declared in [`src/std/prelude.pithy`](src/std/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
 - `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
 
@@ -781,7 +829,8 @@ Inference flows from the context into an expression and never from later code:
 ### Not implemented yet
 
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
-- For strings: converting a number to a `String`, character literals, slices, and ordering with `<`.
+- For strings: slices that share the buffer, upper and lower case, ordering with `<`, and interpolation such as `"{x}"`.
+- A trap inside a prelude function names the prelude's line rather than the caller's.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Callbacks from C, and calling Pithy from C.
 - Type parameters on a trait.
@@ -792,7 +841,7 @@ Inference flows from the context into an expression and never from later code:
 cargo test
 ```
 
-The test runner compiles every program in `tests/cases`, each a `.pithy` file or a directory of them, builds the generated C with warnings as errors under AddressSanitizer and UndefinedBehaviorSanitizer, and runs it. A leak, a double free or a use of freed memory in a test program fails the run. Expectations are comments in each program:
+The test runner compiles every program in `tests/cases` and `examples`, each a `.pithy` file or a directory of them, builds the generated C with warnings as errors under AddressSanitizer and UndefinedBehaviorSanitizer, and runs it. A leak, a double free or a use of freed memory in a test program fails the run. Expectations are comments in each program:
 
 | Comment | Meaning |
 | --- | --- |

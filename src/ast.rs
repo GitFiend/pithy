@@ -113,6 +113,10 @@ pub struct CheckDecl {
     pub traits: Vec<Ident>,
 }
 
+/// The name of the unit type, `()`, which the prelude declares as a struct
+/// with no fields.
+pub const UNIT: &str = "()";
+
 #[derive(Debug)]
 pub struct StructDecl {
     pub is_pub: bool,
@@ -289,6 +293,8 @@ pub struct Expr {
 #[derive(Debug)]
 pub enum ExprKind {
     Int(u64),
+    /// `'a'`: an integer literal whose type is `u8` when the context gives none.
+    Char(u8),
     Float(f64),
     Bool(bool),
     Str(String),
@@ -316,6 +322,9 @@ pub enum ExprKind {
     /// `[value; count]`, where the count is a constant expression.
     ArrayRepeat(Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
+    /// `try e`: the value inside an `Ok` or `Some`, or else a return of the
+    /// `Err` or `None` from the function.
+    Try(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Cast(Box<Expr>, TypeExpr),
     /// `if c { a } else { b }` used as a value: the last line of each branch

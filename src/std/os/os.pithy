@@ -67,22 +67,21 @@ pub fn read_bytes(path: String): Result<Vec<u8>, Error> {
     return Result.Ok(bytes)
 }
 
-// Replaces a file's contents, creating it if needed. Returns the error, if
-// there is one.
-pub fn write_file(path: String, text: String): Option<Error> {
+// Replaces a file's contents, creating it if needed.
+pub fn write_file(path: String, text: String): Result<(), Error> {
     return result(os_write(path, text, text.len as usize, false))
 }
 
-pub fn write_bytes(path: String, data: Vec<u8>): Option<Error> {
+pub fn write_bytes(path: String, data: Vec<u8>): Result<(), Error> {
     return result(os_write(path, data, data.len as usize, false))
 }
 
 // Adds to the end of a file, creating it if needed.
-pub fn append_file(path: String, text: String): Option<Error> {
+pub fn append_file(path: String, text: String): Result<(), Error> {
     return result(os_write(path, text, text.len as usize, true))
 }
 
-pub fn remove(path: String): Option<Error> {
+pub fn remove(path: String): Result<(), Error> {
     return result(os_remove(path))
 }
 
@@ -127,11 +126,11 @@ fn error(code: i32): Error {
     return Error { code: code, message: unsafe { c.from_cstr(os_strerror(code)) } }
 }
 
-fn result(code: i32): Option<Error> {
+fn result(code: i32): Result<(), Error> {
     if code == 0 {
-        return Option.None
+        return Result.Ok(())
     }
-    return Option.Some(error(code))
+    return Result.Err(error(code))
 }
 
 @name("pithy_os_argc")
