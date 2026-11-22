@@ -30,7 +30,7 @@ fn main() {
     let one: Map<String> = ["a": 1]     // error: `Map` takes 2 type argument(s), but 1 were given
     let mixed = ["a": 1, 2: 3]          // error: expected `String`, found `i64`
     let mixed2 = ["a": 1, "b": "c"]     // error: expected `i64`, found `String`
-    let w: Map<i64, i64> = [1, 2]       // error: expected `Map<i64, i64>`, found `[i64; 2]`
+    let w: Map<i64, i64> = [1, 2]       // error: expected `Map<i64, i64>`, found `Vec<i64>`
     let z: Map<String, bool> = ["a": 1] // error: expected `Map<String, bool>`, found `Map<String, i64>`
     let v: Vec<i64> = [1, 2]
     print(v[0 else 1])                  // error: `else` in an index gives the value for a missing `Map` key, but this is a `Vec<i64>`

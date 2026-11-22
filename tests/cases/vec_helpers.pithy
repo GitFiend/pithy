@@ -11,7 +11,7 @@ fn show(v: Vec<i64>): String {
 }
 
 fn main() {
-    var v: Vec<i64> = [3, 1, 2]
+    var v = [3, 1, 2]
     v.insert(0, 9)
     v.insert(v.len, 7)
     v.insert(2, 5)

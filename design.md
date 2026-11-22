@@ -63,7 +63,7 @@ A copy is a `memcpy` of the value plus one count increment per heap handle insid
 When the source of a copy is never used again, the compiler transfers ownership instead of incrementing and decrementing. This is not observable in program results, but it matters for performance because it keeps buffers uniquely owned.
 
 ```
-let a: Vec<i32> = [1, 2, 3]
+let a = [1, 2, 3]
 var b = a          // a is used later: buffer shared, count = 2
 b.push(4)          // b copies the buffer first; a is still [1, 2, 3]
 print(a.len)

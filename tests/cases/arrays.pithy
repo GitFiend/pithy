@@ -15,7 +15,7 @@ fn fill(mut xs: [i64; 5], value: i64) {
 }
 
 fn main() {
-    let a = [1, 2, 3, 4, 5]
+    let a: [i64; 5] = [1, 2, 3, 4, 5]
     print(sum(a))               // expect: 15
     var b = a
     b[0] = 100
@@ -25,7 +25,7 @@ fn main() {
     fill(mut b, 7)
     print(sum(b))               // expect: 35
 
-    let zeros = [0.0; 16]
+    let zeros: [f64; 16] = [0.0; 16]
     print(zeros.len)            // expect: 16
     print(zeros[15])            // expect: 0
 

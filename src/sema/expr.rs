@@ -286,7 +286,7 @@ impl<'a> FnCx<'a> {
                 let (elem_hint, as_vec) = match hint {
                     Some(Ty::Array(elem, _)) => (Some((**elem).clone()), false),
                     Some(Ty::Vec(elem)) => (Some((**elem).clone()), true),
-                    _ => (None, false),
+                    _ => (None, true),
                 };
                 let Some((first, rest)) = elems.split_first() else {
                     if let Some(map @ Ty::Map(..)) = hint
@@ -338,7 +338,7 @@ impl<'a> FnCx<'a> {
                 let (elem_hint, as_vec) = match hint {
                     Some(Ty::Array(elem, _)) => (Some((**elem).clone()), false),
                     Some(Ty::Vec(elem)) => (Some((**elem).clone()), true),
-                    _ => (None, false),
+                    _ => (None, true),
                 };
                 let Some(len) = const_len(self.g, len, self.diags) else {
                     return bad();

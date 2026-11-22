@@ -610,6 +610,13 @@ impl<'a> FnCx<'a> {
                 "expected `{}`, but this call returns no value",
                 self.name(want)
             )
+        } else if let (Ty::Array(..), Ty::Vec(_)) = (want, got) {
+            // Most often a `[...]` literal that got no type from its context.
+            format!(
+                "expected `{w}`, found `{}`; a `[...]` is a `Vec` unless its type says otherwise, as in `let a: {w} = [...]`",
+                self.name(got),
+                w = self.name(want),
+            )
         } else {
             format!("expected `{}`, found `{}`", self.name(want), self.name(got))
         };

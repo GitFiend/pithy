@@ -20,7 +20,7 @@ fn index_of(xs: [i64; 4], wanted: i64): i64 {
 }
 
 fn main() {
-    let xs = [10, 20, 30, 40]
+    let xs: [i64; 4] = [10, 20, 30, 40]
     print(index_of(xs, 30))         // expect: 2
     print(index_of(xs, 31))         // expect: -1
 

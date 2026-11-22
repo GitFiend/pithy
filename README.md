@@ -113,7 +113,7 @@ var frames: i64 = 0
 | `f32` `f64` | |
 | `bool` | |
 | `()` | The unit type, whose one value is also written `()`. It is what a `Result<(), E>` holds when there is nothing to give back. |
-| `[T; N]` | Fixed array, stored inline. `N` is a literal or a [constant](#constants) expression. `xs.len` is its length; indexing takes any integer type and is bounds-checked. |
+| `[T; N]` | Fixed array, stored inline. `N` is a literal or a [constant](#constants) expression. A `[...]` literal is one only when its type says so, as in `let a: [u8; 4] = [1, 2, 3, 4]`. `xs.len` is its length; indexing takes any integer type and is bounds-checked. |
 | `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
 | `String` | UTF-8 text on the heap. See [String](#string). |
 | `Map<K, V>` | Hash table on the heap. See [Map](#map). |
@@ -232,7 +232,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 ### Vec
 
 ```
-var v: Vec<i64> = [1, 2, 3]
+var v = [1, 2, 3]
 v.push(4)
 v[0] = 10
 print(v.len)                // 4
@@ -243,7 +243,7 @@ w.push(5)                   // w gets its own buffer first; v still has 4 elemen
 let last = w.pop()          // Option<i64>
 ```
 
-- A `[...]` literal is a fixed array unless the context requires a `Vec`, such as an annotation or a `Vec` parameter. An empty `[]` always needs a required type.
+- A `[...]` or `[x; n]` literal is a `Vec` unless the context requires a fixed array, such as an annotation, a field or a parameter of that type. An empty `[]` always needs a required type.
 - `push(mut v, value)` appends, and `pop(mut v)` removes the last element and returns it as an `Option`. Both are usually written `v.push(x)` and `v.pop()`.
 - The prelude also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.reverse()`, and `v.sort(less)`, which takes a function such as `fn(a, b) { return a < b }` and keeps equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
@@ -581,7 +581,7 @@ Functions can share a name when their first parameters have different types:
 
 - There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option<T>`, covers all its type arguments, so `show` for `Option<i64>` cannot be added beside it.
 - A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
-- When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a fixed array.
+- When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a `Vec`.
 
 ### Equality and hashing
 
@@ -800,7 +800,7 @@ Inference flows from the context into an expression and never from later code:
 - A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i64` and a float literal is `f64`.
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
 - A closure takes its parameter types from the type its context requires, and its return type from there or from its first `return`.
-- A `[...]` literal becomes a `Vec` when the required type is one, and an empty `[]` becomes a `Map` when the required type is one.
+- A `[...]` literal becomes a fixed array when the required type is one, and is a `Vec` otherwise. An empty `[]` becomes a `Map` when the required type is one.
 - A `[key: value]` literal takes the types of its keys and values from the required type, or else from its first entry.
 
 ### Built-ins

@@ -12,8 +12,10 @@ fn main() {
         print(v.len)                    // error: `v` cannot be used here: the enclosing `for mut` loop is changing it
         x += 1
     }
-    var fixed = [1, 2, 3]
+    var fixed: [i64; 3] = [1, 2, 3]
     fixed.push(4)                       // error: expected `Vec<T>`, found `[i64; 3]`
+    let grown = [1, 2]
+    let back: [i64; 2] = grown          // error: found `Vec<i64>`; a `[...]` is a `Vec` unless its type says otherwise
     let e = []                          // error: cannot tell what type this empty `[]` is
     let w: Vec<i64> = [1, true]         // error: expected `i64`, found `bool`
     let frozen: Vec<i64> = [1]
