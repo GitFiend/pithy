@@ -175,6 +175,16 @@ pub enum Head {
 }
 
 impl Ty {
+    /// Whether a program declares the type, as a struct, an enum or an
+    /// `extern type`, rather than the compiler having it built in.
+    pub fn is_declared(&self) -> bool {
+        match self {
+            Ty::Struct(..) | Ty::Enum(..) | Ty::Extern(_) => true,
+            Ty::Rc(inner) => inner.is_declared(),
+            _ => false,
+        }
+    }
+
     /// `None` for a type parameter, which has no shape of its own.
     pub fn head(&self) -> Option<Head> {
         Some(match self {
@@ -433,6 +443,11 @@ pub struct TypeTable {
     /// The name of each `extern type`, and the package of each.
     pub externs: Vec<String>,
     pub extern_pkgs: Vec<usize>,
+    /// The standard library's packages `vec`, `string` and `map`, which hold
+    /// the functions of `Vec`, `String` and `Map`.
+    pub vec_pkg: usize,
+    pub string_pkg: usize,
+    pub map_pkg: usize,
 }
 
 /// The package of the prelude, whose names every package sees.
@@ -450,14 +465,18 @@ pub fn key(pkg: usize, name: &str) -> String {
 
 impl TypeTable {
     /// The package that declares a type, where its methods, and the
-    /// functions that meet a bound for it, are. The built-in types are the
-    /// prelude's.
+    /// functions that meet a bound for it, are. `Vec`, `String` and `Map`
+    /// have a package of the standard library each, and the other built-in
+    /// types are the prelude's.
     pub fn pkg_of(&self, ty: &Ty) -> usize {
         match ty {
             Ty::Struct(id, _) => self.structs[*id].pkg,
             Ty::Enum(id, _) => self.enums[*id].pkg,
             Ty::Extern(id) => self.extern_pkgs[*id],
             Ty::Rc(inner) => self.pkg_of(inner),
+            Ty::Vec(_) => self.vec_pkg,
+            Ty::Str => self.string_pkg,
+            Ty::Map(..) => self.map_pkg,
             _ => PRELUDE_PKG,
         }
     }

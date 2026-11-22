@@ -1,0 +1,48 @@
+// `Vec`, `String` and `Map` have their functions in the packages `vec`,
+// `string` and `map`. A method call finds them with no import; an import
+// lets a file call them by the package's name.
+import "vec"
+import "string" { split }
+import "map" as m
+
+// A function of the program's own may take these types under a name their
+// packages do not use, and is called the same ways.
+fn total(v: Vec<i64>): i64 {
+    var sum = 0
+    for x of v {
+        sum += x
+    }
+    return sum
+}
+
+// The names are free for other types.
+fn find(xs: [i64; 3], x: i64): bool {
+    for y of xs {
+        if y == x {
+            return true
+        }
+    }
+    return false
+}
+
+fn main() {
+    var v = [3, 1, 2]
+    v.push(4)
+    vec.push(mut v, 5)
+    print(v.total())                    // expect: 15
+    print(total(v))                     // expect: 15
+    print(vec.find(v, 4) == Option.Some(3))    // expect: true
+    print(v.find(9) == Option.None)     // expect: true
+
+    let parts = split("a,b,c", ",")
+    print(parts.len)                    // expect: 3
+    print(vec.join(parts, "+"))         // expect: a+b+c
+    print("12".parse_int() == string.parse_int("12"))  // expect: true
+
+    let ages = ["al": 3]
+    print(m.has(ages, "al"))            // expect: true
+    print(ages.get("bo") == Option.None)    // expect: true
+
+    let xs: [i64; 3] = [1, 2, 3]
+    print(find(xs, 2))                  // expect: true
+}

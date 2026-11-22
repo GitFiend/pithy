@@ -349,6 +349,37 @@ impl Globals<'_> {
             .collect()
     }
 
+    /// Why a function `name` in package `pkg`, whose first parameter has
+    /// type `first`, cannot be declared: the type's own package already has
+    /// a `pub` one, which a method call outside it would no longer reach.
+    fn hides(
+        &self,
+        name: &str,
+        pkg: usize,
+        head: Option<Head>,
+        first: Option<&Ty>,
+    ) -> Option<String> {
+        let first = first?;
+        let of_type = self.tt.pkg_of(first);
+        if head.is_none() || of_type == pkg || of_type == PRELUDE_PKG || pkg == PRELUDE_PKG {
+            return None;
+        }
+        let theirs = self
+            .overloads
+            .named(&key(of_type, name))
+            .iter()
+            .any(|(h, id)| *h == head && self.pub_fns.contains(id));
+        theirs.then(|| self.hides_msg(name, head, of_type))
+    }
+
+    fn hides_msg(&self, name: &str, head: Option<Head>, of_type: usize) -> String {
+        format!(
+            "function `{name}` for `{}` is already defined in package `{}`, where calls on a `{0}` find it; to give the type functions of your own, wrap it in a struct",
+            head.map_or(String::new(), |h| head_name(&self.tt, h)),
+            self.pkgs.names[of_type],
+        )
+    }
+
     /// Whether the program gives values of the type a `drop` function.
     fn has_drop(&self, ty: &Ty) -> bool {
         matches!(ty, Ty::Struct(..) | Ty::Enum(..))
@@ -435,6 +466,9 @@ pub fn check<'a>(
         ptr_builtins: HashSet::new(),
         extern_fns: HashSet::new(),
     };
+    g.tt.vec_pkg = g.std_pkg("vec");
+    g.tt.string_pkg = g.std_pkg("string");
+    g.tt.map_pkg = g.std_pkg("map");
 
     // Constants first: a type can use one as an array length.
     for item in &module.items {
@@ -863,7 +897,7 @@ pub fn check<'a>(
             && g.tt.pkg_of(&first.ty) != pkg
         {
             let of_type = g.tt.pkg_of(&first.ty);
-            let place = if of_type == PRELUDE_PKG {
+            let place = if !first.ty.is_declared() {
                 "a built-in type has only the compiler's".to_string()
             } else {
                 format!("it goes in package `{}`", g.pkgs.names[of_type])
@@ -876,6 +910,28 @@ pub fn check<'a>(
                 ),
             ));
             continue;
+        }
+        // A method call looks in its own package before the type's, so a
+        // function here of a name the type's package has would hide that one.
+        if let Some(clash) = g.hides(name, pkg, head, params.first().map(|p| &p.ty)) {
+            diags.push(Diag::new(f.name.span, clash));
+            continue;
+        }
+        if f.is_pub
+            && let Some(first) = params.first()
+            && head.is_some()
+            && pkg != PRELUDE_PKG
+            && g.tt.pkg_of(&first.ty) == pkg
+        {
+            // ...and the same when the type's package comes later.
+            for &other in g.fn_name_pkgs.get(name).into_iter().flatten() {
+                for &(h, id) in g.overloads.named(&key(other, name)) {
+                    if h == head && other != pkg {
+                        let span = func_decls[id - first_user].name.span;
+                        diags.push(Diag::new(span, g.hides_msg(name, head, pkg)));
+                    }
+                }
+            }
         }
         if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
             g.boxing_fns.insert(g.sigs.len());

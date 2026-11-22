@@ -1,0 +1,13 @@
+// A function for another package's type cannot take a name that package
+// gives one of its own, since a method call here would find this one.
+import "hides/shapes"
+
+fn area(s: shapes.Square): i64 { return 0 }     // error: function `area` for `shapes.Square` is already defined in package `shapes`
+
+// A name the package keeps to itself is free.
+fn private_name(s: shapes.Square): i64 { return 1 }
+
+fn main() {
+    let s = shapes.Square { side: 2 }
+    print(s.private_name())
+}

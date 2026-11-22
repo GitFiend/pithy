@@ -613,7 +613,8 @@ The rule is Go's: **a type's methods are in the type's package.**
 - **A function whose first parameter is a type declared in package `geom` is a method of that type.** `p.distance(q)` reaches it from any package that can see it: from the same package, or, when it is `pub`, from any other.
 - **A bound on `T` is met only by functions in `T`'s package,** which must be `pub` when the bound is checked in another package, or by a derived `eq` or `hash`. A package cannot give another package's type a method or make it meet a trait; it wraps the type in a struct of its own instead.
 - **`eq`, `hash` and `drop` are always found in the type's package, `pub` or not,** because the compiler calls them. So every package sees the same `eq` for a type, and a `Map` works across packages.
-- **The built-in types, such as `Vec`, `String` and the numbers, are the prelude's.** A function in another package whose first parameter is one of them is a method only inside that package. Elsewhere it is called by name: `text.words(s)`.
+- **`Vec`, `String` and `Map` belong to the standard library's packages `vec`, `string` and `map`,** which hold their functions, so `v.sort(less)` reaches `vec.sort` from any package with no import. The type names need no import either, since literals make these types anyway. The other built-in types, such as the numbers, are the prelude's. A function in another package whose first parameter is a built-in type is a method only inside that package. Elsewhere it is called by name: `text.words(s)`.
+- **A package cannot hide a type's functions.** A method call looks in its own package before the type's, so a function there whose first parameter is another package's type, with a name that package gives the type a `pub` function, is an error. A package that wants its own functions for the type wraps it in a struct.
 - **Within a package, functions can share a name when their first parameters differ,** as now. Packages do not clash with each other: `geom.length` and `audio.length` are different names.
 
 ### Import cycles are allowed
@@ -771,6 +772,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     2. Packages: `pithy.mod`, the package loader with cycles allowed, `import` and `as`, names written with their package, `pub` on declarations and fields, the rules for methods and bounds, and C names that carry the package (done).
     3. Named imports (done).
     4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it (done).
+    5. The functions of `Vec`, `String` and `Map` moved out of the prelude into the packages `vec`, `string` and `map`, and a function that would hide one of a type's own made an error (done).
 7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
 8. **Threads.** Isolated threads with send by copy or transfer.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
@@ -794,7 +796,7 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [ ] **Library setup.** Whether constant globals become static data, which would remove `pithy_init()` for `--lib` builds and make the start of `main` cheaper.
 - [x] **Modules.** Go's packages, with `pub` instead of capital letters, named imports with no wildcard, and import cycles allowed (decided Nov 21, 2026). See Modules.
 - [x] **Error propagation.** `try e` on a `Result` returns the `Err` from a function with the same error type, with no conversion, and on an `Option` returns `None` (decided Nov 22, 2026). A unit type `()` lets an action with nothing to give back return `Result<(), E>`; it is a struct with no fields that the prelude declares.
-- [x] **Text and numbers.** `str(x)` gives the text of a number or `bool`, with floats as the shortest text that reads back, and `parse_int`/`parse_float` read one; a character literal `'a'` is one ASCII byte, a `u8` by default (decided Nov 22, 2026). Helpers for `String` and `Vec` are written in Pithy in the prelude, so method syntax reaches them from every package.
+- [x] **Text and numbers.** `str(x)` gives the text of a number or `bool`, with floats as the shortest text that reads back, and `parse_int`/`parse_float` read one; a character literal `'a'` is one ASCII byte, a `u8` by default (decided Nov 22, 2026). Helpers for `String` and `Vec` are written in Pithy. They were first in the prelude, and are now in the packages `vec` and `string` (decided Nov 22, 2026), which method syntax reaches through the type, from every package.
 - [ ] **Unused imports.** Whether an import, or a name it lists, that the file does not use is an error, as in Go. It keeps imports honest, at the cost of edits while code is being written.
 - [ ] **Marking C use.** Whether a file that declares an `extern fn` or uses `unsafe` must `import "c"`, as Go requires `import "C"` for cgo, so that every file that touches C can be found from its imports.
 - [ ] **Linking from source.** Whether a package names the C libraries it needs, such as `@link("SDL2")`, so that a program using it does not pass `-lSDL2` itself.

@@ -16,21 +16,21 @@ fn main() {
     print(third.str())                          // expect: 0.33333334
     print(third)                                // expect: 0.33333334
 
-    print(parse_int("123") == Option.Some(123))                 // expect: true
-    print(parse_int("-9223372036854775808") == Option.Some(min))    // expect: true
-    print(parse_int("9223372036854775808") == Option.None)      // expect: true
-    print(parse_int("") == Option.None)                         // expect: true
-    print(parse_int("-") == Option.None)                        // expect: true
-    print(parse_int(" 1") == Option.None)                       // expect: true
-    print(parse_int("1a") == Option.None)                       // expect: true
-    print(parse_float("2.5") == Option.Some(2.5))               // expect: true
-    print(parse_float("-1e9") == Option.Some(-1e9))             // expect: true
-    print(parse_float(" 2") == Option.None)                     // expect: true
-    print(parse_float("2x") == Option.None)                     // expect: true
-    print(parse_float("") == Option.None)                       // expect: true
+    print("123".parse_int() == Option.Some(123))                 // expect: true
+    print("-9223372036854775808".parse_int() == Option.Some(min))    // expect: true
+    print("9223372036854775808".parse_int() == Option.None)      // expect: true
+    print("".parse_int() == Option.None)                         // expect: true
+    print("-".parse_int() == Option.None)                        // expect: true
+    print(" 1".parse_int() == Option.None)                       // expect: true
+    print("1a".parse_int() == Option.None)                       // expect: true
+    print("2.5".parse_float() == Option.Some(2.5))               // expect: true
+    print("-1e9".parse_float() == Option.Some(-1e9))             // expect: true
+    print(" 2".parse_float() == Option.None)                     // expect: true
+    print("2x".parse_float() == Option.None)                     // expect: true
+    print("".parse_float() == Option.None)                       // expect: true
 
     // A round trip gives the same float.
     let x = 0.1 + 0.2
-    let Option.Some(back) = parse_float(x.str()) else { return }
+    let Option.Some(back) = x.str().parse_float() else { return }
     print(back == x)                            // expect: true
 }

@@ -180,7 +180,23 @@ impl<'a> FnCx<'a> {
             g.check_fn_visible(callee.span, name, *fid);
             (Callee::User(*fid), &g.sigs[*fid])
         } else if !by_first_arg {
-            self.err(callee.span, format!("unknown function `{name}`"));
+            // A plain call does not look in other packages, but may have
+            // meant a function of the first argument's type.
+            let there = g.fn_name_pkgs.get(name).into_iter().flatten().find(|&&p| {
+                p != here
+                    && g.overloads
+                        .named(&key(p, name))
+                        .iter()
+                        .any(|(_, id)| g.pub_fns.contains(id))
+            });
+            let msg = match there {
+                Some(&p) if !name.contains('.') => format!(
+                    "unknown function `{name}`; package `{}` has one, which `x.{name}(...)` reaches through the type of `x`",
+                    g.pkgs.names[p],
+                ),
+                _ => format!("unknown function `{name}`"),
+            };
+            self.err(callee.span, msg);
             return bad();
         } else {
             // Several functions share the name, or a trait requires it. The

@@ -36,14 +36,29 @@ const STD: &[StdPackage] = &[
         c: None,
     },
     StdPackage {
+        path: "map",
+        pithy: include_str!("std/map/map.pithy"),
+        c: None,
+    },
+    StdPackage {
         path: "os",
         pithy: include_str!("std/os/os.pithy"),
         c: Some(include_str!("std/os/os.c")),
     },
     StdPackage {
+        path: "string",
+        pithy: include_str!("std/string/string.pithy"),
+        c: None,
+    },
+    StdPackage {
         path: "time",
         pithy: include_str!("std/time/time.pithy"),
         c: Some(include_str!("std/time/time.c")),
+    },
+    StdPackage {
+        path: "vec",
+        pithy: include_str!("std/vec/vec.pithy"),
+        c: None,
     },
 ];
 

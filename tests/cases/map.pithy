@@ -38,7 +38,7 @@ fn main() {
     print(or_zero(ages, "cy"))          // expect: 40
     print(or_zero(ages, "dee"))         // expect: 0
     print(ages.has("bo"))               // expect: true
-    print(has(ages, "dee"))             // expect: false
+    print(ages.has("dee"))              // expect: false
 
     // `remove` hands back the value.
     let Option.Some(gone) = ages.remove("bo") else { return }

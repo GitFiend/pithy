@@ -1,6 +1,6 @@
 struct Map { x: i64 }                   // error: type `Map` is already defined
 struct Wave { height: f32 }
-fn get(m: Map<i64, i64>, k: i64): i64 { return 0 }     // error: function `get` is already defined for `Map`
+fn get(m: Map<i64, i64>, k: i64): i64 { return 0 }     // error: function `get` for `Map` is already defined in package `map`
 fn get(v: Vec<i64>, i: i64): i64 { return v[i] }
 fn lookup<K, V>(m: Map<K, V>, key: K): V { return m[key] }     // error: a `Map` key needs `eq` and `hash`, but `K` does not satisfy `Eq`
 fn two(mut a: i64, mut b: i64) {}

@@ -6,7 +6,7 @@ fn main() {
     s[0] = 65                           // error: cannot assign to a byte of a `String`
     for mut b of s {}                   // error: cannot change the bytes of a `String` in place
     bump(mut s[0])                      // error: cannot mutably borrow a byte of a `String`
-    s.push(65)                          // error: expected `Vec<T>`, found `String`
+    s.push(65)                          // error: there is no function `push` for a first argument of type `String`
     let n: i64 = s                      // error: expected `i64`, found `String`
     let t: String = 5                   // error: expected `String`, found `i64`
     print(s - s)                        // error: `-` cannot be applied to `String`

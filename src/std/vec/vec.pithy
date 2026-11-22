@@ -1,0 +1,122 @@
+// The functions of `Vec`. A method call finds them through the type, so
+// `v.push(x)` needs no import; `import "vec"` lets a file write
+// `vec.push(mut v, x)`. A function with no body is one the compiler
+// implements.
+
+// Adds `value` at the end.
+pub fn push<T>(mut v: Vec<T>, value: T)
+
+// Takes the last element out and returns it, or `None` when `v` is empty.
+pub fn pop<T>(mut v: Vec<T>): Option<T>
+
+// Puts `x` at index `i`, moving the elements from there on up by one. `i`
+// can be `v.len`, which appends.
+pub fn insert<T>(mut v: Vec<T>, i: i64, x: T) {
+    if i != v.len {
+        let check = v[i] // traps when `i` is out of bounds
+    }
+    v.push(x)
+    var j = v.len - 1
+    while j > i {
+        v[j] = v[j - 1]
+        j -= 1
+    }
+    v[i] = x
+}
+
+// Takes out the element at index `i` and returns it, moving the ones after
+// it down by one.
+pub fn remove<T>(mut v: Vec<T>, i: i64): T {
+    let x = v[i]
+    for j of i..v.len - 1 {
+        v[j] = v[j + 1]
+    }
+    v.pop()
+    return x
+}
+
+// The elements from `start` up to `end`, as a new `Vec`.
+pub fn slice<T>(v: Vec<T>, start: i64, end: i64): Vec<T> {
+    var out: Vec<T> = []
+    if start > end {
+        let check = v[v.len] // traps: index out of bounds
+    }
+    for i of start..end {
+        out.push(v[i])
+    }
+    return out
+}
+
+pub fn reverse<T>(mut v: Vec<T>) {
+    var i = 0
+    var j = v.len - 1
+    while i < j {
+        let x = v[i]
+        v[i] = v[j]
+        v[j] = x
+        i += 1
+        j -= 1
+    }
+}
+
+// Where `x` first appears in `v`, or `None`.
+pub fn find<T: Eq>(v: Vec<T>, x: T): Option<i64> {
+    for i of 0..v.len {
+        if v[i] == x {
+            return Option.Some(i)
+        }
+    }
+    return Option.None
+}
+
+pub fn contains<T: Eq>(v: Vec<T>, x: T): bool {
+    return v.find(x) != Option.None
+}
+
+// Sorts `v` so that `less(a, b)` holds for no `b` before an `a`. Equal
+// elements keep their order. A merge sort: O(n log n) calls to `less`.
+pub fn sort<T>(mut v: Vec<T>, less: fn(T, T): bool) {
+    var width = 1
+    while width < v.len {
+        var merged: Vec<T> = []
+        var lo = 0
+        while lo < v.len {
+            var mid = lo + width
+            if mid > v.len {
+                mid = v.len
+            }
+            var hi = mid + width
+            if hi > v.len {
+                hi = v.len
+            }
+            var i = lo
+            var j = mid
+            while i < mid || j < hi {
+                // The right side goes first only when it is less, which
+                // keeps equal elements in order.
+                if j < hi && (i == mid || less(v[j], v[i])) {
+                    merged.push(v[j])
+                    j += 1
+                } else {
+                    merged.push(v[i])
+                    i += 1
+                }
+            }
+            lo = hi
+        }
+        v = merged
+        width *= 2
+    }
+}
+
+// The parts with `sep` between each two.
+pub fn join(parts: Vec<String>, sep: String): String {
+    var out = ""
+    for i of 0..parts.len {
+        if i > 0 {
+            out += sep
+        }
+        out += parts[i]
+    }
+    return out
+}

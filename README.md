@@ -244,8 +244,9 @@ let last = w.pop()          // Option<i64>
 ```
 
 - A `[...]` or `[x; n]` literal is a `Vec` unless the context requires a fixed array, such as an annotation, a field or a parameter of that type. An empty `[]` always needs a required type.
-- `push(mut v, value)` appends, and `pop(mut v)` removes the last element and returns it as an `Option`. Both are usually written `v.push(x)` and `v.pop()`.
-- The prelude also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.reverse()`, and `v.sort(less)`, which takes a function such as `fn(a, b) { return a < b }` and keeps equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
+- A `Vec`'s functions are in the standard library's package `vec`, in [`src/std/vec/vec.pithy`](src/std/vec/vec.pithy). A method call finds them through the type, with no import: `v.push(x)`. With `import "vec"`, a file can also write `vec.push(mut v, x)`. A plain `push(mut v, x)` does not reach them; see [Packages](#packages).
+- `v.push(x)` appends, and `v.pop()` removes the last element and returns it as an `Option`.
+- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.reverse()`, and `v.sort(less)`, which takes a function such as `fn(a, b) { return a < b }` and keeps equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
@@ -267,7 +268,7 @@ let again = bytes as String     // checked to be UTF-8
 
 let line = "  width = 40 "
 let parts = line.split("=")     // ["  width ", " 40 "]
-let Option.Some(width) = parse_int(parts[1].trim()) else { return }
+let Option.Some(width) = parts[1].trim().parse_int() else { return }
 print("width is " + width.str())    // width is 40
 ```
 
@@ -277,8 +278,9 @@ print("width is " + width.str())    // width is 40
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s as Vec<u8>` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way.
-- `parse_int(s)` and `parse_float(s)` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
-- The prelude has these functions on text, all counting in bytes:
+- A `String`'s functions are in the standard library's package `string`, in [`src/std/string/string.pithy`](src/std/string/string.pithy). As for a `Vec`, a method call `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
+- `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
+- `string` has these functions on text, all counting in bytes:
 
   | Function | Gives |
   | --- | --- |
@@ -289,9 +291,9 @@ print("width is " + width.str())    // width is 40
   | `s.contains(sub)`, `s.starts_with(p)`, `s.ends_with(p)` | A `bool`. |
   | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
   | `s.replace(old, new)` | `s` with each `old` replaced. |
-  | `parts.join(sep)` | The `String`s of a `Vec` with `sep` between them. |
+  | `parts.join(sep)` | The `String`s of a `Vec` with `sep` between them. This one takes a `Vec`, so it is `vec`'s. |
 
-  A range out of bounds traps as indexing does, and so does a `slice` that cuts a character in two. Such a trap names the line in `<std>/prelude.pithy`, not the caller's.
+  A range out of bounds traps as indexing does, and so does a `slice` that cuts a character in two. Such a trap names the line in `<std>/string.pithy`, not the caller's.
 
 ### Map
 
@@ -319,7 +321,7 @@ for name, mut age of ages { age += 1 }
 - A `[key: value, ...]` literal is always a `Map`. The required type, or else the first entry, gives the types of the keys and values, and a later entry replaces an earlier one with an equal key. The empty map is `[]`, where the context gives its type.
 - `m[key]` is the value under a key, and traps if the key is missing. `m[key] = value` adds the key or replaces its value, and is the only form that adds one: `m[key] += 1` and `m[key].field = x` change the value in place and trap on a missing key.
 - `m[key else fallback]` uses the fallback for a missing key. Reading it leaves the map as it is, so it works on a read-only map. Changing it in place, as in `m[key else 0] += 1` or `m[key else []].push(x)`, first stores the fallback under the key. The fallback is evaluated whether or not the key is there.
-- `get(m, key)` returns the value as an `Option`, `has(m, key)` says whether the key is there, and `remove(mut m, key)` takes the entry out and returns its value as an `Option`. `m.len` is the number of entries.
+- A `Map`'s functions are in the standard library's package `map`: `m.get(key)` returns the value as an `Option`, `m.has(key)` says whether the key is there, and `m.remove(key)` takes the entry out and returns its value as an `Option`. As for a `Vec`, they need no import as methods, and `import "map"` allows `map.get(m, key)`. `m.len` is the number of entries.
 - `for key, value of m` visits every entry once, with `key` and `value` read-only copies. The order is not specified and can change when the map does. With `mut value`, the value is the one in the map and can be changed; a key cannot. Either name can be `_`. The body cannot change `m`, as in a loop over a `Vec`.
 - A `Map` is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 
@@ -571,7 +573,7 @@ check Circle: Shape
 
 - A trait is a named list of function signatures written with `Self`. The first parameter of each must have the type `Self`.
 - A type satisfies a trait when a function with each signature exists for it in the type's own [package](#packages). There is nothing to declare, and the function can be generic: `fn show<T: Show>(b: Bag<T>): String` covers every `Bag` whose contents have `show`.
-- The built-in types, and the prelude's `Option`, belong to the prelude, so a program's own function for one of them can be called but meets no bound.
+- A bound for a built-in type is met by the compiler's functions or the standard library's: those of `vec`, `string` and `map` for their types, and the prelude's for the others, such as the numbers and `Option`. A program's own function for one of them can be called but meets no bound.
 - A bound is written on a function's type parameter, as `T: Shape` or `T: Eq + Hash`. Inside the function, a value of type `T` can be passed to the functions its bounds require. Each call is checked against the trait once, and each use of the function is checked against the type it is given.
 - Only the signatures count, not the trait's name. A `T: Key` can be passed where `T: Eq` is wanted if `Key` requires the same `eq`.
 - Structs and enums take no bounds on their type parameters. The functions that need one carry it.
@@ -629,13 +631,14 @@ fn main() {
 ```
 
 - **A package is a directory.** Every `.pithy` file in it is part of it, and a declaration in one file is visible in the others. The package's name is the last part of its directory's path.
-- **`pithy.mod`** marks the root of a project with one line, `module game`. The package in the directory `geom` under it is imported as `"game/geom"`. `pithy run game` builds the package in `game` as the program, and its `main` starts it. A single file can still be run alone, and it can import packages when it is inside a project. The standard library's packages, `import "os"`, `"time"` and `"c"`, need no project, and a module cannot take one of their names.
+- **`pithy.mod`** marks the root of a project with one line, `module game`. The package in the directory `geom` under it is imported as `"game/geom"`. `pithy run game` builds the package in `game` as the program, and its `main` starts it. A single file can still be run alone, and it can import packages when it is inside a project. The standard library's packages, `import "os"`, `"time"`, `"c"`, `"vec"`, `"string"` and `"map"`, need no project, and a module cannot take one of their names.
 - **A package's `.c` files are part of it.** They are compiled and linked with any program that has the package, the main one included, so a package that wraps a C library carries its glue with it.
 - **`import "game/geom"`** goes at the top of a file and lets that file write `geom.Point`, `geom.length(p)`, `geom.Shape.Circle(r)` in an expression or a pattern, `geom.LIMIT` for a `const`, and `geom.count` for a `pub var`, which can also be assigned. `import "game/geom" as g` gives the package another name. A local variable cannot have the name of an imported package.
 - **An import can list names to use alone:** `import "game/geom" { Point, length as len }`. The list can span lines. The package's name is still bound, so `geom.other()` works too. A listed function name brings every `pub` function of that name. Variables are not listed: a `pub var` is always written `geom.count`. A listed name may not also be declared in the file's package, be a prelude name, or be the name of an imported package; `as` renames it. Methods need no listing.
 - **Packages may import each other,** in a cycle or not. No code runs before `main`, so there is no order to start them in.
 - **`pub`** makes a declaration usable from other packages: `pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub var`, `pub extern fn` and `pub extern type`. Each struct field is `pub` on its own, and a struct with a field that is not can only be written as a literal in its own package. The variants of a `pub enum` are all public.
-- **A type's methods are in its package.** `x.f()` finds `f` in the current package, or else in the package of the type of `x`, so `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`.
+- **A type's methods are in its package.** `x.f()` finds `f` in the current package, or else in the package of the type of `x`, so `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`. `Vec`, `String` and `Map` belong to the packages `vec`, `string` and `map`, so `v.sort(less)` works anywhere with no import.
+- **A package cannot hide a type's own functions.** A function whose first parameter is another package's type cannot take a name that package gives a `pub` function for the type, since `x.f()` here would then find it instead. `fn find(v: Vec<i64>, x: i64)` is an error for this reason. To give such a type functions of your own, wrap it in a struct.
 - **A bound is met in the type's package.** `T: Measure` for a `Crate` is met by a `measure` in the package that declares `Crate`. `eq`, `hash` and `drop` are found the same way, whether `pub` or not, and declaring one in another package is an error.
 - **Generated C names carry the package,** as `p_geom_length`. Diagnostics and traps show a name from another package as `geom.Point`.
 
@@ -806,8 +809,8 @@ Inference flows from the context into an expression and never from later code:
 ### Built-ins
 
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
-- `str(x)`, `parse_int(s)` and `parse_float(s)` convert between numbers and text; see [String](#string). The prelude's other functions on `String` and `Vec` are listed in [String](#string) and [Vec](#vec), and are written in Pithy in [`src/std/prelude.pithy`](src/std/prelude.pithy).
-- `push` and `pop` work on a `Vec`, and `get`, `has` and `remove` on a `Map`. They are declared in [`src/std/prelude.pithy`](src/std/prelude.pithy) as functions with no body, which the compiler implements. A program can define functions with these names for other types, and a trait can require them.
+- `str(x)` gives the text of a number or a `bool`; see [String](#string). It is in [`src/std/prelude.pithy`](src/std/prelude.pithy), with `shared`, `weak` and `upgrade`.
+- The functions of `Vec`, `String` and `Map` are in the packages `vec`, `string` and `map`; see [Vec](#vec), [String](#string) and [Map](#map). Most are written in Pithy. A function declared with no body, such as `push`, `pop`, `get`, `has`, `remove` and `parse_int`, is one the compiler implements. A program can define functions with these names for its own types, and a trait can require them.
 - `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
 
 ### Traps
@@ -830,7 +833,7 @@ Inference flows from the context into an expression and never from later code:
 
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
 - For strings: slices that share the buffer, upper and lower case, ordering with `<`, and interpolation such as `"{x}"`.
-- A trap inside a prelude function names the prelude's line rather than the caller's.
+- A trap inside a function of the standard library, such as `s.slice(a, b)`, names the library's line rather than the caller's.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Callbacks from C, and calling Pithy from C.
 - Type parameters on a trait.
@@ -869,6 +872,7 @@ A directory's comments are read from its files in name order. A file with `// er
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
 | `src/std/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
 | `src/std/os`, `src/std/time`, `src/std/c` | The standard library's packages: the command line, files, and standard input and output; clocks; and the functions for pointers. Each `.c` file is its package's C side. |
+| `src/std/vec`, `src/std/string`, `src/std/map` | The functions of `Vec`, `String` and `Map`, which method calls find through the type. |
 | `src/diag.rs` | The table of source files, positions, and error rendering. |
 | `src/lib.rs` | Finding a program's packages from `pithy.mod`, and the steps from source to C. |
 | `src/main.rs` | The command line. |
