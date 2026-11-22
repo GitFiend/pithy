@@ -176,7 +176,7 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 | `+%` `-%` `*%` | Integers | Wrap around instead of trapping: `250 as u8 +% 10` is `4`. |
 | `&` `\|` `^` `<<` `>>` | Integers | `>>` keeps the sign of a signed integer. A shift by less than 0 or by the number of bits or more traps, or is a compile error when the amount is a constant. |
 | `!` | `bool` and integers | Flips every bit of an integer. |
-| `==` `!=` `<` `<=` `>` `>=` | | `==` and `!=` work on any type with `eq`; see [Equality and hashing](#equality-and-hashing). Comparisons do not chain. |
+| `==` `!=` `<` `<=` `>` `>=` | | `==` and `!=` work on any type with `eq`, and `<` `<=` `>` `>=` on numbers and any type with `compare`; see [Equality and hashing](#equality-and-hashing) and [Ordering](#ordering). Comparisons do not chain. |
 | `&&` `\|\|` | `bool` | The right side runs only if the left side does not decide. |
 
 - Both operands have the same type, and so does the result, apart from a comparison's `bool`. Shifts are no exception: `x << n` needs `n` to have the type of `x`.
@@ -246,7 +246,7 @@ let last = w.pop()          // Option<i64>
 - A `[...]` or `[x; n]` literal is a `Vec` unless the context requires a fixed array, such as an annotation, a field or a parameter of that type. An empty `[]` always needs a required type.
 - A `Vec`'s functions are in the standard library's package `vec`, in [`src/std/vec/vec.pithy`](src/std/vec/vec.pithy). A method call finds them through the type, with no import: `v.push(x)`. With `import "vec"`, a file can also write `vec.push(mut v, x)`. A plain `push(mut v, x)` does not reach them; see [Packages](#packages).
 - `v.push(x)` appends, and `v.pop()` removes the last element and returns it as an `Option`.
-- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.reverse()`, and `v.sort(less)`, which takes a function such as `fn(a, b) { return a < b }` and keeps equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
+- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
@@ -274,7 +274,7 @@ print("width is " + width.str())    // width is 40
 
 - A `String` is UTF-8 text held in the same kind of buffer as a `Vec<u8>`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 - A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
-- `a + b` joins two strings into a new one, `s += t` appends to `s`, and `==` and `!=` compare the bytes.
+- `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s as Vec<u8>` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way.
@@ -607,6 +607,31 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 - A function the program defines replaces the one the compiler would write. It goes in the package of its type, like a `drop`, so that every package compares and hashes the type the same way, and a `Map` built in one works in another. A built-in type, `Option` included, has only the compiler's. If it defines `eq` for a type, it should define `hash` to match, so that equal values have equal hashes; the compiler does not check this. Wrapping arithmetic combines hashes without overflow: `return hash(w.text) *% 31 +% hash(w.uses)`.
 - The traits `Eq` (requires `eq`) and `Hash` (requires `hash`) are declared for every program.
 
+### Ordering
+
+```
+struct Version { major: i64, minor: i64 }
+
+// A struct is ordered only by a `compare` of its own.
+fn compare(a: Version, b: Version): Order {
+    return a.major.compare(b.major).then(a.minor.compare(b.minor))
+}
+
+print("apple" < "banana")                       // true
+print(Version { major: 1, minor: 4 } < Version { major: 2, minor: 0 })   // true
+
+var names = ["cy", "al", "bo"]
+names.sort()                                    // al bo cy
+names.sort_by(fn(a, b) { return b.compare(a) }) // cy bo al
+```
+
+- On a type that is not a number, `a < b` means `compare(a, b) == Order.Less`, and `<=`, `>` and `>=` follow. `compare` returns the prelude's `enum Order { Less Equal Greater }`.
+- `compare` exists for the integers, `bool` (`false` first) and `()`; for `String`, byte by byte, which for UTF-8 is also the order of code points; for a `Vec` or an array, element by element, with a shorter one before a longer one that starts with it; for `Option`, with `None` first; and for `Result`, with every `Ok` before every `Err`. The last four need `compare` for what they hold.
+- A float has no `compare`, since `NaN` has no place in an order, so `[1.5, 0.5].sort()` is an error; `<` on floats still works, and `v.sort_by(...)` can order them. A `Map` has none.
+- A struct or an enum is ordered only by a `compare` the program writes; the compiler does not write one, since an order taken from the fields would change when they were reordered. Like `eq`, it goes in the package of its type, and should agree with `eq`.
+- `a.then(b)` is `a` unless that is `Equal`, and `b` then, for ordering by one thing and then another.
+- The trait `Ord` requires `compare`. `T: Ord` allows `<` on a `T`, and `v.sort()` needs it of the elements.
+
 ### Packages
 
 ```
@@ -637,7 +662,7 @@ fn main() {
 - **An import can list names to use alone:** `import "game/geom" { Point, length as len }`. The list can span lines. The package's name is still bound, so `geom.other()` works too. A listed function name brings every `pub` function of that name. Variables are not listed: a `pub var` is always written `geom.count`. A listed name may not also be declared in the file's package, be a prelude name, or be the name of an imported package; `as` renames it. Methods need no listing.
 - **Packages may import each other,** in a cycle or not. No code runs before `main`, so there is no order to start them in.
 - **`pub`** makes a declaration usable from other packages: `pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub var`, `pub extern fn` and `pub extern type`. Each struct field is `pub` on its own, and a struct with a field that is not can only be written as a literal in its own package. The variants of a `pub enum` are all public.
-- **A type's methods are in its package.** `x.f()` finds `f` in the current package, or else in the package of the type of `x`, so `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`. `Vec`, `String` and `Map` belong to the packages `vec`, `string` and `map`, so `v.sort(less)` works anywhere with no import.
+- **A type's methods are in its package.** `x.f()` finds `f` in the current package, or else in the package of the type of `x`, so `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`. `Vec`, `String` and `Map` belong to the packages `vec`, `string` and `map`, so `v.sort()` works anywhere with no import.
 - **A package cannot hide a type's own functions.** A function whose first parameter is another package's type cannot take a name that package gives a `pub` function for the type, since `x.f()` here would then find it instead. `fn find(v: Vec<i64>, x: i64)` is an error for this reason. To give such a type functions of your own, wrap it in a struct.
 - **A bound is met in the type's package.** `T: Measure` for a `Crate` is met by a `measure` in the package that declares `Crate`. `eq`, `hash` and `drop` are found the same way, whether `pub` or not, and declaring one in another package is an error.
 - **Generated C names carry the package,** as `p_geom_length`. Diagnostics and traps show a name from another package as `geom.Point`.
@@ -811,7 +836,7 @@ Inference flows from the context into an expression and never from later code:
 - `print(x)` prints a number, a bool or a `String`, followed by a newline.
 - `str(x)` gives the text of a number or a `bool`; see [String](#string). It is in [`src/std/prelude.pithy`](src/std/prelude.pithy), with `shared`, `weak` and `upgrade`.
 - The functions of `Vec`, `String` and `Map` are in the packages `vec`, `string` and `map`; see [Vec](#vec), [String](#string) and [Map](#map). Most are written in Pithy. A function declared with no body, such as `push`, `pop`, `get`, `has`, `remove` and `parse_int`, is one the compiler implements. A program can define functions with these names for its own types, and a trait can require them.
-- `eq` and `hash` exist for most types; see [Equality and hashing](#equality-and-hashing).
+- `eq` and `hash` exist for most types, and `compare` for many; see [Equality and hashing](#equality-and-hashing) and [Ordering](#ordering).
 
 ### Traps
 
@@ -832,7 +857,7 @@ Inference flows from the context into an expression and never from later code:
 ### Not implemented yet
 
 - A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
-- For strings: slices that share the buffer, upper and lower case, ordering with `<`, and interpolation such as `"{x}"`.
+- For strings: slices that share the buffer, upper and lower case, and interpolation such as `"{x}"`.
 - A trap inside a function of the standard library, such as `s.slice(a, b)`, names the library's line rather than the caller's.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Callbacks from C, and calling Pithy from C.

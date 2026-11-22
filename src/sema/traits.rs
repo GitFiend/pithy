@@ -73,9 +73,11 @@ pub(super) fn find_fn<'g>(
         return Some(Found::Func(fid));
     }
     let derived = match first {
-        Ty::Struct(..) | Ty::Enum(..) | Ty::Array(..) | Ty::Vec(_) | Ty::Rc(_) => {
-            name == "eq" || name == "hash"
-        }
+        // An array is ordered element by element. The order of a struct or
+        // an enum is the program's to write: one that followed the fields
+        // would change when they were reordered.
+        Ty::Array(..) => name == "eq" || name == "hash" || name == "compare",
+        Ty::Struct(..) | Ty::Enum(..) | Ty::Vec(_) | Ty::Rc(_) => name == "eq" || name == "hash",
         // The entries of a map have no order to hash them in. A `Shared` is
         // equal only to itself, and where its box lies is not a stable hash.
         Ty::Map(..) | Ty::Shared(_) | Ty::Ptr(_) => name == "eq",
@@ -84,18 +86,18 @@ pub(super) fn find_fn<'g>(
     derived.then_some(Found::Derived)
 }
 
-/// The requirement whose signature a derived `eq` or `hash` has.
+/// The requirement whose signature a derived `eq`, `hash` or `compare` has.
 pub(super) fn derived_req<'g>(g: &'g Globals, name: &str) -> (usize, &'g Requirement) {
-    let trait_id = if name == "eq" {
-        g.eq_trait
-    } else {
-        g.hash_trait
+    let trait_id = match name {
+        "eq" => g.eq_trait,
+        "compare" => g.ord_trait,
+        _ => g.hash_trait,
     };
     (trait_id, &g.traits[trait_id].reqs[0])
 }
 
-/// Checks that the compiler can write `eq` or `hash` for a type: each of its
-/// fields, payloads or elements must have one.
+/// Checks that the compiler can write `eq`, `hash` or `compare` for a type:
+/// each of its fields, payloads or elements must have one.
 pub(super) fn derivable(
     g: &Globals,
     bounds: &[Vec<usize>],

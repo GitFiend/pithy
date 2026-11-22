@@ -35,7 +35,8 @@ fn run(args: Vec<String>): Result<(), os.Error> {
             sorted.push(Count { word: word, n: n })
         }
     }
-    sorted.sort(fn(a, b) { return a.n > b.n || (a.n == b.n && a.word.before(b.word)) })
+    // Most common first, and words with the same count in order.
+    sorted.sort_by(fn(a, b) { return b.n.compare(a.n).then(a.word.compare(b.word)) })
 
     for c of sorted {
         os.write_stdout(c.n.str() + " " + c.word + "\n")
@@ -83,19 +84,6 @@ fn lower(word: String): String {
 // Letters, digits and anything not ASCII count as part of a word.
 fn letter(b: u8): bool {
     return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 128
-}
-
-// Whether `a` sorts before `b`, byte by byte.
-fn before(a: String, b: String): bool {
-    for i of 0..a.len {
-        if i == b.len {
-            return false
-        }
-        if a[i] != b[i] {
-            return a[i] < b[i]
-        }
-    }
-    return a.len < b.len
 }
 
 // stdin: The cat sat on the mat.

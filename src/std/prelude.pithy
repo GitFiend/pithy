@@ -28,6 +28,175 @@ trait Hash {
     fn hash(x: Self): u64
 }
 
+// How two values are ordered: what `compare` returns.
+enum Order {
+    Less
+    Equal
+    Greater
+}
+
+// `a < b` means `compare(a, b) == Order.Less`, and `<=`, `>` and `>=`
+// follow, for a type that is not a number. The prelude has `compare` for the
+// integers, `bool`, `()`, `Option` and `Result`, the packages `string` and
+// `vec` have it for theirs, and the compiler writes it for an array. A float
+// has none, since `NaN` has no place in an order. A struct or an enum gets
+// one only by declaring it.
+
+trait Ord {
+    fn compare(a: Self, b: Self): Order
+}
+
+// `a`, unless it is `Equal`, and then `b`: for ordering by one thing and then
+// another, as in `a.age.compare(b.age).then(a.name.compare(b.name))`.
+fn then(a: Order, b: Order): Order {
+    if a == Order.Equal {
+        return b
+    }
+    return a
+}
+
+fn compare(a: i8, b: i8): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: i16, b: i16): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: i32, b: i32): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: i64, b: i64): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: u8, b: u8): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: u16, b: u16): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: u32, b: u32): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: u64, b: u64): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+fn compare(a: usize, b: usize): Order {
+    if a < b {
+        return Order.Less
+    }
+    if a > b {
+        return Order.Greater
+    }
+    return Order.Equal
+}
+
+// `false` comes before `true`.
+fn compare(a: bool, b: bool): Order {
+    if a == b {
+        return Order.Equal
+    }
+    if b {
+        return Order.Less
+    }
+    return Order.Greater
+}
+
+fn compare(a: (), b: ()): Order {
+    return Order.Equal
+}
+
+// `None` comes before every `Some`, and two `Some`s are ordered by their values.
+fn compare<T: Ord>(a: Option<T>, b: Option<T>): Order {
+    match a {
+        Option.None => {
+            match b {
+                Option.None => { return Order.Equal }
+                Option.Some(_) => { return Order.Less }
+            }
+        }
+        Option.Some(x) => {
+            match b {
+                Option.None => { return Order.Greater }
+                Option.Some(y) => { return x.compare(y) }
+            }
+        }
+    }
+}
+
+// Every `Ok` comes before every `Err`, and two of the same are ordered by
+// their values.
+fn compare<T: Ord, E: Ord>(a: Result<T, E>, b: Result<T, E>): Order {
+    match a {
+        Result.Ok(x) => {
+            match b {
+                Result.Ok(y) => { return x.compare(y) }
+                Result.Err(_) => { return Order.Less }
+            }
+        }
+        Result.Err(x) => {
+            match b {
+                Result.Ok(_) => { return Order.Greater }
+                Result.Err(y) => { return x.compare(y) }
+            }
+        }
+    }
+}
+
 // A type with a `drop` has it called on the value of a `Shared` box when the
 // last handle to the box goes.
 

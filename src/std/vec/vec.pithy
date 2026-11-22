@@ -73,9 +73,30 @@ pub fn contains<T: Eq>(v: Vec<T>, x: T): bool {
     return v.find(x) != Option.None
 }
 
-// Sorts `v` so that `less(a, b)` holds for no `b` before an `a`. Equal
-// elements keep their order. A merge sort: O(n log n) calls to `less`.
-pub fn sort<T>(mut v: Vec<T>, less: fn(T, T): bool) {
+// Element by element, with a `Vec` before every longer one that starts
+// with it. `a < b` calls this.
+pub fn compare<T: Ord>(a: Vec<T>, b: Vec<T>): Order {
+    var i = 0
+    while i < a.len && i < b.len {
+        let order = a[i].compare(b[i])
+        if order != Order.Equal {
+            return order
+        }
+        i += 1
+    }
+    return a.len.compare(b.len)
+}
+
+// Sorts `v` from least to greatest, by `compare`. Equal elements keep
+// their order.
+pub fn sort<T: Ord>(mut v: Vec<T>) {
+    v.sort_by(fn(a, b) { return a.compare(b) })
+}
+
+// Sorts `v` so that `order(a, b)` is `Greater` for no `a` before a `b`.
+// Equal elements keep their order. A merge sort: O(n log n) calls to
+// `order`.
+pub fn sort_by<T>(mut v: Vec<T>, order: fn(T, T): Order) {
     var width = 1
     while width < v.len {
         var merged: Vec<T> = []
@@ -94,7 +115,7 @@ pub fn sort<T>(mut v: Vec<T>, less: fn(T, T): bool) {
             while i < mid || j < hi {
                 // The right side goes first only when it is less, which
                 // keeps equal elements in order.
-                if j < hi && (i == mid || less(v[j], v[i])) {
+                if j < hi && (i == mid || order(v[j], v[i]) == Order.Less) {
                     merged.push(v[j])
                     j += 1
                 } else {

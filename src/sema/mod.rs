@@ -179,6 +179,10 @@ struct Globals<'a> {
     /// derived `eq` and `hash`.
     eq_trait: usize,
     hash_trait: usize,
+    /// The prelude's `Ord` trait, whose `compare` `<` calls for a type that
+    /// is not a number, and its `Order` enum, which `compare` returns.
+    ord_trait: usize,
+    order: usize,
     /// Names that some trait requires. A call to one is always chosen by the
     /// type of its first argument.
     required: HashSet<String>,
@@ -454,6 +458,8 @@ pub fn check<'a>(
         trait_ids: HashMap::new(),
         eq_trait: 0,
         hash_trait: 0,
+        ord_trait: 0,
+        order: 0,
         required: HashSet::new(),
         globals: Vec::new(),
         global_ids: HashMap::new(),
@@ -787,6 +793,19 @@ pub fn check<'a>(
     };
     g.eq_trait = prelude_trait("Eq", "eq");
     g.hash_trait = prelude_trait("Hash", "hash");
+    g.ord_trait = prelude_trait("Ord", "compare");
+    g.order = match g.types.get("Order") {
+        Some(&TypeDef::Enum(id))
+            if g.tt.enums[id]
+                .variants
+                .iter()
+                .map(|v| v.name.as_str())
+                .eq(["Less", "Equal", "Greater"]) =>
+        {
+            id
+        }
+        _ => panic!("the prelude must declare `enum Order {{ Less Equal Greater }}`"),
+    };
 
     // The compiler's own functions come first, so a program that redefines
     // one gets the error on its own declaration.
@@ -847,11 +866,12 @@ pub fn check<'a>(
             }
         }
         // The compiler calls these by itself, where no `unsafe` is written.
-        if f.is_unsafe && matches!(name.as_str(), "main" | "drop" | "eq" | "hash") {
+        if f.is_unsafe && matches!(name.as_str(), "main" | "drop" | "eq" | "hash" | "compare") {
             let why = match name.as_str() {
                 "main" => "`main` is called when the program starts, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "drop" => "`drop` runs by itself, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "eq" => "`eq` is called by `==`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
+                "compare" => "`compare` is called by `<`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 _ => "`hash` is called for `Map` keys, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
             };
             diags.push(Diag::new(f.name.span, why));
@@ -889,7 +909,7 @@ pub fn check<'a>(
         // The compiler finds these in the package of their type, so that
         // every package releases, compares and hashes a type the same way.
         let pkg = g.pkg_at(f.name.span);
-        if matches!(name.as_str(), "drop" | "eq" | "hash")
+        if matches!(name.as_str(), "drop" | "eq" | "hash" | "compare")
             && pkg != PRELUDE_PKG
             && let Some(first) = params.first()
             && first.ty != Ty::Error
@@ -898,7 +918,7 @@ pub fn check<'a>(
         {
             let of_type = g.tt.pkg_of(&first.ty);
             let place = if !first.ty.is_declared() {
-                "a built-in type has only the compiler's".to_string()
+                "a built-in type has only the language's own".to_string()
             } else {
                 format!("it goes in package `{}`", g.pkgs.names[of_type])
             };

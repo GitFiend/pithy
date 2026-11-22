@@ -513,6 +513,9 @@ impl<'a> FnCx<'a> {
         if matches!(op, BinOp::Eq | BinOp::Ne) && !compared_here {
             return self.eq_call(op, l, r, lty, span, out);
         }
+        if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) && !lty.is_numeric() {
+            return self.compare_call(op, l, r, lty, span, out);
+        }
         let ok = match op {
             BinOp::Rem => matches!(lty, Ty::Int(_)),
             _ if op.is_bitwise() => matches!(lty, Ty::Int(_)),
@@ -626,12 +629,83 @@ impl<'a> FnCx<'a> {
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) -> (Operand, Ty) {
+        let Some(equal) = self.operator_call(op, "eq", Ty::Bool, l, r, ty, span, out) else {
+            return bad();
+        };
+        if op == BinOp::Ne {
+            (self.temp(out, Ty::Bool, Rvalue::Not(equal), span), Ty::Bool)
+        } else {
+            (equal, Ty::Bool)
+        }
+    }
+
+    /// `a < b` means `compare(a, b) == Order.Less`, and `<=`, `>` and `>=`
+    /// likewise, for a type that is not a number.
+    pub(super) fn compare_call(
+        &mut self,
+        op: BinOp,
+        l: Operand,
+        r: Operand,
+        ty: &Ty,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> (Operand, Ty) {
+        let order = Ty::Enum(self.g.order, Vec::new());
+        let Some(result) = self.operator_call(op, "compare", order.clone(), l, r, ty, span, out)
+        else {
+            return bad();
+        };
+        let Operand::Local(local) = result else {
+            unreachable!("a temporary is a local")
+        };
+        let place = Place {
+            local,
+            proj: Vec::new(),
+        };
+        let tag = self.temp(out, Ty::Int(IntTy::U32), Rvalue::Tag(place), span);
+        // The variants are `Less`, `Equal` and `Greater`, in that order.
+        let (test, variant) = match op {
+            BinOp::Lt => (BinOp::Eq, 0),
+            BinOp::Le => (BinOp::Ne, 2),
+            BinOp::Gt => (BinOp::Eq, 2),
+            _ => (BinOp::Ne, 0),
+        };
+        let rv = Rvalue::Bin(
+            test,
+            tag,
+            Operand::Int(variant, IntTy::U32),
+            Ty::Int(IntTy::U32),
+        );
+        (self.temp(out, Ty::Bool, rv, span), Ty::Bool)
+    }
+
+    /// The call to the function `name` that an operator on `ty` means:
+    /// `eq` for `==` and `compare` for `<`. Reports why there is none.
+    #[allow(clippy::too_many_arguments)]
+    fn operator_call(
+        &mut self,
+        op: BinOp,
+        name: &str,
+        ret: Ty,
+        l: Operand,
+        r: Operand,
+        ty: &Ty,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Option<Operand> {
         let g = self.g;
-        let name = self.name(ty);
-        let wanted = format!("fn eq(a: {name}, b: {name}): bool");
+        let shown = self.name(ty);
+        let shown_ret = self.name(&ret);
+        let wanted = format!("fn {name}(a: {shown}, b: {shown}): {shown_ret}");
         let want = vec![ty.clone(), ty.clone()];
         let args = vec![ir::Arg::Value(l), ir::Arg::Value(r)];
-        let rv = match find_fn(g, self.bounds, "eq", ty, Reach::Bound) {
+        let required = |args| Rvalue::Required {
+            name: name.to_string(),
+            params: want.clone(),
+            ret: ret.clone(),
+            args,
+        };
+        let rv = match find_fn(g, self.bounds, name, ty, Reach::Bound) {
             Some(Found::Required(req)) => {
                 let self_arg = [ty.clone()];
                 let params = &req.sig.params;
@@ -639,13 +713,8 @@ impl<'a> FnCx<'a> {
                     && params
                         .iter()
                         .all(|p| !p.is_mut && p.ty.subst(&self_arg) == *ty)
-                    && req.sig.ret == Ty::Bool;
-                fits.then(|| Rvalue::Required {
-                    name: "eq".to_string(),
-                    params: want,
-                    ret: Ty::Bool,
-                    args,
-                })
+                    && req.sig.ret == ret;
+                fits.then(|| required(args))
             }
             Some(Found::Func(fid)) => {
                 let sig = &g.sigs[fid];
@@ -654,7 +723,7 @@ impl<'a> FnCx<'a> {
                     sig.params.iter().map(|p| &p.ty),
                     &sig.ret,
                     &want,
-                    &Ty::Bool,
+                    &ret,
                 )
                 .filter(|_| sig.params.iter().all(|p| !p.is_mut));
                 type_args.map(|type_args| {
@@ -663,48 +732,46 @@ impl<'a> FnCx<'a> {
                 })
             }
             Some(Found::Derived) => {
-                let mut open = vec![(ty.clone(), g.eq_trait)];
-                if let Err(why) = derivable(g, self.bounds, "eq", ty, &mut open) {
+                let (trait_id, _) = derived_req(g, name);
+                let mut open = vec![(ty.clone(), trait_id)];
+                if let Err(why) = derivable(g, self.bounds, name, ty, &mut open) {
                     self.err(
                         span,
-                        format!("`{}` cannot be applied to `{name}`: {why}", op.symbol()),
+                        format!("`{}` cannot be applied to `{shown}`: {why}", op.symbol()),
                     );
-                    return bad();
+                    return None;
                 }
-                Some(Rvalue::Required {
-                    name: "eq".to_string(),
-                    params: want,
-                    ret: Ty::Bool,
-                    args,
-                })
+                Some(required(args))
             }
             None => {
                 let fix = if matches!(ty, Ty::Param(..)) {
-                    format!("give `{name}` a bound that requires `eq`, such as `{name}: Eq`")
+                    let bound = if name == "eq" { "Eq" } else { "Ord" };
+                    format!(
+                        "give `{shown}` a bound that requires `{name}`, such as `{shown}: {bound}`"
+                    )
+                } else if !ty.is_declared() {
+                    // A program cannot give a built-in type a function the
+                    // compiler calls.
+                    format!("it has no `{name}`")
                 } else {
                     format!("define `{wanted}` to allow it")
                 };
                 self.err(
                     span,
-                    format!("`{}` cannot be applied to `{name}`; {fix}", op.symbol()),
+                    format!("`{}` cannot be applied to `{shown}`; {fix}", op.symbol()),
                 );
-                return bad();
+                return None;
             }
         };
         let Some(rv) = rv else {
             let msg = format!(
-                "`{}` needs `{wanted}`, but the `eq` for `{name}` has a different signature",
+                "`{}` needs `{wanted}`, but the `{name}` for `{shown}` has a different signature",
                 op.symbol()
             );
             self.err(span, msg);
-            return bad();
+            return None;
         };
-        let equal = self.temp(out, Ty::Bool, rv, span);
-        if op == BinOp::Ne {
-            (self.temp(out, Ty::Bool, Rvalue::Not(equal), span), Ty::Bool)
-        } else {
-            (equal, Ty::Bool)
-        }
+        Some(self.temp(out, ret, rv, span))
     }
 
     /// The value for a field or payload: in a new box of its own if the

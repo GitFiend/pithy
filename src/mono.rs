@@ -127,8 +127,8 @@ struct Mono<'a> {
     /// The functions to make instances of. Derived functions are added as
     /// they are first needed.
     sources: Vec<Func>,
-    /// The derived `hash` (if `true`) or `eq` of a type, as a source.
-    derived: HashMap<(bool, Ty), FuncId>,
+    /// The derived `eq`, `hash` or `compare` of a type, as a source.
+    derived: HashMap<(String, Ty), FuncId>,
     /// The instance made of a source for each set of type arguments.
     instances: HashMap<(FuncId, Vec<Ty>), FuncId>,
     /// The instances still to be made.
@@ -185,11 +185,14 @@ impl Mono<'_> {
             return (id, type_args_for(&self.sources[id], params, ret));
         }
         // The checker allowed the call, so the function is one to derive.
-        let key = (name == "hash", params[0].clone());
+        let key = (name.to_string(), params[0].clone());
         let id = match self.derived.get(&key) {
             Some(id) => *id,
             None => {
-                self.sources.push(derive(self.types, key.0, &params[0]));
+                self.sources.push(match name {
+                    "compare" => derive_compare(&params[0], ret),
+                    _ => derive(self.types, name == "hash", &params[0]),
+                });
                 self.derived.insert(key, self.sources.len() - 1);
                 self.sources.len() - 1
             }
@@ -406,6 +409,90 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
         locals: d.locals,
         body,
         map_keys,
+        captures: None,
+        boxed: false,
+        extern_sym: None,
+    }
+}
+
+/// Writes `compare(a: T, b: T): Order` for an array, from the `compare` of
+/// its elements: the first pair that is not `Equal` decides, and two arrays
+/// whose elements are all equal are `Equal`.
+fn derive_compare(ty: &Ty, order: &Ty) -> Func {
+    let Ty::Array(elem, len) = ty else {
+        unreachable!("only an array has a derived `compare`")
+    };
+    let (usize_ty, tag_ty) = (Ty::Int(IntTy::Usize), Ty::Int(IntTy::U32));
+    let mut d = Derive {
+        locals: Vec::new(),
+        is_hash: false,
+        arity: 2,
+        acc: 0,
+    };
+    d.local(ty);
+    d.local(ty);
+    let index = d.local(&usize_ty);
+    let mut each = Vec::new();
+    let values: Vec<Operand> = (0..2)
+        .map(|local| {
+            let place = Place {
+                local,
+                proj: vec![Proj::Index(Operand::Local(index))],
+            };
+            Operand::Local(d.bind(&mut each, elem, Rvalue::Read(place)))
+        })
+        .collect();
+    let result = d.bind(
+        &mut each,
+        order,
+        Rvalue::Required {
+            name: "compare".to_string(),
+            params: vec![(**elem).clone(); 2],
+            ret: order.clone(),
+            args: values.into_iter().map(Arg::Value).collect(),
+        },
+    );
+    let whole = Place {
+        local: result,
+        proj: Vec::new(),
+    };
+    let tag = d.bind(&mut each, &tag_ty, Rvalue::Tag(whole));
+    // The variants are `Less`, `Equal` and `Greater`, in that order.
+    let decided = d.bind(
+        &mut each,
+        &Ty::Bool,
+        Rvalue::Bin(
+            BinOp::Ne,
+            Operand::Local(tag),
+            Operand::Int(1, IntTy::U32),
+            tag_ty,
+        ),
+    );
+    each.push(stmt(StmtKind::If(
+        Operand::Local(decided),
+        vec![stmt(StmtKind::Return(Some(Operand::Local(result))))],
+        Vec::new(),
+    )));
+    let mut body = vec![stmt(StmtKind::ForRange {
+        var: index,
+        start: Operand::Int(0, IntTy::Usize),
+        end: Operand::Int(*len as i128, IntTy::Usize),
+        body: each,
+    })];
+    let equal = d.bind(&mut body, order, Rvalue::Variant(1, Vec::new()));
+    body.push(stmt(StmtKind::Return(Some(Operand::Local(equal)))));
+    Func {
+        name: "compare".to_string(),
+        span: Span { start: 0, end: 0 },
+        overloaded: true,
+        builtin: true,
+        type_params: 0,
+        type_args: Vec::new(),
+        params: 2,
+        ret: order.clone(),
+        locals: d.locals,
+        body,
+        map_keys: Vec::new(),
         captures: None,
         boxed: false,
         extern_sym: None,

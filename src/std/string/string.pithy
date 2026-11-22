@@ -13,6 +13,20 @@
 pub fn parse_int(s: String): Option<i64>
 pub fn parse_float(s: String): Option<f64>
 
+// Byte by byte, with a string before every longer one that starts with
+// it. For UTF-8, this is also the order of the characters' code points.
+// `a < b` calls this.
+pub fn compare(a: String, b: String): Order {
+    var i = 0
+    while i < a.len && i < b.len {
+        if a[i] != b[i] {
+            return a[i].compare(b[i])
+        }
+        i += 1
+    }
+    return a.len.compare(b.len)
+}
+
 // The bytes from `start` up to `end`, as a new `String`.
 pub fn slice(s: String, start: i64, end: i64): String {
     if start > end {

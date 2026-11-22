@@ -10,7 +10,6 @@ fn main() {
     let n: i64 = s                      // error: expected `i64`, found `String`
     let t: String = 5                   // error: expected `String`, found `i64`
     print(s - s)                        // error: `-` cannot be applied to `String`
-    print(s < s)                        // error: `<` cannot be applied to `String`
     print(s + 1)                        // error: `+` needs operands of the same type, found `String` and `i64`
     s += 1                              // error: expected `String`, found `i64`
     let v: Vec<u8> = s                  // error: expected `Vec<u8>`, found `String`

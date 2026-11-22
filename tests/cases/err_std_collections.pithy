@@ -3,7 +3,7 @@
 fn find(v: Vec<i64>, x: i64): bool { return false }     // error: function `find` for `Vec` is already defined in package `vec`
 fn split(s: String, sep: u8): Vec<String> { return [] } // error: function `split` for `String` is already defined in package `string`
 fn get(m: Map<String, i64>, k: String): i64 { return 0 } // error: function `get` for `Map` is already defined in package `map`, where calls on a `Map` find it; to give the type functions of your own, wrap it in a struct
-fn eq(a: Vec<i64>, b: Vec<i64>): bool { return true }  // error: `eq` for `Vec<i64>` is found in the package of its type, which is not this one; a built-in type has only the compiler's
+fn eq(a: Vec<i64>, b: Vec<i64>): bool { return true }  // error: `eq` for `Vec<i64>` is found in the package of its type, which is not this one; a built-in type has only the language's own
 
 fn main() {
     var v = [1]
