@@ -22,11 +22,16 @@ fn main() {
     frozen.push(2)                      // error: `frozen` is declared with `let`
     for mut y of frozen {}              // error: cannot mutably borrow this place: `frozen` is declared with `let`
     for z of 5 {}                       // error: `for` needs a `Vec`, a `String`, an array or a range, found `i64`
-    print(v)                            // error: `print` takes a number, a bool or a `String`, found `Vec<i64>`
+    print(v)                            // error: `print` cannot be applied to `Vec<i64>`; it has no `str`
     v.push(1.5)                         // error: expected `i64`, found `f64`
     two(mut v, mut v[0])                // error: this `mut` argument overlaps another `mut` argument
     let n: u32 = v.len                  // error: expected `u32`, found `i64`
     let o: Option<bool> = v.pop()       // error: expected `Vec<bool>`, found `Vec<i64>`
     let q: Vec = [1]                    // error: `Vec` takes 1 type argument(s), but 0 were given
     let r = v.len()                     // error: `len` is a field, not a function
+    let half = 0.5
+    let s = [0; half]                   // error: a length must be an integer, found `f64`
+    let t: [i64; 2] = [0; v.len]        // error: this must be known when the program is compiled
+    v.reverse                           // error: type `Vec<i64>` has no field `reverse`; `reverse` is a function, called as `x.reverse(...)`
+    v.len                               // error: this expression is not used; only calls can be statements
 }

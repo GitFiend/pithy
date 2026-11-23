@@ -2073,6 +2073,11 @@ static {n} {cstr}({n} s, int line) {{
       Rvalue::Read(place) => self.place(f, place, line),
       Rvalue::Tag(place) => format!("{}.tag", self.place(f, place, line)),
       Rvalue::Bin(bin, a, b, Ty::Int(t)) if bin.is_arithmetic() => {
+        // A constant divisor shows which checks can fail.
+        let divisor = match b {
+          Operand::Int(n, _) => Some(*n),
+          _ => None,
+        };
         let (a, b) = (op(a), op(b));
         match bin {
           BinOp::Add | BinOp::Sub | BinOp::Mul => {
@@ -2091,11 +2096,13 @@ static {n} {cstr}({n} s, int line) {{
             return;
           }
           _ => {
-            self.line(
-              indent,
-              &format!("if ({b} == 0) pithy_trap(\"division by zero\", {line});"),
-            );
-            if !t.signed() {
+            if divisor.is_none_or(|n| n == 0) {
+              self.line(
+                indent,
+                &format!("if ({b} == 0) pithy_trap(\"division by zero\", {line});"),
+              );
+            }
+            if !t.signed() || divisor.is_some_and(|n| n != -1) {
               format!("{a} {} {b}", bin.symbol())
             } else if *bin == BinOp::Div {
               let min = int_const(t.min(), *t);
@@ -2318,27 +2325,27 @@ static {n} {cstr}({n} s, int line) {{
           return;
         }
       }
+      Rvalue::VecRepeat(_, Operand::Int(0, _)) => "NULL".to_string(),
       Rvalue::VecRepeat(value, len) => {
-        if *len == 0 {
-          "NULL".to_string()
-        } else {
-          let Ty::Vec(elem) = ty else { unreachable!() };
-          let slot = format!("{name}->data[i]");
-          let retain = self.count_call("retain", elem, &slot);
-          self.line(
-            indent,
-            &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
-          );
-          self.line(
-            indent,
-            &format!(
-              "for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}",
-              op(value)
-            ),
-          );
-          self.line(indent, &format!("{name}->len = {len};"));
-          return;
-        }
+        let Ty::Vec(elem) = ty else { unreachable!() };
+        let slot = format!("{name}->data[i]");
+        let retain = self.count_call("retain", elem, &slot);
+        let alloc = self.helper("vec_alloc", ty);
+        // An empty `Vec` is `NULL`, whatever made it.
+        let (n, guard) = match len {
+          Operand::Int(n, _) => (n.to_string(), String::new()),
+          _ => (op(len), format!("{} == 0 ? NULL : ", op(len))),
+        };
+        self.line(indent, &format!("{c_ty} {name} = {guard}{alloc}({n});"));
+        self.line(
+          indent,
+          &format!(
+            "for (size_t i = 0; i < {n}; i++) {{ {slot} = {}; {retain} }}",
+            op(value)
+          ),
+        );
+        self.line(indent, &format!("if ({name}) {name}->len = {n};"));
+        return;
       }
       Rvalue::RcNew(value) => format!("{}({})", self.helper("rc_new", ty), op(value)),
       Rvalue::SharedNew(value) => {

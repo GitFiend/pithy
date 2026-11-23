@@ -47,13 +47,18 @@ pub fn slice<T>(v: Vec<T>, start: i64, end: i64): Vec<T> {
     return out
 }
 
+// Exchanges the elements at `i` and `j`, which may be the same.
+pub fn swap<T>(mut v: Vec<T>, i: i64, j: i64) {
+    let x = v[i]
+    v[i] = v[j]
+    v[j] = x
+}
+
 pub fn reverse<T>(mut v: Vec<T>) {
     var i = 0
     var j = v.len - 1
     while i < j {
-        let x = v[i]
-        v[i] = v[j]
-        v[j] = x
+        v.swap(i, j)
         i += 1
         j -= 1
     }

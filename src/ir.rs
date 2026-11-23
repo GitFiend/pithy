@@ -289,8 +289,8 @@ pub enum Rvalue {
   Repeat(Operand, u64),
   /// A new `Vec` holding the values.
   VecNew(Vec<Operand>),
-  /// A new `Vec` of copies of the value.
-  VecRepeat(Operand, u64),
+  /// A new `Vec` of copies of the value, as many as the `usize` operand.
+  VecRepeat(Operand, Operand),
   /// A new `Rc` whose box holds the value.
   RcNew(Operand),
   /// A new `Shared` whose box holds the value.

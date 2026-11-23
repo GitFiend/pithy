@@ -216,6 +216,12 @@ fn shared<T>(value: T): Shared<T>
 fn weak<T>(s: Shared<T>): Weak<T>
 fn upgrade<T>(w: Weak<T>): Option<Shared<T>>
 
+// `print(x)` prints `str(x)` for a type that is not a number, a `bool` or
+// a `String`, and `T: Str` allows `print` on a `T`.
+trait Str {
+    fn str(x: Self): String
+}
+
 // The text of a number or a `bool`: `str(42)` is "42", and `str(0.1)` is
 // "0.1", the shortest text that reads back as the same float.
 fn str(x: i8): String

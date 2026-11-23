@@ -1,0 +1,86 @@
+// An argument copied out of a field, an element or an entry is lent to the
+// call without a count of its own only when nothing can change where it came
+// from before the call returns. Each callee here tries to free the argument
+// before reading it.
+struct G { cells: Vec<i64>, kids: Vec<Vec<i64>>, w: i64 }
+enum Tree { Leaf(Vec<i64>), Node(Tree, Tree) }
+
+var glob: G = G { cells: [], kids: [], w: 0 }
+
+fn fresh(): G {
+    var c: Vec<i64> = []
+    for i of 0..10 { c.push(i) }
+    return G { cells: c, kids: [c, c], w: 3 }
+}
+
+// Each reads `v` after doing something that could free it.
+fn clear_then_sum(v: Vec<i64>, mut g: G): i64 {
+    g.cells = []
+    g.kids = []
+    return v[9]
+}
+fn call_then_sum(v: Vec<i64>, f: fn()): i64 {
+    f()
+    return v[9]
+}
+fn glob_then_sum(v: Vec<i64>): i64 {
+    glob.cells = []
+    glob.kids = []
+    return v[9]
+}
+fn shared_then_sum(v: Vec<i64>, s: Shared<G>): i64 {
+    s.value.cells = []
+    s.value.kids = []
+    return v[9]
+}
+fn bump(mut g: G): i64 {
+    g.cells = []
+    return 1
+}
+fn sum(v: Vec<i64>, k: i64): i64 {
+    return v[9] + k
+}
+fn leaf(t: Tree): Vec<i64> {
+    let Tree.Leaf(v) = t else { return [] }
+    return v
+}
+fn inner(mut g: G): i64 {
+    return clear_then_sum(g.kids[0], mut g)
+}
+
+fn main() {
+    var g = fresh()
+    print(clear_then_sum(g.cells, mut g))    // expect: 9
+    g = fresh()
+    print(clear_then_sum(g.kids[1], mut g))    // expect: 9
+    g = fresh()
+    print(call_then_sum(g.cells, fn() { g.cells = []; g.kids = [] }))    // expect: 9
+    g = fresh()
+    print(sum(g.cells, bump(mut g)))    // expect: 10
+    print(sum(fresh().cells, 0))    // expect: 9
+    print(sum(fresh().kids[1], 0))    // expect: 9
+    glob = fresh()
+    print(glob_then_sum(glob.cells))    // expect: 9
+    glob = fresh()
+    print(glob_then_sum(glob.kids[0]))    // expect: 9
+    let s = shared(fresh())
+    print(shared_then_sum(s.value.cells, s))    // expect: 9
+    s.value = fresh()
+    print(shared_then_sum(s.value.kids[1], s))    // expect: 9
+    var m: Map<String, G> = ["a": fresh()]
+    print(clear_then_sum(m["a"].cells, mut m["a"]))    // expect: 9
+    var t = Tree.Node(Tree.Leaf(fresh().cells), Tree.Leaf([]))
+    match t {
+        Tree.Node(a, _) => print(sum(leaf(a), 0))    // expect: 9
+        _ => {}
+    }
+    var gs = [fresh(), fresh()]
+    for mut x of gs {
+        print(clear_then_sum(x.kids[0], mut x))    // expect: 9
+                                                   // expect: 9
+    }
+    g = fresh()
+    print(inner(mut g))    // expect: 9
+    var v = [fresh()]
+    print(sum(v[0].cells, bump(mut v[0])))    // expect: 10
+}

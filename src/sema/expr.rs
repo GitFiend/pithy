@@ -335,18 +335,46 @@ impl<'a> FnCx<'a> {
           Some(Ty::Vec(elem)) => (Some((**elem).clone()), true),
           _ => (None, true),
         };
-        let Some(len) = const_len(self.g, len, self.diags) else {
+        // A `Vec`'s length can be worked out when the program runs. A
+        // constant one is still checked when it is compiled.
+        if as_vec && constant(self.g, len).is_err() {
+          let (op, elem_ty) = self.expr(value, elem_hint.as_ref(), out);
+          let op = self.pin(op, &elem_ty, has_call(len), value.span, out);
+          let (n, n_ty) = self.expr(len, Some(&Ty::Int(IntTy::I64)), out);
+          let usize_ty = Ty::Int(IntTy::Usize);
+          let n = match n_ty {
+            Ty::Error => return bad(),
+            Ty::Int(IntTy::Usize) => n,
+            // A negative length traps, as `n as usize` does.
+            Ty::Int(_) => {
+              let rv = Rvalue::Cast {
+                value: n,
+                from: n_ty,
+                to: usize_ty.clone(),
+              };
+              self.temp(out, usize_ty, rv, len.span)
+            }
+            _ => {
+              let msg = format!("a length must be an integer, found `{}`", self.name(&n_ty));
+              self.err(len.span, msg);
+              return bad();
+            }
+          };
+          return self.array_value(elem_ty, None, Rvalue::VecRepeat(op, n), e.span, out);
+        }
+        let Some(n) = const_len(self.g, len, self.diags) else {
           return bad();
         };
-        if len == 0 && !as_vec {
+        if n == 0 && !as_vec {
           self.err(e.span, "zero-length arrays are not supported yet");
           return bad();
         }
         let (op, elem_ty) = self.expr(value, elem_hint.as_ref(), out);
         if as_vec {
-          self.array_value(elem_ty, None, Rvalue::VecRepeat(op, len), e.span, out)
+          let n = Operand::Int(n as i128, IntTy::Usize);
+          self.array_value(elem_ty, None, Rvalue::VecRepeat(op, n), e.span, out)
         } else {
-          self.array_value(elem_ty, Some(len), Rvalue::Repeat(op, len), e.span, out)
+          self.array_value(elem_ty, Some(n), Rvalue::Repeat(op, n), e.span, out)
         }
       }
     }
@@ -593,12 +621,18 @@ impl<'a> FnCx<'a> {
         self.push(out, span, ir::StmtKind::Print(op, ty));
       }
       Ty::Error => {}
+      Ty::Unit => self.err(
+        arg.expr.span,
+        "`print` needs a value, but this call returns none",
+      ),
+      // Anything else is printed as its `str` gives it, found as `==`
+      // finds `eq`.
       _ => {
-        let msg = format!(
-          "`print` takes a number, a bool or a `String`, found `{}`",
-          self.name(&ty)
-        );
-        self.err(arg.expr.span, msg);
+        if let Some(text) =
+          self.operator_call("`print`", "str", Ty::Str, vec![op], &ty, arg.expr.span, out)
+        {
+          self.push(out, span, ir::StmtKind::Print(text, Ty::Str));
+        }
       }
     }
     (Operand::Bool(false), Ty::Unit)
@@ -624,7 +658,8 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    let Some(equal) = self.operator_call(op, "eq", Ty::Bool, l, r, ty, span, out) else {
+    let what = format!("`{}`", op.symbol());
+    let Some(equal) = self.operator_call(&what, "eq", Ty::Bool, vec![l, r], ty, span, out) else {
       return bad();
     };
     if op == BinOp::Ne {
@@ -646,7 +681,10 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     let order = Ty::Enum(self.g.order, Vec::new());
-    let Some(result) = self.operator_call(op, "compare", order.clone(), l, r, ty, span, out) else {
+    let what = format!("`{}`", op.symbol());
+    let Some(result) =
+      self.operator_call(&what, "compare", order.clone(), vec![l, r], ty, span, out)
+    else {
       return bad();
     };
     let Operand::Local(local) = result else {
@@ -674,15 +712,16 @@ impl<'a> FnCx<'a> {
   }
 
   /// The call to the function `name` that an operator on `ty` means:
-  /// `eq` for `==` and `compare` for `<`. Reports why there is none.
+  /// `eq` for `==`, `compare` for `<` and `str` for `print`. Each of the
+  /// arguments has the type `ty`. Reports why there is none, naming the
+  /// operator as `what`.
   #[allow(clippy::too_many_arguments)]
   fn operator_call(
     &mut self,
-    op: BinOp,
+    what: &str,
     name: &str,
     ret: Ty,
-    l: Operand,
-    r: Operand,
+    args: Vec<Operand>,
     ty: &Ty,
     span: Span,
     out: &mut Vec<ir::Stmt>,
@@ -690,9 +729,16 @@ impl<'a> FnCx<'a> {
     let g = self.g;
     let shown = self.name(ty);
     let shown_ret = self.name(&ret);
-    let wanted = format!("fn {name}(a: {shown}, b: {shown}): {shown_ret}");
-    let want = vec![ty.clone(), ty.clone()];
-    let args = vec![ir::Arg::Value(l), ir::Arg::Value(r)];
+    let arity = args.len();
+    let names: &[&str] = if arity == 1 { &["x"] } else { &["a", "b"] };
+    let params = names
+      .iter()
+      .map(|p| format!("{p}: {shown}"))
+      .collect::<Vec<_>>()
+      .join(", ");
+    let wanted = format!("fn {name}({params}): {shown_ret}");
+    let want = vec![ty.clone(); arity];
+    let args: Vec<_> = args.into_iter().map(ir::Arg::Value).collect();
     let required = |args| Rvalue::Required {
       name: name.to_string(),
       params: want.clone(),
@@ -703,7 +749,7 @@ impl<'a> FnCx<'a> {
       Some(Found::Required(req)) => {
         let self_arg = [ty.clone()];
         let params = &req.sig.params;
-        let fits = params.len() == 2
+        let fits = params.len() == arity
           && params
             .iter()
             .all(|p| !p.is_mut && p.ty.subst(&self_arg) == *ty)
@@ -731,7 +777,7 @@ impl<'a> FnCx<'a> {
         if let Err(why) = derivable(g, self.bounds, name, ty, &mut open) {
           self.err(
             span,
-            format!("`{}` cannot be applied to `{shown}`: {why}", op.symbol()),
+            format!("{what} cannot be applied to `{shown}`: {why}"),
           );
           return None;
         }
@@ -739,9 +785,13 @@ impl<'a> FnCx<'a> {
       }
       None => {
         let fix = if matches!(ty, Ty::Param(..)) {
-          let bound = if name == "eq" { "Eq" } else { "Ord" };
+          let bound = match name {
+            "eq" => "Eq",
+            "str" => "Str",
+            _ => "Ord",
+          };
           format!("give `{shown}` a bound that requires `{name}`, such as `{shown}: {bound}`")
-        } else if !ty.is_declared() {
+        } else if !ty.is_declared() || g.tt.pkg_of(ty) == PRELUDE_PKG {
           // A program cannot give a built-in type a function the
           // compiler calls.
           format!("it has no `{name}`")
@@ -750,15 +800,14 @@ impl<'a> FnCx<'a> {
         };
         self.err(
           span,
-          format!("`{}` cannot be applied to `{shown}`; {fix}", op.symbol()),
+          format!("{what} cannot be applied to `{shown}`; {fix}"),
         );
         return None;
       }
     };
     let Some(rv) = rv else {
       let msg = format!(
-        "`{}` needs `{wanted}`, but the `{name}` for `{shown}` has a different signature",
-        op.symbol()
+        "{what} needs `{wanted}`, but the `{name}` for `{shown}` has a different signature"
       );
       self.err(span, msg);
       return None;

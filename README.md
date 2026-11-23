@@ -151,7 +151,7 @@ let row = [0; WIDTH]
 - Its value can use numbers, `true` and `false`, other constants, operators and `as`. It cannot call a function or use a variable.
 - Constants can use each other in any order. One that is defined in terms of itself is an error.
 - What would trap in a running program is a compile error in a constant: overflow, division by zero, and a conversion that does not fit. A float constant must be finite.
-- A constant can be used wherever a value can, including the first value of a [global](#globals). It is also the one name that can appear in an array length, in a type such as `[u8; CELLS]` and in a literal such as `[0; WIDTH]`. A length can be any integer type.
+- A constant can be used wherever a value can, including the first value of a [global](#globals). It is also the one name that can appear in the length of a fixed array, in a type such as `[u8; CELLS]` and in a literal such as `let row: [u8; WIDTH] = [0; WIDTH]`. A length can be any integer type.
 - A local variable of the same name hides a constant. A constant cannot have the name of a function or a global.
 
 ### Functions and borrowing
@@ -267,9 +267,10 @@ let last = w.pop()          // Option<i64>
 ```
 
 - A `[...]` or `[x; n]` literal is a `Vec` unless the context requires a fixed array, such as an annotation, a field or a parameter of that type. An empty `[]` always needs a required type.
+- In a `[x; n]` that is a `Vec`, `n` can be any integer worked out when the program runs, as in `[-1; cells.len]`. A negative one traps, as `n as usize` would. A fixed array's length is a [constant](#constants).
 - A `Vec`'s functions are in the standard library's package `vec`, in [`src/std/vec/vec.pithy`](src/std/vec/vec.pithy). A method call finds them through the type, with no import: `v.push(x)`. With `import "vec"`, a file can also write `vec.push(mut v, x)`. A plain `push(mut v, x)` does not reach them; see [Packages](#packages).
 - `v.push(x)` appends, and `v.pop()` removes the last element and returns it as an `Option`.
-- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
+- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
@@ -300,7 +301,7 @@ print("width is " + width.str())    // width is 40
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s as Vec<u8>` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
-- `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way.
+- `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
 - A `String`'s functions are in the standard library's package `string`, in [`src/std/string/string.pithy`](src/std/string/string.pithy). As for a `Vec`, a method call `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
 - `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
 - `string` has these functions on text, all counting in bytes:
@@ -869,7 +870,17 @@ Inference flows from the context into an expression and never from later code:
 
 ### Built-ins
 
-- `print(x)` prints a number, a bool or a `String`, followed by a newline.
+- `print(x)` prints a number, a bool or a `String`, followed by a newline. Any other value is printed as its `str` gives it:
+
+  ```
+  fn str(p: Point): String {
+      return "(" + p.x.str() + ", " + p.y.str() + ")"
+  }
+
+  print(Point { x: 1, y: 2 })     // (1, 2)
+  ```
+
+  The `str` is found as `==` finds `eq`: in the package of the type, or through a bound. The prelude's trait `Str` requires `fn str(x: Self): String`, which the numbers, `bool` and `String` meet, so `T: Str` allows `print` on a `T`. A built-in type such as `Vec` or `Option` has no `str`, so it cannot be printed.
 - `str(x)` gives the text of a number or a `bool`; see [String](#string). It is in [`src/std/prelude.pithy`](src/std/prelude.pithy), with `shared`, `weak` and `upgrade`.
 - The functions of `Vec`, `String` and `Map` are in the packages `vec`, `string` and `map`; see [Vec](#vec), [String](#string) and [Map](#map). Most are written in Pithy. A function declared with no body, such as `push`, `pop`, `get`, `has`, `remove` and `parse_int`, is one the compiler implements. A program can define functions with these names for its own types, and a trait can require them.
 - `eq` and `hash` exist for most types, and `compare` for many; see [Equality and hashing](#equality-and-hashing) and [Ordering](#ordering).

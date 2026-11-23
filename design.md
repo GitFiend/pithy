@@ -631,7 +631,7 @@ A type in one package can hold a type of another that holds the first. Boxing is
 
 | Now | After |
 | --- | --- |
-| The prelude: `Option`, `Eq`, `Hash`, `Drop`, `push`, `pop`, `get`, `has`, `remove`, `shared`, `weak`, `upgrade` | Stays in the prelude, which needs no import |
+| The prelude: `Option`, `Eq`, `Hash`, `Ord`, `Str`, `Drop`, `push`, `pop`, `get`, `has`, `remove`, `shared`, `weak`, `upgrade` | Stays in the prelude, which needs no import |
 | `Result`, from the library | Moves to the prelude |
 | `args`, `env`, `exit`, the file functions, `read_line`, `write_stdout`, `write_stderr`, `eprint`, `OsError` | `os`: `os.args()`, `os.read_file(path)`, `os.exists(path)`, `os.Error` |
 | `unix_time_ns`, `monotonic_ns`, `sleep_ms` | `time`: `time.now_ns()`, `time.monotonic_ns()`, `time.sleep_ms(ms)` |

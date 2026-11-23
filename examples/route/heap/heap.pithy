@@ -22,7 +22,7 @@ pub fn push<T: Ord>(mut h: Heap<T>, x: T) {
         if h.items[parent] <= h.items[i] {
             break
         }
-        swap(mut h.items, i, parent)
+        h.items.swap(i, parent)
         i = parent
     }
 }
@@ -48,14 +48,8 @@ pub fn pop<T: Ord>(mut h: Heap<T>): Option<T> {
         if least == i {
             break
         }
-        swap(mut h.items, i, least)
+        h.items.swap(i, least)
         i = least
     }
     return Option.Some(top)
-}
-
-fn swap<T>(mut v: Vec<T>, i: i64, j: i64) {
-    let x = v[i]
-    v[i] = v[j]
-    v[j] = x
 }

@@ -12,13 +12,16 @@
 //! - Passing a local as a call argument lends it and changes nothing. The
 //!   same goes for the `String` appended to another, whose bytes are copied,
 //!   and for a key that is looked up in a `Map`.
+//! - A temporary that copies a value out of a place only to lend it to one
+//!   call shares the place's count instead of taking one: nothing can
+//!   change the place before the call returns. See `lent_temps`.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
 //! - A pointer into a place counts as a use of the local the place starts
 //!   from. That local can be a temporary holding a `Shared`, which is then
 //!   kept, and its box stays locked, until the pointer's last use.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::take;
 
 use crate::ir::*;
@@ -95,6 +98,8 @@ impl Cx {
         last.insert(*id, i);
       }
     }
+
+    let lent = self.lent_temps(&stmts, &counts, &last);
 
     self.frames.push(Frame {
       owned: Vec::new(),
@@ -179,6 +184,7 @@ impl Cx {
       ends_in_exit = leaves(&stmt);
 
       let declared = match &stmt.kind {
+        StmtKind::Let(id, _) if lent.contains(id) => None,
         StmtKind::Let(id, rv) if self.managed[*id] => {
           Some((*id, matches!(rv, Rvalue::Read(_) | Rvalue::Global(_))))
         }
@@ -232,6 +238,81 @@ impl Cx {
       }
     }
     out
+  }
+}
+
+impl Cx {
+  /// The temporaries of the block that copy a value out of a place only to
+  /// lend it to one call, which need no count of their own because the
+  /// place keeps the value alive until the call returns. That holds when:
+  ///
+  /// - the place is a field, element, payload or entry of a local, and not
+  ///   in a box, where a `Shared` could be changed through another handle,
+  ///   nor reached through a pointer, nor a fallback for a missing key;
+  /// - the temporary's one use is as an argument of a call, later in the
+  ///   same block;
+  /// - the call does not mention the local the place starts from, which a
+  ///   `mut` argument or a closure that uses it would; a function can
+  ///   reach a local in no other way;
+  /// - the statements in between only read other values out of that local;
+  /// - that local still holds its value when the call runs.
+  fn lent_temps(
+    &self,
+    stmts: &[Stmt],
+    counts: &[HashMap<LocalId, usize>],
+    last: &HashMap<LocalId, usize>,
+  ) -> HashSet<LocalId> {
+    let mut lent = HashSet::new();
+    for (i, stmt) in stmts.iter().enumerate() {
+      let StmtKind::Let(id, Rvalue::Read(place)) = &stmt.kind else {
+        continue;
+      };
+      let root = place.local;
+      let plain = place
+        .proj
+        .iter()
+        .all(|p| !matches!(p, Proj::Deref | Proj::KeyOr(..)));
+      if !self.managed[*id]
+        || self.is_var[*id]
+        || root == *id
+        || !plain
+        || self.closures.contains_key(&root)
+      {
+        continue;
+      }
+      let Some(&j) = last.get(id) else { continue };
+      if j <= i || counts[j].get(id) != Some(&1) || counts[j].contains_key(&root) {
+        continue;
+      }
+      let args = match &stmts[j].kind {
+        StmtKind::Let(_, Rvalue::Call(_, _, args) | Rvalue::CallValue(_, args))
+        | StmtKind::Eval(Rvalue::Call(_, _, args) | Rvalue::CallValue(_, args)) => args,
+        _ => continue,
+      };
+      if !args
+        .iter()
+        .any(|a| matches!(a, Arg::Value(Operand::Local(l)) if l == id))
+      {
+        continue;
+      }
+      // A temporary of this block is dropped after its last use, which
+      // must not come before the call.
+      let declared_here = stmts[..i]
+        .iter()
+        .any(|s| matches!(s.kind, StmtKind::Let(l, _) | StmtKind::Declare(l) if l == root));
+      if declared_here && !self.is_var[root] && last.get(&root).is_none_or(|&l| l <= j) {
+        continue;
+      }
+      let quiet = (i + 1..j).all(|k| {
+        !counts[k].contains_key(id)
+          && (!counts[k].contains_key(&root)
+            || matches!(stmts[k].kind, StmtKind::Let(_, Rvalue::Read(_))))
+      });
+      if quiet {
+        lent.insert(*id);
+      }
+    }
+    lent
   }
 }
 
@@ -360,7 +441,6 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
     | Rvalue::Neg(op, _)
     | Rvalue::Not(op)
     | Rvalue::Repeat(op, _)
-    | Rvalue::VecRepeat(op, _)
     | Rvalue::RcNew(op)
     | Rvalue::SharedNew(op)
     | Rvalue::WeakNew(op)
@@ -371,7 +451,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
     | Rvalue::ToStr(op, _)
     | Rvalue::ParseInt(op)
     | Rvalue::ParseFloat(op) => count_operand(op, c),
-    Rvalue::PtrOffset(a, b) | Rvalue::PtrToVec(a, b) => {
+    Rvalue::PtrOffset(a, b) | Rvalue::PtrToVec(a, b) | Rvalue::VecRepeat(a, b) => {
       count_operand(a, c);
       count_operand(b, c);
     }

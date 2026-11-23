@@ -72,7 +72,7 @@ fn main(args: Vec<String>): i32 {
             drawn.cells[i] = '*'
         }
     }
-    os.write_stdout(drawn.str())
+    print(drawn)
     print("steps: " + (route.cells.len - 1).str() + ", cost: " + route.cost.str())
     return 0
 }
@@ -147,12 +147,8 @@ fn neighbours(g: Grid, i: i64): Vec<i64> {
 // Dijkstra's algorithm: the cheapest route from `start` to `end`, or `None`
 // when walls cut them off.
 fn cheapest(g: Grid, start: i64, end: i64): Option<Route> {
-    var best: Vec<i64> = [] // the least known cost of each cell, or -1
-    var from: Vec<i64> = [] // the cell before it on that route
-    for _ of 0..g.cells.len {
-        best.push(-1)
-        from.push(-1)
-    }
+    var best = [-1; g.cells.len] // the least known cost of each cell, or -1
+    var from = [-1; g.cells.len] // the cell before it on that route
     var open: heap.Heap<Step> = heap.new()
     best[start] = 0
     open.push(Step { cost: 0, at: start })
@@ -188,13 +184,13 @@ fn cheapest(g: Grid, start: i64, end: i64): Option<Route> {
     return Option.Some(Route { cells: path, cost: best[end] })
 }
 
+// The rows of the map, one to a line. `print` uses this.
 fn str(g: Grid): String {
-    var out = ""
+    var rows: Vec<String> = []
     for y of 0..g.height {
-        out += g.cells.slice(y * g.width, (y + 1) * g.width) as String
-        out += "\n"
+        rows.push(g.cells.slice(y * g.width, (y + 1) * g.width) as String)
     }
-    return out
+    return rows.join("\n")
 }
 
 // stdin: S..#....

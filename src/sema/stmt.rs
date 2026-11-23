@@ -69,13 +69,14 @@ impl<'a> FnCx<'a> {
           ExprKind::Try(inner) => call(inner),
           _ => call(e),
         };
-        if !used && !self.value_tails.contains(&e.span) {
+        let (_, ty) = self.expr(e, None, out);
+        // An expression with an error has been reported already.
+        if !used && !self.value_tails.contains(&e.span) && ty != Ty::Error {
           self.err(
             e.span,
             "this expression is not used; only calls can be statements",
           );
         }
-        self.expr(e, None, out);
       }
       StmtKind::If { cond, then, els } => {
         let (c, ty) = self.expr(cond, Some(&Ty::Bool), out);

@@ -24,6 +24,13 @@ fn main() {
     print(show(v))                              // expect: 7 2 1 3 9
     v.sort()
     print(show(v))                              // expect: 1 2 3 7 9
+    v.swap(0, 4)
+    v.swap(2, 2)
+    print(show(v))                              // expect: 9 2 3 7 1
+    var words = ["a", "b"]
+    let kept = words
+    words.swap(0, 1)
+    print(words[0] + kept[0])                   // expect: ba
 
     // Equal elements keep their order.
     var people: Vec<Person> = [

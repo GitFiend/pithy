@@ -96,6 +96,21 @@ fn main() {
     print(rows[0].len)              // expect: 3
     print(rows[2].len)              // expect: 2
 
+    // The length of a `Vec` can be worked out when the program runs, and
+    // can be any integer type.
+    var best = [-1; zeros.len]
+    best[0] = 4
+    print(best[0] + best[4])        // expect: 3
+    let count: u8 = 2
+    var names = ["ab"; count]
+    names[1] += "c"
+    print(names[0] + names[1])      // expect: ababc
+    let none = ["x"; zeros.len - 5]
+    print(none.len)                 // expect: 0
+    var table = [[0; count]; zeros.len - 2]
+    table[2][1] = 9
+    print(table.len * 10 + table[2][1] + table[1][1])     // expect: 39
+
     // A literal passed to a generic `Vec<T>` parameter is a `Vec`.
     print(first_or([7, 8], 0))      // expect: 7
 

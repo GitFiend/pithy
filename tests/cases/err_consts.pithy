@@ -34,6 +34,6 @@ fn main() {
     A = 5                           // error: cannot assign to this place: `A` is a constant
     A += 1                          // error: 35:5: error: cannot assign to this place: `A` is a constant
     let n = 3
-    let a = [0; n]                  // error: 37:17: error: this must be known when the program is compiled
+    let a: [i64; 2] = [0; n]        // error: 37:27: error: this must be known when the program is compiled
     let b: u64 = A                // error: expected `u64`, found `i64`
 }

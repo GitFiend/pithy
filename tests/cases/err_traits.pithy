@@ -83,4 +83,16 @@ fn main() {
     print(area(1))                                  // error: there is no function `area` for a first argument of type `i64`
     print(hash())                                   // error: `hash` is chosen by the type of its first argument, so it needs one
     print(eq(1, true))                              // error: expected `i64`, found `bool`
+    print(Wordy { n: 1 })                           // error: `print` cannot be applied to `Wordy`; define `fn str(x: Wordy): String` to allow it
+    print(Mute { n: 1 })                            // error: `print` needs `fn str(x: Mute): String`, but the `str` for `Mute` has a different signature
+    print(nothing())                                // error: `print` needs a value, but this call returns none
 }
+
+struct Wordy { n: i64 }
+struct Mute { n: i64 }
+
+fn str(m: Mute): i64 {
+    return m.n
+}
+
+fn nothing() {}
