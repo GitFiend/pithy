@@ -116,9 +116,7 @@ pub(super) fn block_names(b: &Block, out: &mut Vec<String>) {
         scrutinee, arms, ..
       } => {
         expr_names(scrutinee, out);
-        for arm in arms {
-          block_names(&arm.body, out);
-        }
+        arms_names(arms, out);
       }
       StmtKind::Return(value) => {
         if let Some(value) = value {
@@ -180,10 +178,17 @@ pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
       scrutinee, arms, ..
     } => {
       expr_names(scrutinee, out);
-      for arm in arms {
-        block_names(&arm.body, out);
-      }
+      arms_names(arms, out);
     }
+  }
+}
+
+fn arms_names(arms: &[Arm], out: &mut Vec<String>) {
+  for arm in arms {
+    if let Some(guard) = &arm.guard {
+      expr_names(guard, out);
+    }
+    block_names(&arm.body, out);
   }
 }
 

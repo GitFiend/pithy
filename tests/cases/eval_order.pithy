@@ -13,6 +13,23 @@ fn set(mut slot: i64, value: i64) {
     slot = value
 }
 
+var log: String = "a"
+
+fn shout(mut s: String): String {
+    s += "!"
+    return "b"
+}
+
+fn log_more(): String {
+    log += "!"
+    return "b"
+}
+
+fn twice(f: fn()) {
+    f()
+    f()
+}
+
 fn main() {
     var x = 1
     print(x + bump(mut x))              // expect: 12
@@ -44,4 +61,18 @@ fn main() {
     if true || bump(mut calls) > 0 {
         print(calls)                    // expect: 0
     }
+
+    // `s += t` reads `s` before `t`, even when `t` changes it: through a
+    // `mut` argument, a closure, a global or a `Shared`.
+    var s = "a"
+    s += shout(mut s)
+    print(s)                            // expect: ab
+    var u = "a"
+    u += sub(0, 0).str() + if true { twice(fn() { u += "!" }); "b" } else { "c" }
+    print(u)                            // expect: a0b
+    log += log_more()
+    print(log)                          // expect: ab
+    let boxed = shared("a")
+    boxed.value += shout(mut boxed.value)
+    print(boxed.value)                  // expect: ab
 }

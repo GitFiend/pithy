@@ -46,6 +46,14 @@ fn fold<T, A>(v: Vec<T>, start: A, f: fn(A, T): A): A {
     return acc
 }
 
+// Adds to `v`, for a guard to call.
+fn grow(mut v: Vec<i64>): bool {
+    for i of 0..100 {
+        v.push(i)
+    }
+    return false
+}
+
 fn count_where<K: Eq + Hash, V>(m: Map<K, V>, f: fn(K, V): bool): i64 {
     var n = 0
     for k, v of m {
@@ -141,4 +149,17 @@ fn main() {
     }
     let Option.Some(b) = best else { return }
     print(b)                        // expect: 4
+
+    // A guard that changes a variable counts as a use of it, so `each`
+    // goes through a copy of `v` as it was.
+    var v = [1, 2, 3]
+    var seen = 0
+    each(v, fn(x) {
+        match x {
+            _ if grow(mut v) => {}
+            _ => seen += 1
+        }
+    })
+    print(seen)                     // expect: 3
+    print(v.len)                    // expect: 303
 }

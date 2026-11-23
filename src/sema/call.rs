@@ -132,7 +132,13 @@ impl<'a> FnCx<'a> {
         // A function in the package of the receiver's type may fit.
         lowered_recv = Some(pi);
       } else {
-        self.err(callee.span, format!("unknown function `{name}`"));
+        let msg = match ty {
+          Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Array(..) if name == "len" => {
+            "`len` is a field, not a function: write it without `()`".to_string()
+          }
+          _ => format!("unknown function `{name}`"),
+        };
+        self.err(callee.span, msg);
         return bad();
       }
     }

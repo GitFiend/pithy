@@ -81,7 +81,7 @@ A program exits with the status `main` returns, or 0. One that traps prints `tra
 
 ## The language so far
 
-[`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc.pithy) counts words, and [`calc`](examples/calc.pithy) parses and evaluates arithmetic. Each program in [`tests/cases`](tests/cases) exercises one area.
+[`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc.pithy) counts words, [`calc`](examples/calc.pithy) parses and evaluates arithmetic, and [`route`](examples/route) finds the cheapest path across a map, with a priority queue in a package of its own. Each program in [`tests/cases`](tests/cases) exercises one area.
 
 ### Declarations
 

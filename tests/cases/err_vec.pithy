@@ -28,4 +28,5 @@ fn main() {
     let n: u32 = v.len                  // error: expected `u32`, found `i64`
     let o: Option<bool> = v.pop()       // error: expected `Vec<bool>`, found `Vec<i64>`
     let q: Vec = [1]                    // error: `Vec` takes 1 type argument(s), but 0 were given
+    let r = v.len()                     // error: `len` is a field, not a function
 }

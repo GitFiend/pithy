@@ -473,9 +473,15 @@ impl<'a> FnCx<'a> {
         }
       }
       // `s += t` on a `String` grows the buffer in place when `s` is its
-      // only owner. If `t` calls a function, the general form below is
-      // used, which reads `s` before the call as the order requires.
-      Some(BinOp::Add) if pi.ty == Ty::Str && !has_call(value) => {
+      // only owner. Reading `s` after `t` gives the same result unless `t`
+      // can change `s`. A call can reach a local only through a `mut`
+      // argument or a closure, both of which name it, but it can reach a
+      // global or a `Shared` without naming it. Otherwise the general form
+      // below reads `s` first, as the order requires, at the cost of a
+      // copy of the buffer.
+      Some(BinOp::Add)
+        if pi.ty == Ty::Str && (!has_call(value) || self.cannot_change(&pi, value)) =>
+      {
         let (v, vty) = self.expr(value, Some(&pi.ty), out);
         self.expect(&vty, &pi.ty, value.span);
         if vty == Ty::Str {
@@ -504,6 +510,20 @@ impl<'a> FnCx<'a> {
         self.push(out, span, ir::StmtKind::Assign(place, result));
       }
     }
+  }
+
+  /// Whether evaluating `value` certainly leaves the place alone: it is
+  /// rooted in a local variable that `value` never names.
+  fn cannot_change(&self, pi: &PlaceInfo, value: &Expr) -> bool {
+    let Some((_, name)) = &pi.var else {
+      return false;
+    };
+    if pi.shared {
+      return false;
+    }
+    let mut names = Vec::new();
+    expr_names(value, &mut names);
+    !names.contains(name)
   }
 
   /// `let Pattern = value else { ... }`: the bindings are copies, so they

@@ -1,0 +1,61 @@
+// A priority queue: `pop` takes out the least element, by `compare`.
+// A binary heap kept in a `Vec`, where the children of the element at `i`
+// are at `2i + 1` and `2i + 2`.
+
+pub struct Heap<T> {
+    items: Vec<T>
+}
+
+pub fn new<T>(): Heap<T> {
+    return Heap { items: [] }
+}
+
+pub fn is_empty<T>(h: Heap<T>): bool {
+    return h.items.len == 0
+}
+
+pub fn push<T: Ord>(mut h: Heap<T>, x: T) {
+    h.items.push(x)
+    var i = h.items.len - 1
+    while i > 0 {
+        let parent = (i - 1) / 2
+        if h.items[parent] <= h.items[i] {
+            break
+        }
+        swap(mut h.items, i, parent)
+        i = parent
+    }
+}
+
+pub fn pop<T: Ord>(mut h: Heap<T>): Option<T> {
+    let last = try h.items.pop()
+    if h.items.len == 0 {
+        return Option.Some(last)
+    }
+    let top = h.items[0]
+    h.items[0] = last
+    var i = 0
+    while true {
+        let left = 2 * i + 1
+        let right = left + 1
+        var least = i
+        if left < h.items.len && h.items[left] < h.items[least] {
+            least = left
+        }
+        if right < h.items.len && h.items[right] < h.items[least] {
+            least = right
+        }
+        if least == i {
+            break
+        }
+        swap(mut h.items, i, least)
+        i = least
+    }
+    return Option.Some(top)
+}
+
+fn swap<T>(mut v: Vec<T>, i: i64, j: i64) {
+    let x = v[i]
+    v[i] = v[j]
+    v[j] = x
+}
