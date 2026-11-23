@@ -8,14 +8,6 @@ fn shout(mut s: String) {
     s += "!"
 }
 
-fn repeat(s: String, n: i64): String {
-    var out = ""
-    for i of 0..n {
-        out += s
-    }
-    return out
-}
-
 fn first<T>(v: Vec<T>, fallback: T): T {
     for x of v { return x }
     return fallback
@@ -76,8 +68,8 @@ fn main() {
         grown += "ab"
     }
     print(grown.len)                    // expect: 2000
-    print(repeat("xy", 3))              // expect: xyxyxy
-    print(repeat("xy", 0).len)          // expect: 0
+    print("xy".repeat(3))               // expect: xyxyxy
+    print("xy".repeat(0).len)           // expect: 0
 
     // Equality compares the bytes.
     print(a + b == "abcd")              // expect: true

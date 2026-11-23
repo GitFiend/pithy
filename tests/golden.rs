@@ -2,7 +2,8 @@
 //! and each directory, whose `.pithy` files are one program. Expectations are comments
 //! in the source, read from a directory's files in name order:
 //!
-//! - `// expect: <text>` — one line of standard output, in order.
+//! - `// expect: <text>` — one line of standard output, in order. Spaces
+//!   after the first one are part of the line.
 //! - `// trap: <text>` — the program must trap with a message containing the text.
 //! - `// error: <text>` — compilation must fail with a diagnostic containing the text.
 //! - `// link: <inputs>` — C files, next to the case, and flags such as `-lm`
@@ -21,6 +22,15 @@ use std::{fs, thread};
 fn expectations<'a>(src: &'a str, marker: &str) -> Vec<&'a str> {
     src.lines()
         .filter_map(|line| line.split_once(marker).map(|(_, text)| text.trim()))
+        .collect()
+}
+
+/// Lines of output or input, which keep their leading spaces: only the one
+/// space after the marker is dropped.
+fn lines<'a>(src: &'a str, marker: &str) -> Vec<&'a str> {
+    src.lines()
+        .filter_map(|line| line.split_once(marker))
+        .map(|(_, text)| text.strip_prefix(' ').unwrap_or(text).trim_end())
         .collect()
 }
 
@@ -74,7 +84,7 @@ fn run_case(path: &Path) -> Result<(), String> {
         .join("\n");
     let errors = expectations(&src, "// error:");
     let traps = expectations(&src, "// trap:");
-    let expected_out: String = expectations(&src, "// expect:")
+    let expected_out: String = lines(&src, "// expect:")
         .iter()
         .map(|l| format!("{l}\n"))
         .collect();
@@ -150,7 +160,7 @@ fn run_case(path: &Path) -> Result<(), String> {
         ));
     }
 
-    let stdin: String = expectations(&src, "// stdin:")
+    let stdin: String = lines(&src, "// stdin:")
         .iter()
         .map(|l| format!("{l}\n"))
         .collect();

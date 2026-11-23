@@ -158,3 +158,12 @@ pub fn replace(s: String, old: String, new: String): String {
     }
     return out
 }
+
+// `s` written `n` times in a row.
+pub fn repeat(s: String, n: i64): String {
+    var out = ""
+    for i of 0..n {
+        out += s
+    }
+    return out
+}

@@ -81,7 +81,7 @@ A program exits with the status `main` returns, or 0. One that traps prints `tra
 
 ## The language so far
 
-[`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file, and each program in [`tests/cases`](tests/cases) exercises one area.
+[`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc.pithy) counts words, and [`calc`](examples/calc.pithy) parses and evaluates arithmetic. Each program in [`tests/cases`](tests/cases) exercises one area.
 
 ### Declarations
 
@@ -291,6 +291,7 @@ print("width is " + width.str())    // width is 40
   | `s.contains(sub)`, `s.starts_with(p)`, `s.ends_with(p)` | A `bool`. |
   | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
   | `s.replace(old, new)` | `s` with each `old` replaced. |
+  | `s.repeat(n)` | `s` written `n` times in a row. |
   | `parts.join(sep)` | The `String`s of a `Vec` with `sep` between them. This one takes a `Vec`, so it is `vec`'s. |
 
   A range out of bounds traps as indexing does, and so does a `slice` that cuts a character in two. Such a trap names the line in `<std>/string.pithy`, not the caller's.
@@ -873,12 +874,12 @@ The test runner compiles every program in `tests/cases` and `examples`, each a `
 
 | Comment | Meaning |
 | --- | --- |
-| `// expect: <text>` | The next line of standard output. |
+| `// expect: <text>` | The next line of standard output. Spaces after the first one after the colon are part of the line. |
 | `// trap: <text>` | The program traps on this line, in this file, with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
 | `// error: <text>` | Compilation fails with a diagnostic containing this text. |
 | `// link: <inputs>` | C files next to the program, and flags such as `-lm`, to compile and link with it. |
 | `// args: <words>` | Command-line arguments for the program. |
-| `// stdin: <text>` | The next line of standard input. |
+| `// stdin: <text>` | The next line of standard input, with its spaces kept as for `// expect:`. |
 | `// status: <n>` | The exit status the program must end with, instead of 0. |
 
 A directory case with a `pithy.mod` is a project, and its subdirectories are its packages.
