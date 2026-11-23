@@ -22,6 +22,15 @@ pub(super) fn exits(b: &Block, loop_exits: bool) -> bool {
     }
 }
 
+/// The last line of a body, when it is an expression: what someone used to
+/// Rust would expect to be its value.
+pub(super) fn tail_expr(b: &Block) -> Option<&Expr> {
+    match b.stmts.last().map(|s| &s.kind) {
+        Some(StmtKind::Expr(e)) => Some(e),
+        _ => None,
+    }
+}
+
 /// A numeric literal expression, which has no type of its own until its
 /// context supplies one.
 pub(super) fn is_untyped(e: &Expr) -> bool {
@@ -340,6 +349,10 @@ pub(super) struct FnCx<'a> {
     /// How many `unsafe` blocks enclose the code being checked, counting
     /// the body of an `unsafe fn` as one.
     pub(super) unsafe_depth: u32,
+    /// The last line of each function or closure body that must give a
+    /// value, when it is an expression. A missing `return` is reported
+    /// there, instead of the expression as unused.
+    pub(super) value_tails: Vec<Span>,
 }
 
 pub(super) fn bad() -> (Operand, Ty) {
@@ -380,6 +393,7 @@ impl<'a> FnCx<'a> {
             map_keys: Vec::new(),
             into_shared: false,
             unsafe_depth: 0,
+            value_tails: Vec::new(),
         }
     }
 

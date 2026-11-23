@@ -71,7 +71,7 @@ impl<'a> FnCx<'a> {
                     ExprKind::Try(inner) => call(inner),
                     _ => call(e),
                 };
-                if !used {
+                if !used && !self.value_tails.contains(&e.span) {
                     self.err(
                         e.span,
                         "this expression is not used; only calls can be statements",
@@ -510,89 +510,8 @@ impl<'a> FnCx<'a> {
         }
     }
 
-    /// Checks a variant pattern against an enum and returns the variant index
-    /// and its bindings.
-    pub(super) fn variant_pattern<'p>(
-        &mut self,
-        pat: &'p Pattern,
-        eid: usize,
-    ) -> Option<(usize, &'p [Option<Ident>])> {
-        let PatKind::Variant {
-            enum_name,
-            variant,
-            bindings,
-        } = &pat.kind
-        else {
-            return None;
-        };
-        let def = &self.g.tt.enums[eid];
-        let named = self.g.find(&self.g.types, enum_name.span, &enum_name.name);
-        if !matches!(named, Some(TypeDef::Enum(id)) if id == eid) {
-            let msg = format!(
-                "this pattern is for `{}`, but the value is a `{}`",
-                enum_name.name, def.name
-            );
-            self.err(enum_name.span, msg);
-            return None;
-        }
-        let Some(idx) = def.variants.iter().position(|v| v.name == variant.name) else {
-            self.err(
-                variant.span,
-                format!("enum `{}` has no variant `{}`", def.name, variant.name),
-            );
-            return None;
-        };
-        let arity = def.variants[idx].payload.len();
-        if bindings.len() != arity {
-            let msg = format!(
-                "`{}.{}` holds {} value(s), but the pattern binds {}",
-                def.name,
-                variant.name,
-                arity,
-                bindings.len()
-            );
-            self.err(pat.span, msg);
-            return None;
-        }
-        Some((idx, bindings))
-    }
-
-    /// Copies the payload fields of `place` into new variables in the current
-    /// scope, or makes the variables the fields themselves if `kind` is
-    /// `MatchMut`. `enum_ty` is the type of the place.
-    pub(super) fn bind_payload(
-        &mut self,
-        place: &Place,
-        enum_ty: &Ty,
-        variant: usize,
-        bindings: &[Option<Ident>],
-        kind: VarKind,
-        out: &mut Vec<ir::Stmt>,
-    ) {
-        let Ty::Enum(eid, args) = enum_ty else { return };
-        let g = self.g;
-        for (field, binding) in bindings.iter().enumerate() {
-            let Some(binding) = binding else { continue };
-            let ty = g.tt.enums[*eid].variants[variant].payload[field].subst(args);
-            let mut src = place.clone();
-            src.proj.push(Proj::Payload { variant, field });
-            let ty = match ty {
-                Ty::Rc(inner) => {
-                    src.proj.push(Proj::Deref);
-                    (*inner).clone()
-                }
-                ty => ty,
-            };
-            let id = self.declare(binding, ty, kind);
-            let stmt = if kind.by_ref() {
-                ir::StmtKind::Borrow(id, src)
-            } else {
-                ir::StmtKind::Let(id, Rvalue::Read(src))
-            };
-            self.push(out, binding.span, stmt);
-        }
-    }
-
+    /// `let Pattern = value else { ... }`: the bindings are copies, so they
+    /// stay valid if the value is changed later.
     pub(super) fn let_else(
         &mut self,
         pat: &Pattern,
@@ -611,35 +530,31 @@ impl<'a> FnCx<'a> {
                 "the `else` block of a pattern binding must end with `return`, `break` or `continue`",
             );
         }
+        let kind = if mutable { VarKind::Var } else { VarKind::Let };
         let Some(mut pi) = self.temp_place(op, ty, init.span, out) else {
+            let p = self.check_pattern(pat, &Ty::Error);
+            self.pattern_bind(
+                &p,
+                &Place {
+                    local: 0,
+                    proj: Vec::new(),
+                },
+                &Ty::Error,
+                kind,
+                out,
+            );
             return;
         };
         unbox(&mut pi);
-        let (place, ty) = (pi.place, pi.ty);
-        let Ty::Enum(eid, _) = &ty else {
-            let msg = format!(
-                "a pattern binding needs an enum value, found `{}`",
-                self.name(&ty)
+        let p = self.check_pattern(pat, &pi.ty);
+        if let Some(hit) = self.pattern_test(&p, &pi.place, &pi.ty, span, out) {
+            self.push(
+                out,
+                span,
+                ir::StmtKind::If(Operand::Local(hit), Vec::new(), else_ir),
             );
-            self.err(init.span, msg);
-            return;
-        };
-        let Some((variant, bindings)) = self.variant_pattern(pat, *eid) else {
-            return;
-        };
-        let tag_ty = Ty::Int(IntTy::U32);
-        let tag = self.temp(out, tag_ty.clone(), Rvalue::Tag(place.clone()), span);
-        let wanted = Operand::Int(variant as i128, IntTy::U32);
-        let differs = self.temp(
-            out,
-            Ty::Bool,
-            Rvalue::Bin(BinOp::Ne, tag, wanted, tag_ty),
-            span,
-        );
-        self.push(out, span, ir::StmtKind::If(differs, else_ir, Vec::new()));
-        // The bindings are copies, so they stay valid if `init` is changed later.
-        let kind = if mutable { VarKind::Var } else { VarKind::Let };
-        self.bind_payload(&place, &ty, variant, bindings, kind, out);
+        }
+        self.pattern_bind(&p, &pi.place, &pi.ty, kind, out);
     }
 
     /// `if c { a } else { b }` used as a value.
@@ -786,11 +701,15 @@ impl<'a> FnCx<'a> {
         }
     }
 
-    /// `match` copies each payload value into its binding and borrows the
-    /// scrutinee for the arms, so they cannot change it. `match mut` makes
-    /// each binding the payload value itself. An arm that binds one borrows
-    /// the scrutinee mutably and cannot use it in any other way; an arm that
-    /// binds nothing can, for example to assign another variant.
+    /// `match` copies each value a pattern binds and borrows the scrutinee
+    /// for the arms, so they cannot change it. `match mut` makes each binding
+    /// the value itself. An arm that binds one borrows the scrutinee mutably
+    /// and cannot use it in any other way; an arm that binds nothing can, for
+    /// example to assign another variant.
+    ///
+    /// When every arm is a variant whose values are bound to names or `_`,
+    /// the `match` is a `switch` on the tag. Otherwise it is a chain: each
+    /// arm's tests, then its guard, and the next arm if they fail.
     pub(super) fn match_stmt(
         &mut self,
         scrutinee: &Expr,
@@ -800,24 +719,29 @@ impl<'a> FnCx<'a> {
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) {
-        if arms
-            .iter()
-            .any(|a| matches!(a.pat.kind, PatKind::Literal(_)))
-        {
-            return self.match_literals(scrutinee, is_mut, arms, value, span, out);
-        }
         let Some(mut pi) = self.lower_place(scrutinee, false, out) else {
             return;
         };
         unbox(&mut pi);
-        let eid = match &pi.ty {
-            Ty::Enum(eid, _) => *eid,
-            other => {
-                let msg = format!("`match` needs an enum value, found `{}`", self.name(other));
-                self.err(scrutinee.span, msg);
-                return;
-            }
-        };
+        if is_mut && !matches!(pi.ty, Ty::Enum(..) | Ty::Error) {
+            let msg = format!(
+                "`match mut` needs an enum value, found `{}`",
+                self.name(&pi.ty)
+            );
+            self.err(scrutinee.span, msg);
+        }
+        let is_mut = is_mut && matches!(pi.ty, Ty::Enum(..));
+        let pats: Vec<Pat> = arms
+            .iter()
+            .map(|a| self.check_pattern(&a.pat, &pi.ty))
+            .collect();
+        let coverage: Vec<(Pat, &Pattern, bool)> = arms
+            .iter()
+            .zip(&pats)
+            .map(|(a, p)| (p.clone(), &a.pat, a.guard.is_some()))
+            .collect();
+        self.check_coverage(&coverage, &pi.ty, false, span);
+
         // Arm bindings borrow the scrutinee, so it may not change inside the arms.
         if is_mut {
             self.check_writable(&pi, scrutinee.span, "mutably borrow");
@@ -827,42 +751,72 @@ impl<'a> FnCx<'a> {
             self.frozen.push((pi.path.clone(), "match"));
         }
         let place = self.steady(&pi, is_mut, scrutinee.span, out);
-        let binding_kind = if is_mut {
+        let kind = if is_mut {
             VarKind::MatchMut
         } else {
             VarKind::MatchBinding
         };
-        let tag = self.temp(out, Ty::Int(IntTy::U32), Rvalue::Tag(place.clone()), span);
-        let g = self.g;
-        let def = &g.tt.enums[eid];
-        let mut seen = vec![false; def.variants.len()];
-        let mut arms_ir = Vec::new();
-        let mut default = None;
-        for arm in arms {
-            if default.is_some() {
-                self.err(
-                    arm.pat.span,
-                    "this arm is unreachable: it follows a `_` arm",
+        let flat = matches!(pi.ty, Ty::Enum(..))
+            && arms.iter().zip(&pats).all(|(a, p)| {
+                a.guard.is_none() && (matches!(p, Pat::Any(None)) || p.flat().is_some())
+            });
+        // Each arm: the code of its tests, the local that says whether they
+        // passed, or `None` if the arm takes every value, and its body.
+        let mut tested: Vec<(Vec<ir::Stmt>, Option<LocalId>, Vec<ir::Stmt>)> = Vec::new();
+        let last = arms.len().saturating_sub(1);
+        for (i, (arm, pat)) in arms.iter().zip(&pats).enumerate() {
+            let mut cond_ir = Vec::new();
+            // An exhaustive `match` needs no test for its last arm, which
+            // cannot have a guard: the arms before would cover every value.
+            let mut cond = if flat || (i == last && arm.guard.is_none()) {
+                None
+            } else {
+                self.pattern_test(pat, &place, &pi.ty, arm.pat.span, &mut cond_ir)
+            };
+            if let Some(guard) = &arm.guard {
+                // The guard sees copies of the bindings, and cannot change
+                // the scrutinee.
+                let mut guard_ir = Vec::new();
+                self.scopes.push(HashMap::new());
+                self.pattern_bind(pat, &place, &pi.ty, VarKind::MatchBinding, &mut guard_ir);
+                let freezes_guard = is_mut && pi.var.is_some();
+                if freezes_guard {
+                    self.frozen.push((pi.path.clone(), "match"));
+                }
+                let (g, gty) = self.expr(guard, Some(&Ty::Bool), &mut guard_ir);
+                self.expect(&gty, &Ty::Bool, guard.span);
+                if freezes_guard {
+                    self.frozen.pop();
+                }
+                self.scopes.pop();
+                let r = match cond {
+                    Some(r) => r,
+                    None => {
+                        let r = self.new_local(None, Ty::Bool, None);
+                        self.push(
+                            &mut cond_ir,
+                            guard.span,
+                            ir::StmtKind::Let(r, Rvalue::Use(Operand::Bool(true))),
+                        );
+                        r
+                    }
+                };
+                let target = Place {
+                    local: r,
+                    proj: Vec::new(),
+                };
+                self.push(&mut guard_ir, guard.span, ir::StmtKind::Assign(target, g));
+                self.push(
+                    &mut cond_ir,
+                    guard.span,
+                    ir::StmtKind::If(Operand::Local(r), guard_ir, Vec::new()),
                 );
+                cond = Some(r);
             }
             let mut body = Vec::new();
             self.scopes.push(HashMap::new());
-            let mut variant = None;
-            let mut locks = false;
-            if let PatKind::Variant { .. } = arm.pat.kind
-                && let Some((idx, bindings)) = self.variant_pattern(&arm.pat, eid)
-            {
-                if seen[idx] {
-                    self.err(
-                        arm.pat.span,
-                        "this arm is unreachable: the variant is already matched",
-                    );
-                }
-                seen[idx] = true;
-                self.bind_payload(&place, &pi.ty, idx, bindings, binding_kind, &mut body);
-                variant = Some(idx);
-                locks = is_mut && pi.var.is_some() && bindings.iter().any(Option::is_some);
-            }
+            self.pattern_bind(pat, &place, &pi.ty, kind, &mut body);
+            let locks = is_mut && pi.var.is_some() && pat.binds();
             if locks {
                 self.locked.push((pi.path.clone(), "`match mut` arm"));
             }
@@ -874,252 +828,50 @@ impl<'a> FnCx<'a> {
                 self.locked.pop();
             }
             self.scopes.pop();
-            match (&arm.pat.kind, variant) {
-                (PatKind::Wildcard, _) => default = default.or(Some(body)),
-                (_, Some(idx)) => arms_ir.push((idx, body)),
-                _ => {}
-            }
+            tested.push((cond_ir, cond, body));
         }
         if freezes {
             self.frozen.pop();
         }
-        if default.is_none() && seen.contains(&false) {
-            let missing: Vec<String> = def
-                .variants
-                .iter()
-                .zip(&seen)
-                .filter(|(_, seen)| !**seen)
-                .map(|(v, _)| format!("`{}.{}`", def.name, v.name))
-                .collect();
-            self.err(
-                span,
-                format!("`match` does not cover {}", missing.join(", ")),
-            );
-        }
-        self.push(
-            out,
-            span,
-            ir::StmtKind::Switch {
-                tag,
-                arms: arms_ir,
-                default,
-            },
-        );
-    }
 
-    /// A `match` whose patterns are literals and constants, on an integer, a
-    /// `bool` or a `String`. It is a chain of `==` tests, one arm after
-    /// another, ending in the `_` arm.
-    fn match_literals(
-        &mut self,
-        scrutinee: &Expr,
-        is_mut: bool,
-        arms: &[Arm],
-        mut value: Option<&mut ValueTarget>,
-        span: Span,
-        out: &mut Vec<ir::Stmt>,
-    ) {
-        if is_mut {
-            self.err(
-                scrutinee.span,
-                "`match mut` needs an enum value; a literal pattern binds nothing to change",
-            );
-        }
-        let (op, ty) = self.expr(scrutinee, None, out);
-        let valid = match &ty {
-            Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Error => true,
-            Ty::Float(_) => {
-                self.err(
-                    scrutinee.span,
-                    "a float cannot be matched against literals, since `NaN` equals nothing; compare it with `<` and `==`",
-                );
-                false
-            }
-            other => {
-                let msg = format!(
-                    "a literal pattern needs an integer, a `bool` or a `String`, found `{}`",
-                    self.name(other)
-                );
-                self.err(scrutinee.span, msg);
-                false
-            }
-        };
-        // The value is tested once per pattern, so it is kept in a local.
-        let subject = match op {
-            Operand::Local(_) => op,
-            other => self.temp(out, ty.clone(), Rvalue::Use(other), span),
-        };
-        let mut seen: Vec<LiteralKey> = Vec::new();
-        let mut tests: Vec<(Vec<ir::Stmt>, Operand, Vec<ir::Stmt>)> = Vec::new();
-        let mut default = None;
-        for arm in arms {
-            if default.is_some() {
-                self.err(
-                    arm.pat.span,
-                    "this arm is unreachable: it follows a `_` arm",
-                );
-            }
-            let mut cond_ir = Vec::new();
-            let mut cond = None;
-            match &arm.pat.kind {
-                PatKind::Wildcard => {}
-                PatKind::Variant { .. } => {
-                    if valid && ty != Ty::Error {
-                        let msg = format!(
-                            "this pattern is for an enum, but the value is a `{}`",
-                            self.name(&ty)
-                        );
-                        self.err(arm.pat.span, msg);
+        if flat {
+            let tag = self.temp(out, Ty::Int(IntTy::U32), Rvalue::Tag(place.clone()), span);
+            let mut arms_ir: Vec<(usize, Vec<ir::Stmt>)> = Vec::new();
+            let mut default = None;
+            for (pat, (_, _, body)) in pats.iter().zip(tested) {
+                match pat.flat() {
+                    Some((idx, _)) if !arms_ir.iter().any(|(i, _)| *i == idx) => {
+                        arms_ir.push((idx, body))
                     }
+                    Some(_) => {}
+                    None => default = default.or(Some(body)),
                 }
-                PatKind::Literal(alts) if valid && ty != Ty::Error => {
-                    for alt in alts {
-                        // After the first, a pattern is tested only if none
-                        // before it matched.
-                        let mut alt_ir = Vec::new();
-                        let Some((lit, key)) = self.pattern_literal(alt, &ty, &mut alt_ir) else {
-                            continue;
-                        };
-                        if seen.contains(&key) {
-                            self.err(
-                                alt.span,
-                                "this pattern is unreachable: the value is already matched",
-                            );
-                        }
-                        seen.push(key);
-                        let (hit, _) = self.bin_result(
-                            BinOp::Eq,
-                            subject.clone(),
-                            &ty,
-                            lit,
-                            &ty,
-                            alt.span,
-                            &mut alt_ir,
-                        );
-                        match cond {
-                            None => {
-                                cond_ir.append(&mut alt_ir);
-                                let id = self.new_local(None, Ty::Bool, None);
-                                self.push(
-                                    &mut cond_ir,
-                                    alt.span,
-                                    ir::StmtKind::Let(id, Rvalue::Use(hit)),
-                                );
-                                cond = Some(id);
-                            }
-                            Some(id) => {
-                                let place = Place {
-                                    local: id,
-                                    proj: Vec::new(),
-                                };
-                                self.push(&mut alt_ir, alt.span, ir::StmtKind::Assign(place, hit));
-                                self.push(
-                                    &mut cond_ir,
-                                    alt.span,
-                                    ir::StmtKind::If(Operand::Local(id), Vec::new(), alt_ir),
-                                );
-                            }
-                        }
-                    }
-                }
-                PatKind::Literal(_) => {}
             }
-            let mut body = Vec::new();
-            match value.as_deref_mut() {
-                Some(target) => self.value_block(&arm.body, target, &mut body),
-                None => self.block(&arm.body, &mut body),
-            }
-            match (&arm.pat.kind, cond) {
-                (PatKind::Wildcard, _) => default = default.or(Some(body)),
-                (_, Some(id)) => tests.push((cond_ir, Operand::Local(id), body)),
-                _ => {}
-            }
-        }
-        // `true` and `false` together need no `_`: the last arm is the `else`.
-        let complete = ty == Ty::Bool
-            && seen.contains(&LiteralKey::Bool(true))
-            && seen.contains(&LiteralKey::Bool(false));
-        if default.is_none() && complete {
-            default = tests.pop().map(|(_, _, body)| body);
-        }
-        if default.is_none() && valid && ty != Ty::Error {
-            let msg = format!(
-                "`match` on a `{}` needs a `_` arm for the values no pattern names",
-                self.name(&ty)
+            self.push(
+                out,
+                span,
+                ir::StmtKind::Switch {
+                    tag,
+                    arms: arms_ir,
+                    default,
+                },
             );
-            self.err(span, msg);
+            return;
         }
-        let mut chain = default.unwrap_or_default();
-        for (mut cond_ir, cond, body) in tests.into_iter().rev() {
-            self.push(&mut cond_ir, span, ir::StmtKind::If(cond, body, chain));
+        let mut chain = Vec::new();
+        for (mut cond_ir, cond, body) in tested.into_iter().rev() {
+            match cond {
+                Some(hit) => self.push(
+                    &mut cond_ir,
+                    span,
+                    ir::StmtKind::If(Operand::Local(hit), body, chain),
+                ),
+                None => cond_ir.extend(body),
+            }
             chain = cond_ir;
         }
         self.push(out, span, ir::StmtKind::Block(chain));
     }
 
-    /// One alternative of a literal pattern, lowered against the type of the
-    /// value, with what tells it apart from the others.
-    fn pattern_literal(
-        &mut self,
-        alt: &Expr,
-        ty: &Ty,
-        out: &mut Vec<ir::Stmt>,
-    ) -> Option<(Operand, LiteralKey)> {
-        let shape_ok = match &alt.kind {
-            ExprKind::Int(_)
-            | ExprKind::Char(_)
-            | ExprKind::Str(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Name(_) => true,
-            ExprKind::Unary(UnOp::Neg, inner) => {
-                matches!(inner.kind, ExprKind::Int(_) | ExprKind::Float(_))
-            }
-            _ => false,
-        };
-        if !shape_ok {
-            self.err(
-                alt.span,
-                "a pattern is a literal, a constant, `_` or an enum variant",
-            );
-            return None;
-        }
-        let (op, got) = self.expr(alt, Some(ty), out);
-        if got == Ty::Error {
-            return None;
-        }
-        if got != *ty {
-            self.expect(&got, ty, alt.span);
-            return None;
-        }
-        let key = match (&alt.kind, &op) {
-            (ExprKind::Str(text), _) => LiteralKey::Str(text.clone()),
-            (_, Operand::Int(v, _)) => LiteralKey::Int(*v),
-            (_, Operand::Bool(b)) => LiteralKey::Bool(*b),
-            _ => {
-                let name = match &alt.kind {
-                    ExprKind::Name(n) => format!("`{n}`"),
-                    _ => "this".to_string(),
-                };
-                self.err(
-                    alt.span,
-                    format!(
-                        "{name} is a variable, not a constant; a pattern can only name a `const`"
-                    ),
-                );
-                return None;
-            }
-        };
-        Some((op, key))
-    }
-
     // ---- expressions ----
-}
-
-/// What a literal pattern matches, to find one that repeats another.
-#[derive(PartialEq)]
-pub(super) enum LiteralKey {
-    Int(i128),
-    Bool(bool),
-    Str(String),
 }

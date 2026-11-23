@@ -102,6 +102,7 @@ var frames: i64 = 0
 
 - A program is a file or a directory of files; see [Packages](#packages). Declarations can appear in any order, and execution starts at `fn main()`.
 - Function parameters and return types are always written. A function with no return type returns nothing.
+- A function or closure gives its value with `return`. Its last line is not its value, as it is for a branch of an `if` or a `match`.
 - A `const` is a [constant](#constants), and a `var` outside any function is a [global](#globals).
 - Statements end at the end of the line; `;` also works.
 
@@ -202,24 +203,39 @@ match shape {
 }
 
 match mut shape {
-    Shape.Circle(_, r) => { r *= 2 }
-    _ => { shape = Shape.Empty }
+    Shape.Circle(_, r) => r *= 2
+    _ => shape = Shape.Empty
 }
 
 match command {
-    "quit" | "exit" => { ... }
-    "help" => { ... }
+    "quit" | "exit" => return
+    "help" => print(usage())
     _ => { ... }
+}
+
+match token {
+    Option.Some(Token.Op('+' | '-')) => { ... }
+    Option.Some(Token.Num(n)) if n < 0 => { ... }
+    Option.Some(_) => { ... }
+    Option.None => { ... }
 }
 
 let Shape.Circle(centre, r) = shape else { return 0 }
 ```
 
-- `match` works on enums and must cover every variant or have a `_` arm. The names in a pattern are read-only copies of the values the variant holds, and the matched value cannot be changed inside the arms.
-- `match` also works on an integer, a `bool` or a `String`, with patterns that are literals, such as `42`, `-1`, `'a'`, `"quit"` and `true`, or the names of [constants](#constants). `|` between patterns matches any of them. A name alone is always a constant, never a new variable. The arms are tried in order, and a `_` arm is required unless the arms name both `true` and `false`. A pattern that repeats an earlier one is an error. Floats cannot be matched, since `NaN` equals nothing.
+- An arm of a `match` is a block, or one statement on the same line: an expression, an assignment, `return`, `break` or `continue`. A declaration needs braces.
+- A pattern is one of these:
+  - `_`, which matches anything.
+  - A variant with a pattern for each value it holds, such as `Shape.Circle(_, r)` or `Option.Some(Token.Num(0))`. Inside its parentheses, a name binds the value there. A name that a constant has is an error there, so that a pattern never means two things; compare with a constant in a guard instead.
+  - A literal, `42`, `-1`, `'a'`, `"quit"`, `true` or `false`, for an integer, a `bool` or a `String`. Floats cannot be matched, since `NaN` equals nothing.
+  - A constant's name, alone at the top of an arm: `LIMIT => ...`. It is never a new variable, as it would be in Rust, so `other => ...` is an error that points to `_`.
+  - Patterns with `|` between them, which match when any of them does: `'+' | '-'`, `Token.End | Token.Op(')')`. They cannot bind names; give each its own arm.
+- An arm can have a guard, `pattern if condition =>`, and is taken only if the condition holds. The guard sees the names the pattern binds, and cannot change the matched value.
+- The arms are tried in order, and the first that matches is taken. Together they must cover every value, which the compiler checks, naming a value they miss, such as `` `Option.Some(false)` ``. An arm with a guard counts as covering nothing. An arm, or one side of a `|`, that can match nothing the arms before it do not is an error.
+- The names a `match` binds are read-only copies, and the matched value cannot be changed inside the arms.
 - `match mut` makes each name the value itself, so assigning to it changes the matched value, which must be reachable from a `var` or a `mut` parameter. An arm that names a value cannot use the matched value in any other way. An arm that names none can, for example to assign a different variant.
-- `let Pattern = value else { ... }` binds the payload when the value is that variant. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable.
-- An `if` with an `else`, and a `match`, can be used as a value. The last line of the branch that runs is the value, and a branch can instead leave with `return`, `break` or `continue`. An arm that is one expression needs no braces:
+- `let Pattern = value else { ... }` binds the names in the pattern when the value matches it, such as `let Option.Some(Token.Name(name)) = t else { return }`. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable. There is no `if let` or `while let`: `let ... else`, or a `match` with a `_ => {}` arm, does the same.
+- An `if` with an `else`, and a `match`, can be used as a value. The last line of the branch that runs is the value, and a branch can instead leave with `return`, `break` or `continue`:
 
   ```
   let label = if n < 10 { "small" } else { "large" }
@@ -911,7 +927,7 @@ A directory's comments are read from its files in name order. A file with `// er
 | --- | --- |
 | `src/lexer.rs` | Source text to tokens, including where statements end. |
 | `src/parser.rs` | Tokens to the syntax tree in `src/ast.rs`. |
-| `src/sema/` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. `mod.rs` collects the declarations and runs the passes; `decls.rs`, `traits.rs` and `consts.rs` handle types, traits and constants; `fncx.rs` holds the state of the function being checked, and `stmt.rs`, `expr.rs`, `call.rs`, `closure.rs` and `place.rs` check and lower its body. |
+| `src/sema/` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. `mod.rs` collects the declarations and runs the passes; `decls.rs`, `traits.rs` and `consts.rs` handle types, traits and constants; `fncx.rs` holds the state of the function being checked, and `stmt.rs`, `expr.rs`, `call.rs`, `closure.rs` and `place.rs` check and lower its body. `pattern.rs` checks patterns, lowers their tests and bindings, and checks that the arms of a `match` cover every value. |
 | `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. Writes the derived `eq` and `hash`. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |

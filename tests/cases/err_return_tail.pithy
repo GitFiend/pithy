@@ -1,0 +1,17 @@
+// A last line is not a function's value, as it would be in Rust.
+
+fn double(x: i64): i64 {
+    x * 2       // error: function `double` must return a value of type `i64` on every path; its last line is not its value, so write `return` in front of it
+}
+
+fn sorted(v: Vec<i64>): Vec<i64> {
+    var w = v
+    w.sort_by(fn(a, b) { a.compare(b) })    // error: this closure must return a value of type `Order` on every path; its last line is not its value
+    return w
+}
+
+fn main() {
+    let f = fn(x: i64) { x * 2 }    // error: a closure's last line is not its value; write `return` in front of it
+    let g = fn(x: i64) { print(x) }
+    g(1)
+}

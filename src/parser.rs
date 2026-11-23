@@ -776,6 +776,12 @@ impl Parser {
             }
             Tok::While => {
                 self.bump();
+                if *self.peek() == Tok::Let {
+                    return Err(Diag::new(
+                        self.span(),
+                        "there is no `while let`; write `while true { let Pattern = value else { break } ... }`",
+                    ));
+                }
                 let cond = self.head_expr()?;
                 let body = self.block()?;
                 StmtKind::While { cond, body }
@@ -848,7 +854,7 @@ impl Parser {
                 self.bump();
                 if matches!(
                     self.peek(),
-                    Tok::Newline | Tok::Semi | Tok::RBrace | Tok::Eof
+                    Tok::Newline | Tok::Semi | Tok::RBrace | Tok::Comma | Tok::Eof
                 ) {
                     StmtKind::Return(None)
                 } else {
@@ -940,6 +946,12 @@ impl Parser {
 
     fn if_stmt(&mut self) -> PResult<StmtKind> {
         self.expect(Tok::If)?;
+        if *self.peek() == Tok::Let {
+            return Err(Diag::new(
+                self.span(),
+                "there is no `if let`; write `let Pattern = value else { ... }`, or a `match` with a `_ => {}` arm",
+            ));
+        }
         let cond = self.head_expr()?;
         let then = self.block()?;
         // Allow `else` on the line after the closing brace.
@@ -967,7 +979,8 @@ impl Parser {
     }
 
     /// `match mut? scrutinee { pattern => body ... }`. An arm's body is a
-    /// block, or one expression, as in `Shape.Circle(r) => r * r`.
+    /// block, or one statement, as in `Shape.Circle(r) => r * r` or
+    /// `'+' => total += 1`.
     fn match_parts(&mut self) -> PResult<(Expr, bool, Vec<Arm>)> {
         self.expect(Tok::Match)?;
         let is_mut = self.eat(&Tok::Mut);
@@ -981,21 +994,31 @@ impl Parser {
                 break;
             }
             let pat = self.pattern()?;
+            let guard = if self.eat(&Tok::If) {
+                Some(self.expr()?)
+            } else {
+                None
+            };
             self.expect(Tok::FatArrow)?;
+            // A block, or one statement on the line: an expression, an
+            // assignment, `return`, `break` or `continue`.
             let body = if *self.peek() == Tok::LBrace {
                 self.block()?
             } else {
-                let expr = self.expr()?;
-                let span = expr.span;
+                if matches!(self.peek(), Tok::Let | Tok::Var) {
+                    return Err(Diag::new(
+                        self.span(),
+                        "a declaration after `=>` needs braces around the arm: `=> { ... }`",
+                    ));
+                }
+                let stmt = self.stmt()?;
+                let span = stmt.span;
                 Block {
-                    stmts: vec![Stmt {
-                        kind: StmtKind::Expr(expr),
-                        span,
-                    }],
+                    stmts: vec![stmt],
                     span,
                 }
             };
-            arms.push(Arm { pat, body });
+            arms.push(Arm { pat, guard, body });
             if !matches!(self.peek(), Tok::Newline | Tok::Comma | Tok::RBrace) {
                 return self.unexpected("the end of the arm");
             }
@@ -1023,10 +1046,49 @@ impl Parser {
         })
     }
 
+    /// A pattern, with `|` between alternatives.
     fn pattern(&mut self) -> PResult<Pattern> {
+        self.pattern_in(false)
+    }
+
+    /// `nested` is set inside a variant's parentheses, where a name alone
+    /// binds the value. At the top of an arm it names a constant.
+    fn pattern_in(&mut self, nested: bool) -> PResult<Pattern> {
+        let start = self.span();
+        let first = self.single_pattern(nested)?;
+        if *self.peek() != Tok::Pipe {
+            return Ok(first);
+        }
+        let mut alts = vec![first];
+        while self.eat(&Tok::Pipe) {
+            alts.push(self.single_pattern(nested)?);
+        }
+        Ok(Pattern {
+            kind: PatKind::Or(alts),
+            span: self.span_from(start),
+        })
+    }
+
+    fn single_pattern(&mut self, nested: bool) -> PResult<Pattern> {
         let start = self.span();
         if !matches!(self.peek(), Tok::Ident(_)) {
-            return self.literal_pattern(start, None);
+            if !matches!(
+                self.peek(),
+                Tok::Int(_)
+                    | Tok::Char(_)
+                    | Tok::Float(_)
+                    | Tok::Str(_)
+                    | Tok::True
+                    | Tok::False
+                    | Tok::Minus
+            ) {
+                return self.unexpected("a pattern");
+            }
+            let e = self.unary()?;
+            return Ok(Pattern {
+                kind: PatKind::Literal(e),
+                span: self.span_from(start),
+            });
         }
         let first = self.ident("a pattern")?;
         let first = self.qualified(first);
@@ -1036,17 +1098,24 @@ impl Parser {
                 span: first.span,
             });
         }
-        // A name alone is a constant, never a new variable.
         if *self.peek() != Tok::Dot {
-            return self.literal_pattern(start, Some(first));
+            let span = first.span;
+            let kind = if nested && !first.name.contains('.') {
+                PatKind::Bind(first)
+            } else {
+                PatKind::Literal(Expr {
+                    kind: ExprKind::Name(first.name),
+                    span,
+                })
+            };
+            return Ok(Pattern { kind, span });
         }
         self.expect(Tok::Dot)?;
         let variant = self.ident("a variant name")?;
-        let mut bindings = Vec::new();
+        let mut args = Vec::new();
         if self.eat(&Tok::LParen) {
             while !self.eat(&Tok::RParen) {
-                let b = self.ident("a binding name or `_`")?;
-                bindings.push(if b.name == "_" { None } else { Some(b) });
+                args.push(self.pattern_in(true)?);
                 if *self.peek() != Tok::RParen {
                     self.expect(Tok::Comma)?;
                 }
@@ -1056,52 +1125,8 @@ impl Parser {
             kind: PatKind::Variant {
                 enum_name: first,
                 variant,
-                bindings,
+                args,
             },
-            span: self.span_from(start),
-        })
-    }
-
-    /// `'a' | 'b' | LIMIT`, where `first` is a name already read.
-    fn literal_pattern(&mut self, start: Span, mut first: Option<Ident>) -> PResult<Pattern> {
-        let mut alts = Vec::new();
-        loop {
-            let alt = match first.take() {
-                Some(name) => name,
-                None if matches!(self.peek(), Tok::Ident(_)) => {
-                    let name = self.ident("a pattern")?;
-                    self.qualified(name)
-                }
-                None => {
-                    if !matches!(
-                        self.peek(),
-                        Tok::Int(_)
-                            | Tok::Char(_)
-                            | Tok::Float(_)
-                            | Tok::Str(_)
-                            | Tok::True
-                            | Tok::False
-                            | Tok::Minus
-                    ) {
-                        return self.unexpected("a pattern");
-                    }
-                    alts.push(self.unary()?);
-                    if !self.eat(&Tok::Pipe) {
-                        break;
-                    }
-                    continue;
-                }
-            };
-            alts.push(Expr {
-                kind: ExprKind::Name(alt.name),
-                span: alt.span,
-            });
-            if !self.eat(&Tok::Pipe) {
-                break;
-            }
-        }
-        Ok(Pattern {
-            kind: PatKind::Literal(alts),
             span: self.span_from(start),
         })
     }

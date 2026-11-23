@@ -190,17 +190,46 @@ impl<'a> FnCx<'a> {
         }
         let mut body_ir = Vec::new();
         self.push(&mut body_ir, e.span, ir::StmtKind::StackCheck);
+        // A last line that is an expression is meant as the value, unless
+        // it is a call in a closure that may give none.
+        let tail = tail_expr(body).filter(|t| {
+            if self.infer_ret {
+                !matches!(
+                    t.kind,
+                    ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_)
+                )
+            } else {
+                self.ret != Ty::Unit && self.ret != Ty::Error
+            }
+        });
+        if let Some(t) = tail {
+            self.value_tails.push(t.span);
+        }
         self.block(body, &mut body_ir);
         if self.infer_ret {
             // The body has no `return`.
             self.ret = Ty::Unit;
+            if let Some(t) = tail {
+                self.err(
+                    t.span,
+                    "a closure's last line is not its value; write `return` in front of it",
+                );
+            }
         }
         if self.ret != Ty::Unit && self.ret != Ty::Error && !exits(body, false) {
             let msg = format!(
                 "this closure must return a value of type `{}` on every path",
                 self.name(&self.ret)
             );
-            self.err(e.span, msg);
+            match tail {
+                Some(t) => self.err(
+                    t.span,
+                    format!(
+                        "{msg}; its last line is not its value, so write `return` in front of it"
+                    ),
+                ),
+                None => self.err(e.span, msg),
+            }
         }
         let last = self.enclosing.len() - 1;
         self.swap_state(last);

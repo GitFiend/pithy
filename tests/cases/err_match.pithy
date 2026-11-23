@@ -5,7 +5,7 @@ fn reset(mut s: Shape) { s = Shape.Empty }
 
 fn main() {
     var s = Shape.Circle(1)
-    match s {                       // error: 8:5: error: `match` does not cover `Shape.Rect`, `Shape.Empty`
+    match s {                       // error: 8:5: error: `match` does not cover `Shape.Rect(_, _)`, `Shape.Empty`
         Shape.Circle(r) => {
             s = Shape.Empty         // error: `s` is borrowed by the enclosing `match`
             reset(mut s)            // error: 11:23: error: cannot mutably borrow this place: `s` is borrowed
@@ -13,14 +13,11 @@ fn main() {
         }
     }
     match s {
-        Shape.Circle(a, b) => {}    // error: `Shape.Circle` holds 1 value(s), but the pattern binds 2
+        Shape.Circle(a, b) => {}    // error: `Shape.Circle` holds 1 value(s), but the pattern has 2
         Shape.Square => {}          // error: enum `Shape` has no variant `Square`
         Other.A => {}               // error: this pattern is for `Other`, but the value is a `Shape`
         _ => {}
         Shape.Empty => {}           // error: this arm is unreachable: it follows a `_` arm
-    }
-    match 5 {                       // error: `match` needs an enum value, found `i64`
-        _ => {}
     }
     let Shape.Circle(r) = s else {  // error: must end with `return`, `break` or `continue`
         print(0)

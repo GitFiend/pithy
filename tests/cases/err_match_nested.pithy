@@ -1,0 +1,85 @@
+enum Token {
+    Num(i64)
+    Op(u8)
+    End
+}
+
+const LIMIT = 10
+
+fn coverage(t: Option<Token>, b: Option<bool>, r: Result<Option<i64>, String>) {
+    match t {   // error: `match` does not cover `Option.Some(Token.Op(_))`, `Option.Some(Token.End)`
+        Option.Some(Token.Num(_)) => {}
+        Option.None => {}
+    }
+    match b {   // error: `match` does not cover `Option.Some(false)`
+        Option.Some(true) => {}
+        Option.None => {}
+    }
+    match t {   // error: `match` does not cover `Option.Some(Token.Num(_))`
+        Option.Some(Token.Num(0)) => {}
+        Option.Some(Token.Op(_) | Token.End) => {}
+        Option.None => {}
+    }
+    match r {   // error: `match` does not cover `Result.Err(_)`
+        Result.Ok(_) => {}
+        Result.Err("") => {}
+    }
+    // A guarded arm does not count.
+    match b {   // error: `match` does not cover `Option.Some(_)`
+        Option.Some(x) if x => {}
+        Option.None => {}
+    }
+}
+
+fn reachability(t: Option<Token>) {
+    match t {
+        Option.Some(_) => {}
+        Option.Some(Token.Num(1)) => {}     // error: this arm is unreachable: the arms before it match every value it does
+        Option.None => {}
+    }
+    match t {
+        Option.Some(Token.Num(n)) if n > 0 => {}
+        Option.Some(Token.Num(n)) => {}
+        Option.Some(Token.Op(_) | Token.Op('+')) => {}  // error: this pattern is unreachable: the value is already matched
+        _ => {}
+    }
+}
+
+fn names(t: Token, p: Option<Option<i64>>) {
+    match t {
+        Token.Num(LIMIT) => {}      // error: `LIMIT` is a constant, but inside a variant's parentheses a name binds a new variable
+        _ => {}
+    }
+    match p {
+        Option.Some(Option.Some(x)) | Option.None => print(x)  // error: a pattern with `|` cannot bind names
+        _ => {}
+    }
+    match t {
+        Token.Op(c) if c => {}      // error: expected `bool`, found `u8`
+        _ => {}
+    }
+    match t {
+        Token.Num(1.5) => {}        // error: expected `i64`, found `f64`
+        Token.Op("+") => {}         // error: expected `u8`, found `String`
+        _ => {}
+    }
+}
+
+fn floats(x: Option<f64>) {
+    match x {
+        Option.Some(1.5) => {}      // error: a float cannot be matched against a literal
+        _ => {}
+    }
+}
+
+fn main() {}
+
+enum Pair {
+    Two(i64, i64)
+}
+
+fn twice(p: Pair) {
+    match p {
+        Pair.Two(a, a) => {}        // error: `a` is bound twice in this pattern
+    }
+}

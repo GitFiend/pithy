@@ -1,0 +1,144 @@
+// Patterns inside patterns, `|` between any patterns, and guards.
+
+enum Token {
+    Num(f64)
+    Op(u8)
+    Name(String)
+    End
+}
+
+enum Expr {
+    Num(i64)
+    Neg(Expr)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+}
+
+struct Point { x: i64, y: i64 }
+
+enum Shape {
+    Circle(Point, i64)
+    Rect(Point, Point)
+}
+
+fn describe(t: Option<Token>): String {
+    return match t {
+        Option.Some(Token.Op('+') | Token.Op('-')) => "a sign"
+        Option.Some(Token.Op(c)) if c == '*' || c == '/' => "a product"
+        Option.Some(Token.Op(_)) => "another operator"
+        Option.Some(Token.Name("let")) => "a keyword"
+        Option.Some(Token.Name(n)) => "the name " + n
+        Option.Some(Token.Num(n)) if n < 0 => "a negative number"
+        Option.Some(Token.Num(_)) => "a number"
+        Option.Some(Token.End) | Option.None => "the end"
+    }
+}
+
+// Rewrites that look two levels down, through the boxes of a recursive type.
+fn simplify(e: Expr): Expr {
+    return match e {
+        Expr.Neg(Expr.Neg(x)) => simplify(x)
+        Expr.Neg(Expr.Num(n)) => Expr.Num(-n)
+        Expr.Add(Expr.Num(0), x) => simplify(x)
+        Expr.Add(x, Expr.Num(0)) => simplify(x)
+        Expr.Mul(Expr.Num(1), x) => simplify(x)
+        Expr.Mul(Expr.Num(0), _) => Expr.Num(0)
+        Expr.Add(a, b) => Expr.Add(simplify(a), simplify(b))
+        Expr.Mul(a, b) => Expr.Mul(simplify(a), simplify(b))
+        Expr.Neg(x) => Expr.Neg(simplify(x))
+        Expr.Num(n) => Expr.Num(n)
+    }
+}
+
+fn show(e: Expr): String {
+    return match e {
+        Expr.Num(n) if n < 0 => "(" + n.str() + ")"
+        Expr.Num(n) => n.str()
+        Expr.Neg(x) => "-" + show(x)
+        Expr.Add(a, b) => "(" + show(a) + " + " + show(b) + ")"
+        Expr.Mul(a, b) => show(a) + " * " + show(b)
+    }
+}
+
+fn classify(r: Result<Option<i64>, String>): String {
+    match r {
+        Result.Ok(Option.Some(0)) => return "zero"
+        Result.Ok(Option.Some(n)) if n > 100 => return "big"
+        Result.Ok(Option.Some(n)) => return "small " + n.str()
+        Result.Ok(Option.None) => return "nothing"
+        Result.Err("") => return "an unexplained error"
+        Result.Err(e) => return "error: " + e
+    }
+}
+
+fn both(a: bool, b: Option<bool>): String {
+    return match b {
+        Option.Some(true) if a => "both"
+        Option.Some(true) => "only b"
+        Option.Some(false) => "not b"
+        Option.None => "no b"
+    }
+}
+
+fn main() {
+    print(describe(Option.Some(Token.Op('-'))))        // expect: a sign
+    print(describe(Option.Some(Token.Op('/'))))        // expect: a product
+    print(describe(Option.Some(Token.Op('^'))))        // expect: another operator
+    print(describe(Option.Some(Token.Name("let"))))    // expect: a keyword
+    print(describe(Option.Some(Token.Name("x"))))      // expect: the name x
+    print(describe(Option.Some(Token.Num(-2.5))))      // expect: a negative number
+    print(describe(Option.Some(Token.Num(2.5))))       // expect: a number
+    print(describe(Option.Some(Token.End)))            // expect: the end
+    print(describe(Option.None))                       // expect: the end
+
+    let e = Expr.Add(Expr.Num(0), Expr.Mul(Expr.Num(1), Expr.Neg(Expr.Neg(Expr.Add(Expr.Num(2), Expr.Neg(Expr.Num(3)))))))
+    print(show(e))                  // expect: (0 + 1 * --(2 + -3))
+    print(show(simplify(e)))        // expect: (2 + (-3))
+
+    print(classify(Result.Ok(Option.Some(0))))      // expect: zero
+    print(classify(Result.Ok(Option.Some(500))))    // expect: big
+    print(classify(Result.Ok(Option.Some(7))))      // expect: small 7
+    print(classify(Result.Ok(Option.None)))         // expect: nothing
+    print(classify(Result.Err("")))                 // expect: an unexplained error
+    print(classify(Result.Err("disk full")))        // expect: error: disk full
+
+    print(both(true, Option.Some(true)))            // expect: both
+    print(both(false, Option.Some(true)))           // expect: only b
+    print(both(true, Option.Some(false)))           // expect: not b
+    print(both(true, Option.None))                  // expect: no b
+
+    // `let ... else` takes nested patterns too.
+    let found = Option.Some(Token.Name("width"))
+    let Option.Some(Token.Name(name)) = found else { return }
+    print(name)                                     // expect: width
+
+    // `match mut` reaches values inside values, and changes only what matches.
+    let o = Point { x: 0, y: 0 }
+    var shapes = [Option.Some(Shape.Circle(o, 1)), Option.None, Option.Some(Shape.Rect(o, o))]
+    for mut s of shapes {
+        match mut s {
+            Option.Some(Shape.Circle(_, r)) => r += 10
+            Option.Some(Shape.Rect(a, _)) => a.x = 5
+            Option.None => s = Option.Some(Shape.Circle(o, 0))
+        }
+    }
+    let Option.Some(Shape.Circle(_, r)) = shapes[0] else { return }
+    print(r)                                        // expect: 11
+    let Option.Some(Shape.Circle(_, zero)) = shapes[1] else { return }
+    print(zero)                                     // expect: 0
+    let Option.Some(Shape.Rect(a, b)) = shapes[2] else { return }
+    print(a.x + b.x)                                // expect: 5
+
+    // A value in a `Shared` is matched as a copy.
+    let state = shared(Option.Some(Token.Op('*')))
+    match state.value {
+        Option.Some(Token.Op(c)) if c == '*' => state.value = Option.None
+        _ => {}
+    }
+    print(describe(state.value))                    // expect: the end
+
+    let Option.Some(Token.Num(_)) = found else {
+        print("not a number")                       // expect: not a number
+        return
+    }
+}

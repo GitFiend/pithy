@@ -93,7 +93,7 @@ fn tokenize(s: String): Result<Vec<Tok>, Error> {
         let b = s[i]
         let start = i
         match b {
-            ' ' | '\t' => { i += 1 }
+            ' ' | '\t' => i += 1
             '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | '=' => {
                 toks.push(Tok { token: Token.Op(b), at: start + 1 })
                 i += 1
@@ -183,9 +183,9 @@ fn expect(mut p: Parser, op: u8): Result<(), Error> {
 fn expr(mut p: Parser): Result<Expr, Error> {
     var left = try p.term()
     while true {
-        let Token.Op(op) = p.peek() else { break }
-        if op != '+' && op != '-' {
-            break
+        let op = match p.peek() {
+            Token.Op(op) if op == '+' || op == '-' => op
+            _ => break
         }
         p.next()
         left = Expr.Bin(op, left, try p.term())
@@ -196,9 +196,9 @@ fn expr(mut p: Parser): Result<Expr, Error> {
 fn term(mut p: Parser): Result<Expr, Error> {
     var left = try p.unary()
     while true {
-        let Token.Op(op) = p.peek() else { break }
-        if op != '*' && op != '/' {
-            break
+        let op = match p.peek() {
+            Token.Op(op) if op == '*' || op == '/' => op
+            _ => break
         }
         p.next()
         left = Expr.Bin(op, left, try p.unary())
@@ -243,15 +243,13 @@ fn atom(mut p: Parser): Result<Expr, Error> {
             }
             return Result.Ok(Expr.Call(name, args, at))
         }
-        Token.Op(c) => {
-            if c == '(' {
-                p.next()
-                let e = try p.expr()
-                try p.expect(')')
-                return Result.Ok(e)
-            }
+        Token.Op('(') => {
+            p.next()
+            let e = try p.expr()
+            try p.expect(')')
+            return Result.Ok(e)
         }
-        Token.End => {}
+        _ => {}
     }
     return fail(at, "expected a value, found " + describe(p.peek()))
 }
@@ -307,7 +305,7 @@ fn call(name: String, xs: Vec<f64>, at: i64): Result<f64, Error> {
         "sin" => math.sin(x)
         "cos" => math.cos(x)
         "ln" => math.log(x)
-        _ => { return fail(at, "unknown function " + name) }
+        _ => return fail(at, "unknown function " + name)
     })
 }
 

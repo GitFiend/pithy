@@ -264,6 +264,8 @@ pub enum StmtKind {
 #[derive(Debug)]
 pub struct Arm {
     pub pat: Pattern,
+    /// `if cond` after the pattern: the arm is taken only when it holds.
+    pub guard: Option<Expr>,
     pub body: Block,
 }
 
@@ -275,17 +277,21 @@ pub struct Pattern {
 
 #[derive(Debug)]
 pub enum PatKind {
+    /// `_`
     Wildcard,
-    /// `Enum.Variant(a, _, c)`; a `None` binding is `_`.
+    /// A name inside a variant's parentheses, which binds the value there.
+    Bind(Ident),
+    /// `Enum.Variant(p, q)`, with a pattern for each value the variant holds.
     Variant {
         enum_name: Ident,
         variant: Ident,
-        bindings: Vec<Option<Ident>>,
+        args: Vec<Pattern>,
     },
-    /// `'a' | 'b'`: literals or constants, any of which matches. Each is an
-    /// integer, a character, a string, `true` or `false`, a negated integer,
-    /// or a name.
-    Literal(Vec<Expr>),
+    /// A literal or a constant, compared with `==`: an integer, a
+    /// character, a string, `true` or `false`, a negated number, or a name.
+    Literal(Expr),
+    /// `p | q`: any of the alternatives.
+    Or(Vec<Pattern>),
 }
 
 #[derive(Debug)]

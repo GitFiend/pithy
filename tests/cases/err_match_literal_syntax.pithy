@@ -1,7 +1,22 @@
-fn main() {
+fn sum() {
     let x = 3
     match x {
         1 + 1 => print(1)   // error: expected `=>`, found `+`
         _ => {}
     }
+}
+
+fn declare() {
+    match 1 {
+        1 => let y = 2      // error: a declaration after `=>` needs braces around the arm
+        _ => {}
+    }
+}
+
+fn if_let(o: Option<i64>) {
+    if let Option.Some(x) = o { print(x) }      // error: there is no `if let`; write `let Pattern = value else { ... }`
+}
+
+fn while_let(o: Option<i64>) {
+    while let Option.Some(x) = o { print(x) }   // error: there is no `while let`
 }

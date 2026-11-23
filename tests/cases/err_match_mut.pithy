@@ -40,5 +40,5 @@ fn main() {
         }
     }
     var n = 1
-    match mut n { _ => {} }                 // error: `match` needs an enum value, found `i64`
+    match mut n { _ => {} }                 // error: `match mut` needs an enum value, found `i64`
 }

@@ -13,7 +13,7 @@ fn main() {
     }
     match b {
         'a' | 'b' => print(1)
-        'b' => print(2)     // error: this pattern is unreachable: the value is already matched
+        'b' => print(2)     // error: this arm is unreachable: the arms before it match every value it does
         _ => {}
     }
     match b {
@@ -23,7 +23,7 @@ fn main() {
     let n = 5
     var x: i64 = 3
     match x {
-        n => print(1)       // error: `n` is a variable, not a constant
+        n => print(1)       // error: `n` is a variable; a name alone in a pattern is a `const` to compare with
         _ => {}
     }
     match x {
@@ -33,23 +33,23 @@ fn main() {
 }
 
 fn floats(f: f64) {
-    match f {   // error: a float cannot be matched against literals
-        1.0 => print(1)
+    match f {
+        1.0 => print(1)     // error: a float cannot be matched against a literal
         _ => {}
     }
 }
 
 fn structs(p: Point) {
-    match p {   // error: a literal pattern needs an integer, a `bool` or a `String`, found `Point`
-        1 => print(1)
+    match p {
+        1 => print(1)       // error: a literal pattern needs an integer, a `bool` or a `String`, found `Point`
         _ => {}
     }
 }
 
 fn mixed(s: Shape, b: bool) {
-    match s {   // error: a literal pattern needs an integer, a `bool` or a `String`, found `Shape`
+    match s {
         Shape.Circle(r) => print(1)
-        2 => print(2)
+        2 => print(2)       // error: a literal pattern needs an integer, a `bool` or a `String`, found `Shape`
         _ => {}
     }
     match b {
@@ -61,12 +61,19 @@ fn mixed(s: Shape, b: bool) {
         1 => print(1)
         _ => {}
     }
-    match b {   // error: `match` on a `bool` needs a `_` arm
+    match b {   // error: `match` does not cover `false`
         true => print(1)
     }
     match 1 {
         _ => print(1)
         2 => print(2)       // error: this arm is unreachable: it follows a `_` arm
+    }
+}
+
+fn rust_style(x: i64) {
+    match x {
+        1 => print(1)
+        other => print(other)   // error: `other` is not a constant; a name alone in a pattern is a `const` to compare with, and does not bind a new variable. To match any other value, write `_`
     }
 }
 

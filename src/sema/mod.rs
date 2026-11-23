@@ -23,6 +23,7 @@ mod consts;
 mod decls;
 mod expr;
 mod fncx;
+mod pattern;
 mod place;
 mod stmt;
 mod traits;
@@ -31,6 +32,7 @@ use closure::*;
 use consts::*;
 use decls::*;
 use fncx::*;
+use pattern::*;
 use place::*;
 use stmt::*;
 use traits::*;
@@ -1311,14 +1313,25 @@ fn check_func(
     }
     let mut body = Vec::new();
     cx.push(&mut body, f.name.span, ir::StmtKind::StackCheck);
+    let gives = sig.ret != Ty::Unit && sig.ret != Ty::Error;
+    let tail = tail_expr(block).filter(|_| gives);
+    if let Some(t) = tail {
+        cx.value_tails.push(t.span);
+    }
     cx.block(block, &mut body);
-    if sig.ret != Ty::Unit && sig.ret != Ty::Error && !exits(block, false) {
+    if gives && !exits(block, false) {
         let msg = format!(
             "function `{}` must return a value of type `{}` on every path",
             f.name.name,
             g.tt.name(&sig.ret)
         );
-        cx.err(f.name.span, msg);
+        match tail {
+            Some(t) => cx.err(
+                t.span,
+                format!("{msg}; its last line is not its value, so write `return` in front of it"),
+            ),
+            None => cx.err(f.name.span, msg),
+        }
     }
     ir::Func {
         name: g.display(g.pkg_at(f.name.span), &f.name.name),
