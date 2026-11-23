@@ -157,6 +157,9 @@ fn cc(c_source: &str, exe: &Path, sanitize: bool, link: &[String]) -> Result<(),
                 .arg(exe)
                 .arg(&o_path)
                 .args(link)
+                // The C library's maths, which the `math` package uses, is
+                // apart from the rest of it on Linux.
+                .arg("-lm")
                 .args(sanitize_flags)
                 .status();
             match status {

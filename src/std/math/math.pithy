@@ -1,0 +1,163 @@
+// Floating-point functions, over C's <math.h>. Its C side is `math.c`.
+//
+// Each function exists for `f64` and for `f32`, picked by the type of its
+// first argument: `math.sqrt(2.0)` is an `f64`, and `math.sqrt(x)` is an
+// `f32` when `x` is. Like the arithmetic operators on floats, none of them
+// traps: what is out of range gives `inf` or `NaN`.
+
+pub const PI: f64 = 3.141592653589793
+pub const TAU: f64 = 6.283185307179586
+pub const E: f64 = 2.718281828459045
+
+// Positive infinity, which no `const` can hold.
+@name("pithy_math_inf")
+pub extern fn inf(): f64
+
+// A `NaN`, the result of an operation with no answer, such as 0 / 0. It
+// is equal to nothing, itself included.
+@name("pithy_math_nan")
+pub extern fn nan(): f64
+
+// The square root. `NaN` for a number below zero.
+@name("pithy_math_sqrt")
+pub extern fn sqrt(x: f64): f64
+@name("pithy_math_sqrtf")
+pub extern fn sqrt(x: f32): f32
+
+// The cube root.
+@name("pithy_math_cbrt")
+pub extern fn cbrt(x: f64): f64
+@name("pithy_math_cbrtf")
+pub extern fn cbrt(x: f32): f32
+
+// `E` to the power of `x`.
+@name("pithy_math_exp")
+pub extern fn exp(x: f64): f64
+@name("pithy_math_expf")
+pub extern fn exp(x: f32): f32
+
+// The natural logarithm. `-inf` at zero, and `NaN` below it.
+@name("pithy_math_log")
+pub extern fn log(x: f64): f64
+@name("pithy_math_logf")
+pub extern fn log(x: f32): f32
+
+// The logarithm in base 2.
+@name("pithy_math_log2")
+pub extern fn log2(x: f64): f64
+@name("pithy_math_log2f")
+pub extern fn log2(x: f32): f32
+
+// The logarithm in base 10.
+@name("pithy_math_log10")
+pub extern fn log10(x: f64): f64
+@name("pithy_math_log10f")
+pub extern fn log10(x: f32): f32
+
+// The sine of an angle in radians.
+@name("pithy_math_sin")
+pub extern fn sin(x: f64): f64
+@name("pithy_math_sinf")
+pub extern fn sin(x: f32): f32
+
+// The cosine of an angle in radians.
+@name("pithy_math_cos")
+pub extern fn cos(x: f64): f64
+@name("pithy_math_cosf")
+pub extern fn cos(x: f32): f32
+
+// The tangent of an angle in radians.
+@name("pithy_math_tan")
+pub extern fn tan(x: f64): f64
+@name("pithy_math_tanf")
+pub extern fn tan(x: f32): f32
+
+// The angle in radians whose sine is `x`, from `-PI / 2` to `PI / 2`.
+@name("pithy_math_asin")
+pub extern fn asin(x: f64): f64
+@name("pithy_math_asinf")
+pub extern fn asin(x: f32): f32
+
+// The angle in radians whose cosine is `x`, from 0 to `PI`.
+@name("pithy_math_acos")
+pub extern fn acos(x: f64): f64
+@name("pithy_math_acosf")
+pub extern fn acos(x: f32): f32
+
+// The angle in radians whose tangent is `x`, from `-PI / 2` to `PI / 2`.
+@name("pithy_math_atan")
+pub extern fn atan(x: f64): f64
+@name("pithy_math_atanf")
+pub extern fn atan(x: f32): f32
+
+// The greatest whole number not above `x`.
+@name("pithy_math_floor")
+pub extern fn floor(x: f64): f64
+@name("pithy_math_floorf")
+pub extern fn floor(x: f32): f32
+
+// The least whole number not below `x`.
+@name("pithy_math_ceil")
+pub extern fn ceil(x: f64): f64
+@name("pithy_math_ceilf")
+pub extern fn ceil(x: f32): f32
+
+// The nearest whole number, with halves away from zero.
+@name("pithy_math_round")
+pub extern fn round(x: f64): f64
+@name("pithy_math_roundf")
+pub extern fn round(x: f32): f32
+
+// The whole number part, toward zero.
+@name("pithy_math_trunc")
+pub extern fn trunc(x: f64): f64
+@name("pithy_math_truncf")
+pub extern fn trunc(x: f32): f32
+
+// `x` without its sign.
+@name("pithy_math_abs")
+pub extern fn abs(x: f64): f64
+@name("pithy_math_absf")
+pub extern fn abs(x: f32): f32
+
+// `x` to the power of `y`.
+@name("pithy_math_pow")
+pub extern fn pow(x: f64, y: f64): f64
+@name("pithy_math_powf")
+pub extern fn pow(x: f32, y: f32): f32
+
+// The angle in radians from the x axis to the point (`x`, `y`), from `-PI` to `PI`.
+@name("pithy_math_atan2")
+pub extern fn atan2(y: f64, x: f64): f64
+@name("pithy_math_atan2f")
+pub extern fn atan2(y: f32, x: f32): f32
+
+// The length of the vector (`x`, `y`), without overflow in the squares.
+@name("pithy_math_hypot")
+pub extern fn hypot(x: f64, y: f64): f64
+@name("pithy_math_hypotf")
+pub extern fn hypot(x: f32, y: f32): f32
+
+// The lesser of the two. If one is `NaN`, the other.
+@name("pithy_math_min")
+pub extern fn min(a: f64, b: f64): f64
+@name("pithy_math_minf")
+pub extern fn min(a: f32, b: f32): f32
+
+// The greater of the two. If one is `NaN`, the other.
+@name("pithy_math_max")
+pub extern fn max(a: f64, b: f64): f64
+@name("pithy_math_maxf")
+pub extern fn max(a: f32, b: f32): f32
+
+// Whether `x` is `NaN`.
+@name("pithy_math_is_nan")
+pub extern fn is_nan(x: f64): bool
+@name("pithy_math_is_nanf")
+pub extern fn is_nan(x: f32): bool
+
+// Whether `x` is neither infinite nor `NaN`.
+@name("pithy_math_is_finite")
+pub extern fn is_finite(x: f64): bool
+@name("pithy_math_is_finitef")
+pub extern fn is_finite(x: f32): bool

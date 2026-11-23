@@ -1,0 +1,42 @@
+import "math"
+
+const HALF_PI: f32 = (math.PI / 2) as f32
+
+fn main() {
+    print(math.sqrt(16.0))                  // expect: 4
+    print(math.pow(2.0, 10.0))              // expect: 1024
+    print(math.cbrt(27.0))                  // expect: 3
+    print(math.abs(-2.5))                   // expect: 2.5
+    print(math.floor(-1.5))                 // expect: -2
+    print(math.ceil(-1.5))                  // expect: -1
+    print(math.round(2.5))                  // expect: 3
+    print(math.trunc(-2.7))                 // expect: -2
+    print(math.min(3.0, 1.0))               // expect: 1
+    print(math.max(3.0, math.nan()))        // expect: 3
+    print(math.hypot(3.0, 4.0))             // expect: 5
+    print(math.log(math.E))                 // expect: 1
+    print(math.log2(8.0))                   // expect: 3
+    print(math.log10(1000.0))               // expect: 3
+    print(math.exp(0.0))                    // expect: 1
+    print(math.sin(0.0))                    // expect: 0
+    print(math.cos(math.PI))                // expect: -1
+    print(math.atan2(1.0, 1.0) * 4 == math.PI)     // expect: true
+    print(math.TAU == 2 * math.PI)          // expect: true
+
+    // The first argument picks the `f32` functions.
+    let x: f32 = 2.25
+    let root = math.sqrt(x)
+    var check: f32 = root
+    print(check)                            // expect: 1.5
+    print(math.sin(HALF_PI))                // expect: 1
+    print(math.abs(-x))                     // expect: 2.25
+
+    // Nothing traps: what has no answer is `NaN`, and too big is `inf`.
+    let nan = math.sqrt(-1.0)
+    print(math.is_nan(nan))                 // expect: true
+    print(nan == nan)                       // expect: false
+    print(math.inf())                       // expect: inf
+    print(math.is_finite(math.inf()))       // expect: false
+    print(math.is_finite(x))                // expect: true
+    print(math.log(0.0) == -math.inf())     // expect: true
+}

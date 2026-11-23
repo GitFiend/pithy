@@ -282,6 +282,10 @@ pub enum PatKind {
         variant: Ident,
         bindings: Vec<Option<Ident>>,
     },
+    /// `'a' | 'b'`: literals or constants, any of which matches. Each is an
+    /// integer, a character, a string, `true` or `false`, a negated integer,
+    /// or a name.
+    Literal(Vec<Expr>),
 }
 
 #[derive(Debug)]

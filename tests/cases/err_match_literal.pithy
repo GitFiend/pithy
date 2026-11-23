@@ -1,0 +1,75 @@
+struct Point { x: i64, y: i64 }
+
+enum Shape {
+    Circle(f64)
+    Square(f64)
+}
+
+fn main() {
+    let b: u8 = 'a'
+    match b {   // error: `match` on a `u8` needs a `_` arm
+        'a' => print(1)
+        'b' => print(2)
+    }
+    match b {
+        'a' | 'b' => print(1)
+        'b' => print(2)     // error: this pattern is unreachable: the value is already matched
+        _ => {}
+    }
+    match b {
+        300 => print(1)     // error: literal `300` does not fit in `u8`
+        _ => {}
+    }
+    let n = 5
+    var x: i64 = 3
+    match x {
+        n => print(1)       // error: `n` is a variable, not a constant
+        _ => {}
+    }
+    match x {
+        "five" => print(1)  // error: expected `i64`, found `String`
+        _ => {}
+    }
+}
+
+fn floats(f: f64) {
+    match f {   // error: a float cannot be matched against literals
+        1.0 => print(1)
+        _ => {}
+    }
+}
+
+fn structs(p: Point) {
+    match p {   // error: a literal pattern needs an integer, a `bool` or a `String`, found `Point`
+        1 => print(1)
+        _ => {}
+    }
+}
+
+fn mixed(s: Shape, b: bool) {
+    match s {   // error: a literal pattern needs an integer, a `bool` or a `String`, found `Shape`
+        Shape.Circle(r) => print(1)
+        2 => print(2)
+        _ => {}
+    }
+    match b {
+        true => print(1)
+        Shape.Square(_) => print(2)     // error: this pattern is for an enum, but the value is a `bool`
+        _ => {}
+    }
+    match mut x_of(b) { // error: `match mut` needs an enum value
+        1 => print(1)
+        _ => {}
+    }
+    match b {   // error: `match` on a `bool` needs a `_` arm
+        true => print(1)
+    }
+    match 1 {
+        _ => print(1)
+        2 => print(2)       // error: this arm is unreachable: it follows a `_` arm
+    }
+}
+
+fn x_of(b: bool): i64 {
+    return 1
+}

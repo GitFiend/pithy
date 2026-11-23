@@ -6,7 +6,7 @@
 //!   after the first one are part of the line.
 //! - `// trap: <text>` — the program must trap with a message containing the text.
 //! - `// error: <text>` — compilation must fail with a diagnostic containing the text.
-//! - `// link: <inputs>` — C files, next to the case, and flags such as `-lm`
+//! - `// link: <inputs>` — C files, next to the case, and flags such as `-lz`
 //!   to compile and link with it.
 //! - `// args: <words>` — command-line arguments for the program.
 //! - `// stdin: <text>` — one line of standard input, in order.
@@ -150,6 +150,8 @@ fn run_case(path: &Path) -> Result<(), String> {
                     }
                 }),
         )
+        // As `pithy build` does, for the `math` package.
+        .arg("-lm")
         .output()
         .map_err(|e| format!("cannot run cc: {e}"))?;
     if !cc.status.success() {

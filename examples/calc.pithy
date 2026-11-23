@@ -4,10 +4,8 @@
 //     printf 'let r = 2\n2 * pi * r\n' | cargo run -- run examples/calc.pithy
 //     cargo run -- run examples/calc.pithy
 
+import "math"
 import "os"
-
-extern fn sqrt(x: f64): f64
-extern fn pow(x: f64, y: f64): f64
 
 enum Token {
     Num(f64)
@@ -40,7 +38,7 @@ fn fail<T>(at: i64, message: String): Result<T, Error> {
 }
 
 fn main(): i32 {
-    var vars: Map<String, f64> = ["pi": 3.141592653589793, "e": 2.718281828459045]
+    var vars: Map<String, f64> = ["pi": math.PI, "e": math.E]
     var errors = 0
     while true {
         let Option.Some(line) = os.read_line() else { break }
@@ -94,27 +92,31 @@ fn tokenize(s: String): Result<Vec<Tok>, Error> {
     while i < s.len {
         let b = s[i]
         let start = i
-        if b == ' ' || b == '\t' {
-            i += 1
-        } else if digit(b) || b == '.' {
-            while i < s.len && (digit(s[i]) || s[i] == '.') {
+        match b {
+            ' ' | '\t' => { i += 1 }
+            '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | '=' => {
+                toks.push(Tok { token: Token.Op(b), at: start + 1 })
                 i += 1
             }
-            let text = s.slice(start, i)
-            let Option.Some(n) = text.parse_float() else {
-                return fail(start + 1, "bad number " + text)
+            _ => {
+                if digit(b) || b == '.' {
+                    while i < s.len && (digit(s[i]) || s[i] == '.') {
+                        i += 1
+                    }
+                    let text = s.slice(start, i)
+                    let Option.Some(n) = text.parse_float() else {
+                        return fail(start + 1, "bad number " + text)
+                    }
+                    toks.push(Tok { token: Token.Num(n), at: start + 1 })
+                } else if letter(b) {
+                    while i < s.len && (letter(s[i]) || digit(s[i])) {
+                        i += 1
+                    }
+                    toks.push(Tok { token: Token.Name(s.slice(start, i)), at: start + 1 })
+                } else {
+                    return fail(start + 1, "unexpected character")
+                }
             }
-            toks.push(Tok { token: Token.Num(n), at: start + 1 })
-        } else if letter(b) {
-            while i < s.len && (letter(s[i]) || digit(s[i])) {
-                i += 1
-            }
-            toks.push(Tok { token: Token.Name(s.slice(start, i)), at: start + 1 })
-        } else if ("+-*/^(),=" as Vec<u8>).contains(b) {
-            toks.push(Tok { token: Token.Op(b), at: start + 1 })
-            i += 1
-        } else {
-            return fail(start + 1, "unexpected character")
         }
     }
     toks.push(Tok { token: Token.End, at: s.len + 1 })
@@ -267,7 +269,13 @@ fn eval(e: Expr, vars: Map<String, f64>): Result<f64, Error> {
         Expr.Bin(op, a, b) => {
             let x = try eval(a, vars)
             let y = try eval(b, vars)
-            Result.Ok(if op == '+' { x + y } else if op == '-' { x - y } else if op == '*' { x * y } else if op == '/' { x / y } else { pow(x, y) })
+            Result.Ok(match op {
+                '+' => x + y
+                '-' => x - y
+                '*' => x * y
+                '/' => x / y
+                _ => math.pow(x, y)
+            })
         }
         Expr.Call(name, args, at) => {
             var xs: Vec<f64> = []
@@ -280,22 +288,27 @@ fn eval(e: Expr, vars: Map<String, f64>): Result<f64, Error> {
 }
 
 fn call(name: String, xs: Vec<f64>, at: i64): Result<f64, Error> {
-    if name == "sqrt" && xs.len == 1 {
-        return Result.Ok(sqrt(xs[0]))
-    }
-    if name == "abs" && xs.len == 1 {
-        return Result.Ok(if xs[0] < 0 { -xs[0] } else { xs[0] })
-    }
     if (name == "min" || name == "max") && xs.len > 0 {
         var best = xs[0]
         for x of xs {
-            if (name == "min" && x < best) || (name == "max" && x > best) {
-                best = x
-            }
+            best = if name == "min" { math.min(best, x) } else { math.max(best, x) }
         }
         return Result.Ok(best)
     }
-    return fail(at, "no function " + name + " with " + xs.len.str() + " arguments")
+    if xs.len != 1 {
+        return fail(at, "no function " + name + " with " + xs.len.str() + " arguments")
+    }
+    let x = xs[0]
+    return Result.Ok(match name {
+        "sqrt" => math.sqrt(x)
+        "abs" => math.abs(x)
+        "floor" => math.floor(x)
+        "round" => math.round(x)
+        "sin" => math.sin(x)
+        "cos" => math.cos(x)
+        "ln" => math.log(x)
+        _ => { return fail(at, "unknown function " + name) }
+    })
 }
 
 // stdin: 1 + 2 * 3
@@ -305,6 +318,7 @@ fn call(name: String, xs: Vec<f64>, at: i64): Result<f64, Error> {
 // stdin: -2 ^ 2
 // stdin: max(1, r ^ 3, 7) - min(4, abs(-3))
 // stdin: sqrt(16) / 0.5
+// stdin: floor(pi * 100) / 100
 // stdin: 2 ^ 10
 // stdin: 1 / 0
 // stdin: 2 * (3 + )
@@ -318,6 +332,7 @@ fn call(name: String, xs: Vec<f64>, at: i64): Result<f64, Error> {
 // expect: -4
 // expect: 5
 // expect: 8
+// expect: 3.14
 // expect: 1024
 // expect: inf
 // expect: error: expected a value, found ')'
@@ -329,8 +344,7 @@ fn call(name: String, xs: Vec<f64>, at: i64): Result<f64, Error> {
 // expect: error: unexpected character
 // expect:     4 $ 4
 // expect:       ^
-// expect: error: no function half with 1 arguments
+// expect: error: unknown function half
 // expect:     half(3)
 // expect:     ^
 // status: 1
-// link: -lm

@@ -800,6 +800,12 @@ impl<'a> FnCx<'a> {
         span: Span,
         out: &mut Vec<ir::Stmt>,
     ) {
+        if arms
+            .iter()
+            .any(|a| matches!(a.pat.kind, PatKind::Literal(_)))
+        {
+            return self.match_literals(scrutinee, is_mut, arms, value, span, out);
+        }
         let Some(mut pi) = self.lower_place(scrutinee, false, out) else {
             return;
         };
@@ -901,5 +907,219 @@ impl<'a> FnCx<'a> {
         );
     }
 
+    /// A `match` whose patterns are literals and constants, on an integer, a
+    /// `bool` or a `String`. It is a chain of `==` tests, one arm after
+    /// another, ending in the `_` arm.
+    fn match_literals(
+        &mut self,
+        scrutinee: &Expr,
+        is_mut: bool,
+        arms: &[Arm],
+        mut value: Option<&mut ValueTarget>,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) {
+        if is_mut {
+            self.err(
+                scrutinee.span,
+                "`match mut` needs an enum value; a literal pattern binds nothing to change",
+            );
+        }
+        let (op, ty) = self.expr(scrutinee, None, out);
+        let valid = match &ty {
+            Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Error => true,
+            Ty::Float(_) => {
+                self.err(
+                    scrutinee.span,
+                    "a float cannot be matched against literals, since `NaN` equals nothing; compare it with `<` and `==`",
+                );
+                false
+            }
+            other => {
+                let msg = format!(
+                    "a literal pattern needs an integer, a `bool` or a `String`, found `{}`",
+                    self.name(other)
+                );
+                self.err(scrutinee.span, msg);
+                false
+            }
+        };
+        // The value is tested once per pattern, so it is kept in a local.
+        let subject = match op {
+            Operand::Local(_) => op,
+            other => self.temp(out, ty.clone(), Rvalue::Use(other), span),
+        };
+        let mut seen: Vec<LiteralKey> = Vec::new();
+        let mut tests: Vec<(Vec<ir::Stmt>, Operand, Vec<ir::Stmt>)> = Vec::new();
+        let mut default = None;
+        for arm in arms {
+            if default.is_some() {
+                self.err(
+                    arm.pat.span,
+                    "this arm is unreachable: it follows a `_` arm",
+                );
+            }
+            let mut cond_ir = Vec::new();
+            let mut cond = None;
+            match &arm.pat.kind {
+                PatKind::Wildcard => {}
+                PatKind::Variant { .. } => {
+                    if valid && ty != Ty::Error {
+                        let msg = format!(
+                            "this pattern is for an enum, but the value is a `{}`",
+                            self.name(&ty)
+                        );
+                        self.err(arm.pat.span, msg);
+                    }
+                }
+                PatKind::Literal(alts) if valid && ty != Ty::Error => {
+                    for alt in alts {
+                        // After the first, a pattern is tested only if none
+                        // before it matched.
+                        let mut alt_ir = Vec::new();
+                        let Some((lit, key)) = self.pattern_literal(alt, &ty, &mut alt_ir) else {
+                            continue;
+                        };
+                        if seen.contains(&key) {
+                            self.err(
+                                alt.span,
+                                "this pattern is unreachable: the value is already matched",
+                            );
+                        }
+                        seen.push(key);
+                        let (hit, _) = self.bin_result(
+                            BinOp::Eq,
+                            subject.clone(),
+                            &ty,
+                            lit,
+                            &ty,
+                            alt.span,
+                            &mut alt_ir,
+                        );
+                        match cond {
+                            None => {
+                                cond_ir.append(&mut alt_ir);
+                                let id = self.new_local(None, Ty::Bool, None);
+                                self.push(
+                                    &mut cond_ir,
+                                    alt.span,
+                                    ir::StmtKind::Let(id, Rvalue::Use(hit)),
+                                );
+                                cond = Some(id);
+                            }
+                            Some(id) => {
+                                let place = Place {
+                                    local: id,
+                                    proj: Vec::new(),
+                                };
+                                self.push(&mut alt_ir, alt.span, ir::StmtKind::Assign(place, hit));
+                                self.push(
+                                    &mut cond_ir,
+                                    alt.span,
+                                    ir::StmtKind::If(Operand::Local(id), Vec::new(), alt_ir),
+                                );
+                            }
+                        }
+                    }
+                }
+                PatKind::Literal(_) => {}
+            }
+            let mut body = Vec::new();
+            match value.as_deref_mut() {
+                Some(target) => self.value_block(&arm.body, target, &mut body),
+                None => self.block(&arm.body, &mut body),
+            }
+            match (&arm.pat.kind, cond) {
+                (PatKind::Wildcard, _) => default = default.or(Some(body)),
+                (_, Some(id)) => tests.push((cond_ir, Operand::Local(id), body)),
+                _ => {}
+            }
+        }
+        // `true` and `false` together need no `_`: the last arm is the `else`.
+        let complete = ty == Ty::Bool
+            && seen.contains(&LiteralKey::Bool(true))
+            && seen.contains(&LiteralKey::Bool(false));
+        if default.is_none() && complete {
+            default = tests.pop().map(|(_, _, body)| body);
+        }
+        if default.is_none() && valid && ty != Ty::Error {
+            let msg = format!(
+                "`match` on a `{}` needs a `_` arm for the values no pattern names",
+                self.name(&ty)
+            );
+            self.err(span, msg);
+        }
+        let mut chain = default.unwrap_or_default();
+        for (mut cond_ir, cond, body) in tests.into_iter().rev() {
+            self.push(&mut cond_ir, span, ir::StmtKind::If(cond, body, chain));
+            chain = cond_ir;
+        }
+        self.push(out, span, ir::StmtKind::Block(chain));
+    }
+
+    /// One alternative of a literal pattern, lowered against the type of the
+    /// value, with what tells it apart from the others.
+    fn pattern_literal(
+        &mut self,
+        alt: &Expr,
+        ty: &Ty,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Option<(Operand, LiteralKey)> {
+        let shape_ok = match &alt.kind {
+            ExprKind::Int(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Name(_) => true,
+            ExprKind::Unary(UnOp::Neg, inner) => {
+                matches!(inner.kind, ExprKind::Int(_) | ExprKind::Float(_))
+            }
+            _ => false,
+        };
+        if !shape_ok {
+            self.err(
+                alt.span,
+                "a pattern is a literal, a constant, `_` or an enum variant",
+            );
+            return None;
+        }
+        let (op, got) = self.expr(alt, Some(ty), out);
+        if got == Ty::Error {
+            return None;
+        }
+        if got != *ty {
+            self.expect(&got, ty, alt.span);
+            return None;
+        }
+        let key = match (&alt.kind, &op) {
+            (ExprKind::Str(text), _) => LiteralKey::Str(text.clone()),
+            (_, Operand::Int(v, _)) => LiteralKey::Int(*v),
+            (_, Operand::Bool(b)) => LiteralKey::Bool(*b),
+            _ => {
+                let name = match &alt.kind {
+                    ExprKind::Name(n) => format!("`{n}`"),
+                    _ => "this".to_string(),
+                };
+                self.err(
+                    alt.span,
+                    format!(
+                        "{name} is a variable, not a constant; a pattern can only name a `const`"
+                    ),
+                );
+                return None;
+            }
+        };
+        Some((op, key))
+    }
+
     // ---- expressions ----
+}
+
+/// What a literal pattern matches, to find one that repeats another.
+#[derive(PartialEq)]
+pub(super) enum LiteralKey {
+    Int(i128),
+    Bool(bool),
+    Str(String),
 }

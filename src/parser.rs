@@ -1025,6 +1025,9 @@ impl Parser {
 
     fn pattern(&mut self) -> PResult<Pattern> {
         let start = self.span();
+        if !matches!(self.peek(), Tok::Ident(_)) {
+            return self.literal_pattern(start, None);
+        }
         let first = self.ident("a pattern")?;
         let first = self.qualified(first);
         if first.name == "_" {
@@ -1032,6 +1035,10 @@ impl Parser {
                 kind: PatKind::Wildcard,
                 span: first.span,
             });
+        }
+        // A name alone is a constant, never a new variable.
+        if *self.peek() != Tok::Dot {
+            return self.literal_pattern(start, Some(first));
         }
         self.expect(Tok::Dot)?;
         let variant = self.ident("a variant name")?;
@@ -1051,6 +1058,50 @@ impl Parser {
                 variant,
                 bindings,
             },
+            span: self.span_from(start),
+        })
+    }
+
+    /// `'a' | 'b' | LIMIT`, where `first` is a name already read.
+    fn literal_pattern(&mut self, start: Span, mut first: Option<Ident>) -> PResult<Pattern> {
+        let mut alts = Vec::new();
+        loop {
+            let alt = match first.take() {
+                Some(name) => name,
+                None if matches!(self.peek(), Tok::Ident(_)) => {
+                    let name = self.ident("a pattern")?;
+                    self.qualified(name)
+                }
+                None => {
+                    if !matches!(
+                        self.peek(),
+                        Tok::Int(_)
+                            | Tok::Char(_)
+                            | Tok::Float(_)
+                            | Tok::Str(_)
+                            | Tok::True
+                            | Tok::False
+                            | Tok::Minus
+                    ) {
+                        return self.unexpected("a pattern");
+                    }
+                    alts.push(self.unary()?);
+                    if !self.eat(&Tok::Pipe) {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            alts.push(Expr {
+                kind: ExprKind::Name(alt.name),
+                span: alt.span,
+            });
+            if !self.eat(&Tok::Pipe) {
+                break;
+            }
+        }
+        Ok(Pattern {
+            kind: PatKind::Literal(alts),
             span: self.span_from(start),
         })
     }

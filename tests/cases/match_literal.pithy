@@ -1,0 +1,114 @@
+const LIMIT = 10
+const NONE: i32 = -1
+
+fn kind(b: u8): String {
+    return match b {
+        ' ' | '\t' | '\n' => "space"
+        '+' | '-' | '*' | '/' => "operator"
+        '(' => "open"
+        ')' => "close"
+        _ => if b >= '0' && b <= '9' { "digit" } else { "other" }
+    }
+}
+
+fn size(n: i64): String {
+    match n {
+        0 => { return "none" }
+        1 => { return "one" }
+        -1 => { return "minus one" }
+        LIMIT => { return "the limit" }
+        _ => {}
+    }
+    return if n > LIMIT { "too many" } else { "some" }
+}
+
+fn status(code: i32): String {
+    return match code {
+        NONE => "unset"
+        0 => "ok"
+        _ => "failed"
+    }
+}
+
+fn run(command: String, mut count: i64): bool {
+    match command {
+        "inc" | "up" => { count += 1 }
+        "dec" | "down" => { count -= 1 }
+        "reset" => { count = 0 }
+        "" => { return false }
+        _ => {
+            print("unknown command " + command)
+            return false
+        }
+    }
+    return true
+}
+
+fn yes_no(b: bool): String {
+    return match b {
+        true => "yes"
+        false => "no"
+    }
+}
+
+fn words(): Vec<String> {
+    return ["one", "two"]
+}
+
+fn main() {
+    print(kind(' '))                // expect: space
+    print(kind('*'))                // expect: operator
+    print(kind(')'))                // expect: close
+    print(kind('7'))                // expect: digit
+    print(kind('x'))                // expect: other
+
+    print(size(0))                  // expect: none
+    print(size(-1))                 // expect: minus one
+    print(size(10))                 // expect: the limit
+    print(size(5))                  // expect: some
+    print(size(11))                 // expect: too many
+
+    print(status(-1))               // expect: unset
+    print(status(0))                // expect: ok
+    print(status(3))                // expect: failed
+
+    var count = 0
+    for c of ["up", "inc", "down", "up", "up"] {
+        run(c, mut count)
+    }
+    print(count)                    // expect: 3
+    print(run("", mut count))       // expect: false
+    print(run("jump", mut count))   // expect: unknown command jump
+                                    // expect: false
+    run("reset", mut count)
+    print(count)                    // expect: 0
+
+    print(yes_no(true))             // expect: yes
+    print(yes_no(false))            // expect: no
+
+    // The value can be any expression, and is worked out once.
+    var hits = 0
+    match words()[1] {
+        "one" => { hits += 1 }
+        "two" => { hits += 2 }
+        _ => {}
+    }
+    print(hits)                     // expect: 2
+
+    // A string built at run time compares by its bytes.
+    let built = "do" + "wn"
+    match built {
+        "down" => print("built down")       // expect: built down
+        _ => print("no")
+    }
+
+    // A `u8` byte of a `String`, with `bool` arms used as a statement.
+    var spaces = 0
+    for b of "a b  c" {
+        match b == ' ' {
+            true => { spaces += 1 }
+            false => {}
+        }
+    }
+    print(spaces)                   // expect: 3
+}

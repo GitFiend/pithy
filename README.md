@@ -206,10 +206,17 @@ match mut shape {
     _ => { shape = Shape.Empty }
 }
 
+match command {
+    "quit" | "exit" => { ... }
+    "help" => { ... }
+    _ => { ... }
+}
+
 let Shape.Circle(centre, r) = shape else { return 0 }
 ```
 
 - `match` works on enums and must cover every variant or have a `_` arm. The names in a pattern are read-only copies of the values the variant holds, and the matched value cannot be changed inside the arms.
+- `match` also works on an integer, a `bool` or a `String`, with patterns that are literals, such as `42`, `-1`, `'a'`, `"quit"` and `true`, or the names of [constants](#constants). `|` between patterns matches any of them. A name alone is always a constant, never a new variable. The arms are tried in order, and a `_` arm is required unless the arms name both `true` and `false`. A pattern that repeats an earlier one is an error. Floats cannot be matched, since `NaN` equals nothing.
 - `match mut` makes each name the value itself, so assigning to it changes the matched value, which must be reachable from a `var` or a `mut` parameter. An arm that names a value cannot use the matched value in any other way. An arm that names none can, for example to assign a different variant.
 - `let Pattern = value else { ... }` binds the payload when the value is that variant. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable.
 - An `if` with an `else`, and a `match`, can be used as a value. The last line of the branch that runs is the value, and a branch can instead leave with `return`, `break` or `continue`. An arm that is one expression needs no braces:
@@ -657,7 +664,7 @@ fn main() {
 ```
 
 - **A package is a directory.** Every `.pithy` file in it is part of it, and a declaration in one file is visible in the others. The package's name is the last part of its directory's path.
-- **`pithy.mod`** marks the root of a project with one line, `module game`. The package in the directory `geom` under it is imported as `"game/geom"`. `pithy run game` builds the package in `game` as the program, and its `main` starts it. A single file can still be run alone, and it can import packages when it is inside a project. The standard library's packages, `import "os"`, `"time"`, `"c"`, `"vec"`, `"string"` and `"map"`, need no project, and a module cannot take one of their names.
+- **`pithy.mod`** marks the root of a project with one line, `module game`. The package in the directory `geom` under it is imported as `"game/geom"`. `pithy run game` builds the package in `game` as the program, and its `main` starts it. A single file can still be run alone, and it can import packages when it is inside a project. The standard library's packages, `import "os"`, `"time"`, `"math"`, `"c"`, `"vec"`, `"string"` and `"map"`, need no project, and a module cannot take one of their names.
 - **A package's `.c` files are part of it.** They are compiled and linked with any program that has the package, the main one included, so a package that wraps a C library carries its glue with it.
 - **`import "game/geom"`** goes at the top of a file and lets that file write `geom.Point`, `geom.length(p)`, `geom.Shape.Circle(r)` in an expression or a pattern, `geom.LIMIT` for a `const`, and `geom.count` for a `pub var`, which can also be assigned. `import "game/geom" as g` gives the package another name. A local variable cannot have the name of an imported package.
 - **An import can list names to use alone:** `import "game/geom" { Point, length as len }`. The list can span lines. The package's name is still bound, so `geom.other()` works too. A listed function name brings every `pub` function of that name. Variables are not listed: a `pub var` is always written `geom.count`. A listed name may not also be declared in the file's package, be a prelude name, or be the name of an imported package; `as` renames it. Methods need no listing.
@@ -707,6 +714,18 @@ fn main(args: Vec<String>): i32 {
 | `os.write_stdout(text)` | Writes to standard output with no newline |
 | `os.write_stderr(text)`, `os.eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
 
+| `import "math"` | Does |
+| --- | --- |
+| `math.PI`, `math.TAU`, `math.E` | `f64` constants. `math.PI as f32` gives an `f32`, in a `const` too |
+| `math.inf()`, `math.nan()` | Infinity and a `NaN`, which no `const` can be |
+| `math.sqrt`, `cbrt`, `exp`, `log`, `log2`, `log10` | Roots, powers of `E`, and logarithms |
+| `math.sin`, `cos`, `tan`, `asin`, `acos`, `atan` | Trigonometry, in radians |
+| `math.floor`, `ceil`, `round`, `trunc`, `abs` | `round` takes halves away from zero |
+| `math.pow(x, y)`, `atan2(y, x)`, `hypot(x, y)`, `min(a, b)`, `max(a, b)` | `min` and `max` give the other value when one is `NaN` |
+| `math.is_nan(x)`, `math.is_finite(x)` | A `bool` |
+
+Each function in `math` takes and returns an `f64`, or an `f32` when its first argument is one. Like float arithmetic, none of them traps: a result out of range is infinite, and one with no answer, such as `math.sqrt(-1.0)`, is `NaN`. Programs are linked with C's maths library, `-lm`.
+
 | `import "time"` | Does |
 | --- | --- |
 | `time.now_ns(): i64` | Nanoseconds since 1970 by the system clock, which can be set back |
@@ -716,7 +735,7 @@ fn main(args: Vec<String>): i32 {
 - `Result<T, E>` is the prelude's: an enum with the variants `Ok(T)` and `Err(E)`. `os.Error` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
 - An argument, an environment variable or a line of input that is not UTF-8 traps with `invalid UTF-8`, and so does a path or name containing a zero byte, with `zero byte in C string`. A program that needs raw bytes calls C itself.
 - A program may declare these names for itself, since they are in their packages. The packages' C bindings are private to them.
-- A package of the standard library that has a C side, `os.c` or `time.c`, has it included in the generated C when a program reaches one of its functions.
+- A package of the standard library that has a C side, `os.c`, `time.c` or `math.c`, has it included in the generated C when a program reaches one of its functions.
 
 ### Calling C
 
@@ -877,7 +896,7 @@ The test runner compiles every program in `tests/cases` and `examples`, each a `
 | `// expect: <text>` | The next line of standard output. Spaces after the first one after the colon are part of the line. |
 | `// trap: <text>` | The program traps on this line, in this file, with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
 | `// error: <text>` | Compilation fails with a diagnostic containing this text. |
-| `// link: <inputs>` | C files next to the program, and flags such as `-lm`, to compile and link with it. |
+| `// link: <inputs>` | C files next to the program, and flags such as `-lz`, to compile and link with it. |
 | `// args: <words>` | Command-line arguments for the program. |
 | `// stdin: <text>` | The next line of standard input, with its spaces kept as for `// expect:`. |
 | `// status: <n>` | The exit status the program must end with, instead of 0. |
@@ -897,7 +916,7 @@ A directory's comments are read from its files in name order. A file with `// er
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
 | `src/std/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
-| `src/std/os`, `src/std/time`, `src/std/c` | The standard library's packages: the command line, files, and standard input and output; clocks; and the functions for pointers. Each `.c` file is its package's C side. |
+| `src/std/os`, `src/std/time`, `src/std/math`, `src/std/c` | The standard library's packages: the command line, files, and standard input and output; clocks; floating-point functions; and the functions for pointers. Each `.c` file is its package's C side. |
 | `src/std/vec`, `src/std/string`, `src/std/map` | The functions of `Vec`, `String` and `Map`, which method calls find through the type. |
 | `src/diag.rs` | The table of source files, positions, and error rendering. |
 | `src/lib.rs` | Finding a program's packages from `pithy.mod`, and the steps from source to C. |

@@ -41,6 +41,11 @@ const STD: &[StdPackage] = &[
         c: None,
     },
     StdPackage {
+        path: "math",
+        pithy: include_str!("std/math/math.pithy"),
+        c: Some(include_str!("std/math/math.c")),
+    },
+    StdPackage {
         path: "os",
         pithy: include_str!("std/os/os.pithy"),
         c: Some(include_str!("std/os/os.c")),
