@@ -18,313 +18,313 @@ pub type FuncId = usize;
 pub type GlobalId = usize;
 
 pub struct Program {
-    pub types: TypeTable,
-    pub funcs: Vec<Func>,
-    pub main: FuncId,
-    /// The library's `args`, when `main` takes the command-line arguments.
-    pub args_fn: Option<FuncId>,
-    pub globals: Vec<Global>,
-    /// The function that gives every global its first value. It runs before
-    /// `main`, and is absent when there are no globals.
-    pub init: Option<FuncId>,
-    /// The prelude's `Option` enum, which `pop` returns.
-    pub option: usize,
-    /// Every function by name, for finding the functions that trait bounds
-    /// require. Not used after monomorphization.
-    pub overloads: Overloads,
-    /// The `hash` and `eq` functions of every type used as a `Map` key, filled
-    /// in by monomorphization.
-    pub key_fns: HashMap<Ty, KeyFns>,
-    /// The `drop` function of every type that has one and is put in a
-    /// `Shared`, filled in by monomorphization. It runs when the last
-    /// handle to a box goes, before the value is released.
-    pub drops: HashMap<Ty, FuncId>,
+  pub types: TypeTable,
+  pub funcs: Vec<Func>,
+  pub main: FuncId,
+  /// The library's `args`, when `main` takes the command-line arguments.
+  pub args_fn: Option<FuncId>,
+  pub globals: Vec<Global>,
+  /// The function that gives every global its first value. It runs before
+  /// `main`, and is absent when there are no globals.
+  pub init: Option<FuncId>,
+  /// The prelude's `Option` enum, which `pop` returns.
+  pub option: usize,
+  /// Every function by name, for finding the functions that trait bounds
+  /// require. Not used after monomorphization.
+  pub overloads: Overloads,
+  /// The `hash` and `eq` functions of every type used as a `Map` key, filled
+  /// in by monomorphization.
+  pub key_fns: HashMap<Ty, KeyFns>,
+  /// The `drop` function of every type that has one and is put in a
+  /// `Shared`, filled in by monomorphization. It runs when the last
+  /// handle to a box goes, before the value is released.
+  pub drops: HashMap<Ty, FuncId>,
 }
 
 /// A global variable. It lives in a box like that of a `Shared`, which is
 /// never freed, and is reached through a handle to that box.
 pub struct Global {
-    pub name: String,
-    pub ty: Ty,
+  pub name: String,
+  pub ty: Ty,
 }
 
 #[derive(Clone, Copy)]
 pub struct KeyFns {
-    pub hash: FuncId,
-    pub eq: FuncId,
+  pub hash: FuncId,
+  pub eq: FuncId,
 }
 
 #[derive(Clone)]
 pub struct Func {
-    pub name: String,
-    /// The name in the declaration, for diagnostics.
-    pub span: Span,
-    /// Another function has the same name and a different first parameter type.
-    pub overloaded: bool,
-    /// Supplied by the compiler, and emitted only if something calls it.
-    pub builtin: bool,
-    /// Number of type parameters; zero after monomorphization.
-    pub type_params: usize,
-    /// The type arguments this instance was made with.
-    pub type_args: Vec<Ty>,
-    /// The first `params` locals are the parameters, in order.
-    pub params: usize,
-    pub ret: Ty,
-    pub locals: Vec<Local>,
-    pub body: Vec<Stmt>,
-    /// The key type of every `Map` the body looks a key up in. Each needs its
-    /// `hash` and `eq`, which monomorphization finds.
-    pub map_keys: Vec<Ty>,
-    /// For a closure: the locals that stand for variables of the function it
-    /// was written in. Each is `by_ref`, and the closure is handed their
-    /// addresses when it is called.
-    pub captures: Option<Vec<LocalId>>,
-    /// For a closure that can be stored: the captures point into a box on
-    /// the heap that holds a copy of each captured value.
-    pub boxed: bool,
-    /// For an `extern fn`: the C symbol it calls. Such a function has no
-    /// body, and its parameters and result are plain data.
-    pub extern_sym: Option<String>,
+  pub name: String,
+  /// The name in the declaration, for diagnostics.
+  pub span: Span,
+  /// Another function has the same name and a different first parameter type.
+  pub overloaded: bool,
+  /// Supplied by the compiler, and emitted only if something calls it.
+  pub builtin: bool,
+  /// Number of type parameters; zero after monomorphization.
+  pub type_params: usize,
+  /// The type arguments this instance was made with.
+  pub type_args: Vec<Ty>,
+  /// The first `params` locals are the parameters, in order.
+  pub params: usize,
+  pub ret: Ty,
+  pub locals: Vec<Local>,
+  pub body: Vec<Stmt>,
+  /// The key type of every `Map` the body looks a key up in. Each needs its
+  /// `hash` and `eq`, which monomorphization finds.
+  pub map_keys: Vec<Ty>,
+  /// For a closure: the locals that stand for variables of the function it
+  /// was written in. Each is `by_ref`, and the closure is handed their
+  /// addresses when it is called.
+  pub captures: Option<Vec<LocalId>>,
+  /// For a closure that can be stored: the captures point into a box on
+  /// the heap that holds a copy of each captured value.
+  pub boxed: bool,
+  /// For an `extern fn`: the C symbol it calls. Such a function has no
+  /// body, and its parameters and result are plain data.
+  pub extern_sym: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct Local {
-    /// Source name; `None` for a compiler temporary.
-    pub name: Option<String>,
-    pub ty: Ty,
-    /// A `mut` parameter, a `for mut` variable or a borrowed place: the local
-    /// is a pointer to a `ty`.
-    pub by_ref: bool,
-    /// A `Shared` handle that a `Lock` statement locks. Places rooted in it
-    /// need no check, and dropping it unlocks the box.
-    pub guard: bool,
+  /// Source name; `None` for a compiler temporary.
+  pub name: Option<String>,
+  pub ty: Ty,
+  /// A `mut` parameter, a `for mut` variable or a borrowed place: the local
+  /// is a pointer to a `ty`.
+  pub by_ref: bool,
+  /// A `Shared` handle that a `Lock` statement locks. Places rooted in it
+  /// need no check, and dropping it unlocks the box.
+  pub guard: bool,
 }
 
 #[derive(Clone)]
 pub struct Stmt {
-    pub kind: StmtKind,
-    /// Source file and line, reported by traps, packed as
-    /// `diag::LINE_BITS` describes.
-    pub line: u32,
+  pub kind: StmtKind,
+  /// Source file and line, reported by traps, packed as
+  /// `diag::LINE_BITS` describes.
+  pub line: u32,
 }
 
 #[derive(Clone)]
 pub enum StmtKind {
-    /// Declares the local and initialises it.
-    Let(LocalId, Rvalue),
-    Assign(Place, Operand),
-    /// A call whose result is unused or absent.
-    Eval(Rvalue),
-    If(Operand, Vec<Stmt>, Vec<Stmt>),
-    /// A nested block, whose locals end with it: the body of `unsafe`.
-    Block(Vec<Stmt>),
-    Loop(Vec<Stmt>),
-    /// Counts `var` from `start` up to but not including `end`.
-    ForRange {
-        var: LocalId,
-        start: Operand,
-        end: Operand,
-        body: Vec<Stmt>,
-    },
-    /// Dispatch on an enum tag. Without a default the arms are exhaustive.
-    Switch {
-        tag: Operand,
-        arms: Vec<(usize, Vec<Stmt>)>,
-        default: Option<Vec<Stmt>>,
-    },
-    Break,
-    Continue,
-    Return(Option<Operand>),
-    Print(Operand, Ty),
-    /// Appends the value to the `Vec` at the place.
-    Push(Place, Operand),
-    /// Stores the value under the key in the `Map` at the place, replacing the
-    /// value of an equal key.
-    MapSet(Place, Operand, Operand),
-    /// Appends the bytes of the `String` operand to the `String` at the place.
-    Append(Place, Operand),
-    /// Traps unless the `Vec<u8>` operand holds valid UTF-8.
-    CheckUtf8(Operand),
-    /// Declares a `by_ref` local that points at the place.
-    Borrow(LocalId, Place),
-    /// Marks the box of the `Shared` in the local as being changed, and traps
-    /// if it already is. The local is a `guard`; the mark lasts until it is
-    /// dropped, and until then every other use of the box traps.
-    Lock(LocalId),
-    /// Declares the local without a value. It is the value of an `if` or a
-    /// `match`, and the statement after this one gives it one on every path
-    /// that does not leave, with `Init`.
-    Declare(LocalId),
-    /// Gives a local from `Declare` its value. Nothing is released: it had none.
-    Init(LocalId, Operand),
-    /// Traps if the stack is close to running out. Each function starts with
-    /// one, so recursion that goes too deep traps instead of crashing.
-    StackCheck,
-    /// Gives a global its first value. Nothing is released: it had none.
-    GlobalInit(GlobalId, Operand),
-    /// Added by the ownership pass: one more owner of the local's heap data.
-    Retain(LocalId),
-    /// Added by the ownership pass: the local gives up its heap data.
-    Drop(LocalId),
+  /// Declares the local and initialises it.
+  Let(LocalId, Rvalue),
+  Assign(Place, Operand),
+  /// A call whose result is unused or absent.
+  Eval(Rvalue),
+  If(Operand, Vec<Stmt>, Vec<Stmt>),
+  /// A nested block, whose locals end with it: the body of `unsafe`.
+  Block(Vec<Stmt>),
+  Loop(Vec<Stmt>),
+  /// Counts `var` from `start` up to but not including `end`.
+  ForRange {
+    var: LocalId,
+    start: Operand,
+    end: Operand,
+    body: Vec<Stmt>,
+  },
+  /// Dispatch on an enum tag. Without a default the arms are exhaustive.
+  Switch {
+    tag: Operand,
+    arms: Vec<(usize, Vec<Stmt>)>,
+    default: Option<Vec<Stmt>>,
+  },
+  Break,
+  Continue,
+  Return(Option<Operand>),
+  Print(Operand, Ty),
+  /// Appends the value to the `Vec` at the place.
+  Push(Place, Operand),
+  /// Stores the value under the key in the `Map` at the place, replacing the
+  /// value of an equal key.
+  MapSet(Place, Operand, Operand),
+  /// Appends the bytes of the `String` operand to the `String` at the place.
+  Append(Place, Operand),
+  /// Traps unless the `Vec<u8>` operand holds valid UTF-8.
+  CheckUtf8(Operand),
+  /// Declares a `by_ref` local that points at the place.
+  Borrow(LocalId, Place),
+  /// Marks the box of the `Shared` in the local as being changed, and traps
+  /// if it already is. The local is a `guard`; the mark lasts until it is
+  /// dropped, and until then every other use of the box traps.
+  Lock(LocalId),
+  /// Declares the local without a value. It is the value of an `if` or a
+  /// `match`, and the statement after this one gives it one on every path
+  /// that does not leave, with `Init`.
+  Declare(LocalId),
+  /// Gives a local from `Declare` its value. Nothing is released: it had none.
+  Init(LocalId, Operand),
+  /// Traps if the stack is close to running out. Each function starts with
+  /// one, so recursion that goes too deep traps instead of crashing.
+  StackCheck,
+  /// Gives a global its first value. Nothing is released: it had none.
+  GlobalInit(GlobalId, Operand),
+  /// Added by the ownership pass: one more owner of the local's heap data.
+  Retain(LocalId),
+  /// Added by the ownership pass: the local gives up its heap data.
+  Drop(LocalId),
 }
 
 #[derive(Clone)]
 pub enum Operand {
-    /// A local that is not `by_ref`.
-    Local(LocalId),
-    Int(i128, IntTy),
-    Float(f64, FloatTy),
-    Bool(bool),
+  /// A local that is not `by_ref`.
+  Local(LocalId),
+  Int(i128, IntTy),
+  Float(f64, FloatTy),
+  Bool(bool),
 }
 
 #[derive(Clone)]
 pub struct Place {
-    pub local: LocalId,
-    pub proj: Vec<Proj>,
+  pub local: LocalId,
+  pub proj: Vec<Proj>,
 }
 
 #[derive(Clone)]
 pub enum Proj {
-    Field(usize),
-    /// An element of an array or `Vec`, or a byte of a `String`, bounds-checked
-    /// each time the place is used.
-    Index(Operand),
-    Payload {
-        variant: usize,
-        field: usize,
-    },
-    /// The value in the box of an `Rc` or a `Shared`. Through a `Shared` it
-    /// is the first step from a local, and using the place traps while the
-    /// box is locked, unless the local is the `guard` that locked it.
-    Deref,
-    /// The value under a key of a `Map`. Using the place traps if the key is
-    /// missing.
-    Key(Operand),
-    /// The value under a key of a `Map`, with a fallback for a missing key.
-    /// Reading the place gives the fallback; writing to it or borrowing it
-    /// first stores the fallback under the key.
-    KeyOr(Operand, Operand),
-    /// The key in a slot of a `Map`'s table. The slot must hold an entry.
-    SlotKey(Operand),
-    /// The value in a slot of a `Map`'s table. The slot must hold an entry.
-    SlotValue(Operand),
+  Field(usize),
+  /// An element of an array or `Vec`, or a byte of a `String`, bounds-checked
+  /// each time the place is used.
+  Index(Operand),
+  Payload {
+    variant: usize,
+    field: usize,
+  },
+  /// The value in the box of an `Rc` or a `Shared`. Through a `Shared` it
+  /// is the first step from a local, and using the place traps while the
+  /// box is locked, unless the local is the `guard` that locked it.
+  Deref,
+  /// The value under a key of a `Map`. Using the place traps if the key is
+  /// missing.
+  Key(Operand),
+  /// The value under a key of a `Map`, with a fallback for a missing key.
+  /// Reading the place gives the fallback; writing to it or borrowing it
+  /// first stores the fallback under the key.
+  KeyOr(Operand, Operand),
+  /// The key in a slot of a `Map`'s table. The slot must hold an entry.
+  SlotKey(Operand),
+  /// The value in a slot of a `Map`'s table. The slot must hold an entry.
+  SlotValue(Operand),
 }
 
 impl Proj {
-    /// The operands the step evaluates.
-    pub fn operands(&self) -> Vec<&Operand> {
-        match self {
-            Proj::Field(_) | Proj::Payload { .. } | Proj::Deref => Vec::new(),
-            Proj::Index(a) | Proj::Key(a) | Proj::SlotKey(a) | Proj::SlotValue(a) => vec![a],
-            Proj::KeyOr(a, b) => vec![a, b],
-        }
+  /// The operands the step evaluates.
+  pub fn operands(&self) -> Vec<&Operand> {
+    match self {
+      Proj::Field(_) | Proj::Payload { .. } | Proj::Deref => Vec::new(),
+      Proj::Index(a) | Proj::Key(a) | Proj::SlotKey(a) | Proj::SlotValue(a) => vec![a],
+      Proj::KeyOr(a, b) => vec![a, b],
     }
+  }
 }
 
 #[derive(Clone)]
 pub enum Rvalue {
-    Use(Operand),
-    /// A string literal as C text, of type `cstr`, for an `extern fn`.
-    CLit(String),
-    /// The null pointer, of the local's `ptr` type.
-    PtrNull,
-    PtrIsNull(Operand),
-    /// The pointer moved by a number of elements, which may be negative.
-    PtrOffset(Operand, Operand),
-    /// A new `Vec` holding copies of the elements a pointer points at, and
-    /// how many there are, as a `usize`.
-    PtrToVec(Operand, Operand),
-    /// A new `String` with the bytes before the first zero byte that a
-    /// `ptr<u8>` points at. Traps if they are not UTF-8.
-    FromCStr(Operand),
-    /// The text of a number or a `bool` of the type given, as `str` makes it.
-    ToStr(Operand, Ty),
-    /// The `i64` a `String` spells, as an `Option<i64>`.
-    ParseInt(Operand),
-    /// The `f64` a `String` spells, as an `Option<f64>`.
-    ParseFloat(Operand),
-    /// A `String` whose bytes are followed by a zero byte, for lending as C
-    /// text. It is the same buffer when that has room, and traps if the
-    /// text holds a zero byte.
-    ToCStr(Operand),
-    Read(Place),
-    /// The tag of an enum, as a `u32`.
-    Tag(Place),
-    /// The type is that of the operands.
-    Bin(BinOp, Operand, Operand, Ty),
-    Neg(Operand, Ty),
-    Not(Operand),
-    Cast {
-        value: Operand,
-        from: Ty,
-        to: Ty,
-    },
-    /// The callee, its type arguments, and the call arguments.
-    Call(FuncId, Vec<Ty>, Vec<Arg>),
-    /// A call to the function value at the place.
-    CallValue(Place, Vec<Arg>),
-    /// A function value for a closure: the function its body became, that
-    /// function's type arguments, and the local each capture points at.
-    /// With the flag, the closure can be stored: each capture is copied
-    /// into a reference-counted box, and the local must not be `by_ref`.
-    Closure(FuncId, Vec<Ty>, Vec<LocalId>, bool),
-    /// A call to a function that a trait bound requires. The parameter and
-    /// return types say which one, once the type parameters in them are
-    /// known; monomorphization replaces this with a `Call`.
-    Required {
-        name: String,
-        params: Vec<Ty>,
-        ret: Ty,
-        args: Vec<Arg>,
-    },
-    /// The built-in hash of a number, a `bool` or a `String`, as a `u64`.
-    Hash(Operand, Ty),
-    /// One hash made from two, where the order matters.
-    HashMix(Operand, Operand),
-    /// Field values in declaration order.
-    Struct(Vec<Operand>),
-    Variant(usize, Vec<Operand>),
-    Array(Vec<Operand>),
-    /// An array of copies of the value.
-    Repeat(Operand, u64),
-    /// A new `Vec` holding the values.
-    VecNew(Vec<Operand>),
-    /// A new `Vec` of copies of the value.
-    VecRepeat(Operand, u64),
-    /// A new `Rc` whose box holds the value.
-    RcNew(Operand),
-    /// A new `Shared` whose box holds the value.
-    SharedNew(Operand),
-    /// A handle to the box of a global, as a `Shared` of the global's type.
-    Global(GlobalId),
-    /// A `Weak` for the box of the `Shared`.
-    WeakNew(Operand),
-    /// The `Shared` of a `Weak` as an `Option`: `None` once the value is gone.
-    Upgrade(Operand),
-    /// A new `String` holding the text of a literal.
-    Str(String),
-    /// The number of elements of the `Vec`, `String` or `Map` at the place.
-    Len(Place),
-    /// Removes the last element of the `Vec` at the place, as an `Option`.
-    Pop(Place),
-    /// A new `Map` holding the keys and values. A later entry replaces an
-    /// earlier one with an equal key.
-    MapNew(Vec<(Operand, Operand)>),
-    /// The value under the key in the `Map` at the place, as an `Option`.
-    MapGet(Place, Operand),
-    /// Whether the `Map` at the place holds the key.
-    MapHas(Place, Operand),
-    /// Removes the key from the `Map` at the place and gives its value, as an `Option`.
-    MapRemove(Place, Operand),
-    /// The number of slots in the table of the `Map` at the place.
-    MapSlots(Place),
-    /// Whether a slot of the `Map` at the place holds an entry.
-    MapLive(Place, Operand),
+  Use(Operand),
+  /// A string literal as C text, of type `cstr`, for an `extern fn`.
+  CLit(String),
+  /// The null pointer, of the local's `ptr` type.
+  PtrNull,
+  PtrIsNull(Operand),
+  /// The pointer moved by a number of elements, which may be negative.
+  PtrOffset(Operand, Operand),
+  /// A new `Vec` holding copies of the elements a pointer points at, and
+  /// how many there are, as a `usize`.
+  PtrToVec(Operand, Operand),
+  /// A new `String` with the bytes before the first zero byte that a
+  /// `ptr<u8>` points at. Traps if they are not UTF-8.
+  FromCStr(Operand),
+  /// The text of a number or a `bool` of the type given, as `str` makes it.
+  ToStr(Operand, Ty),
+  /// The `i64` a `String` spells, as an `Option<i64>`.
+  ParseInt(Operand),
+  /// The `f64` a `String` spells, as an `Option<f64>`.
+  ParseFloat(Operand),
+  /// A `String` whose bytes are followed by a zero byte, for lending as C
+  /// text. It is the same buffer when that has room, and traps if the
+  /// text holds a zero byte.
+  ToCStr(Operand),
+  Read(Place),
+  /// The tag of an enum, as a `u32`.
+  Tag(Place),
+  /// The type is that of the operands.
+  Bin(BinOp, Operand, Operand, Ty),
+  Neg(Operand, Ty),
+  Not(Operand),
+  Cast {
+    value: Operand,
+    from: Ty,
+    to: Ty,
+  },
+  /// The callee, its type arguments, and the call arguments.
+  Call(FuncId, Vec<Ty>, Vec<Arg>),
+  /// A call to the function value at the place.
+  CallValue(Place, Vec<Arg>),
+  /// A function value for a closure: the function its body became, that
+  /// function's type arguments, and the local each capture points at.
+  /// With the flag, the closure can be stored: each capture is copied
+  /// into a reference-counted box, and the local must not be `by_ref`.
+  Closure(FuncId, Vec<Ty>, Vec<LocalId>, bool),
+  /// A call to a function that a trait bound requires. The parameter and
+  /// return types say which one, once the type parameters in them are
+  /// known; monomorphization replaces this with a `Call`.
+  Required {
+    name: String,
+    params: Vec<Ty>,
+    ret: Ty,
+    args: Vec<Arg>,
+  },
+  /// The built-in hash of a number, a `bool` or a `String`, as a `u64`.
+  Hash(Operand, Ty),
+  /// One hash made from two, where the order matters.
+  HashMix(Operand, Operand),
+  /// Field values in declaration order.
+  Struct(Vec<Operand>),
+  Variant(usize, Vec<Operand>),
+  Array(Vec<Operand>),
+  /// An array of copies of the value.
+  Repeat(Operand, u64),
+  /// A new `Vec` holding the values.
+  VecNew(Vec<Operand>),
+  /// A new `Vec` of copies of the value.
+  VecRepeat(Operand, u64),
+  /// A new `Rc` whose box holds the value.
+  RcNew(Operand),
+  /// A new `Shared` whose box holds the value.
+  SharedNew(Operand),
+  /// A handle to the box of a global, as a `Shared` of the global's type.
+  Global(GlobalId),
+  /// A `Weak` for the box of the `Shared`.
+  WeakNew(Operand),
+  /// The `Shared` of a `Weak` as an `Option`: `None` once the value is gone.
+  Upgrade(Operand),
+  /// A new `String` holding the text of a literal.
+  Str(String),
+  /// The number of elements of the `Vec`, `String` or `Map` at the place.
+  Len(Place),
+  /// Removes the last element of the `Vec` at the place, as an `Option`.
+  Pop(Place),
+  /// A new `Map` holding the keys and values. A later entry replaces an
+  /// earlier one with an equal key.
+  MapNew(Vec<(Operand, Operand)>),
+  /// The value under the key in the `Map` at the place, as an `Option`.
+  MapGet(Place, Operand),
+  /// Whether the `Map` at the place holds the key.
+  MapHas(Place, Operand),
+  /// Removes the key from the `Map` at the place and gives its value, as an `Option`.
+  MapRemove(Place, Operand),
+  /// The number of slots in the table of the `Map` at the place.
+  MapSlots(Place),
+  /// Whether a slot of the `Map` at the place holds an entry.
+  MapLive(Place, Operand),
 }
 
 #[derive(Clone)]
 pub enum Arg {
-    Value(Operand),
-    /// A `mut` borrow: the callee receives the address of the place.
-    Mut(Place),
+  Value(Operand),
+  /// A `mut` borrow: the callee receives the address of the place.
+  Mut(Place),
 }

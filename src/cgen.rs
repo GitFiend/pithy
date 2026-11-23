@@ -45,28 +45,28 @@ const RUNTIME: &str = include_str!("runtime.h");
 /// the prefix of its symbols: it is included when the program reaches an
 /// `extern fn` bound to one of them.
 pub fn emit(
-    program: &Program,
-    program_name: &str,
-    files: &[&str],
-    std_c: &[(String, &str)],
+  program: &Program,
+  program_name: &str,
+  files: &[&str],
+  std_c: &[(String, &str)],
 ) -> String {
-    let mut g = Gen {
-        p: program,
-        out: String::new(),
-        type_names: HashMap::new(),
-        type_order: Vec::new(),
-        pending: Vec::new(),
-        helpers: HashMap::new(),
-        fn_names: Vec::new(),
-        global_names: Vec::new(),
-        used: HashSet::new(),
-        boxes: HashMap::new(),
-        drain: String::new(),
-        draining: String::new(),
-    };
-    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
-    let names: Vec<String> = files.iter().map(|f| quote(f)).collect();
-    writeln!(
+  let mut g = Gen {
+    p: program,
+    out: String::new(),
+    type_names: HashMap::new(),
+    type_order: Vec::new(),
+    pending: Vec::new(),
+    helpers: HashMap::new(),
+    fn_names: Vec::new(),
+    global_names: Vec::new(),
+    used: HashSet::new(),
+    boxes: HashMap::new(),
+    drain: String::new(),
+    draining: String::new(),
+  };
+  let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+  let names: Vec<String> = files.iter().map(|f| quote(f)).collect();
+  writeln!(
         g.out,
         "#define PITHY_PROGRAM {}\n#define PITHY_LINE_BITS {}\nstatic const char *const pithy_files[] = {{{}}};\n{RUNTIME}",
         quote(program_name),
@@ -74,817 +74,812 @@ pub fn emit(
         names.join(", ")
     )
     .unwrap();
-    for (prefix, c) in std_c {
-        let reached = program.funcs.iter().any(|f| {
-            f.extern_sym
-                .as_ref()
-                .is_some_and(|s| s.starts_with(prefix.as_str()))
-        });
-        if reached {
-            writeln!(g.out, "{c}").unwrap();
-        }
+  for (prefix, c) in std_c {
+    let reached = program.funcs.iter().any(|f| {
+      f.extern_sym
+        .as_ref()
+        .is_some_and(|s| s.starts_with(prefix.as_str()))
+    });
+    if reached {
+      writeln!(g.out, "{c}").unwrap();
     }
+  }
 
-    // Reserve the names of local variables, so no global name can equal one.
-    for f in &program.funcs {
-        for id in 0..f.locals.len() {
-            if f.locals[id].name.is_some() {
-                g.used.insert(local_name(f, id));
-            }
-        }
+  // Reserve the names of local variables, so no global name can equal one.
+  for f in &program.funcs {
+    for id in 0..f.locals.len() {
+      if f.locals[id].name.is_some() {
+        g.used.insert(local_name(f, id));
+      }
     }
-    // Every type a function uses is the type of one of its locals.
-    for f in &program.funcs {
-        for l in &f.locals {
-            g.define(&l.ty);
-        }
+  }
+  // Every type a function uses is the type of one of its locals.
+  for f in &program.funcs {
+    for l in &f.locals {
+      g.define(&l.ty);
     }
-    for global in &program.globals {
-        g.define(&Ty::Shared(Rc::new(global.ty.clone())));
-    }
-    g.finish_buffers();
-    // The box of each global. It starts with the one owner that a `Shared`
-    // box has while its value exists, so no handle to it ever frees it.
-    for global in &program.globals {
-        let name = g.unique(format!("g_{}", global.name));
-        let ty = &g.type_names[&Ty::Shared(Rc::new(global.ty.clone()))];
-        writeln!(
-            g.out,
-            "static struct {ty}_buf {name} = {{ .count = 1, .weak = 1 }};"
-        )
-        .unwrap();
-        g.global_names.push(name);
-    }
+  }
+  for global in &program.globals {
+    g.define(&Ty::Shared(Rc::new(global.ty.clone())));
+  }
+  g.finish_buffers();
+  // The box of each global. It starts with the one owner that a `Shared`
+  // box has while its value exists, so no handle to it ever frees it.
+  for global in &program.globals {
+    let name = g.unique(format!("g_{}", global.name));
+    let ty = &g.type_names[&Ty::Shared(Rc::new(global.ty.clone()))];
+    writeln!(
+      g.out,
+      "static struct {ty}_buf {name} = {{ .count = 1, .weak = 1 }};"
+    )
+    .unwrap();
+    g.global_names.push(name);
+  }
 
-    for f in &program.funcs {
-        // A derived `eq` or `hash` is named after its type, which may be `()`.
-        let mut name = format!("p_{}", f.name.replace(UNIT, "unit"));
-        if f.overloaded {
-            // Functions that share a name are told apart by their first parameter.
-            write!(name, "_{}", g.mangle(&f.locals[0].ty)).unwrap();
-        }
-        if !f.type_args.is_empty() {
-            let args: Vec<String> = f.type_args.iter().map(|t| g.mangle(t)).collect();
-            write!(name, "__{}", args.join("_")).unwrap();
-        }
-        let name = g.unique(name);
-        g.fn_names.push(name);
+  for f in &program.funcs {
+    // A derived `eq` or `hash` is named after its type, which may be `()`.
+    let mut name = format!("p_{}", f.name.replace(UNIT, "unit"));
+    if f.overloaded {
+      // Functions that share a name are told apart by their first parameter.
+      write!(name, "_{}", g.mangle(&f.locals[0].ty)).unwrap();
     }
-    g.out.push('\n');
-    for (id, f) in program.funcs.iter().enumerate() {
-        let sig = g.signature(id, f);
-        writeln!(g.out, "{sig};").unwrap();
+    if !f.type_args.is_empty() {
+      let args: Vec<String> = f.type_args.iter().map(|t| g.mangle(t)).collect();
+      write!(name, "__{}", args.join("_")).unwrap();
     }
-    // The helpers of a `Map` call the `hash` and `eq` of its key type, so
-    // they come after the declarations above.
-    g.emit_helpers();
-    // The box of each closure that can be stored, and the function that
-    // frees it. The box starts like a `struct pithy_env`.
-    for (id, f) in program.funcs.iter().enumerate() {
-        let Some(captures) = f.captures.as_ref().filter(|c| f.boxed && !c.is_empty()) else {
-            continue;
-        };
-        let name = g.unique(format!("{}_env", g.fn_names[id]));
-        let drop = g.unique(format!("{}_drop", g.fn_names[id]));
-        let mut fields = String::new();
-        let mut releases = String::new();
-        for (slot, local) in captures.iter().enumerate() {
-            let ty = &f.locals[*local].ty;
-            write!(fields, " {} c{slot};", g.c_type(ty)).unwrap();
-            let release = g.count_call("release", ty, &format!("box->c{slot}"));
-            if !release.is_empty() {
-                write!(releases, "\n    {release}").unwrap();
-            }
-        }
-        let count = captures.len();
-        write!(
+    let name = g.unique(name);
+    g.fn_names.push(name);
+  }
+  g.out.push('\n');
+  for (id, f) in program.funcs.iter().enumerate() {
+    let sig = g.signature(id, f);
+    writeln!(g.out, "{sig};").unwrap();
+  }
+  // The helpers of a `Map` call the `hash` and `eq` of its key type, so
+  // they come after the declarations above.
+  g.emit_helpers();
+  // The box of each closure that can be stored, and the function that
+  // frees it. The box starts like a `struct pithy_env`.
+  for (id, f) in program.funcs.iter().enumerate() {
+    let Some(captures) = f.captures.as_ref().filter(|c| f.boxed && !c.is_empty()) else {
+      continue;
+    };
+    let name = g.unique(format!("{}_env", g.fn_names[id]));
+    let drop = g.unique(format!("{}_drop", g.fn_names[id]));
+    let mut fields = String::new();
+    let mut releases = String::new();
+    for (slot, local) in captures.iter().enumerate() {
+      let ty = &f.locals[*local].ty;
+      write!(fields, " {} c{slot};", g.c_type(ty)).unwrap();
+      let release = g.count_call("release", ty, &format!("box->c{slot}"));
+      if !release.is_empty() {
+        write!(releases, "\n    {release}").unwrap();
+      }
+    }
+    let count = captures.len();
+    write!(
             g.out,
             "\nstruct {name} {{ size_t count; void (*drop)(void *); void *slots[{count}];{fields} }};\n\nstatic void {drop}(void *p) {{\n    struct {name} *box = p;{releases}\n    free(box);\n}}\n"
         )
         .unwrap();
-        g.boxes.insert(id, (name, drop));
+    g.boxes.insert(id, (name, drop));
+  }
+  for (id, f) in program.funcs.iter().enumerate() {
+    if f.extern_sym.is_some() {
+      continue;
     }
-    for (id, f) in program.funcs.iter().enumerate() {
-        if f.extern_sym.is_some() {
-            continue;
-        }
-        let sig = g.signature(id, f);
-        writeln!(g.out, "\n{sig} {{").unwrap();
-        // A closure reaches each variable it captured through its address.
-        for (slot, local) in f.captures.iter().flatten().enumerate() {
-            let text = format!(
-                "{} *{} = ((void **)env_)[{slot}];",
-                g.c_type(&f.locals[*local].ty),
-                local_name(f, *local)
-            );
-            g.line(1, &text);
-        }
-        if f.captures.as_ref().is_some_and(Vec::is_empty) {
-            g.line(1, "(void)env_;");
-        }
-        g.block(f, &f.body, 1);
-        g.out.push_str("}\n");
+    let sig = g.signature(id, f);
+    writeln!(g.out, "\n{sig} {{").unwrap();
+    // A closure reaches each variable it captured through its address.
+    for (slot, local) in f.captures.iter().flatten().enumerate() {
+      let text = format!(
+        "{} *{} = ((void **)env_)[{slot}];",
+        g.c_type(&f.locals[*local].ty),
+        local_name(f, *local)
+      );
+      g.line(1, &text);
     }
-    let main = &g.fn_names[program.main];
-    let mut text = "\nint main(int argc, char **argv) {\n    pithy_argc = argc;\n    pithy_argv = argv;\n    pithy_stack_init();\n".to_string();
-    if let Some(init) = program.init {
-        writeln!(text, "    {}();", g.fn_names[init]).unwrap();
+    if f.captures.as_ref().is_some_and(Vec::is_empty) {
+      g.line(1, "(void)env_;");
     }
-    let returns = program.funcs[program.main].ret != Ty::Unit;
-    let status = if returns { "int32_t status = " } else { "" };
-    match program.args_fn {
-        Some(args_fn) => {
-            let ty = &program.funcs[args_fn].ret;
-            let c_ty = g.c_type(ty);
-            let args = &g.fn_names[args_fn];
-            writeln!(text, "    {c_ty} args = {args}();").unwrap();
-            writeln!(text, "    {status}{main}(args);").unwrap();
-            writeln!(text, "    {}", g.count_call("release", ty, "args")).unwrap();
-        }
-        None => writeln!(text, "    {status}{main}();").unwrap(),
+    g.block(f, &f.body, 1);
+    g.out.push_str("}\n");
+  }
+  let main = &g.fn_names[program.main];
+  let mut text = "\nint main(int argc, char **argv) {\n    pithy_argc = argc;\n    pithy_argv = argv;\n    pithy_stack_init();\n".to_string();
+  if let Some(init) = program.init {
+    writeln!(text, "    {}();", g.fn_names[init]).unwrap();
+  }
+  let returns = program.funcs[program.main].ret != Ty::Unit;
+  let status = if returns { "int32_t status = " } else { "" };
+  match program.args_fn {
+    Some(args_fn) => {
+      let ty = &program.funcs[args_fn].ret;
+      let c_ty = g.c_type(ty);
+      let args = &g.fn_names[args_fn];
+      writeln!(text, "    {c_ty} args = {args}();").unwrap();
+      writeln!(text, "    {status}{main}(args);").unwrap();
+      writeln!(text, "    {}", g.count_call("release", ty, "args")).unwrap();
     }
-    // Globals give up their values in the reverse of the order they got them.
-    for (global, name) in program.globals.iter().zip(&g.global_names).rev() {
-        let release = g.count_call("release", &global.ty, &format!("{name}.value"));
-        if !release.is_empty() {
-            writeln!(text, "    {release}").unwrap();
-        }
+    None => writeln!(text, "    {status}{main}();").unwrap(),
+  }
+  // Globals give up their values in the reverse of the order they got them.
+  for (global, name) in program.globals.iter().zip(&g.global_names).rev() {
+    let release = g.count_call("release", &global.ty, &format!("{name}.value"));
+    if !release.is_empty() {
+      writeln!(text, "    {release}").unwrap();
     }
-    text.push_str(if returns {
-        "    return status;\n}\n"
-    } else {
-        "    return 0;\n}\n"
-    });
-    g.out.push_str(&text);
-    g.out
+  }
+  text.push_str(if returns {
+    "    return status;\n}\n"
+  } else {
+    "    return 0;\n}\n"
+  });
+  g.out.push_str(&text);
+  g.out
 }
 
 struct Gen<'a> {
-    p: &'a Program,
-    out: String,
-    /// C name of every struct, enum, array and `Vec` type defined so far.
-    type_names: HashMap<Ty, String>,
-    /// The same types in the order they were defined.
-    type_order: Vec<Ty>,
-    /// `Vec` and `Map` types that are declared but whose buffer struct is not
-    /// yet defined, because it needs the complete element types.
-    pending: Vec<Ty>,
-    /// C name of each generated helper function, by kind and type.
-    helpers: HashMap<(&'static str, Ty), String>,
-    /// C name of every function, by id.
-    fn_names: Vec<String>,
-    /// C name of the box of every global, by id.
-    global_names: Vec<String>,
-    used: HashSet<String>,
-    /// C names of the box of each closure that can be stored and of the
-    /// function that frees it.
-    boxes: HashMap<FuncId, (String, String)>,
-    /// C names of the function that frees dead `Rc` boxes and of the flag
-    /// that says it is running.
-    drain: String,
-    draining: String,
+  p: &'a Program,
+  out: String,
+  /// C name of every struct, enum, array and `Vec` type defined so far.
+  type_names: HashMap<Ty, String>,
+  /// The same types in the order they were defined.
+  type_order: Vec<Ty>,
+  /// `Vec` and `Map` types that are declared but whose buffer struct is not
+  /// yet defined, because it needs the complete element types.
+  pending: Vec<Ty>,
+  /// C name of each generated helper function, by kind and type.
+  helpers: HashMap<(&'static str, Ty), String>,
+  /// C name of every function, by id.
+  fn_names: Vec<String>,
+  /// C name of the box of every global, by id.
+  global_names: Vec<String>,
+  used: HashSet<String>,
+  /// C names of the box of each closure that can be stored and of the
+  /// function that frees it.
+  boxes: HashMap<FuncId, (String, String)>,
+  /// C names of the function that frees dead `Rc` boxes and of the flag
+  /// that says it is running.
+  drain: String,
+  draining: String,
 }
 
 fn int_c_name(t: IntTy) -> &'static str {
-    match t {
-        IntTy::I8 => "int8_t",
-        IntTy::I16 => "int16_t",
-        IntTy::I32 => "int32_t",
-        IntTy::I64 => "int64_t",
-        IntTy::U8 => "uint8_t",
-        IntTy::U16 => "uint16_t",
-        IntTy::U32 => "uint32_t",
-        IntTy::U64 => "uint64_t",
-        IntTy::Usize => "size_t",
-    }
+  match t {
+    IntTy::I8 => "int8_t",
+    IntTy::I16 => "int16_t",
+    IntTy::I32 => "int32_t",
+    IntTy::I64 => "int64_t",
+    IntTy::U8 => "uint8_t",
+    IntTy::U16 => "uint16_t",
+    IntTy::U32 => "uint32_t",
+    IntTy::U64 => "uint64_t",
+    IntTy::Usize => "size_t",
+  }
 }
 
 fn int_const(v: i128, t: IntTy) -> String {
-    let c = int_c_name(t);
-    if v == i64::MIN as i128 {
-        format!("(({c})INT64_MIN)")
-    } else if v > i64::MAX as i128 {
-        format!("(({c}){v}ULL)")
-    } else {
-        format!("(({c}){v}LL)")
-    }
+  let c = int_c_name(t);
+  if v == i64::MIN as i128 {
+    format!("(({c})INT64_MIN)")
+  } else if v > i64::MAX as i128 {
+    format!("(({c}){v}ULL)")
+  } else {
+    format!("(({c}){v}LL)")
+  }
 }
 
 /// A C string literal holding the bytes of the text.
 fn c_string(text: &str) -> String {
-    let mut s = String::from("\"");
-    for b in text.bytes() {
-        match b {
-            // `?` is escaped so that no two of them form a trigraph.
-            b'"' | b'\\' | b'?' => {
-                s.push('\\');
-                s.push(b as char);
-            }
-            0x20..=0x7e => s.push(b as char),
-            // Three octal digits, so a digit that follows is not absorbed.
-            _ => write!(s, "\\{b:03o}").unwrap(),
-        }
+  let mut s = String::from("\"");
+  for b in text.bytes() {
+    match b {
+      // `?` is escaped so that no two of them form a trigraph.
+      b'"' | b'\\' | b'?' => {
+        s.push('\\');
+        s.push(b as char);
+      }
+      0x20..=0x7e => s.push(b as char),
+      // Three octal digits, so a digit that follows is not absorbed.
+      _ => write!(s, "\\{b:03o}").unwrap(),
     }
-    s.push('"');
-    s
+  }
+  s.push('"');
+  s
 }
 
 const VEC_HELPERS: [&str; 11] = [
-    "retain",
-    "release",
-    "vec_len",
-    "vec_at",
-    "vec_at_mut",
-    "vec_alloc",
-    "vec_unique",
-    "vec_push",
-    "vec_pop",
-    "vec_lend",
-    "vec_from_ptr",
+  "retain",
+  "release",
+  "vec_len",
+  "vec_at",
+  "vec_at_mut",
+  "vec_alloc",
+  "vec_unique",
+  "vec_push",
+  "vec_pop",
+  "vec_lend",
+  "vec_from_ptr",
 ];
 /// The last eleven look a key up, so they exist only for a key type with a `hash`.
 const MAP_HELPERS: [&str; 18] = [
-    "map_len",
-    "map_cap",
-    "map_live",
-    "map_offset",
-    "map_table",
-    "map_table_mut",
-    "map_alloc",
-    "map_unique",
-    "map_probe",
-    "map_find",
-    "map_at",
-    "map_at_mut",
-    "map_at_or",
-    "map_at_or_insert",
-    "map_claim",
-    "map_entry",
-    "map_set",
-    "map_get_remove",
+  "map_len",
+  "map_cap",
+  "map_live",
+  "map_offset",
+  "map_table",
+  "map_table_mut",
+  "map_alloc",
+  "map_unique",
+  "map_probe",
+  "map_find",
+  "map_at",
+  "map_at_mut",
+  "map_at_or",
+  "map_at_or_insert",
+  "map_claim",
+  "map_entry",
+  "map_set",
+  "map_get_remove",
 ];
 const RC_HELPERS: [&str; 3] = ["rc_new", "rc_mut", "rc_dead"];
 const SHARED_HELPERS: [&str; 5] = [
-    "shared_new",
-    "shared_at",
-    "shared_lock",
-    "shared_enter",
-    "shared_dead",
+  "shared_new",
+  "shared_at",
+  "shared_lock",
+  "shared_enter",
+  "shared_dead",
 ];
 const WEAK_HELPERS: [&str; 1] = ["weak_upgrade"];
 const STRING_HELPERS: [&str; 14] = [
-    "str_of_int",
-    "str_of_uint",
-    "str_of_float",
-    "str_of_bool",
-    "str_parse_int",
-    "str_parse_float",
-    "str_lit",
-    "str_cstr",
-    "str_from_c",
-    "str_append",
-    "str_eq",
-    "str_hash",
-    "str_print",
-    "str_check",
+  "str_of_int",
+  "str_of_uint",
+  "str_of_float",
+  "str_of_bool",
+  "str_parse_int",
+  "str_parse_float",
+  "str_lit",
+  "str_cstr",
+  "str_from_c",
+  "str_append",
+  "str_eq",
+  "str_hash",
+  "str_print",
+  "str_check",
 ];
 
 fn local_name(f: &Func, id: LocalId) -> String {
-    match &f.locals[id].name {
-        Some(name) => format!("{name}_{id}"),
-        None => format!("t{id}"),
-    }
+  match &f.locals[id].name {
+    Some(name) => format!("{name}_{id}"),
+    None => format!("t{id}"),
+  }
 }
 
 fn operand(f: &Func, op: &Operand) -> String {
-    match op {
-        Operand::Local(id) => local_name(f, *id),
-        Operand::Int(v, t) => int_const(*v, *t),
-        Operand::Float(v, FloatTy::F32) => format!("((float){v:?})"),
-        Operand::Float(v, FloatTy::F64) => format!("{v:?}"),
-        Operand::Bool(b) => b.to_string(),
-    }
+  match op {
+    Operand::Local(id) => local_name(f, *id),
+    Operand::Int(v, t) => int_const(*v, *t),
+    Operand::Float(v, FloatTy::F32) => format!("((float){v:?})"),
+    Operand::Float(v, FloatTy::F64) => format!("{v:?}"),
+    Operand::Bool(b) => b.to_string(),
+  }
 }
 
 impl Gen<'_> {
-    fn c_type(&self, ty: &Ty) -> String {
-        match ty {
-            Ty::Int(t) => int_c_name(*t).to_string(),
-            Ty::Float(FloatTy::F32) => "float".to_string(),
-            Ty::Float(FloatTy::F64) => "double".to_string(),
-            Ty::Bool => "bool".to_string(),
-            Ty::Unit => "void".to_string(),
-            Ty::Ptr(inner) => format!("{} *", self.c_type(inner)),
-            Ty::CStr => "const char *".to_string(),
-            Ty::Extern(_) => self.type_names[ty].clone(),
-            Ty::Struct(..)
-            | Ty::Enum(..)
-            | Ty::Array(..)
-            | Ty::Vec(_)
-            | Ty::Str
-            | Ty::Map(..)
-            | Ty::Rc(_)
-            | Ty::Shared(_)
-            | Ty::Weak(_)
-            | Ty::Fn(_) => self.type_names[ty].clone(),
-            Ty::Param(..) => unreachable!("type parameter reached code generation"),
-            Ty::Error => unreachable!("error type reached code generation"),
-        }
+  fn c_type(&self, ty: &Ty) -> String {
+    match ty {
+      Ty::Int(t) => int_c_name(*t).to_string(),
+      Ty::Float(FloatTy::F32) => "float".to_string(),
+      Ty::Float(FloatTy::F64) => "double".to_string(),
+      Ty::Bool => "bool".to_string(),
+      Ty::Unit => "void".to_string(),
+      Ty::Ptr(inner) => format!("{} *", self.c_type(inner)),
+      Ty::CStr => "const char *".to_string(),
+      Ty::Extern(_) => self.type_names[ty].clone(),
+      Ty::Struct(..)
+      | Ty::Enum(..)
+      | Ty::Array(..)
+      | Ty::Vec(_)
+      | Ty::Str
+      | Ty::Map(..)
+      | Ty::Rc(_)
+      | Ty::Shared(_)
+      | Ty::Weak(_)
+      | Ty::Fn(_) => self.type_names[ty].clone(),
+      Ty::Param(..) => unreachable!("type parameter reached code generation"),
+      Ty::Error => unreachable!("error type reached code generation"),
     }
+  }
 
-    /// A readable name for a type, used to build C identifiers. Two types can
-    /// share one, so every identifier built from it goes through `unique`.
-    fn mangle(&self, ty: &Ty) -> String {
-        let generic = |name: &str, args: &[Ty]| {
-            let mut s = name.to_string();
-            for arg in args {
-                write!(s, "_{}", self.mangle(arg)).unwrap();
-            }
-            s
-        };
-        match ty {
-            Ty::Struct(i, args) => {
-                let name = &self.p.types.structs[*i].name;
-                generic(if name == UNIT { "unit" } else { name }, args)
-            }
-            Ty::Enum(i, args) => generic(&self.p.types.enums[*i].name, args),
-            Ty::Array(elem, len) => format!("Arr_{}_{len}", self.mangle(elem)),
-            Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
-            Ty::Map(key, value) => format!("Map_{}_{}", self.mangle(key), self.mangle(value)),
-            Ty::Rc(inner) => format!("Rc_{}", self.mangle(inner)),
-            Ty::Shared(inner) => format!("Shared_{}", self.mangle(inner)),
-            Ty::Weak(inner) => format!("Weak_{}", self.mangle(inner)),
-            Ty::Ptr(inner) => format!("Ptr_{}", self.mangle(inner)),
-            Ty::CStr => "cstr".to_string(),
-            Ty::Extern(id) => self.p.types.externs[*id].clone(),
-            Ty::Fn(f) => {
-                let mut s = "Fn".to_string();
-                for (param, is_mut) in &f.params {
-                    write!(
-                        s,
-                        "_{}{}",
-                        if *is_mut { "mut_" } else { "" },
-                        self.mangle(param)
-                    )
-                    .unwrap();
-                }
-                if f.ret != Ty::Unit {
-                    write!(s, "_to_{}", self.mangle(&f.ret)).unwrap();
-                }
-                s
-            }
-            other => self.p.types.name(other),
+  /// A readable name for a type, used to build C identifiers. Two types can
+  /// share one, so every identifier built from it goes through `unique`.
+  fn mangle(&self, ty: &Ty) -> String {
+    let generic = |name: &str, args: &[Ty]| {
+      let mut s = name.to_string();
+      for arg in args {
+        write!(s, "_{}", self.mangle(arg)).unwrap();
+      }
+      s
+    };
+    match ty {
+      Ty::Struct(i, args) => {
+        let name = &self.p.types.structs[*i].name;
+        generic(if name == UNIT { "unit" } else { name }, args)
+      }
+      Ty::Enum(i, args) => generic(&self.p.types.enums[*i].name, args),
+      Ty::Array(elem, len) => format!("Arr_{}_{len}", self.mangle(elem)),
+      Ty::Vec(elem) => format!("Vec_{}", self.mangle(elem)),
+      Ty::Map(key, value) => format!("Map_{}_{}", self.mangle(key), self.mangle(value)),
+      Ty::Rc(inner) => format!("Rc_{}", self.mangle(inner)),
+      Ty::Shared(inner) => format!("Shared_{}", self.mangle(inner)),
+      Ty::Weak(inner) => format!("Weak_{}", self.mangle(inner)),
+      Ty::Ptr(inner) => format!("Ptr_{}", self.mangle(inner)),
+      Ty::CStr => "cstr".to_string(),
+      Ty::Extern(id) => self.p.types.externs[*id].clone(),
+      Ty::Fn(f) => {
+        let mut s = "Fn".to_string();
+        for (param, is_mut) in &f.params {
+          write!(
+            s,
+            "_{}{}",
+            if *is_mut { "mut_" } else { "" },
+            self.mangle(param)
+          )
+          .unwrap();
         }
+        if f.ret != Ty::Unit {
+          write!(s, "_to_{}", self.mangle(&f.ret)).unwrap();
+        }
+        s
+      }
+      other => self.p.types.name(other),
     }
+  }
 
-    /// Reserves a C identifier, adding a numeric suffix if it is taken.
-    fn unique(&mut self, base: String) -> String {
-        // A name from another package, such as `geom.Point`, carries its
-        // package.
-        let base = base.replace('.', "_");
-        let mut name = base.clone();
-        let mut n = 1;
-        while !self.used.insert(name.clone()) {
-            n += 1;
-            name = format!("{base}_{n}");
-        }
-        name
+  /// Reserves a C identifier, adding a numeric suffix if it is taken.
+  fn unique(&mut self, base: String) -> String {
+    // A name from another package, such as `geom.Point`, carries its
+    // package.
+    let base = base.replace('.', "_");
+    let mut name = base.clone();
+    let mut n = 1;
+    while !self.used.insert(name.clone()) {
+      n += 1;
+      name = format!("{base}_{n}");
     }
+    name
+  }
 
-    /// The name of a generated helper function for a type.
-    fn helper(&self, kind: &'static str, ty: &Ty) -> &str {
-        &self.helpers[&(kind, ty.clone())]
+  /// The name of a generated helper function for a type.
+  fn helper(&self, kind: &'static str, ty: &Ty) -> &str {
+    &self.helpers[&(kind, ty.clone())]
+  }
+
+  /// Emits the C definition of a type after the types it stores inline.
+  fn define(&mut self, ty: &Ty) {
+    if let Ty::Ptr(inner) = ty {
+      self.define(inner);
+      return;
     }
-
-    /// Emits the C definition of a type after the types it stores inline.
-    fn define(&mut self, ty: &Ty) {
-        if let Ty::Ptr(inner) = ty {
-            self.define(inner);
-            return;
+    // A C type is declared and never defined: only its pointers are used.
+    if let Ty::Extern(_) = ty {
+      if !self.type_names.contains_key(ty) {
+        let name = self.unique(format!("X_{}", self.mangle(ty)));
+        writeln!(self.out, "typedef struct {name} {name};").unwrap();
+        self.type_names.insert(ty.clone(), name);
+      }
+      return;
+    }
+    if *ty == Ty::Str && !self.type_names.contains_key(ty) {
+      let bytes = Ty::bytes();
+      self.define(&bytes);
+      self
+        .type_names
+        .insert(Ty::Str, self.type_names[&bytes].clone());
+      return;
+    }
+    if let Ty::Fn(f) = ty {
+      if self.type_names.contains_key(ty) {
+        return;
+      }
+      // A function value is the same in C whether or not it can be
+      // stored, so one that can is lent to a call as it is.
+      let other = Ty::Fn(Rc::new(FnTy {
+        escaping: !f.escaping,
+        ..(**f).clone()
+      }));
+      if let Some(name) = self.type_names.get(&other).cloned() {
+        self.type_names.insert(ty.clone(), name);
+        return;
+      }
+      // A function value: the code, and the addresses of the variables
+      // it captured, which the code takes as its first argument.
+      for part in f.parts() {
+        self.define(part);
+      }
+      let name = self.unique(self.mangle(ty));
+      let mut params = "void *".to_string();
+      for (param, is_mut) in &f.params {
+        write!(
+          params,
+          ", {}{}",
+          self.c_type(param),
+          if *is_mut { " *" } else { "" }
+        )
+        .unwrap();
+      }
+      let ret = self.c_type(&f.ret);
+      writeln!(
+        self.out,
+        "typedef struct {{ {ret} (*fn)({params}); void *env; }} {name};"
+      )
+      .unwrap();
+      self.type_names.insert(ty.clone(), name);
+      return;
+    }
+    if !matches!(
+      ty,
+      Ty::Struct(..)
+        | Ty::Enum(..)
+        | Ty::Array(..)
+        | Ty::Vec(_)
+        | Ty::Map(..)
+        | Ty::Rc(_)
+        | Ty::Shared(_)
+        | Ty::Weak(_)
+    ) || self.type_names.contains_key(ty)
+    {
+      return;
+    }
+    let p = self.p;
+    for member in p.types.members(ty) {
+      self.define(&member);
+    }
+    if let Ty::Array(elem, _) = ty {
+      self.define(elem);
+    }
+    let prefix = if matches!(ty, Ty::Struct(..) | Ty::Enum(..)) {
+      "P_"
+    } else {
+      ""
+    };
+    if let Ty::Weak(inner) = ty {
+      self.define(&Ty::Shared(inner.clone()));
+    }
+    let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
+    self.type_names.insert(ty.clone(), name.clone());
+    self.type_order.push(ty.clone());
+    match ty {
+      Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) => {
+        // The element types may contain this type, so only the pointer
+        // is declared here.
+        writeln!(self.out, "typedef struct {name}_buf *{name};").unwrap();
+        self.pending.push(ty.clone());
+      }
+      Ty::Weak(inner) => {
+        // A pointer to the box of the `Shared`.
+        let shared = &self.type_names[&Ty::Shared(inner.clone())];
+        writeln!(self.out, "typedef struct {shared}_buf *{name};").unwrap();
+      }
+      Ty::Struct(i, args) => {
+        let def = &p.types.structs[*i];
+        let mut attrs = Vec::new();
+        if def.packed {
+          attrs.push("packed".to_string());
         }
-        // A C type is declared and never defined: only its pointers are used.
-        if let Ty::Extern(_) = ty {
-            if !self.type_names.contains_key(ty) {
-                let name = self.unique(format!("X_{}", self.mangle(ty)));
-                writeln!(self.out, "typedef struct {name} {name};").unwrap();
-                self.type_names.insert(ty.clone(), name);
-            }
-            return;
+        if let Some(n) = def.align {
+          attrs.push(format!("aligned({n})"));
         }
-        if *ty == Ty::Str && !self.type_names.contains_key(ty) {
-            let bytes = Ty::bytes();
-            self.define(&bytes);
-            self.type_names
-                .insert(Ty::Str, self.type_names[&bytes].clone());
-            return;
-        }
-        if let Ty::Fn(f) = ty {
-            if self.type_names.contains_key(ty) {
-                return;
-            }
-            // A function value is the same in C whether or not it can be
-            // stored, so one that can is lent to a call as it is.
-            let other = Ty::Fn(Rc::new(FnTy {
-                escaping: !f.escaping,
-                ..(**f).clone()
-            }));
-            if let Some(name) = self.type_names.get(&other).cloned() {
-                self.type_names.insert(ty.clone(), name);
-                return;
-            }
-            // A function value: the code, and the addresses of the variables
-            // it captured, which the code takes as its first argument.
-            for part in f.parts() {
-                self.define(part);
-            }
-            let name = self.unique(self.mangle(ty));
-            let mut params = "void *".to_string();
-            for (param, is_mut) in &f.params {
-                write!(
-                    params,
-                    ", {}{}",
-                    self.c_type(param),
-                    if *is_mut { " *" } else { "" }
-                )
-                .unwrap();
-            }
-            let ret = self.c_type(&f.ret);
-            writeln!(
-                self.out,
-                "typedef struct {{ {ret} (*fn)({params}); void *env; }} {name};"
-            )
-            .unwrap();
-            self.type_names.insert(ty.clone(), name);
-            return;
-        }
-        if !matches!(
-            ty,
-            Ty::Struct(..)
-                | Ty::Enum(..)
-                | Ty::Array(..)
-                | Ty::Vec(_)
-                | Ty::Map(..)
-                | Ty::Rc(_)
-                | Ty::Shared(_)
-                | Ty::Weak(_)
-        ) || self.type_names.contains_key(ty)
-        {
-            return;
-        }
-        let p = self.p;
-        for member in p.types.members(ty) {
-            self.define(&member);
-        }
-        if let Ty::Array(elem, _) = ty {
-            self.define(elem);
-        }
-        let prefix = if matches!(ty, Ty::Struct(..) | Ty::Enum(..)) {
-            "P_"
+        let attrs = if attrs.is_empty() {
+          String::new()
         } else {
-            ""
+          format!("__attribute__(({})) ", attrs.join(", "))
         };
-        if let Ty::Weak(inner) = ty {
-            self.define(&Ty::Shared(inner.clone()));
+        writeln!(self.out, "typedef struct {attrs}{name} {{").unwrap();
+        for ((fname, fty), align) in def.fields.iter().zip(&def.field_aligns) {
+          let align = align.map_or(String::new(), |n| format!(" __attribute__((aligned({n})))"));
+          writeln!(
+            self.out,
+            "    {} f_{fname}{align};",
+            self.c_type(&fty.subst(args))
+          )
+          .unwrap();
         }
-        let name = self.unique(format!("{prefix}{}", self.mangle(ty)));
-        self.type_names.insert(ty.clone(), name.clone());
-        self.type_order.push(ty.clone());
-        match ty {
-            Ty::Vec(_) | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) => {
-                // The element types may contain this type, so only the pointer
-                // is declared here.
-                writeln!(self.out, "typedef struct {name}_buf *{name};").unwrap();
-                self.pending.push(ty.clone());
-            }
-            Ty::Weak(inner) => {
-                // A pointer to the box of the `Shared`.
-                let shared = &self.type_names[&Ty::Shared(inner.clone())];
-                writeln!(self.out, "typedef struct {shared}_buf *{name};").unwrap();
-            }
-            Ty::Struct(i, args) => {
-                let def = &p.types.structs[*i];
-                let mut attrs = Vec::new();
-                if def.packed {
-                    attrs.push("packed".to_string());
-                }
-                if let Some(n) = def.align {
-                    attrs.push(format!("aligned({n})"));
-                }
-                let attrs = if attrs.is_empty() {
-                    String::new()
-                } else {
-                    format!("__attribute__(({})) ", attrs.join(", "))
-                };
-                writeln!(self.out, "typedef struct {attrs}{name} {{").unwrap();
-                for ((fname, fty), align) in def.fields.iter().zip(&def.field_aligns) {
-                    let align =
-                        align.map_or(String::new(), |n| format!(" __attribute__((aligned({n})))"));
-                    writeln!(
-                        self.out,
-                        "    {} f_{fname}{align};",
-                        self.c_type(&fty.subst(args))
-                    )
-                    .unwrap();
-                }
-                if def.fields.is_empty() {
-                    self.out.push_str("    char empty;\n");
-                }
-                writeln!(self.out, "}} {name};").unwrap();
-            }
-            Ty::Enum(i, args) => {
-                let def = &p.types.enums[*i];
-                writeln!(self.out, "typedef struct {name} {{\n    uint32_t tag;").unwrap();
-                if def.variants.iter().any(|v| !v.payload.is_empty()) {
-                    self.out.push_str("    union {\n");
-                    for v in def.variants.iter().filter(|v| !v.payload.is_empty()) {
-                        self.out.push_str("        struct {");
-                        for (i, fty) in v.payload.iter().enumerate() {
-                            write!(self.out, " {} _{i};", self.c_type(&fty.subst(args))).unwrap();
-                        }
-                        writeln!(self.out, " }} v_{};", v.name).unwrap();
-                    }
-                    self.out.push_str("    } u;\n");
-                }
-                writeln!(self.out, "}} {name};").unwrap();
-            }
-            Ty::Array(elem, len) => {
-                writeln!(
-                    self.out,
-                    "typedef struct {{ {} data[{len}]; }} {name};",
-                    self.c_type(elem)
-                )
-                .unwrap();
-            }
-            _ => {}
+        if def.fields.is_empty() {
+          self.out.push_str("    char empty;\n");
         }
+        writeln!(self.out, "}} {name};").unwrap();
+      }
+      Ty::Enum(i, args) => {
+        let def = &p.types.enums[*i];
+        writeln!(self.out, "typedef struct {name} {{\n    uint32_t tag;").unwrap();
+        if def.variants.iter().any(|v| !v.payload.is_empty()) {
+          self.out.push_str("    union {\n");
+          for v in def.variants.iter().filter(|v| !v.payload.is_empty()) {
+            self.out.push_str("        struct {");
+            for (i, fty) in v.payload.iter().enumerate() {
+              write!(self.out, " {} _{i};", self.c_type(&fty.subst(args))).unwrap();
+            }
+            writeln!(self.out, " }} v_{};", v.name).unwrap();
+          }
+          self.out.push_str("    } u;\n");
+        }
+        writeln!(self.out, "}} {name};").unwrap();
+      }
+      Ty::Array(elem, len) => {
+        writeln!(
+          self.out,
+          "typedef struct {{ {} data[{len}]; }} {name};",
+          self.c_type(elem)
+        )
+        .unwrap();
+      }
+      _ => {}
     }
+  }
 
-    /// Defines the buffer struct of every `Vec` and `Map` type, once its
-    /// element types are complete. Defining an element type can reveal
-    /// further such types.
-    fn finish_buffers(&mut self) {
-        let mut bodies = String::new();
-        while let Some(ty) = self.pending.pop() {
-            let header = "size_t count; size_t len; size_t cap;";
-            match &ty {
-                Ty::Vec(elem) => {
-                    self.define(elem);
-                    let name = &self.type_names[&ty];
-                    let elem = self.c_type(elem);
-                    writeln!(bodies, "struct {name}_buf {{ {header} {elem} data[]; }};").unwrap();
-                }
-                Ty::Map(key, value) => {
-                    self.define(key);
-                    self.define(value);
-                    let name = &self.type_names[&ty];
-                    let (key, value) = (self.c_type(key), self.c_type(value));
-                    writeln!(
-                        bodies,
-                        "struct {name}_slot {{ {key} key; {value} value; }};"
-                    )
-                    .unwrap();
-                    writeln!(bodies, "struct {name}_buf {{ {header} uint8_t ctrl[]; }};").unwrap();
-                }
-                Ty::Rc(inner) => {
-                    self.define(inner);
-                    let name = &self.type_names[&ty];
-                    let inner = self.c_type(inner);
-                    writeln!(
-                        bodies,
-                        "struct {name}_buf {{ size_t count; {inner} value; }};"
-                    )
-                    .unwrap();
-                }
-                Ty::Shared(inner) => {
-                    self.define(inner);
-                    let name = &self.type_names[&ty];
-                    let inner = self.c_type(inner);
-                    writeln!(
-                        bodies,
-                        "struct {name}_buf {{ size_t count; size_t weak; size_t busy; {inner} value; }};"
-                    )
-                    .unwrap();
-                }
-                _ => unreachable!(),
-            }
+  /// Defines the buffer struct of every `Vec` and `Map` type, once its
+  /// element types are complete. Defining an element type can reveal
+  /// further such types.
+  fn finish_buffers(&mut self) {
+    let mut bodies = String::new();
+    while let Some(ty) = self.pending.pop() {
+      let header = "size_t count; size_t len; size_t cap;";
+      match &ty {
+        Ty::Vec(elem) => {
+          self.define(elem);
+          let name = &self.type_names[&ty];
+          let elem = self.c_type(elem);
+          writeln!(bodies, "struct {name}_buf {{ {header} {elem} data[]; }};").unwrap();
         }
-        self.out.push_str(&bodies);
+        Ty::Map(key, value) => {
+          self.define(key);
+          self.define(value);
+          let name = &self.type_names[&ty];
+          let (key, value) = (self.c_type(key), self.c_type(value));
+          writeln!(
+            bodies,
+            "struct {name}_slot {{ {key} key; {value} value; }};"
+          )
+          .unwrap();
+          writeln!(bodies, "struct {name}_buf {{ {header} uint8_t ctrl[]; }};").unwrap();
+        }
+        Ty::Rc(inner) => {
+          self.define(inner);
+          let name = &self.type_names[&ty];
+          let inner = self.c_type(inner);
+          writeln!(
+            bodies,
+            "struct {name}_buf {{ size_t count; {inner} value; }};"
+          )
+          .unwrap();
+        }
+        Ty::Shared(inner) => {
+          self.define(inner);
+          let name = &self.type_names[&ty];
+          let inner = self.c_type(inner);
+          writeln!(
+            bodies,
+            "struct {name}_buf {{ size_t count; size_t weak; size_t busy; {inner} value; }};"
+          )
+          .unwrap();
+        }
+        _ => unreachable!(),
+      }
     }
+    self.out.push_str(&bodies);
+  }
 
-    /// Emits `retain` and `release` for every type that holds a heap handle,
-    /// and the operations of every `Vec` and `Map` type.
-    fn emit_helpers(&mut self) {
-        let p = self.p;
-        let managed: Vec<Ty> = self
-            .type_order
-            .iter()
-            .filter(|t| p.types.managed(t))
-            .cloned()
-            .collect();
-        for ty in &managed {
-            let kinds = match ty {
-                Ty::Vec(_) => &VEC_HELPERS[2..],
-                Ty::Map(..) => &MAP_HELPERS[..],
-                Ty::Rc(_) => &RC_HELPERS[..],
-                Ty::Shared(_) => &SHARED_HELPERS[..],
-                Ty::Weak(_) => &WEAK_HELPERS[..],
-                _ => &[],
-            };
-            for kind in VEC_HELPERS[..2].iter().chain(kinds) {
-                let name = self.unique(format!("{kind}_{}", self.type_names[ty]));
-                self.helpers.insert((kind, ty.clone()), name);
-            }
-        }
-        let strings = self.type_names.contains_key(&Ty::Str);
-        if strings {
-            for kind in VEC_HELPERS {
-                let name = self.helpers[&(kind, Ty::bytes())].clone();
-                self.helpers.insert((kind, Ty::Str), name);
-            }
-            for kind in STRING_HELPERS {
-                let name = self.unique(kind.to_string());
-                self.helpers.insert((kind, Ty::Str), name);
-            }
-        }
-        // Boxes whose last owner has gone wait in a list per `Rc` or `Shared`
-        // type, and one function frees them all; see `rc_helpers`.
-        let boxes: Vec<Ty> = managed
-            .iter()
-            .filter(|t| matches!(t, Ty::Rc(inner) | Ty::Shared(inner) if p.types.managed(inner)))
-            .cloned()
-            .collect();
-        if !boxes.is_empty() {
-            self.drain = self.unique("pithy_drain".to_string());
-            self.draining = self.unique("pithy_draining".to_string());
-            let text = format!(
-                "\nstatic bool {};\nstatic void {}(void);\n",
-                self.draining, self.drain
-            );
-            self.out.push_str(&text);
-        }
-        self.out.push('\n');
-        for ty in &managed {
-            let name = &self.type_names[ty];
-            let (retain, release) = (self.helper("retain", ty), self.helper("release", ty));
-            let protos = format!(
-                "static void {retain}(const {name} *v);\nstatic void {release}({name} *v);\n"
-            );
-            self.out.push_str(&protos);
-        }
-        for ty in &managed {
-            let text = match ty {
-                Ty::Vec(elem) => self.vec_helpers(ty, elem),
-                Ty::Map(key, value) => self.map_helpers(ty, key, value),
-                Ty::Rc(inner) => self.rc_helpers(ty, inner),
-                Ty::Shared(inner) => self.shared_helpers(ty, inner),
-                Ty::Weak(inner) => self.weak_helpers(ty, inner),
-                _ => self.aggregate_helpers(ty),
-            };
-            self.out.push_str(&text);
-        }
-        if !boxes.is_empty() {
-            let mut text = format!(
-                "\n// Frees every box that waits in a list. Freeing one can add more.\nstatic void {}(void) {{\n    for (bool more = true; more;) {{\n        more = false;\n",
-                self.drain
-            );
-            for ty in &boxes {
-                // A dead `Shared` box stays while a `Weak` points at it.
-                let (inner, kind, link, free) = match ty {
-                    Ty::Rc(inner) => (inner, "rc_dead", "count", "free(b);"),
-                    Ty::Shared(inner) => {
-                        (inner, "shared_dead", "busy", "if (--b->weak == 0) free(b);")
-                    }
-                    _ => unreachable!(),
-                };
-                let (n, dead) = (&self.type_names[ty], self.helper(kind, ty));
-                let release = self.count_call("release", inner, "b->value");
-                // The program's `drop` sees the value whole, before any of
-                // it is released.
-                let release = match ty {
-                    Ty::Shared(_) => format!("{}{release}", self.drop_call(inner)),
-                    _ => release,
-                };
-                writeln!(
+  /// Emits `retain` and `release` for every type that holds a heap handle,
+  /// and the operations of every `Vec` and `Map` type.
+  fn emit_helpers(&mut self) {
+    let p = self.p;
+    let managed: Vec<Ty> = self
+      .type_order
+      .iter()
+      .filter(|t| p.types.managed(t))
+      .cloned()
+      .collect();
+    for ty in &managed {
+      let kinds = match ty {
+        Ty::Vec(_) => &VEC_HELPERS[2..],
+        Ty::Map(..) => &MAP_HELPERS[..],
+        Ty::Rc(_) => &RC_HELPERS[..],
+        Ty::Shared(_) => &SHARED_HELPERS[..],
+        Ty::Weak(_) => &WEAK_HELPERS[..],
+        _ => &[],
+      };
+      for kind in VEC_HELPERS[..2].iter().chain(kinds) {
+        let name = self.unique(format!("{kind}_{}", self.type_names[ty]));
+        self.helpers.insert((kind, ty.clone()), name);
+      }
+    }
+    let strings = self.type_names.contains_key(&Ty::Str);
+    if strings {
+      for kind in VEC_HELPERS {
+        let name = self.helpers[&(kind, Ty::bytes())].clone();
+        self.helpers.insert((kind, Ty::Str), name);
+      }
+      for kind in STRING_HELPERS {
+        let name = self.unique(kind.to_string());
+        self.helpers.insert((kind, Ty::Str), name);
+      }
+    }
+    // Boxes whose last owner has gone wait in a list per `Rc` or `Shared`
+    // type, and one function frees them all; see `rc_helpers`.
+    let boxes: Vec<Ty> = managed
+      .iter()
+      .filter(|t| matches!(t, Ty::Rc(inner) | Ty::Shared(inner) if p.types.managed(inner)))
+      .cloned()
+      .collect();
+    if !boxes.is_empty() {
+      self.drain = self.unique("pithy_drain".to_string());
+      self.draining = self.unique("pithy_draining".to_string());
+      let text = format!(
+        "\nstatic bool {};\nstatic void {}(void);\n",
+        self.draining, self.drain
+      );
+      self.out.push_str(&text);
+    }
+    self.out.push('\n');
+    for ty in &managed {
+      let name = &self.type_names[ty];
+      let (retain, release) = (self.helper("retain", ty), self.helper("release", ty));
+      let protos =
+        format!("static void {retain}(const {name} *v);\nstatic void {release}({name} *v);\n");
+      self.out.push_str(&protos);
+    }
+    for ty in &managed {
+      let text = match ty {
+        Ty::Vec(elem) => self.vec_helpers(ty, elem),
+        Ty::Map(key, value) => self.map_helpers(ty, key, value),
+        Ty::Rc(inner) => self.rc_helpers(ty, inner),
+        Ty::Shared(inner) => self.shared_helpers(ty, inner),
+        Ty::Weak(inner) => self.weak_helpers(ty, inner),
+        _ => self.aggregate_helpers(ty),
+      };
+      self.out.push_str(&text);
+    }
+    if !boxes.is_empty() {
+      let mut text = format!(
+        "\n// Frees every box that waits in a list. Freeing one can add more.\nstatic void {}(void) {{\n    for (bool more = true; more;) {{\n        more = false;\n",
+        self.drain
+      );
+      for ty in &boxes {
+        // A dead `Shared` box stays while a `Weak` points at it.
+        let (inner, kind, link, free) = match ty {
+          Ty::Rc(inner) => (inner, "rc_dead", "count", "free(b);"),
+          Ty::Shared(inner) => (inner, "shared_dead", "busy", "if (--b->weak == 0) free(b);"),
+          _ => unreachable!(),
+        };
+        let (n, dead) = (&self.type_names[ty], self.helper(kind, ty));
+        let release = self.count_call("release", inner, "b->value");
+        // The program's `drop` sees the value whole, before any of
+        // it is released.
+        let release = match ty {
+          Ty::Shared(_) => format!("{}{release}", self.drop_call(inner)),
+          _ => release,
+        };
+        writeln!(
                     text,
                     "        while ({dead}) {{\n            {n} b = {dead};\n            {dead} = ({n})(uintptr_t)b->{link};\n            {release}\n            {free}\n            more = true;\n        }}"
                 )
                 .unwrap();
-            }
-            text.push_str("    }\n}\n");
-            self.out.push_str(&text);
-        }
-        if strings {
-            let text = self.string_helpers();
-            self.out.push_str(&text);
-        }
+      }
+      text.push_str("    }\n}\n");
+      self.out.push_str(&text);
     }
-
-    /// `retain(&x);` or `release(&x);` for an lvalue of the type, or nothing
-    /// if the type holds no heap handle.
-    fn count_call(&self, kind: &'static str, ty: &Ty, lvalue: &str) -> String {
-        if let Ty::Fn(f) = ty {
-            // Every function type keeps its captures in the same kind of box.
-            if f.escaping {
-                format!("pithy_fn_{kind}({lvalue}.env);")
-            } else {
-                String::new()
-            }
-        } else if self.p.types.managed(ty) {
-            format!("{}(&{lvalue});", self.helper(kind, ty))
-        } else {
-            String::new()
-        }
+    if strings {
+      let text = self.string_helpers();
+      self.out.push_str(&text);
     }
+  }
 
-    fn aggregate_helpers(&self, ty: &Ty) -> String {
-        let name = &self.type_names[ty];
-        let mut text = String::new();
-        for kind in ["retain", "release"] {
-            let qualifier = if kind == "retain" { "const " } else { "" };
-            writeln!(
-                text,
-                "\nstatic void {}({qualifier}{name} *v) {{",
-                self.helper(kind, ty)
-            )
-            .unwrap();
-            match ty {
-                Ty::Struct(sid, args) => {
-                    for (fname, fty) in &self.p.types.structs[*sid].fields {
-                        let call =
-                            self.count_call(kind, &fty.subst(args), &format!("v->f_{fname}"));
-                        if !call.is_empty() {
-                            writeln!(text, "    {call}").unwrap();
-                        }
-                    }
-                }
-                Ty::Enum(eid, args) => {
-                    text.push_str("    switch (v->tag) {\n");
-                    for (tag, variant) in self.p.types.enums[*eid].variants.iter().enumerate() {
-                        let calls: Vec<String> = variant
-                            .payload
-                            .iter()
-                            .enumerate()
-                            .map(|(i, fty)| {
-                                self.count_call(
-                                    kind,
-                                    &fty.subst(args),
-                                    &format!("v->u.v_{}._{i}", variant.name),
-                                )
-                            })
-                            .filter(|call| !call.is_empty())
-                            .collect();
-                        if !calls.is_empty() {
-                            writeln!(text, "        case {tag}: {} break;", calls.join(" "))
-                                .unwrap();
-                        }
-                    }
-                    text.push_str("        default: break;\n    }\n");
-                }
-                Ty::Array(elem, len) => {
-                    let call = self.count_call(kind, elem, "v->data[i]");
-                    writeln!(text, "    for (size_t i = 0; i < {len}; i++) {call}").unwrap();
-                }
-                _ => unreachable!(),
-            }
-            text.push_str("}\n");
-        }
-        text
+  /// `retain(&x);` or `release(&x);` for an lvalue of the type, or nothing
+  /// if the type holds no heap handle.
+  fn count_call(&self, kind: &'static str, ty: &Ty, lvalue: &str) -> String {
+    if let Ty::Fn(f) = ty {
+      // Every function type keeps its captures in the same kind of box.
+      if f.escaping {
+        format!("pithy_fn_{kind}({lvalue}.env);")
+      } else {
+        String::new()
+      }
+    } else if self.p.types.managed(ty) {
+      format!("{}(&{lvalue});", self.helper(kind, ty))
+    } else {
+      String::new()
     }
+  }
 
-    /// An `Rc<T>` is a pointer to a box `{ count, value }`, never null.
-    ///
-    /// Releasing the last owner of a box must release the value in it, which
-    /// can hold the last owner of another box, and so on down a list of any
-    /// length. To keep that from being one C call per box, a dead box is put
-    /// in a list instead, linked through its `count`, and the outermost
-    /// `release` frees the boxes of the list until none are left.
-    fn rc_helpers(&self, rc: &Ty, inner: &Ty) -> String {
-        let n = &self.type_names[rc];
-        let t = self.c_type(inner);
-        let h = |kind| self.helper(kind, rc);
-        let (retain, release, new, as_mut, dead) = (
-            h("retain"),
-            h("release"),
-            h("rc_new"),
-            h("rc_mut"),
-            h("rc_dead"),
-        );
-        let retain_copy = self.count_call("retain", inner, "b->value");
-        let (drain, draining) = (&self.drain, &self.draining);
-        let free_box = if self.p.types.managed(inner) {
-            format!(
-                "b->count = (size_t)(uintptr_t){dead};
+  fn aggregate_helpers(&self, ty: &Ty) -> String {
+    let name = &self.type_names[ty];
+    let mut text = String::new();
+    for kind in ["retain", "release"] {
+      let qualifier = if kind == "retain" { "const " } else { "" };
+      writeln!(
+        text,
+        "\nstatic void {}({qualifier}{name} *v) {{",
+        self.helper(kind, ty)
+      )
+      .unwrap();
+      match ty {
+        Ty::Struct(sid, args) => {
+          for (fname, fty) in &self.p.types.structs[*sid].fields {
+            let call = self.count_call(kind, &fty.subst(args), &format!("v->f_{fname}"));
+            if !call.is_empty() {
+              writeln!(text, "    {call}").unwrap();
+            }
+          }
+        }
+        Ty::Enum(eid, args) => {
+          text.push_str("    switch (v->tag) {\n");
+          for (tag, variant) in self.p.types.enums[*eid].variants.iter().enumerate() {
+            let calls: Vec<String> = variant
+              .payload
+              .iter()
+              .enumerate()
+              .map(|(i, fty)| {
+                self.count_call(
+                  kind,
+                  &fty.subst(args),
+                  &format!("v->u.v_{}._{i}", variant.name),
+                )
+              })
+              .filter(|call| !call.is_empty())
+              .collect();
+            if !calls.is_empty() {
+              writeln!(text, "        case {tag}: {} break;", calls.join(" ")).unwrap();
+            }
+          }
+          text.push_str("        default: break;\n    }\n");
+        }
+        Ty::Array(elem, len) => {
+          let call = self.count_call(kind, elem, "v->data[i]");
+          writeln!(text, "    for (size_t i = 0; i < {len}; i++) {call}").unwrap();
+        }
+        _ => unreachable!(),
+      }
+      text.push_str("}\n");
+    }
+    text
+  }
+
+  /// An `Rc<T>` is a pointer to a box `{ count, value }`, never null.
+  ///
+  /// Releasing the last owner of a box must release the value in it, which
+  /// can hold the last owner of another box, and so on down a list of any
+  /// length. To keep that from being one C call per box, a dead box is put
+  /// in a list instead, linked through its `count`, and the outermost
+  /// `release` frees the boxes of the list until none are left.
+  fn rc_helpers(&self, rc: &Ty, inner: &Ty) -> String {
+    let n = &self.type_names[rc];
+    let t = self.c_type(inner);
+    let h = |kind| self.helper(kind, rc);
+    let (retain, release, new, as_mut, dead) = (
+      h("retain"),
+      h("release"),
+      h("rc_new"),
+      h("rc_mut"),
+      h("rc_dead"),
+    );
+    let retain_copy = self.count_call("retain", inner, "b->value");
+    let (drain, draining) = (&self.drain, &self.draining);
+    let free_box = if self.p.types.managed(inner) {
+      format!(
+        "b->count = (size_t)(uintptr_t){dead};
     {dead} = b;
     if ({draining}) return;
     {draining} = true;
     {drain}();
     {draining} = false;"
-            )
-        } else {
-            "free(b);".to_string()
-        };
-        format!(
-            r#"
+      )
+    } else {
+      "free(b);".to_string()
+    };
+    format!(
+      r#"
 static {n} {dead};
 
 static {n} {new}({t} value) {{
@@ -916,40 +911,40 @@ static void {release}({n} *h) {{
     {free_box}
 }}
 "#
-        )
-    }
+    )
+  }
 
-    /// A `Shared<T>` is a pointer to a box `{ count, weak, busy, value }`,
-    /// never null. A dead box waits in a list like that of an `Rc`, linked
-    /// through `busy`, because `count` must stay zero for any `Weak` left.
-    fn shared_helpers(&self, shared: &Ty, inner: &Ty) -> String {
-        let n = &self.type_names[shared];
-        let t = self.c_type(inner);
-        let h = |kind| self.helper(kind, shared);
-        let (retain, release, new, at, lock, enter, dead) = (
-            h("retain"),
-            h("release"),
-            h("shared_new"),
-            h("shared_at"),
-            h("shared_lock"),
-            h("shared_enter"),
-            h("shared_dead"),
-        );
-        let (drain, draining) = (&self.drain, &self.draining);
-        let free_box = if self.p.types.managed(inner) {
-            format!(
-                "b->busy = (size_t)(uintptr_t){dead};
+  /// A `Shared<T>` is a pointer to a box `{ count, weak, busy, value }`,
+  /// never null. A dead box waits in a list like that of an `Rc`, linked
+  /// through `busy`, because `count` must stay zero for any `Weak` left.
+  fn shared_helpers(&self, shared: &Ty, inner: &Ty) -> String {
+    let n = &self.type_names[shared];
+    let t = self.c_type(inner);
+    let h = |kind| self.helper(kind, shared);
+    let (retain, release, new, at, lock, enter, dead) = (
+      h("retain"),
+      h("release"),
+      h("shared_new"),
+      h("shared_at"),
+      h("shared_lock"),
+      h("shared_enter"),
+      h("shared_dead"),
+    );
+    let (drain, draining) = (&self.drain, &self.draining);
+    let free_box = if self.p.types.managed(inner) {
+      format!(
+        "b->busy = (size_t)(uintptr_t){dead};
     {dead} = b;
     if ({draining}) return;
     {draining} = true;
     {drain}();
     {draining} = false;"
-            )
-        } else {
-            format!("{}if (--b->weak == 0) free(b);", self.drop_call(inner))
-        };
-        format!(
-            r#"
+      )
+    } else {
+      format!("{}if (--b->weak == 0) free(b);", self.drop_call(inner))
+    };
+    format!(
+      r#"
 static {n} {dead};
 
 static {n} {new}({t} value) {{
@@ -989,27 +984,27 @@ static void {release}({n} *h) {{
     {free_box}
 }}
 "#
-        )
-    }
+    )
+  }
 
-    /// The call that runs the program's `drop` on the value of a dead box
-    /// `b`, or nothing if the type has none. No handle is left by then, so
-    /// nothing else can reach the value while it runs, and an `upgrade` of
-    /// a `Weak` for the box already gives `None`.
-    fn drop_call(&self, inner: &Ty) -> String {
-        match self.p.drops.get(inner) {
-            Some(id) => format!("{}(&b->value); ", self.fn_names[*id]),
-            None => String::new(),
-        }
+  /// The call that runs the program's `drop` on the value of a dead box
+  /// `b`, or nothing if the type has none. No handle is left by then, so
+  /// nothing else can reach the value while it runs, and an `upgrade` of
+  /// a `Weak` for the box already gives `None`.
+  fn drop_call(&self, inner: &Ty) -> String {
+    match self.p.drops.get(inner) {
+      Some(id) => format!("{}(&b->value); ", self.fn_names[*id]),
+      None => String::new(),
     }
+  }
 
-    /// A `Weak<T>` is a pointer to the box of a `Shared<T>`.
-    fn weak_helpers(&self, weak: &Ty, inner: &Ty) -> String {
-        let n = &self.type_names[weak];
-        let h = |kind| self.helper(kind, weak);
-        let (retain, release, upgrade) = (h("retain"), h("release"), h("weak_upgrade"));
-        let mut text = format!(
-            r#"
+  /// A `Weak<T>` is a pointer to the box of a `Shared<T>`.
+  fn weak_helpers(&self, weak: &Ty, inner: &Ty) -> String {
+    let n = &self.type_names[weak];
+    let h = |kind| self.helper(kind, weak);
+    let (retain, release, upgrade) = (h("retain"), h("release"), h("weak_upgrade"));
+    let mut text = format!(
+      r#"
 static void {retain}(const {n} *h) {{
     (*h)->weak++;
 }}
@@ -1019,16 +1014,16 @@ static void {release}({n} *h) {{
     if (--b->weak == 0) free(b);
 }}
 "#
-        );
-        // `upgrade` returns an `Option`, which exists only if the program uses it.
-        let option = Ty::Enum(self.p.option, vec![Ty::Shared(Rc::new(inner.clone()))]);
-        if let Some(opt) = self.type_names.get(&option) {
-            let variants = &self.p.types.enums[self.p.option].variants;
-            let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
-            let (some, none) = (tag("Some"), tag("None"));
-            write!(
-                text,
-                r#"
+    );
+    // `upgrade` returns an `Option`, which exists only if the program uses it.
+    let option = Ty::Enum(self.p.option, vec![Ty::Shared(Rc::new(inner.clone()))]);
+    if let Some(opt) = self.type_names.get(&option) {
+      let variants = &self.p.types.enums[self.p.option].variants;
+      let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+      let (some, none) = (tag("Some"), tag("None"));
+      write!(
+        text,
+        r#"
 // The `Shared` of the box, while its value exists.
 static {opt} {upgrade}({n} b) {{
     if (b->count == 0) return ({opt}){{ .tag = {none} }};
@@ -1036,31 +1031,31 @@ static {opt} {upgrade}({n} b) {{
     return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ b }} }} }};
 }}
 "#
-            )
-            .unwrap();
-        }
-        text
+      )
+      .unwrap();
     }
+    text
+  }
 
-    fn vec_helpers(&self, vec: &Ty, elem: &Ty) -> String {
-        let n = &self.type_names[vec];
-        let e = self.c_type(elem);
-        let h = |kind| self.helper(kind, vec);
-        let (len, at, at_mut, alloc, unique, push) = (
-            h("vec_len"),
-            h("vec_at"),
-            h("vec_at_mut"),
-            h("vec_alloc"),
-            h("vec_unique"),
-            h("vec_push"),
-        );
-        let (retain, release) = (h("retain"), h("release"));
-        let lend = h("vec_lend");
-        let from_ptr = h("vec_from_ptr");
-        let retain_copy = self.count_call("retain", elem, "v->data[i]");
-        let release_elem = self.count_call("release", elem, "v->data[i]");
-        let mut text = format!(
-            r#"
+  fn vec_helpers(&self, vec: &Ty, elem: &Ty) -> String {
+    let n = &self.type_names[vec];
+    let e = self.c_type(elem);
+    let h = |kind| self.helper(kind, vec);
+    let (len, at, at_mut, alloc, unique, push) = (
+      h("vec_len"),
+      h("vec_at"),
+      h("vec_at_mut"),
+      h("vec_alloc"),
+      h("vec_unique"),
+      h("vec_push"),
+    );
+    let (retain, release) = (h("retain"), h("release"));
+    let lend = h("vec_lend");
+    let from_ptr = h("vec_from_ptr");
+    let retain_copy = self.count_call("retain", elem, "v->data[i]");
+    let release_elem = self.count_call("release", elem, "v->data[i]");
+    let mut text = format!(
+      r#"
 static inline size_t {len}({n} v) {{
     return v ? v->len : 0;
 }}
@@ -1145,16 +1140,16 @@ static void {release}({n} *h) {{
     free(v);
 }}
 "#
-        );
-        // `pop` returns an `Option`, which exists only if the program uses it.
-        let option = Ty::Enum(self.p.option, vec![elem.clone()]);
-        if let Some(opt) = self.type_names.get(&option) {
-            let variants = &self.p.types.enums[self.p.option].variants;
-            let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
-            let (pop, some, none) = (h("vec_pop"), tag("Some"), tag("None"));
-            write!(
-                text,
-                r#"
+    );
+    // `pop` returns an `Option`, which exists only if the program uses it.
+    let option = Ty::Enum(self.p.option, vec![elem.clone()]);
+    if let Some(opt) = self.type_names.get(&option) {
+      let variants = &self.p.types.enums[self.p.option].variants;
+      let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+      let (pop, some, none) = (h("vec_pop"), tag("Some"), tag("None"));
+      write!(
+        text,
+        r#"
 static {opt} {pop}({n} *h) {{
     {unique}(h);
     {n} v = *h;
@@ -1163,50 +1158,50 @@ static {opt} {pop}({n} *h) {{
     return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ v->data[v->len] }} }} }};
 }}
 "#
-            )
-            .unwrap();
-        }
-        text
+      )
+      .unwrap();
     }
+    text
+  }
 
-    fn map_helpers(&self, map: &Ty, key: &Ty, value: &Ty) -> String {
-        let n = &self.type_names[map];
-        let s = format!("struct {n}_slot");
-        let (k, v) = (self.c_type(key), self.c_type(value));
-        let h = |kind| self.helper(kind, map);
-        let (len, cap, live, offset, table, table_mut, alloc, unique) = (
-            h("map_len"),
-            h("map_cap"),
-            h("map_live"),
-            h("map_offset"),
-            h("map_table"),
-            h("map_table_mut"),
-            h("map_alloc"),
-            h("map_unique"),
-        );
-        let (retain, release) = (h("retain"), h("release"));
-        let count_entry = |kind, slot: &str| {
-            let calls = [
-                self.count_call(kind, key, &format!("{slot}.key")),
-                self.count_call(kind, value, &format!("{slot}.value")),
-            ];
-            calls.join(" ").trim().to_string()
-        };
-        let retain_copy = count_entry("retain", "to[i]");
-        let release_entry = count_entry("release", "slots[i]");
-        let release_entries = if release_entry.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "
+  fn map_helpers(&self, map: &Ty, key: &Ty, value: &Ty) -> String {
+    let n = &self.type_names[map];
+    let s = format!("struct {n}_slot");
+    let (k, v) = (self.c_type(key), self.c_type(value));
+    let h = |kind| self.helper(kind, map);
+    let (len, cap, live, offset, table, table_mut, alloc, unique) = (
+      h("map_len"),
+      h("map_cap"),
+      h("map_live"),
+      h("map_offset"),
+      h("map_table"),
+      h("map_table_mut"),
+      h("map_alloc"),
+      h("map_unique"),
+    );
+    let (retain, release) = (h("retain"), h("release"));
+    let count_entry = |kind, slot: &str| {
+      let calls = [
+        self.count_call(kind, key, &format!("{slot}.key")),
+        self.count_call(kind, value, &format!("{slot}.value")),
+      ];
+      calls.join(" ").trim().to_string()
+    };
+    let retain_copy = count_entry("retain", "to[i]");
+    let release_entry = count_entry("release", "slots[i]");
+    let release_entries = if release_entry.is_empty() {
+      String::new()
+    } else {
+      format!(
+        "
     {s} *slots = {table}(m);
     for (size_t i = 0; i < m->cap; i++) {{
         if (m->ctrl[i]) {{ {release_entry} }}
     }}"
-            )
-        };
-        let mut text = format!(
-            r#"
+      )
+    };
+    let mut text = format!(
+      r#"
 static inline size_t {len}({n} m) {{
     return m ? m->len : 0;
 }}
@@ -1273,30 +1268,30 @@ static void {release}({n} *h) {{
     free(m);
 }}
 "#
-        );
-        // The rest look a key up, which takes the `hash` and `eq` of the key
-        // type. A map that is never searched may have a key type without them.
-        let Some(fns) = self.p.key_fns.get(key) else {
-            return text;
-        };
-        let (hash_fn, eq_fn) = (&self.fn_names[fns.hash], &self.fn_names[fns.eq]);
-        let (probe, find, at, at_mut, at_or, at_or_insert, claim, entry, set) = (
-            h("map_probe"),
-            h("map_find"),
-            h("map_at"),
-            h("map_at_mut"),
-            h("map_at_or"),
-            h("map_at_or_insert"),
-            h("map_claim"),
-            h("map_entry"),
-            h("map_set"),
-        );
-        let retain_new = count_entry("retain", "(*slot)");
-        let release_key = self.count_call("release", key, "key");
-        let release_old = self.count_call("release", value, "old");
-        write!(
-            text,
-            r#"
+    );
+    // The rest look a key up, which takes the `hash` and `eq` of the key
+    // type. A map that is never searched may have a key type without them.
+    let Some(fns) = self.p.key_fns.get(key) else {
+      return text;
+    };
+    let (hash_fn, eq_fn) = (&self.fn_names[fns.hash], &self.fn_names[fns.eq]);
+    let (probe, find, at, at_mut, at_or, at_or_insert, claim, entry, set) = (
+      h("map_probe"),
+      h("map_find"),
+      h("map_at"),
+      h("map_at_mut"),
+      h("map_at_or"),
+      h("map_at_or_insert"),
+      h("map_claim"),
+      h("map_entry"),
+      h("map_set"),
+    );
+    let retain_new = count_entry("retain", "(*slot)");
+    let release_key = self.count_call("release", key, "key");
+    let release_old = self.count_call("release", value, "old");
+    write!(
+      text,
+      r#"
 // The slot that holds the key, or NULL. Stops at the first empty slot, and
 // the table always has one.
 static {s} *{probe}({n} m, {k} key, uint64_t hash) {{
@@ -1394,21 +1389,21 @@ static {v} *{at_or_insert}({n} *h, {k} key, {v} fallback) {{
     return &slot->value;
 }}
 "#
-        )
-        .unwrap();
-        // `get` and `remove` return an `Option`, which exists only if the
-        // program uses it.
-        let option = Ty::Enum(self.p.option, vec![value.clone()]);
-        if let Some(opt) = self.type_names.get(&option) {
-            let variants = &self.p.types.enums[self.p.option].variants;
-            let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
-            let (some, none) = (tag("Some"), tag("None"));
-            let get_remove = h("map_get_remove");
-            let retain_value = self.count_call("retain", value, "slot->value");
-            let release_removed = self.count_call("release", key, "removed");
-            write!(
-                text,
-                r#"
+    )
+    .unwrap();
+    // `get` and `remove` return an `Option`, which exists only if the
+    // program uses it.
+    let option = Ty::Enum(self.p.option, vec![value.clone()]);
+    if let Some(opt) = self.type_names.get(&option) {
+      let variants = &self.p.types.enums[self.p.option].variants;
+      let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+      let (some, none) = (tag("Some"), tag("None"));
+      let get_remove = h("map_get_remove");
+      let retain_value = self.count_call("retain", value, "slot->value");
+      let release_removed = self.count_call("release", key, "removed");
+      write!(
+        text,
+        r#"
 // The value under the key, as an `Option`. With `remove`, the entry is taken
 // out of the map and its value handed over.
 static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
@@ -1443,70 +1438,70 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     return found;
 }}
 "#
-            )
-            .unwrap();
-        }
-        text
+      )
+      .unwrap();
     }
+    text
+  }
 
-    fn string_helpers(&self) -> String {
-        let n = &self.type_names[&Ty::Str];
-        let h = |kind| self.helper(kind, &Ty::Str);
-        let cstr = h("str_cstr");
-        let from_c = h("str_from_c");
-        let (alloc, lit, append, eq, print, check) = (
-            h("vec_alloc"),
-            h("str_lit"),
-            h("str_append"),
-            h("str_eq"),
-            h("str_print"),
-            h("str_check"),
-        );
-        let hash = h("str_hash");
-        let (of_int, of_uint, of_float, of_bool) = (
-            h("str_of_int"),
-            h("str_of_uint"),
-            h("str_of_float"),
-            h("str_of_bool"),
-        );
-        // A parse returns an `Option`, which exists only if the program uses it.
-        let mut parses = String::new();
-        let variants = &self.p.types.enums[self.p.option].variants;
-        let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
-        let (some, none) = (tag("Some"), tag("None"));
-        for (kind, c_ty, parse, ty) in [
-            (
-                "str_parse_int",
-                "int64_t",
-                "pithy_parse_int",
-                Ty::Int(IntTy::I64),
-            ),
-            (
-                "str_parse_float",
-                "double",
-                "pithy_parse_float",
-                Ty::Float(FloatTy::F64),
-            ),
-        ] {
-            let option = Ty::Enum(self.p.option, vec![ty]);
-            let Some(opt) = self.type_names.get(&option) else {
-                continue;
-            };
-            let name = h(kind);
-            write!(
-                parses,
-                r#"
+  fn string_helpers(&self) -> String {
+    let n = &self.type_names[&Ty::Str];
+    let h = |kind| self.helper(kind, &Ty::Str);
+    let cstr = h("str_cstr");
+    let from_c = h("str_from_c");
+    let (alloc, lit, append, eq, print, check) = (
+      h("vec_alloc"),
+      h("str_lit"),
+      h("str_append"),
+      h("str_eq"),
+      h("str_print"),
+      h("str_check"),
+    );
+    let hash = h("str_hash");
+    let (of_int, of_uint, of_float, of_bool) = (
+      h("str_of_int"),
+      h("str_of_uint"),
+      h("str_of_float"),
+      h("str_of_bool"),
+    );
+    // A parse returns an `Option`, which exists only if the program uses it.
+    let mut parses = String::new();
+    let variants = &self.p.types.enums[self.p.option].variants;
+    let tag = |name: &str| variants.iter().position(|v| v.name == name).unwrap();
+    let (some, none) = (tag("Some"), tag("None"));
+    for (kind, c_ty, parse, ty) in [
+      (
+        "str_parse_int",
+        "int64_t",
+        "pithy_parse_int",
+        Ty::Int(IntTy::I64),
+      ),
+      (
+        "str_parse_float",
+        "double",
+        "pithy_parse_float",
+        Ty::Float(FloatTy::F64),
+      ),
+    ] {
+      let option = Ty::Enum(self.p.option, vec![ty]);
+      let Some(opt) = self.type_names.get(&option) else {
+        continue;
+      };
+      let name = h(kind);
+      write!(
+        parses,
+        r#"
 static {opt} {name}({n} s) {{
     {c_ty} v;
     if (!s || !{parse}(s->data, s->len, &v)) return ({opt}){{ .tag = {none} }};
     return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ v }} }} }};
 }}
 "#
-            )
-            .unwrap();
-        }
-        let numbers = format!(
-            r#"
+      )
+      .unwrap();
+    }
+    let numbers = format!(
+      r#"
 static {n} {of_int}(long long v) {{
     char buf[32];
     return {lit}(buf, (size_t)snprintf(buf, sizeof buf, "%lld", v));
@@ -1526,9 +1521,9 @@ static {n} {of_bool}(bool v) {{
     return v ? {lit}("true", 4) : {lit}("false", 5);
 }}
 {parses}"#
-        );
-        format!(
-            r#"
+    );
+    format!(
+      r#"
 static {n} {lit}(const char *text, size_t len) {{
     {n} v = {alloc}(len);
     memcpy(v->data, text, len);
@@ -1609,856 +1604,857 @@ static {n} {cstr}({n} s, int line) {{
     return v;
 }}
 {numbers}"#
-        )
-    }
+    )
+  }
 
-    fn signature(&self, id: FuncId, f: &Func) -> String {
-        let env = f.captures.as_ref().map(|_| "void *env_".to_string());
-        let params: Vec<String> = (0..f.params)
-            .map(|id| {
-                let l = &f.locals[id];
-                let star = if l.by_ref { "*" } else { "" };
-                format!("{} {star}{}", self.c_type(&l.ty), local_name(f, id))
-            })
-            .collect();
-        let params: Vec<String> = env.into_iter().chain(params).collect();
-        let params = if params.is_empty() {
-            "void".to_string()
-        } else {
-            params.join(", ")
-        };
-        let ret = self.c_type(&f.ret);
-        let name = &self.fn_names[id];
-        match &f.extern_sym {
-            Some(sym) => format!("extern {ret} {name}({params}) PITHY_SYM(\"{sym}\")"),
-            None => format!("static {ret} {name}({params})"),
-        }
+  fn signature(&self, id: FuncId, f: &Func) -> String {
+    let env = f.captures.as_ref().map(|_| "void *env_".to_string());
+    let params: Vec<String> = (0..f.params)
+      .map(|id| {
+        let l = &f.locals[id];
+        let star = if l.by_ref { "*" } else { "" };
+        format!("{} {star}{}", self.c_type(&l.ty), local_name(f, id))
+      })
+      .collect();
+    let params: Vec<String> = env.into_iter().chain(params).collect();
+    let params = if params.is_empty() {
+      "void".to_string()
+    } else {
+      params.join(", ")
+    };
+    let ret = self.c_type(&f.ret);
+    let name = &self.fn_names[id];
+    match &f.extern_sym {
+      Some(sym) => format!("extern {ret} {name}({params}) PITHY_SYM(\"{sym}\")"),
+      None => format!("static {ret} {name}({params})"),
     }
+  }
 
-    fn line(&mut self, indent: usize, text: &str) {
-        for _ in 0..indent {
-            self.out.push_str("    ");
-        }
-        self.out.push_str(text);
-        self.out.push('\n');
+  fn line(&mut self, indent: usize, text: &str) {
+    for _ in 0..indent {
+      self.out.push_str("    ");
     }
+    self.out.push_str(text);
+    self.out.push('\n');
+  }
 
-    /// The C lvalue for a place and its type. With `write`, every shared
-    /// `Vec` buffer and `Map` table on the way is made unique first,
-    /// outermost first, and a `Map` key with a fallback is added if missing.
-    fn place_typed(&self, f: &Func, place: &Place, line: u32, write: bool) -> (String, Ty) {
-        let root = &f.locals[place.local];
-        let name = local_name(f, place.local);
-        let mut s = if root.by_ref {
-            format!("(*{name})")
-        } else {
-            name
-        };
-        let mut ty = root.ty.clone();
-        // The handle of a `Shared` box that the place locks while it is found.
-        let mut entered = None;
-        for proj in &place.proj {
-            ty = match (proj, &ty) {
-                (Proj::Deref, Ty::Shared(inner)) => {
-                    // Looking a `Map` key up runs the key's `hash` and `eq`,
-                    // which could reach the box through another handle.
-                    let keyed = place
-                        .proj
-                        .iter()
-                        .any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)));
-                    s = if root.guard {
-                        format!("{s}->value")
-                    } else if keyed {
-                        entered = Some(s.clone());
-                        format!("(*{}({s}, {line}))", self.helper("shared_enter", &ty))
-                    } else {
-                        format!("(*{}({s}, {line}))", self.helper("shared_at", &ty))
-                    };
-                    (**inner).clone()
-                }
-                (Proj::Field(i), Ty::Struct(sid, args)) => {
-                    let (fname, fty) = &self.p.types.structs[*sid].fields[*i];
-                    write!(s, ".f_{fname}").unwrap();
-                    fty.subst(args)
-                }
-                (Proj::Index(index), Ty::Array(elem, len)) => {
-                    let index = operand(f, index);
-                    write!(s, ".data[pithy_idx((uint64_t){index}, {len}, {line})]").unwrap();
-                    (**elem).clone()
-                }
-                (Proj::Index(index), Ty::Vec(_) | Ty::Str) => {
-                    let elem = match &ty {
-                        Ty::Vec(elem) => (**elem).clone(),
-                        _ => Ty::Int(IntTy::U8),
-                    };
-                    let index = operand(f, index);
-                    s = if write {
-                        format!(
-                            "(*{}(&{s}, (uint64_t){index}, {line}))",
-                            self.helper("vec_at_mut", &ty)
-                        )
-                    } else {
-                        format!(
-                            "(*{}({s}, (uint64_t){index}, {line}))",
-                            self.helper("vec_at", &ty)
-                        )
-                    };
-                    elem
-                }
-                (Proj::Key(key), Ty::Map(_, value)) => {
-                    let key = operand(f, key);
-                    s = if write {
-                        format!("(*{}(&{s}, {key}, {line}))", self.helper("map_at_mut", &ty))
-                    } else {
-                        format!("(*{}({s}, {key}, {line}))", self.helper("map_at", &ty))
-                    };
-                    (**value).clone()
-                }
-                (Proj::KeyOr(key, fallback), Ty::Map(_, value)) => {
-                    let key = operand(f, key);
-                    s = if write {
-                        let fallback = operand(f, fallback);
-                        format!(
-                            "(*{}(&{s}, {key}, {fallback}))",
-                            self.helper("map_at_or_insert", &ty)
-                        )
-                    } else {
-                        // A read needs somewhere for the fallback to be.
-                        let fallback = match fallback {
-                            Operand::Local(id) => format!("&{}", local_name(f, *id)),
-                            constant => {
-                                format!("&({}){{ {} }}", self.c_type(value), operand(f, constant))
-                            }
-                        };
-                        format!(
-                            "(*{}({s}, {key}, {fallback}))",
-                            self.helper("map_at_or", &ty)
-                        )
-                    };
-                    (**value).clone()
-                }
-                (Proj::SlotKey(slot), Ty::Map(key, _)) => {
-                    s = format!(
-                        "{}({s})[{}].key",
-                        self.helper("map_table", &ty),
-                        operand(f, slot)
-                    );
-                    (**key).clone()
-                }
-                (Proj::SlotValue(slot), Ty::Map(_, value)) => {
-                    let slot = operand(f, slot);
-                    s = if write {
-                        format!("{}(&{s})[{slot}].value", self.helper("map_table_mut", &ty))
-                    } else {
-                        format!("{}({s})[{slot}].value", self.helper("map_table", &ty))
-                    };
-                    (**value).clone()
-                }
-                (Proj::Deref, Ty::Ptr(inner)) => {
-                    s = format!("(*{s})");
-                    (**inner).clone()
-                }
-                (Proj::Index(index), Ty::Ptr(inner)) => {
-                    write!(s, "[{}]", operand(f, index)).unwrap();
-                    (**inner).clone()
-                }
-                (Proj::Deref, Ty::Rc(inner)) => {
-                    s = if write {
-                        format!("(*{}(&{s}))", self.helper("rc_mut", &ty))
-                    } else {
-                        format!("{s}->value")
-                    };
-                    (**inner).clone()
-                }
-                (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
-                    let v = &self.p.types.enums[*eid].variants[*variant];
-                    write!(s, ".u.v_{}._{field}", v.name).unwrap();
-                    v.payload[*field].subst(args)
-                }
-                _ => unreachable!("projection does not match the type"),
-            };
-        }
-        if let Some(handle) = entered {
-            s = format!(
-                "(*({} *)pithy_leave(&{handle}->busy, &{s}))",
-                self.c_type(&ty)
-            );
-        }
-        (s, ty)
-    }
-
-    /// A place that is only read.
-    fn place(&self, f: &Func, place: &Place, line: u32) -> String {
-        self.place_typed(f, place, line, false).0
-    }
-
-    /// A place that is written, or lent to a `mut` parameter.
-    fn place_mut(&self, f: &Func, place: &Place, line: u32) -> String {
-        self.place_typed(f, place, line, true).0
-    }
-
-    fn block(&mut self, f: &Func, stmts: &[Stmt], indent: usize) {
-        for s in stmts {
-            self.stmt(f, s, indent);
-        }
-    }
-
-    fn stmt(&mut self, f: &Func, s: &Stmt, indent: usize) {
-        match &s.kind {
-            StmtKind::Let(id, rv) => self.let_stmt(f, *id, rv, s.line, indent),
-            StmtKind::Assign(place, value) => {
-                let (slot, ty) = self.place_typed(f, place, s.line, true);
-                let value = operand(f, value);
-                let text = if self.p.types.managed(&ty) {
-                    // The slot takes over the new value and gives up the old one.
-                    let c_ty = self.c_type(&ty);
-                    let release = self.count_call("release", &ty, "old");
-                    format!(
-                        "{{ {c_ty} *slot = &{slot}; {c_ty} old = *slot; *slot = {value}; {release} }}"
-                    )
-                } else {
-                    format!("{slot} = {value};")
-                };
-                self.line(indent, &text);
-            }
-            StmtKind::Push(place, value) => {
-                let (vec, ty) = self.place_typed(f, place, s.line, true);
-                let text = format!(
-                    "{}(&{vec}, {});",
-                    self.helper("vec_push", &ty),
-                    operand(f, value)
-                );
-                self.line(indent, &text);
-            }
-            StmtKind::MapSet(place, key, value) => {
-                let (map, ty) = self.place_typed(f, place, s.line, true);
-                let (key, value) = (operand(f, key), operand(f, value));
-                let text = format!("{}(&{map}, {key}, {value});", self.helper("map_set", &ty));
-                self.line(indent, &text);
-            }
-            StmtKind::Append(place, value) => {
-                let (target, ty) = self.place_typed(f, place, s.line, true);
-                let text = format!(
-                    "{}(&{target}, {});",
-                    self.helper("str_append", &ty),
-                    operand(f, value)
-                );
-                self.line(indent, &text);
-            }
-            StmtKind::CheckUtf8(value) => {
-                let text = format!(
-                    "{}({}, {});",
-                    self.helper("str_check", &Ty::Str),
-                    operand(f, value),
-                    s.line
-                );
-                self.line(indent, &text);
-            }
-            StmtKind::Borrow(id, place) => {
-                let (target, ty) = self.place_typed(f, place, s.line, true);
-                let text = format!("{} *{} = &{target};", self.c_type(&ty), local_name(f, *id));
-                self.line(indent, &text);
-            }
-            StmtKind::Declare(id) => {
-                // Zeroed, so the C compiler sees a value on every path.
-                let name = local_name(f, *id);
-                let text = format!(
-                    "{} {name}; memset(&{name}, 0, sizeof {name});",
-                    self.c_type(&f.locals[*id].ty)
-                );
-                self.line(indent, &text);
-            }
-            StmtKind::Init(id, value) => {
-                let text = format!("{} = {};", local_name(f, *id), operand(f, value));
-                self.line(indent, &text);
-            }
-            StmtKind::StackCheck => {
-                self.line(indent, &format!("PITHY_STACK_CHECK({});", s.line));
-            }
-            StmtKind::GlobalInit(id, value) => {
-                let text = format!("{}.value = {};", self.global_names[*id], operand(f, value));
-                self.line(indent, &text);
-            }
-            StmtKind::Lock(id) => {
-                let (name, ty) = (local_name(f, *id), &f.locals[*id].ty);
-                let text = format!("{}({name}, {});", self.helper("shared_lock", ty), s.line);
-                self.line(indent, &text);
-            }
-            StmtKind::Retain(id) | StmtKind::Drop(id) => {
-                let kind = if matches!(s.kind, StmtKind::Retain(_)) {
-                    "retain"
-                } else {
-                    // The borrow that locked the box ends here.
-                    if f.locals[*id].guard {
-                        self.line(indent, &format!("{}->busy = 0;", local_name(f, *id)));
-                    }
-                    "release"
-                };
-                let text = self.count_call(kind, &f.locals[*id].ty, &local_name(f, *id));
-                self.line(indent, &text);
-            }
-            StmtKind::Eval(rv) => {
-                let text = match rv {
-                    Rvalue::Call(fid, _, args) => self.call(f, *fid, args, s.line),
-                    Rvalue::CallValue(place, args) => self.call_value(f, place, args, s.line),
-                    _ => unreachable!("only calls are evaluated for effect"),
-                };
-                self.line(indent, &format!("{text};"));
-            }
-            StmtKind::If(cond, then, els) => {
-                let cond = operand(f, cond);
-                if then.is_empty() {
-                    self.line(indent, &format!("if (!{cond}) {{"));
-                    self.block(f, els, indent + 1);
-                } else {
-                    self.line(indent, &format!("if ({cond}) {{"));
-                    self.block(f, then, indent + 1);
-                    if !els.is_empty() {
-                        self.line(indent, "} else {");
-                        self.block(f, els, indent + 1);
-                    }
-                }
-                self.line(indent, "}");
-            }
-            StmtKind::Block(body) => {
-                self.line(indent, "{");
-                self.block(f, body, indent + 1);
-                self.line(indent, "}");
-            }
-            StmtKind::Loop(body) => {
-                self.line(indent, "for (;;) {");
-                self.block(f, body, indent + 1);
-                self.line(indent, "}");
-            }
-            StmtKind::ForRange {
-                var,
-                start,
-                end,
-                body,
-            } => {
-                let name = local_name(f, *var);
-                let text = format!(
-                    "for ({} {name} = {}; {name} < {}; {name}++) {{",
-                    self.c_type(&f.locals[*var].ty),
-                    operand(f, start),
-                    operand(f, end)
-                );
-                self.line(indent, &text);
-                self.block(f, body, indent + 1);
-                self.line(indent, "}");
-            }
-            StmtKind::Switch { tag, arms, default } => {
-                // An if-chain rather than a C `switch`, so that `break` inside an
-                // arm still leaves the enclosing loop.
-                let tag = operand(f, tag);
-                let mut first = true;
-                for (i, (variant, body)) in arms.iter().enumerate() {
-                    let lead = if first { "" } else { "} else " };
-                    // With no default the arms are exhaustive, so the last one needs no test.
-                    if default.is_none() && i + 1 == arms.len() {
-                        self.line(indent, &format!("{lead}{{"));
-                    } else {
-                        self.line(indent, &format!("{lead}if ({tag} == {variant}) {{"));
-                    }
-                    self.block(f, body, indent + 1);
-                    first = false;
-                }
-                if let Some(body) = default {
-                    self.line(indent, if first { "{" } else { "} else {" });
-                    self.block(f, body, indent + 1);
-                    first = false;
-                }
-                if !first {
-                    self.line(indent, "}");
-                }
-            }
-            StmtKind::Break => self.line(indent, "break;"),
-            StmtKind::Continue => self.line(indent, "continue;"),
-            StmtKind::Return(None) => self.line(indent, "return;"),
-            StmtKind::Return(Some(value)) => {
-                let text = format!("return {};", operand(f, value));
-                self.line(indent, &text);
-            }
-            StmtKind::Print(value, ty) => {
-                let v = operand(f, value);
-                let text = match ty {
-                    Ty::Int(t) if t.signed() => format!("printf(\"%lld\\n\", (long long){v});"),
-                    Ty::Int(_) => format!("printf(\"%llu\\n\", (unsigned long long){v});"),
-                    Ty::Float(t) => format!(
-                        "{{ char b_[32]; fwrite(b_, 1, pithy_float_text(b_, {v}, {}), stdout); putchar('\\n'); }}",
-                        *t == FloatTy::F32
-                    ),
-                    Ty::Str => format!("{}({v});", self.helper("str_print", ty)),
-                    _ => format!("puts({v} ? \"true\" : \"false\");"),
-                };
-                self.line(indent, &text);
-            }
-        }
-    }
-
-    fn args(&self, f: &Func, args: &[Arg], line: u32) -> Vec<String> {
-        args.iter()
-            .map(|a| match a {
-                Arg::Value(op) => operand(f, op),
-                Arg::Mut(place) => format!("&{}", self.place_mut(f, place, line)),
-            })
-            .collect()
-    }
-
-    fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: u32) -> String {
-        let callee = &self.p.funcs[fid];
-        if callee.extern_sym.is_none() {
-            let args = self.args(f, args, line).join(", ");
-            return format!("{}({args})", self.fn_names[fid]);
-        }
-        // A `ptr` or `cstr` parameter of an `extern fn` gets the address of
-        // what is lent to it.
-        let args: Vec<String> = args
+  /// The C lvalue for a place and its type. With `write`, every shared
+  /// `Vec` buffer and `Map` table on the way is made unique first,
+  /// outermost first, and a `Map` key with a fallback is added if missing.
+  fn place_typed(&self, f: &Func, place: &Place, line: u32, write: bool) -> (String, Ty) {
+    let root = &f.locals[place.local];
+    let name = local_name(f, place.local);
+    let mut s = if root.by_ref {
+      format!("(*{name})")
+    } else {
+      name
+    };
+    let mut ty = root.ty.clone();
+    // The handle of a `Shared` box that the place locks while it is found.
+    let mut entered = None;
+    for proj in &place.proj {
+      ty = match (proj, &ty) {
+        (Proj::Deref, Ty::Shared(inner)) => {
+          // Looking a `Map` key up runs the key's `hash` and `eq`,
+          // which could reach the box through another handle.
+          let keyed = place
+            .proj
             .iter()
-            .enumerate()
-            .map(|(i, arg)| match (&callee.locals[i].ty, arg) {
-                (param, Arg::Value(Operand::Local(id)))
-                    if matches!(param, Ty::Ptr(_) | Ty::CStr) =>
-                {
-                    let local = &f.locals[*id];
-                    let name = local_name(f, *id);
-                    let value = if local.by_ref {
-                        format!("(*{name})")
-                    } else {
-                        name
-                    };
-                    // A pointer is passed as it is.
-                    if local.ty == *param {
-                        value
-                    } else {
-                        self.lend(&value, &local.ty, false)
-                    }
-                }
-                (Ty::Ptr(_), Arg::Mut(place)) => {
-                    let (value, ty) = self.place_typed(f, place, line, true);
-                    self.lend(&value, &ty, true)
-                }
-                (Ty::Ptr(_) | Ty::CStr, _) => unreachable!("a lend is of a local or a place"),
-                _ => self.args(f, std::slice::from_ref(arg), line).remove(0),
-            })
-            .collect();
-        format!("{}({})", self.fn_names[fid], args.join(", "))
-    }
-
-    /// The pointer that lends `value`, an lvalue of type `ty`, to C: the
-    /// data of a `Vec` or `String`, the elements of an array, or else the
-    /// address of the value. A `mut` lend makes a shared buffer unique first.
-    fn lend(&self, value: &str, ty: &Ty, is_mut: bool) -> String {
-        match ty {
-            Ty::CStr => value.to_string(),
-            Ty::Vec(_) | Ty::Str if is_mut => {
-                format!("{}(&{value})", self.helper("vec_lend", ty))
-            }
-            // An empty one has no buffer, and lends a valid pointer to no data.
-            Ty::Vec(_) | Ty::Str => {
-                format!("({value} ? (void *){value}->data : (void *)pithy_empty)")
-            }
-            Ty::Array(..) => format!("(void *){value}.data"),
-            _ => format!("(void *)&{value}"),
+            .any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)));
+          s = if root.guard {
+            format!("{s}->value")
+          } else if keyed {
+            entered = Some(s.clone());
+            format!("(*{}({s}, {line}))", self.helper("shared_enter", &ty))
+          } else {
+            format!("(*{}({s}, {line}))", self.helper("shared_at", &ty))
+          };
+          (**inner).clone()
         }
+        (Proj::Field(i), Ty::Struct(sid, args)) => {
+          let (fname, fty) = &self.p.types.structs[*sid].fields[*i];
+          write!(s, ".f_{fname}").unwrap();
+          fty.subst(args)
+        }
+        (Proj::Index(index), Ty::Array(elem, len)) => {
+          let index = operand(f, index);
+          write!(s, ".data[pithy_idx((uint64_t){index}, {len}, {line})]").unwrap();
+          (**elem).clone()
+        }
+        (Proj::Index(index), Ty::Vec(_) | Ty::Str) => {
+          let elem = match &ty {
+            Ty::Vec(elem) => (**elem).clone(),
+            _ => Ty::Int(IntTy::U8),
+          };
+          let index = operand(f, index);
+          s = if write {
+            format!(
+              "(*{}(&{s}, (uint64_t){index}, {line}))",
+              self.helper("vec_at_mut", &ty)
+            )
+          } else {
+            format!(
+              "(*{}({s}, (uint64_t){index}, {line}))",
+              self.helper("vec_at", &ty)
+            )
+          };
+          elem
+        }
+        (Proj::Key(key), Ty::Map(_, value)) => {
+          let key = operand(f, key);
+          s = if write {
+            format!("(*{}(&{s}, {key}, {line}))", self.helper("map_at_mut", &ty))
+          } else {
+            format!("(*{}({s}, {key}, {line}))", self.helper("map_at", &ty))
+          };
+          (**value).clone()
+        }
+        (Proj::KeyOr(key, fallback), Ty::Map(_, value)) => {
+          let key = operand(f, key);
+          s = if write {
+            let fallback = operand(f, fallback);
+            format!(
+              "(*{}(&{s}, {key}, {fallback}))",
+              self.helper("map_at_or_insert", &ty)
+            )
+          } else {
+            // A read needs somewhere for the fallback to be.
+            let fallback = match fallback {
+              Operand::Local(id) => format!("&{}", local_name(f, *id)),
+              constant => {
+                format!("&({}){{ {} }}", self.c_type(value), operand(f, constant))
+              }
+            };
+            format!(
+              "(*{}({s}, {key}, {fallback}))",
+              self.helper("map_at_or", &ty)
+            )
+          };
+          (**value).clone()
+        }
+        (Proj::SlotKey(slot), Ty::Map(key, _)) => {
+          s = format!(
+            "{}({s})[{}].key",
+            self.helper("map_table", &ty),
+            operand(f, slot)
+          );
+          (**key).clone()
+        }
+        (Proj::SlotValue(slot), Ty::Map(_, value)) => {
+          let slot = operand(f, slot);
+          s = if write {
+            format!("{}(&{s})[{slot}].value", self.helper("map_table_mut", &ty))
+          } else {
+            format!("{}({s})[{slot}].value", self.helper("map_table", &ty))
+          };
+          (**value).clone()
+        }
+        (Proj::Deref, Ty::Ptr(inner)) => {
+          s = format!("(*{s})");
+          (**inner).clone()
+        }
+        (Proj::Index(index), Ty::Ptr(inner)) => {
+          write!(s, "[{}]", operand(f, index)).unwrap();
+          (**inner).clone()
+        }
+        (Proj::Deref, Ty::Rc(inner)) => {
+          s = if write {
+            format!("(*{}(&{s}))", self.helper("rc_mut", &ty))
+          } else {
+            format!("{s}->value")
+          };
+          (**inner).clone()
+        }
+        (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
+          let v = &self.p.types.enums[*eid].variants[*variant];
+          write!(s, ".u.v_{}._{field}", v.name).unwrap();
+          v.payload[*field].subst(args)
+        }
+        _ => unreachable!("projection does not match the type"),
+      };
     }
-
-    /// A call to a function value, which gets its captures first.
-    fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: u32) -> String {
-        let value = self.place(f, place, line);
-        let mut all = vec![format!("{value}.env")];
-        all.extend(self.args(f, args, line));
-        format!("{value}.fn({})", all.join(", "))
+    if let Some(handle) = entered {
+      s = format!(
+        "(*({} *)pithy_leave(&{handle}->busy, &{s}))",
+        self.c_type(&ty)
+      );
     }
+    (s, ty)
+  }
 
-    fn let_stmt(&mut self, f: &Func, id: LocalId, rv: &Rvalue, line: u32, indent: usize) {
-        let name = local_name(f, id);
-        let ty = &f.locals[id].ty;
-        let c_ty = self.c_type(ty);
-        let op = |o: &Operand| operand(f, o);
-        let init = match rv {
-            Rvalue::Use(value) => op(value),
-            Rvalue::Read(place) => self.place(f, place, line),
-            Rvalue::Tag(place) => format!("{}.tag", self.place(f, place, line)),
-            Rvalue::Bin(bin, a, b, Ty::Int(t)) if bin.is_arithmetic() => {
-                let (a, b) = (op(a), op(b));
-                match bin {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                        let builtin = match bin {
-                            BinOp::Add => "add",
-                            BinOp::Sub => "sub",
-                            _ => "mul",
-                        };
-                        self.line(indent, &format!("{c_ty} {name};"));
-                        self.line(
+  /// A place that is only read.
+  fn place(&self, f: &Func, place: &Place, line: u32) -> String {
+    self.place_typed(f, place, line, false).0
+  }
+
+  /// A place that is written, or lent to a `mut` parameter.
+  fn place_mut(&self, f: &Func, place: &Place, line: u32) -> String {
+    self.place_typed(f, place, line, true).0
+  }
+
+  fn block(&mut self, f: &Func, stmts: &[Stmt], indent: usize) {
+    for s in stmts {
+      self.stmt(f, s, indent);
+    }
+  }
+
+  fn stmt(&mut self, f: &Func, s: &Stmt, indent: usize) {
+    match &s.kind {
+      StmtKind::Let(id, rv) => self.let_stmt(f, *id, rv, s.line, indent),
+      StmtKind::Assign(place, value) => {
+        let (slot, ty) = self.place_typed(f, place, s.line, true);
+        let value = operand(f, value);
+        let text = if self.p.types.managed(&ty) {
+          // The slot takes over the new value and gives up the old one.
+          let c_ty = self.c_type(&ty);
+          let release = self.count_call("release", &ty, "old");
+          format!("{{ {c_ty} *slot = &{slot}; {c_ty} old = *slot; *slot = {value}; {release} }}")
+        } else {
+          format!("{slot} = {value};")
+        };
+        self.line(indent, &text);
+      }
+      StmtKind::Push(place, value) => {
+        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!(
+          "{}(&{vec}, {});",
+          self.helper("vec_push", &ty),
+          operand(f, value)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::MapSet(place, key, value) => {
+        let (map, ty) = self.place_typed(f, place, s.line, true);
+        let (key, value) = (operand(f, key), operand(f, value));
+        let text = format!("{}(&{map}, {key}, {value});", self.helper("map_set", &ty));
+        self.line(indent, &text);
+      }
+      StmtKind::Append(place, value) => {
+        let (target, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!(
+          "{}(&{target}, {});",
+          self.helper("str_append", &ty),
+          operand(f, value)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::CheckUtf8(value) => {
+        let text = format!(
+          "{}({}, {});",
+          self.helper("str_check", &Ty::Str),
+          operand(f, value),
+          s.line
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::Borrow(id, place) => {
+        let (target, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!("{} *{} = &{target};", self.c_type(&ty), local_name(f, *id));
+        self.line(indent, &text);
+      }
+      StmtKind::Declare(id) => {
+        // Zeroed, so the C compiler sees a value on every path.
+        let name = local_name(f, *id);
+        let text = format!(
+          "{} {name}; memset(&{name}, 0, sizeof {name});",
+          self.c_type(&f.locals[*id].ty)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::Init(id, value) => {
+        let text = format!("{} = {};", local_name(f, *id), operand(f, value));
+        self.line(indent, &text);
+      }
+      StmtKind::StackCheck => {
+        self.line(indent, &format!("PITHY_STACK_CHECK({});", s.line));
+      }
+      StmtKind::GlobalInit(id, value) => {
+        let text = format!("{}.value = {};", self.global_names[*id], operand(f, value));
+        self.line(indent, &text);
+      }
+      StmtKind::Lock(id) => {
+        let (name, ty) = (local_name(f, *id), &f.locals[*id].ty);
+        let text = format!("{}({name}, {});", self.helper("shared_lock", ty), s.line);
+        self.line(indent, &text);
+      }
+      StmtKind::Retain(id) | StmtKind::Drop(id) => {
+        let kind = if matches!(s.kind, StmtKind::Retain(_)) {
+          "retain"
+        } else {
+          // The borrow that locked the box ends here.
+          if f.locals[*id].guard {
+            self.line(indent, &format!("{}->busy = 0;", local_name(f, *id)));
+          }
+          "release"
+        };
+        let text = self.count_call(kind, &f.locals[*id].ty, &local_name(f, *id));
+        self.line(indent, &text);
+      }
+      StmtKind::Eval(rv) => {
+        let text = match rv {
+          Rvalue::Call(fid, _, args) => self.call(f, *fid, args, s.line),
+          Rvalue::CallValue(place, args) => self.call_value(f, place, args, s.line),
+          _ => unreachable!("only calls are evaluated for effect"),
+        };
+        self.line(indent, &format!("{text};"));
+      }
+      StmtKind::If(cond, then, els) => {
+        let cond = operand(f, cond);
+        if then.is_empty() {
+          self.line(indent, &format!("if (!{cond}) {{"));
+          self.block(f, els, indent + 1);
+        } else {
+          self.line(indent, &format!("if ({cond}) {{"));
+          self.block(f, then, indent + 1);
+          if !els.is_empty() {
+            self.line(indent, "} else {");
+            self.block(f, els, indent + 1);
+          }
+        }
+        self.line(indent, "}");
+      }
+      StmtKind::Block(body) => {
+        self.line(indent, "{");
+        self.block(f, body, indent + 1);
+        self.line(indent, "}");
+      }
+      StmtKind::Loop(body) => {
+        self.line(indent, "for (;;) {");
+        self.block(f, body, indent + 1);
+        self.line(indent, "}");
+      }
+      StmtKind::ForRange {
+        var,
+        start,
+        end,
+        body,
+      } => {
+        let name = local_name(f, *var);
+        let text = format!(
+          "for ({} {name} = {}; {name} < {}; {name}++) {{",
+          self.c_type(&f.locals[*var].ty),
+          operand(f, start),
+          operand(f, end)
+        );
+        self.line(indent, &text);
+        self.block(f, body, indent + 1);
+        self.line(indent, "}");
+      }
+      StmtKind::Switch { tag, arms, default } => {
+        // An if-chain rather than a C `switch`, so that `break` inside an
+        // arm still leaves the enclosing loop.
+        let tag = operand(f, tag);
+        let mut first = true;
+        for (i, (variant, body)) in arms.iter().enumerate() {
+          let lead = if first { "" } else { "} else " };
+          // With no default the arms are exhaustive, so the last one needs no test.
+          if default.is_none() && i + 1 == arms.len() {
+            self.line(indent, &format!("{lead}{{"));
+          } else {
+            self.line(indent, &format!("{lead}if ({tag} == {variant}) {{"));
+          }
+          self.block(f, body, indent + 1);
+          first = false;
+        }
+        if let Some(body) = default {
+          self.line(indent, if first { "{" } else { "} else {" });
+          self.block(f, body, indent + 1);
+          first = false;
+        }
+        if !first {
+          self.line(indent, "}");
+        }
+      }
+      StmtKind::Break => self.line(indent, "break;"),
+      StmtKind::Continue => self.line(indent, "continue;"),
+      StmtKind::Return(None) => self.line(indent, "return;"),
+      StmtKind::Return(Some(value)) => {
+        let text = format!("return {};", operand(f, value));
+        self.line(indent, &text);
+      }
+      StmtKind::Print(value, ty) => {
+        let v = operand(f, value);
+        let text = match ty {
+          Ty::Int(t) if t.signed() => format!("printf(\"%lld\\n\", (long long){v});"),
+          Ty::Int(_) => format!("printf(\"%llu\\n\", (unsigned long long){v});"),
+          Ty::Float(t) => format!(
+            "{{ char b_[32]; fwrite(b_, 1, pithy_float_text(b_, {v}, {}), stdout); putchar('\\n'); }}",
+            *t == FloatTy::F32
+          ),
+          Ty::Str => format!("{}({v});", self.helper("str_print", ty)),
+          _ => format!("puts({v} ? \"true\" : \"false\");"),
+        };
+        self.line(indent, &text);
+      }
+    }
+  }
+
+  fn args(&self, f: &Func, args: &[Arg], line: u32) -> Vec<String> {
+    args
+      .iter()
+      .map(|a| match a {
+        Arg::Value(op) => operand(f, op),
+        Arg::Mut(place) => format!("&{}", self.place_mut(f, place, line)),
+      })
+      .collect()
+  }
+
+  fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: u32) -> String {
+    let callee = &self.p.funcs[fid];
+    if callee.extern_sym.is_none() {
+      let args = self.args(f, args, line).join(", ");
+      return format!("{}({args})", self.fn_names[fid]);
+    }
+    // A `ptr` or `cstr` parameter of an `extern fn` gets the address of
+    // what is lent to it.
+    let args: Vec<String> = args
+      .iter()
+      .enumerate()
+      .map(|(i, arg)| match (&callee.locals[i].ty, arg) {
+        (param, Arg::Value(Operand::Local(id))) if matches!(param, Ty::Ptr(_) | Ty::CStr) => {
+          let local = &f.locals[*id];
+          let name = local_name(f, *id);
+          let value = if local.by_ref {
+            format!("(*{name})")
+          } else {
+            name
+          };
+          // A pointer is passed as it is.
+          if local.ty == *param {
+            value
+          } else {
+            self.lend(&value, &local.ty, false)
+          }
+        }
+        (Ty::Ptr(_), Arg::Mut(place)) => {
+          let (value, ty) = self.place_typed(f, place, line, true);
+          self.lend(&value, &ty, true)
+        }
+        (Ty::Ptr(_) | Ty::CStr, _) => unreachable!("a lend is of a local or a place"),
+        _ => self.args(f, std::slice::from_ref(arg), line).remove(0),
+      })
+      .collect();
+    format!("{}({})", self.fn_names[fid], args.join(", "))
+  }
+
+  /// The pointer that lends `value`, an lvalue of type `ty`, to C: the
+  /// data of a `Vec` or `String`, the elements of an array, or else the
+  /// address of the value. A `mut` lend makes a shared buffer unique first.
+  fn lend(&self, value: &str, ty: &Ty, is_mut: bool) -> String {
+    match ty {
+      Ty::CStr => value.to_string(),
+      Ty::Vec(_) | Ty::Str if is_mut => {
+        format!("{}(&{value})", self.helper("vec_lend", ty))
+      }
+      // An empty one has no buffer, and lends a valid pointer to no data.
+      Ty::Vec(_) | Ty::Str => {
+        format!("({value} ? (void *){value}->data : (void *)pithy_empty)")
+      }
+      Ty::Array(..) => format!("(void *){value}.data"),
+      _ => format!("(void *)&{value}"),
+    }
+  }
+
+  /// A call to a function value, which gets its captures first.
+  fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: u32) -> String {
+    let value = self.place(f, place, line);
+    let mut all = vec![format!("{value}.env")];
+    all.extend(self.args(f, args, line));
+    format!("{value}.fn({})", all.join(", "))
+  }
+
+  fn let_stmt(&mut self, f: &Func, id: LocalId, rv: &Rvalue, line: u32, indent: usize) {
+    let name = local_name(f, id);
+    let ty = &f.locals[id].ty;
+    let c_ty = self.c_type(ty);
+    let op = |o: &Operand| operand(f, o);
+    let init = match rv {
+      Rvalue::Use(value) => op(value),
+      Rvalue::Read(place) => self.place(f, place, line),
+      Rvalue::Tag(place) => format!("{}.tag", self.place(f, place, line)),
+      Rvalue::Bin(bin, a, b, Ty::Int(t)) if bin.is_arithmetic() => {
+        let (a, b) = (op(a), op(b));
+        match bin {
+          BinOp::Add | BinOp::Sub | BinOp::Mul => {
+            let builtin = match bin {
+              BinOp::Add => "add",
+              BinOp::Sub => "sub",
+              _ => "mul",
+            };
+            self.line(indent, &format!("{c_ty} {name};"));
+            self.line(
                             indent,
                             &format!(
                                 "if (__builtin_{builtin}_overflow({a}, {b}, &{name})) pithy_trap(\"integer overflow\", {line});"
                             ),
                         );
-                        return;
-                    }
-                    _ => {
-                        self.line(
-                            indent,
-                            &format!("if ({b} == 0) pithy_trap(\"division by zero\", {line});"),
-                        );
-                        if !t.signed() {
-                            format!("{a} {} {b}", bin.symbol())
-                        } else if *bin == BinOp::Div {
-                            let min = int_const(t.min(), *t);
-                            self.line(
-                                indent,
-                                &format!("if ({a} == {min} && {b} == -1) pithy_trap(\"integer overflow\", {line});"),
-                            );
-                            format!("{a} / {b}")
-                        } else {
-                            // `MIN % -1` is 0, but C leaves it undefined.
-                            format!("{b} == -1 ? 0 : {a} % {b}")
-                        }
-                    }
-                }
+            return;
+          }
+          _ => {
+            self.line(
+              indent,
+              &format!("if ({b} == 0) pithy_trap(\"division by zero\", {line});"),
+            );
+            if !t.signed() {
+              format!("{a} {} {b}", bin.symbol())
+            } else if *bin == BinOp::Div {
+              let min = int_const(t.min(), *t);
+              self.line(
+                indent,
+                &format!(
+                  "if ({a} == {min} && {b} == -1) pithy_trap(\"integer overflow\", {line});"
+                ),
+              );
+              format!("{a} / {b}")
+            } else {
+              // `MIN % -1` is 0, but C leaves it undefined.
+              format!("{b} == -1 ? 0 : {a} % {b}")
             }
-            // Each is worked out on 64 unsigned bits, where nothing is
-            // undefined, and cut back to the type: the low bits are the same.
-            Rvalue::Bin(bin, a, b, Ty::Int(t)) if bin.is_bitwise() => {
-                let (a, b) = (op(a), op(b));
-                let wide = |x: &str| format!("(uint64_t){x}");
-                match bin {
-                    BinOp::Shl | BinOp::Shr => {
-                        self.line(
-                            indent,
-                            &format!(
-                                "if ((uint64_t){b} >= {}) pithy_trap(\"shift out of range\", {line});",
-                                t.bits()
-                            ),
-                        );
-                        if *bin == BinOp::Shl {
-                            format!("({c_ty})({} << {b})", wide(&a))
-                        } else {
-                            // Arithmetic for a signed type: the sign is kept.
-                            format!("({c_ty})({a} >> {b})")
-                        }
-                    }
-                    BinOp::WrapAdd => format!("({c_ty})({} + {})", wide(&a), wide(&b)),
-                    BinOp::WrapSub => format!("({c_ty})({} - {})", wide(&a), wide(&b)),
-                    BinOp::WrapMul => format!("({c_ty})({} * {})", wide(&a), wide(&b)),
-                    _ => format!("({c_ty})({a} {} {b})", bin.symbol()),
-                }
+          }
+        }
+      }
+      // Each is worked out on 64 unsigned bits, where nothing is
+      // undefined, and cut back to the type: the low bits are the same.
+      Rvalue::Bin(bin, a, b, Ty::Int(t)) if bin.is_bitwise() => {
+        let (a, b) = (op(a), op(b));
+        let wide = |x: &str| format!("(uint64_t){x}");
+        match bin {
+          BinOp::Shl | BinOp::Shr => {
+            self.line(
+              indent,
+              &format!(
+                "if ((uint64_t){b} >= {}) pithy_trap(\"shift out of range\", {line});",
+                t.bits()
+              ),
+            );
+            if *bin == BinOp::Shl {
+              format!("({c_ty})({} << {b})", wide(&a))
+            } else {
+              // Arithmetic for a signed type: the sign is kept.
+              format!("({c_ty})({a} >> {b})")
             }
-            Rvalue::Bin(bin, a, b, Ty::Str) => {
-                let not = if *bin == BinOp::Ne { "!" } else { "" };
-                format!(
-                    "{not}{}({}, {})",
-                    self.helper("str_eq", &Ty::Str),
-                    op(a),
-                    op(b)
-                )
-            }
-            Rvalue::Bin(bin, a, b, _) => format!("{} {} {}", op(a), bin.symbol(), op(b)),
-            Rvalue::Neg(value, Ty::Int(t)) => {
-                let zero = int_const(0, *t);
-                self.line(indent, &format!("{c_ty} {name};"));
-                self.line(
+          }
+          BinOp::WrapAdd => format!("({c_ty})({} + {})", wide(&a), wide(&b)),
+          BinOp::WrapSub => format!("({c_ty})({} - {})", wide(&a), wide(&b)),
+          BinOp::WrapMul => format!("({c_ty})({} * {})", wide(&a), wide(&b)),
+          _ => format!("({c_ty})({a} {} {b})", bin.symbol()),
+        }
+      }
+      Rvalue::Bin(bin, a, b, Ty::Str) => {
+        let not = if *bin == BinOp::Ne { "!" } else { "" };
+        format!(
+          "{not}{}({}, {})",
+          self.helper("str_eq", &Ty::Str),
+          op(a),
+          op(b)
+        )
+      }
+      Rvalue::Bin(bin, a, b, _) => format!("{} {} {}", op(a), bin.symbol(), op(b)),
+      Rvalue::Neg(value, Ty::Int(t)) => {
+        let zero = int_const(0, *t);
+        self.line(indent, &format!("{c_ty} {name};"));
+        self.line(
                     indent,
                     &format!(
                         "if (__builtin_sub_overflow({zero}, {}, &{name})) pithy_trap(\"integer overflow\", {line});",
                         op(value)
                     ),
                 );
-                return;
-            }
-            Rvalue::Neg(value, _) => format!("-{}", op(value)),
-            Rvalue::Not(value) if matches!(ty, Ty::Int(_)) => format!("({c_ty})~{}", op(value)),
-            Rvalue::Not(value) => format!("!{}", op(value)),
-            Rvalue::Cast { value, from, to } => {
-                let v = op(value);
-                match (from, to) {
-                    (Ty::Int(_), Ty::Int(_)) => {
-                        // Adding zero in the target type reports whether the value fits.
-                        self.line(indent, &format!("{c_ty} {name};"));
-                        self.line(
+        return;
+      }
+      Rvalue::Neg(value, _) => format!("-{}", op(value)),
+      Rvalue::Not(value) if matches!(ty, Ty::Int(_)) => format!("({c_ty})~{}", op(value)),
+      Rvalue::Not(value) => format!("!{}", op(value)),
+      Rvalue::Cast { value, from, to } => {
+        let v = op(value);
+        match (from, to) {
+          (Ty::Int(_), Ty::Int(_)) => {
+            // Adding zero in the target type reports whether the value fits.
+            self.line(indent, &format!("{c_ty} {name};"));
+            self.line(
                             indent,
                             &format!(
                                 "if (__builtin_add_overflow({v}, 0, &{name})) pithy_trap(\"conversion out of range\", {line});"
                             ),
                         );
-                        return;
-                    }
-                    (Ty::Float(_), Ty::Int(t)) => {
-                        // Truncation is defined only when the result fits; NaN fails both tests.
-                        let high = 2f64.powi(t.bits() as i32 - i32::from(t.signed()));
-                        let low = if !t.signed() {
-                            "> -1.0".to_string()
-                        } else if t.bits() == 64 {
-                            format!(">= {:.1}", -high)
-                        } else {
-                            format!("> {:.1}", -high - 1.0)
-                        };
-                        self.line(
+            return;
+          }
+          (Ty::Float(_), Ty::Int(t)) => {
+            // Truncation is defined only when the result fits; NaN fails both tests.
+            let high = 2f64.powi(t.bits() as i32 - i32::from(t.signed()));
+            let low = if !t.signed() {
+              "> -1.0".to_string()
+            } else if t.bits() == 64 {
+              format!(">= {:.1}", -high)
+            } else {
+              format!("> {:.1}", -high - 1.0)
+            };
+            self.line(
                             indent,
                             &format!(
                                 "if (!((double){v} {low} && (double){v} < {high:.1})) pithy_trap(\"conversion out of range\", {line});"
                             ),
                         );
-                        format!("({c_ty}){v}")
-                    }
-                    _ => format!("({c_ty}){v}"),
-                }
-            }
-            Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
-            Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
-            Rvalue::Closure(fid, _, captures, true) if !captures.is_empty() => {
-                // A box that holds a copy of each captured value.
-                let (env, drop) = self.boxes[fid].clone();
-                let b = format!("{name}_env");
-                self.line(
-                    indent,
-                    &format!("struct {env} *{b} = pithy_alloc(NULL, 0, sizeof *{b}, 0, 0, __alignof__(*{b}));"),
-                );
-                self.line(indent, &format!("{b}->count = 1;"));
-                self.line(indent, &format!("{b}->drop = {drop};"));
-                for (slot, id) in captures.iter().enumerate() {
-                    let value = local_name(f, *id);
-                    self.line(indent, &format!("{b}->c{slot} = {value};"));
-                    self.line(indent, &format!("{b}->slots[{slot}] = &{b}->c{slot};"));
-                }
-                format!("{{ .fn = {}, .env = {b}->slots }}", self.fn_names[*fid])
-            }
-            Rvalue::Closure(fid, _, captures, _) => {
-                // The addresses of the captured variables, in an array that
-                // lives as long as the call the closure is passed to.
-                let env = if captures.is_empty() {
-                    "NULL".to_string()
-                } else {
-                    let addrs: Vec<String> = captures
-                        .iter()
-                        .map(|id| {
-                            format!(
-                                "{}{}",
-                                if f.locals[*id].by_ref { "" } else { "&" },
-                                local_name(f, *id)
-                            )
-                        })
-                        .collect();
-                    self.line(
-                        indent,
-                        &format!("void *{name}_env[] = {{ {} }};", addrs.join(", ")),
-                    );
-                    format!("{name}_env")
-                };
-                format!("{{ .fn = {}, .env = {env} }}", self.fn_names[*fid])
-            }
-            Rvalue::Required { .. } => unreachable!("a required call reached code generation"),
-            Rvalue::Hash(value, Ty::Str) => {
-                format!("{}({})", self.helper("str_hash", &Ty::Str), op(value))
-            }
-            Rvalue::Hash(value, _) => format!("pithy_hash((uint64_t){})", op(value)),
-            Rvalue::HashMix(a, b) => format!("pithy_hash_mix({}, {})", op(a), op(b)),
-            Rvalue::Struct(fields) => {
-                let Ty::Struct(sid, _) = ty else {
-                    unreachable!()
-                };
-                let def = &self.p.types.structs[*sid];
-                let inits: Vec<String> = def
-                    .fields
-                    .iter()
-                    .zip(fields)
-                    .map(|((fname, _), value)| format!(".f_{fname} = {}", op(value)))
-                    .collect();
-                if inits.is_empty() {
-                    "{ 0 }".to_string()
-                } else {
-                    format!("{{ {} }}", inits.join(", "))
-                }
-            }
-            Rvalue::Variant(variant, payload) => {
-                let Ty::Enum(eid, _) = ty else { unreachable!() };
-                let vname = &self.p.types.enums[*eid].variants[*variant].name;
-                if payload.is_empty() {
-                    format!("{{ .tag = {variant} }}")
-                } else {
-                    let values: Vec<String> = payload.iter().map(op).collect();
-                    format!(
-                        "{{ .tag = {variant}, .u = {{ .v_{vname} = {{ {} }} }} }}",
-                        values.join(", ")
-                    )
-                }
-            }
-            Rvalue::Array(elems) => {
-                let values: Vec<String> = elems.iter().map(op).collect();
-                format!("{{ {{ {} }} }}", values.join(", "))
-            }
-            Rvalue::Repeat(value, len) => {
-                let Ty::Array(elem, _) = ty else {
-                    unreachable!()
-                };
-                let slot = format!("{name}.data[i]");
-                // Each element is one more owner of the value.
-                let retain = self.count_call("retain", elem, &slot);
-                self.line(indent, &format!("{c_ty} {name};"));
-                self.line(
-                    indent,
-                    &format!(
-                        "for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}",
-                        op(value)
-                    ),
-                );
-                return;
-            }
-            Rvalue::VecNew(elems) => {
-                if elems.is_empty() {
-                    "NULL".to_string()
-                } else {
-                    let len = elems.len();
-                    self.line(
-                        indent,
-                        &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
-                    );
-                    for (i, elem) in elems.iter().enumerate() {
-                        self.line(indent, &format!("{name}->data[{i}] = {};", op(elem)));
-                    }
-                    self.line(indent, &format!("{name}->len = {len};"));
-                    return;
-                }
-            }
-            Rvalue::VecRepeat(value, len) => {
-                if *len == 0 {
-                    "NULL".to_string()
-                } else {
-                    let Ty::Vec(elem) = ty else { unreachable!() };
-                    let slot = format!("{name}->data[i]");
-                    let retain = self.count_call("retain", elem, &slot);
-                    self.line(
-                        indent,
-                        &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
-                    );
-                    self.line(
-                        indent,
-                        &format!(
-                            "for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}",
-                            op(value)
-                        ),
-                    );
-                    self.line(indent, &format!("{name}->len = {len};"));
-                    return;
-                }
-            }
-            Rvalue::RcNew(value) => format!("{}({})", self.helper("rc_new", ty), op(value)),
-            Rvalue::SharedNew(value) => {
-                format!("{}({})", self.helper("shared_new", ty), op(value))
-            }
-            Rvalue::Global(id) => format!("&{}", self.global_names[*id]),
-            Rvalue::WeakNew(value) => format!("({0}->weak++, {0})", op(value)),
-            Rvalue::Upgrade(value) => {
-                let Operand::Local(weak) = value else {
-                    unreachable!("a `Weak` is always in a local")
-                };
-                let upgrade = self.helper("weak_upgrade", &f.locals[*weak].ty);
-                format!("{upgrade}({})", op(value))
-            }
-            Rvalue::CLit(text) => c_string(text),
-            Rvalue::PtrNull => "NULL".to_string(),
-            Rvalue::PtrIsNull(p) => format!("{} == NULL", op(p)),
-            Rvalue::PtrOffset(p, n) => format!("{} + {}", op(p), op(n)),
-            Rvalue::PtrToVec(p, n) => {
-                format!("{}({}, {})", self.helper("vec_from_ptr", ty), op(p), op(n))
-            }
-            Rvalue::FromCStr(p) => {
-                format!("{}({}, {line})", self.helper("str_from_c", ty), op(p))
-            }
-            Rvalue::ToStr(value, from) => {
-                let v = op(value);
-                let h = |kind| self.helper(kind, &Ty::Str);
-                match from {
-                    Ty::Int(t) if t.signed() => format!("{}((long long){v})", h("str_of_int")),
-                    Ty::Int(_) => format!("{}((unsigned long long){v})", h("str_of_uint")),
-                    Ty::Float(t) => format!("{}({v}, {})", h("str_of_float"), *t == FloatTy::F32),
-                    _ => format!("{}({v})", h("str_of_bool")),
-                }
-            }
-            Rvalue::ParseInt(s) => format!("{}({})", self.helper("str_parse_int", &Ty::Str), op(s)),
-            Rvalue::ParseFloat(s) => {
-                format!("{}({})", self.helper("str_parse_float", &Ty::Str), op(s))
-            }
-            Rvalue::ToCStr(value) => {
-                format!(
-                    "{}({}, {line})",
-                    self.helper("str_cstr", &Ty::Str),
-                    op(value)
-                )
-            }
-            Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
-            Rvalue::Str(text) => format!(
-                "{}({}, {})",
-                self.helper("str_lit", ty),
-                c_string(text),
-                text.len()
-            ),
-            Rvalue::Len(place) => {
-                let (vec, vec_ty) = self.place_typed(f, place, line, false);
-                let kind = if matches!(vec_ty, Ty::Map(..)) {
-                    "map_len"
-                } else {
-                    "vec_len"
-                };
-                format!("{}({vec})", self.helper(kind, &vec_ty))
-            }
-            Rvalue::MapNew(entries) => {
-                if entries.is_empty() {
-                    "NULL".to_string()
-                } else {
-                    // Room for every entry, so the table is not grown while it is filled.
-                    let mut cap = 8;
-                    while entries.len() > cap - cap / 4 {
-                        cap *= 2;
-                    }
-                    self.line(
-                        indent,
-                        &format!("{c_ty} {name} = {}({cap});", self.helper("map_alloc", ty)),
-                    );
-                    for (key, value) in entries {
-                        let text = format!(
-                            "{}(&{name}, {}, {});",
-                            self.helper("map_set", ty),
-                            op(key),
-                            op(value)
-                        );
-                        self.line(indent, &text);
-                    }
-                    return;
-                }
-            }
-            Rvalue::MapGet(place, key) | Rvalue::MapRemove(place, key) => {
-                let remove = matches!(rv, Rvalue::MapRemove(..));
-                let (map, map_ty) = self.place_typed(f, place, line, remove);
-                format!(
-                    "{}(&{map}, {}, {remove})",
-                    self.helper("map_get_remove", &map_ty),
-                    op(key)
-                )
-            }
-            Rvalue::MapHas(place, key) => {
-                let (map, map_ty) = self.place_typed(f, place, line, false);
-                format!(
-                    "{}({map}, {}) != NULL",
-                    self.helper("map_find", &map_ty),
-                    op(key)
-                )
-            }
-            Rvalue::MapSlots(place) => {
-                let (map, map_ty) = self.place_typed(f, place, line, false);
-                format!("{}({map})", self.helper("map_cap", &map_ty))
-            }
-            Rvalue::MapLive(place, slot) => {
-                let (map, map_ty) = self.place_typed(f, place, line, false);
-                format!("{}({map}, {})", self.helper("map_live", &map_ty), op(slot))
-            }
-            Rvalue::Pop(place) => {
-                let (vec, vec_ty) = self.place_typed(f, place, line, true);
-                format!("{}(&{vec})", self.helper("vec_pop", &vec_ty))
-            }
+            format!("({c_ty}){v}")
+          }
+          _ => format!("({c_ty}){v}"),
+        }
+      }
+      Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
+      Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
+      Rvalue::Closure(fid, _, captures, true) if !captures.is_empty() => {
+        // A box that holds a copy of each captured value.
+        let (env, drop) = self.boxes[fid].clone();
+        let b = format!("{name}_env");
+        self.line(
+          indent,
+          &format!(
+            "struct {env} *{b} = pithy_alloc(NULL, 0, sizeof *{b}, 0, 0, __alignof__(*{b}));"
+          ),
+        );
+        self.line(indent, &format!("{b}->count = 1;"));
+        self.line(indent, &format!("{b}->drop = {drop};"));
+        for (slot, id) in captures.iter().enumerate() {
+          let value = local_name(f, *id);
+          self.line(indent, &format!("{b}->c{slot} = {value};"));
+          self.line(indent, &format!("{b}->slots[{slot}] = &{b}->c{slot};"));
+        }
+        format!("{{ .fn = {}, .env = {b}->slots }}", self.fn_names[*fid])
+      }
+      Rvalue::Closure(fid, _, captures, _) => {
+        // The addresses of the captured variables, in an array that
+        // lives as long as the call the closure is passed to.
+        let env = if captures.is_empty() {
+          "NULL".to_string()
+        } else {
+          let addrs: Vec<String> = captures
+            .iter()
+            .map(|id| {
+              format!(
+                "{}{}",
+                if f.locals[*id].by_ref { "" } else { "&" },
+                local_name(f, *id)
+              )
+            })
+            .collect();
+          self.line(
+            indent,
+            &format!("void *{name}_env[] = {{ {} }};", addrs.join(", ")),
+          );
+          format!("{name}_env")
         };
-        self.line(indent, &format!("{c_ty} {name} = {init};"));
-    }
+        format!("{{ .fn = {}, .env = {env} }}", self.fn_names[*fid])
+      }
+      Rvalue::Required { .. } => unreachable!("a required call reached code generation"),
+      Rvalue::Hash(value, Ty::Str) => {
+        format!("{}({})", self.helper("str_hash", &Ty::Str), op(value))
+      }
+      Rvalue::Hash(value, _) => format!("pithy_hash((uint64_t){})", op(value)),
+      Rvalue::HashMix(a, b) => format!("pithy_hash_mix({}, {})", op(a), op(b)),
+      Rvalue::Struct(fields) => {
+        let Ty::Struct(sid, _) = ty else {
+          unreachable!()
+        };
+        let def = &self.p.types.structs[*sid];
+        let inits: Vec<String> = def
+          .fields
+          .iter()
+          .zip(fields)
+          .map(|((fname, _), value)| format!(".f_{fname} = {}", op(value)))
+          .collect();
+        if inits.is_empty() {
+          "{ 0 }".to_string()
+        } else {
+          format!("{{ {} }}", inits.join(", "))
+        }
+      }
+      Rvalue::Variant(variant, payload) => {
+        let Ty::Enum(eid, _) = ty else { unreachable!() };
+        let vname = &self.p.types.enums[*eid].variants[*variant].name;
+        if payload.is_empty() {
+          format!("{{ .tag = {variant} }}")
+        } else {
+          let values: Vec<String> = payload.iter().map(op).collect();
+          format!(
+            "{{ .tag = {variant}, .u = {{ .v_{vname} = {{ {} }} }} }}",
+            values.join(", ")
+          )
+        }
+      }
+      Rvalue::Array(elems) => {
+        let values: Vec<String> = elems.iter().map(op).collect();
+        format!("{{ {{ {} }} }}", values.join(", "))
+      }
+      Rvalue::Repeat(value, len) => {
+        let Ty::Array(elem, _) = ty else {
+          unreachable!()
+        };
+        let slot = format!("{name}.data[i]");
+        // Each element is one more owner of the value.
+        let retain = self.count_call("retain", elem, &slot);
+        self.line(indent, &format!("{c_ty} {name};"));
+        self.line(
+          indent,
+          &format!(
+            "for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}",
+            op(value)
+          ),
+        );
+        return;
+      }
+      Rvalue::VecNew(elems) => {
+        if elems.is_empty() {
+          "NULL".to_string()
+        } else {
+          let len = elems.len();
+          self.line(
+            indent,
+            &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
+          );
+          for (i, elem) in elems.iter().enumerate() {
+            self.line(indent, &format!("{name}->data[{i}] = {};", op(elem)));
+          }
+          self.line(indent, &format!("{name}->len = {len};"));
+          return;
+        }
+      }
+      Rvalue::VecRepeat(value, len) => {
+        if *len == 0 {
+          "NULL".to_string()
+        } else {
+          let Ty::Vec(elem) = ty else { unreachable!() };
+          let slot = format!("{name}->data[i]");
+          let retain = self.count_call("retain", elem, &slot);
+          self.line(
+            indent,
+            &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
+          );
+          self.line(
+            indent,
+            &format!(
+              "for (size_t i = 0; i < {len}; i++) {{ {slot} = {}; {retain} }}",
+              op(value)
+            ),
+          );
+          self.line(indent, &format!("{name}->len = {len};"));
+          return;
+        }
+      }
+      Rvalue::RcNew(value) => format!("{}({})", self.helper("rc_new", ty), op(value)),
+      Rvalue::SharedNew(value) => {
+        format!("{}({})", self.helper("shared_new", ty), op(value))
+      }
+      Rvalue::Global(id) => format!("&{}", self.global_names[*id]),
+      Rvalue::WeakNew(value) => format!("({0}->weak++, {0})", op(value)),
+      Rvalue::Upgrade(value) => {
+        let Operand::Local(weak) = value else {
+          unreachable!("a `Weak` is always in a local")
+        };
+        let upgrade = self.helper("weak_upgrade", &f.locals[*weak].ty);
+        format!("{upgrade}({})", op(value))
+      }
+      Rvalue::CLit(text) => c_string(text),
+      Rvalue::PtrNull => "NULL".to_string(),
+      Rvalue::PtrIsNull(p) => format!("{} == NULL", op(p)),
+      Rvalue::PtrOffset(p, n) => format!("{} + {}", op(p), op(n)),
+      Rvalue::PtrToVec(p, n) => {
+        format!("{}({}, {})", self.helper("vec_from_ptr", ty), op(p), op(n))
+      }
+      Rvalue::FromCStr(p) => {
+        format!("{}({}, {line})", self.helper("str_from_c", ty), op(p))
+      }
+      Rvalue::ToStr(value, from) => {
+        let v = op(value);
+        let h = |kind| self.helper(kind, &Ty::Str);
+        match from {
+          Ty::Int(t) if t.signed() => format!("{}((long long){v})", h("str_of_int")),
+          Ty::Int(_) => format!("{}((unsigned long long){v})", h("str_of_uint")),
+          Ty::Float(t) => format!("{}({v}, {})", h("str_of_float"), *t == FloatTy::F32),
+          _ => format!("{}({v})", h("str_of_bool")),
+        }
+      }
+      Rvalue::ParseInt(s) => format!("{}({})", self.helper("str_parse_int", &Ty::Str), op(s)),
+      Rvalue::ParseFloat(s) => {
+        format!("{}({})", self.helper("str_parse_float", &Ty::Str), op(s))
+      }
+      Rvalue::ToCStr(value) => {
+        format!(
+          "{}({}, {line})",
+          self.helper("str_cstr", &Ty::Str),
+          op(value)
+        )
+      }
+      Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
+      Rvalue::Str(text) => format!(
+        "{}({}, {})",
+        self.helper("str_lit", ty),
+        c_string(text),
+        text.len()
+      ),
+      Rvalue::Len(place) => {
+        let (vec, vec_ty) = self.place_typed(f, place, line, false);
+        let kind = if matches!(vec_ty, Ty::Map(..)) {
+          "map_len"
+        } else {
+          "vec_len"
+        };
+        format!("{}({vec})", self.helper(kind, &vec_ty))
+      }
+      Rvalue::MapNew(entries) => {
+        if entries.is_empty() {
+          "NULL".to_string()
+        } else {
+          // Room for every entry, so the table is not grown while it is filled.
+          let mut cap = 8;
+          while entries.len() > cap - cap / 4 {
+            cap *= 2;
+          }
+          self.line(
+            indent,
+            &format!("{c_ty} {name} = {}({cap});", self.helper("map_alloc", ty)),
+          );
+          for (key, value) in entries {
+            let text = format!(
+              "{}(&{name}, {}, {});",
+              self.helper("map_set", ty),
+              op(key),
+              op(value)
+            );
+            self.line(indent, &text);
+          }
+          return;
+        }
+      }
+      Rvalue::MapGet(place, key) | Rvalue::MapRemove(place, key) => {
+        let remove = matches!(rv, Rvalue::MapRemove(..));
+        let (map, map_ty) = self.place_typed(f, place, line, remove);
+        format!(
+          "{}(&{map}, {}, {remove})",
+          self.helper("map_get_remove", &map_ty),
+          op(key)
+        )
+      }
+      Rvalue::MapHas(place, key) => {
+        let (map, map_ty) = self.place_typed(f, place, line, false);
+        format!(
+          "{}({map}, {}) != NULL",
+          self.helper("map_find", &map_ty),
+          op(key)
+        )
+      }
+      Rvalue::MapSlots(place) => {
+        let (map, map_ty) = self.place_typed(f, place, line, false);
+        format!("{}({map})", self.helper("map_cap", &map_ty))
+      }
+      Rvalue::MapLive(place, slot) => {
+        let (map, map_ty) = self.place_typed(f, place, line, false);
+        format!("{}({map}, {})", self.helper("map_live", &map_ty), op(slot))
+      }
+      Rvalue::Pop(place) => {
+        let (vec, vec_ty) = self.place_typed(f, place, line, true);
+        format!("{}(&{vec})", self.helper("vec_pop", &vec_ty))
+      }
+    };
+    self.line(indent, &format!("{c_ty} {name} = {init};"));
+  }
 }

@@ -5,352 +5,351 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IntTy {
-    I8,
-    I16,
-    I32,
-    I64,
-    U8,
-    U16,
-    U32,
-    U64,
-    Usize,
+  I8,
+  I16,
+  I32,
+  I64,
+  U8,
+  U16,
+  U32,
+  U64,
+  Usize,
 }
 
 impl IntTy {
-    pub fn bits(self) -> u32 {
-        match self {
-            IntTy::I8 | IntTy::U8 => 8,
-            IntTy::I16 | IntTy::U16 => 16,
-            IntTy::I32 | IntTy::U32 => 32,
-            IntTy::I64 | IntTy::U64 | IntTy::Usize => 64,
-        }
+  pub fn bits(self) -> u32 {
+    match self {
+      IntTy::I8 | IntTy::U8 => 8,
+      IntTy::I16 | IntTy::U16 => 16,
+      IntTy::I32 | IntTy::U32 => 32,
+      IntTy::I64 | IntTy::U64 | IntTy::Usize => 64,
     }
+  }
 
-    pub fn signed(self) -> bool {
-        matches!(self, IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::I64)
-    }
+  pub fn signed(self) -> bool {
+    matches!(self, IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::I64)
+  }
 
-    pub fn min(self) -> i128 {
-        if self.signed() {
-            -(1i128 << (self.bits() - 1))
-        } else {
-            0
-        }
+  pub fn min(self) -> i128 {
+    if self.signed() {
+      -(1i128 << (self.bits() - 1))
+    } else {
+      0
     }
+  }
 
-    pub fn max(self) -> i128 {
-        if self.signed() {
-            (1i128 << (self.bits() - 1)) - 1
-        } else {
-            (1i128 << self.bits()) - 1
-        }
+  pub fn max(self) -> i128 {
+    if self.signed() {
+      (1i128 << (self.bits() - 1)) - 1
+    } else {
+      (1i128 << self.bits()) - 1
     }
+  }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            IntTy::I8 => "i8",
-            IntTy::I16 => "i16",
-            IntTy::I32 => "i32",
-            IntTy::I64 => "i64",
-            IntTy::U8 => "u8",
-            IntTy::U16 => "u16",
-            IntTy::U32 => "u32",
-            IntTy::U64 => "u64",
-            IntTy::Usize => "usize",
-        }
+  pub fn name(self) -> &'static str {
+    match self {
+      IntTy::I8 => "i8",
+      IntTy::I16 => "i16",
+      IntTy::I32 => "i32",
+      IntTy::I64 => "i64",
+      IntTy::U8 => "u8",
+      IntTy::U16 => "u16",
+      IntTy::U32 => "u32",
+      IntTy::U64 => "u64",
+      IntTy::Usize => "usize",
     }
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FloatTy {
-    F32,
-    F64,
+  F32,
+  F64,
 }
 
 impl FloatTy {
-    pub fn name(self) -> &'static str {
-        match self {
-            FloatTy::F32 => "f32",
-            FloatTy::F64 => "f64",
-        }
+  pub fn name(self) -> &'static str {
+    match self {
+      FloatTy::F32 => "f32",
+      FloatTy::F64 => "f64",
     }
+  }
 }
 
 /// `Struct` and `Enum` hold an index into the [`TypeTable`] and one type
 /// argument per type parameter of the declaration.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
-    Int(IntTy),
-    Float(FloatTy),
-    Bool,
-    /// The type of a call to a function with no return type.
-    Unit,
-    Struct(usize, Vec<Ty>),
-    Enum(usize, Vec<Ty>),
-    Array(Rc<Ty>, u64),
-    /// A growable array: a handle to a reference-counted buffer.
-    Vec(Rc<Ty>),
-    /// UTF-8 text: a handle to the same kind of buffer as a `Vec<u8>`.
-    Str,
-    /// A hash table from keys to values: a handle to a reference-counted table.
-    Map(Rc<Ty>, Rc<Ty>),
-    /// One value stored out of line: a handle to a reference-counted,
-    /// copy-on-write box. The compiler keeps a field or payload in one when
-    /// its type reaches the type it is part of; programs cannot name it.
-    Rc(Rc<Ty>),
-    /// One value that every copy of the handle reaches: a handle to a
-    /// reference-counted box that also records whether it is being changed.
-    Shared(Rc<Ty>),
-    /// A handle to the box of a `Shared` that does not keep its value alive.
-    Weak(Rc<Ty>),
-    /// A function passed as an argument: a pointer to its code and one to
-    /// the variables it uses from where it was written.
-    Fn(Rc<FnTy>),
-    /// `ptr<T>`, a C pointer to `T`: a plain value. Going through it needs
-    /// `unsafe`. As the type of an `extern fn` parameter, it also takes a
-    /// place lent for the call.
-    Ptr(Rc<Ty>),
-    /// `extern type Name`, a C type whose size and contents are unknown.
-    /// It is only ever behind a `ptr`.
-    Extern(usize),
-    /// `cstr`, C's `const char *`: the type of an `extern fn` parameter that
-    /// takes a `String` as NUL-terminated text.
-    CStr,
-    /// A type parameter of the enclosing declaration, by position, with its name.
-    Param(usize, Rc<str>),
-    /// The type of an expression that already produced a diagnostic. The type
-    /// of an expression never contains it; a hint may, where it stands for a
-    /// part that is not known yet.
-    Error,
+  Int(IntTy),
+  Float(FloatTy),
+  Bool,
+  /// The type of a call to a function with no return type.
+  Unit,
+  Struct(usize, Vec<Ty>),
+  Enum(usize, Vec<Ty>),
+  Array(Rc<Ty>, u64),
+  /// A growable array: a handle to a reference-counted buffer.
+  Vec(Rc<Ty>),
+  /// UTF-8 text: a handle to the same kind of buffer as a `Vec<u8>`.
+  Str,
+  /// A hash table from keys to values: a handle to a reference-counted table.
+  Map(Rc<Ty>, Rc<Ty>),
+  /// One value stored out of line: a handle to a reference-counted,
+  /// copy-on-write box. The compiler keeps a field or payload in one when
+  /// its type reaches the type it is part of; programs cannot name it.
+  Rc(Rc<Ty>),
+  /// One value that every copy of the handle reaches: a handle to a
+  /// reference-counted box that also records whether it is being changed.
+  Shared(Rc<Ty>),
+  /// A handle to the box of a `Shared` that does not keep its value alive.
+  Weak(Rc<Ty>),
+  /// A function passed as an argument: a pointer to its code and one to
+  /// the variables it uses from where it was written.
+  Fn(Rc<FnTy>),
+  /// `ptr<T>`, a C pointer to `T`: a plain value. Going through it needs
+  /// `unsafe`. As the type of an `extern fn` parameter, it also takes a
+  /// place lent for the call.
+  Ptr(Rc<Ty>),
+  /// `extern type Name`, a C type whose size and contents are unknown.
+  /// It is only ever behind a `ptr`.
+  Extern(usize),
+  /// `cstr`, C's `const char *`: the type of an `extern fn` parameter that
+  /// takes a `String` as NUL-terminated text.
+  CStr,
+  /// A type parameter of the enclosing declaration, by position, with its name.
+  Param(usize, Rc<str>),
+  /// The type of an expression that already produced a diagnostic. The type
+  /// of an expression never contains it; a hint may, where it stands for a
+  /// part that is not known yet.
+  Error,
 }
 
 /// The parameter types of a function type, each with whether it is `mut`,
 /// and the return type.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FnTy {
-    pub params: Vec<(Ty, bool)>,
-    pub ret: Ty,
-    /// The value owns copies of what it captured, so it can be stored and
-    /// returned. Otherwise it points at variables of the function that made
-    /// it and is valid only during the call it was passed to.
-    pub escaping: bool,
+  pub params: Vec<(Ty, bool)>,
+  pub ret: Ty,
+  /// The value owns copies of what it captured, so it can be stored and
+  /// returned. Otherwise it points at variables of the function that made
+  /// it and is valid only during the call it was passed to.
+  pub escaping: bool,
 }
 
 impl FnTy {
-    /// The function type with `f` applied to each type in it.
-    pub fn map(&self, f: impl Fn(&Ty) -> Ty) -> Ty {
-        Ty::Fn(Rc::new(FnTy {
-            params: self.params.iter().map(|(t, m)| (f(t), *m)).collect(),
-            ret: f(&self.ret),
-            escaping: self.escaping,
-        }))
-    }
+  /// The function type with `f` applied to each type in it.
+  pub fn map(&self, f: impl Fn(&Ty) -> Ty) -> Ty {
+    Ty::Fn(Rc::new(FnTy {
+      params: self.params.iter().map(|(t, m)| (f(t), *m)).collect(),
+      ret: f(&self.ret),
+      escaping: self.escaping,
+    }))
+  }
 
-    /// The parameter types and the return type.
-    pub fn parts(&self) -> impl Iterator<Item = &Ty> {
-        self.params.iter().map(|(t, _)| t).chain([&self.ret])
-    }
+  /// The parameter types and the return type.
+  pub fn parts(&self) -> impl Iterator<Item = &Ty> {
+    self.params.iter().map(|(t, _)| t).chain([&self.ret])
+  }
 }
 
 /// The outermost shape of a type, ignoring type arguments. Functions that
 /// share a name are told apart by the head of their first parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Head {
-    Int(IntTy),
-    Float(FloatTy),
-    Bool,
-    Str,
-    Vec,
-    Map,
-    Rc,
-    Shared,
-    Weak,
-    Ptr,
-    CStr,
-    Extern(usize),
-    /// Arrays of one length; there is no way to be generic over the length.
-    Array(u64),
-    Struct(usize),
-    Enum(usize),
+  Int(IntTy),
+  Float(FloatTy),
+  Bool,
+  Str,
+  Vec,
+  Map,
+  Rc,
+  Shared,
+  Weak,
+  Ptr,
+  CStr,
+  Extern(usize),
+  /// Arrays of one length; there is no way to be generic over the length.
+  Array(u64),
+  Struct(usize),
+  Enum(usize),
 }
 
 impl Ty {
-    /// Whether a program declares the type, as a struct, an enum or an
-    /// `extern type`, rather than the compiler having it built in.
-    pub fn is_declared(&self) -> bool {
-        match self {
-            Ty::Struct(..) | Ty::Enum(..) | Ty::Extern(_) => true,
-            Ty::Rc(inner) => inner.is_declared(),
-            _ => false,
-        }
+  /// Whether a program declares the type, as a struct, an enum or an
+  /// `extern type`, rather than the compiler having it built in.
+  pub fn is_declared(&self) -> bool {
+    match self {
+      Ty::Struct(..) | Ty::Enum(..) | Ty::Extern(_) => true,
+      Ty::Rc(inner) => inner.is_declared(),
+      _ => false,
     }
+  }
 
-    /// `None` for a type parameter, which has no shape of its own.
-    pub fn head(&self) -> Option<Head> {
-        Some(match self {
-            Ty::Int(t) => Head::Int(*t),
-            Ty::Float(t) => Head::Float(*t),
-            Ty::Bool => Head::Bool,
-            Ty::Str => Head::Str,
-            Ty::Vec(_) => Head::Vec,
-            Ty::Map(..) => Head::Map,
-            Ty::Rc(_) => Head::Rc,
-            Ty::Shared(_) => Head::Shared,
-            Ty::Weak(_) => Head::Weak,
-            Ty::Ptr(_) => Head::Ptr,
-            Ty::CStr => Head::CStr,
-            Ty::Extern(id) => Head::Extern(*id),
-            Ty::Array(_, len) => Head::Array(*len),
-            Ty::Struct(id, _) => Head::Struct(*id),
-            Ty::Enum(id, _) => Head::Enum(*id),
-            Ty::Unit | Ty::Fn(_) | Ty::Param(..) | Ty::Error => return None,
-        })
-    }
+  /// `None` for a type parameter, which has no shape of its own.
+  pub fn head(&self) -> Option<Head> {
+    Some(match self {
+      Ty::Int(t) => Head::Int(*t),
+      Ty::Float(t) => Head::Float(*t),
+      Ty::Bool => Head::Bool,
+      Ty::Str => Head::Str,
+      Ty::Vec(_) => Head::Vec,
+      Ty::Map(..) => Head::Map,
+      Ty::Rc(_) => Head::Rc,
+      Ty::Shared(_) => Head::Shared,
+      Ty::Weak(_) => Head::Weak,
+      Ty::Ptr(_) => Head::Ptr,
+      Ty::CStr => Head::CStr,
+      Ty::Extern(id) => Head::Extern(*id),
+      Ty::Array(_, len) => Head::Array(*len),
+      Ty::Struct(id, _) => Head::Struct(*id),
+      Ty::Enum(id, _) => Head::Enum(*id),
+      Ty::Unit | Ty::Fn(_) | Ty::Param(..) | Ty::Error => return None,
+    })
+  }
 
-    pub fn primitive(name: &str) -> Option<Ty> {
-        Some(match name {
-            "i8" => Ty::Int(IntTy::I8),
-            "i16" => Ty::Int(IntTy::I16),
-            "i32" => Ty::Int(IntTy::I32),
-            "i64" => Ty::Int(IntTy::I64),
-            "u8" => Ty::Int(IntTy::U8),
-            "u16" => Ty::Int(IntTy::U16),
-            "u32" => Ty::Int(IntTy::U32),
-            "u64" => Ty::Int(IntTy::U64),
-            "usize" => Ty::Int(IntTy::Usize),
-            "f32" => Ty::Float(FloatTy::F32),
-            "f64" => Ty::Float(FloatTy::F64),
-            "bool" => Ty::Bool,
-            _ => return None,
-        })
-    }
+  pub fn primitive(name: &str) -> Option<Ty> {
+    Some(match name {
+      "i8" => Ty::Int(IntTy::I8),
+      "i16" => Ty::Int(IntTy::I16),
+      "i32" => Ty::Int(IntTy::I32),
+      "i64" => Ty::Int(IntTy::I64),
+      "u8" => Ty::Int(IntTy::U8),
+      "u16" => Ty::Int(IntTy::U16),
+      "u32" => Ty::Int(IntTy::U32),
+      "u64" => Ty::Int(IntTy::U64),
+      "usize" => Ty::Int(IntTy::Usize),
+      "f32" => Ty::Float(FloatTy::F32),
+      "f64" => Ty::Float(FloatTy::F64),
+      "bool" => Ty::Bool,
+      _ => return None,
+    })
+  }
 
-    /// Whether the type is, or contains, an unknown type. Only the hint passed
-    /// down to an expression can contain one.
-    pub fn has_error(&self) -> bool {
-        match self {
-            Ty::Error => true,
-            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(Ty::has_error),
-            Ty::Array(elem, _)
-            | Ty::Vec(elem)
-            | Ty::Rc(elem)
-            | Ty::Shared(elem)
-            | Ty::Weak(elem)
-            | Ty::Ptr(elem) => elem.has_error(),
-            Ty::Map(key, value) => key.has_error() || value.has_error(),
-            Ty::Fn(f) => f.parts().any(Ty::has_error),
-            _ => false,
-        }
+  /// Whether the type is, or contains, an unknown type. Only the hint passed
+  /// down to an expression can contain one.
+  pub fn has_error(&self) -> bool {
+    match self {
+      Ty::Error => true,
+      Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(Ty::has_error),
+      Ty::Array(elem, _)
+      | Ty::Vec(elem)
+      | Ty::Rc(elem)
+      | Ty::Shared(elem)
+      | Ty::Weak(elem)
+      | Ty::Ptr(elem) => elem.has_error(),
+      Ty::Map(key, value) => key.has_error() || value.has_error(),
+      Ty::Fn(f) => f.parts().any(Ty::has_error),
+      _ => false,
     }
+  }
 
-    /// `Vec<u8>`, the type a `String` converts to and from.
-    pub fn bytes() -> Ty {
-        Ty::Vec(Rc::new(Ty::Int(IntTy::U8)))
-    }
+  /// `Vec<u8>`, the type a `String` converts to and from.
+  pub fn bytes() -> Ty {
+    Ty::Vec(Rc::new(Ty::Int(IntTy::U8)))
+  }
 
-    pub fn is_numeric(&self) -> bool {
-        matches!(self, Ty::Int(_) | Ty::Float(_))
-    }
+  pub fn is_numeric(&self) -> bool {
+    matches!(self, Ty::Int(_) | Ty::Float(_))
+  }
 
-    /// Replaces each type parameter with the argument at its position.
-    pub fn subst(&self, args: &[Ty]) -> Ty {
-        match self {
-            Ty::Param(i, _) => args[*i].clone(),
-            Ty::Struct(id, a) => Ty::Struct(*id, a.iter().map(|t| t.subst(args)).collect()),
-            Ty::Enum(id, a) => Ty::Enum(*id, a.iter().map(|t| t.subst(args)).collect()),
-            Ty::Array(elem, len) => Ty::Array(Rc::new(elem.subst(args)), *len),
-            Ty::Vec(elem) => Ty::Vec(Rc::new(elem.subst(args))),
-            Ty::Rc(inner) => Ty::Rc(Rc::new(inner.subst(args))),
-            Ty::Shared(inner) => Ty::Shared(Rc::new(inner.subst(args))),
-            Ty::Weak(inner) => Ty::Weak(Rc::new(inner.subst(args))),
-            Ty::Ptr(inner) => Ty::Ptr(Rc::new(inner.subst(args))),
-            Ty::Map(key, value) => Ty::Map(Rc::new(key.subst(args)), Rc::new(value.subst(args))),
-            Ty::Fn(f) => f.map(|t| t.subst(args)),
-            _ => self.clone(),
-        }
+  /// Replaces each type parameter with the argument at its position.
+  pub fn subst(&self, args: &[Ty]) -> Ty {
+    match self {
+      Ty::Param(i, _) => args[*i].clone(),
+      Ty::Struct(id, a) => Ty::Struct(*id, a.iter().map(|t| t.subst(args)).collect()),
+      Ty::Enum(id, a) => Ty::Enum(*id, a.iter().map(|t| t.subst(args)).collect()),
+      Ty::Array(elem, len) => Ty::Array(Rc::new(elem.subst(args)), *len),
+      Ty::Vec(elem) => Ty::Vec(Rc::new(elem.subst(args))),
+      Ty::Rc(inner) => Ty::Rc(Rc::new(inner.subst(args))),
+      Ty::Shared(inner) => Ty::Shared(Rc::new(inner.subst(args))),
+      Ty::Weak(inner) => Ty::Weak(Rc::new(inner.subst(args))),
+      Ty::Ptr(inner) => Ty::Ptr(Rc::new(inner.subst(args))),
+      Ty::Map(key, value) => Ty::Map(Rc::new(key.subst(args)), Rc::new(value.subst(args))),
+      Ty::Fn(f) => f.map(|t| t.subst(args)),
+      _ => self.clone(),
     }
+  }
 
-    /// How deeply type arguments and array elements are nested.
-    pub fn depth(&self) -> usize {
-        match self {
-            Ty::Struct(_, args) | Ty::Enum(_, args) => {
-                1 + args.iter().map(Ty::depth).max().unwrap_or(0)
-            }
-            Ty::Array(elem, _)
-            | Ty::Vec(elem)
-            | Ty::Rc(elem)
-            | Ty::Shared(elem)
-            | Ty::Weak(elem)
-            | Ty::Ptr(elem) => 1 + elem.depth(),
-            Ty::Map(key, value) => 1 + key.depth().max(value.depth()),
-            Ty::Fn(f) => 1 + f.parts().map(Ty::depth).max().unwrap_or(0),
-            _ => 0,
-        }
+  /// How deeply type arguments and array elements are nested.
+  pub fn depth(&self) -> usize {
+    match self {
+      Ty::Struct(_, args) | Ty::Enum(_, args) => 1 + args.iter().map(Ty::depth).max().unwrap_or(0),
+      Ty::Array(elem, _)
+      | Ty::Vec(elem)
+      | Ty::Rc(elem)
+      | Ty::Shared(elem)
+      | Ty::Weak(elem)
+      | Ty::Ptr(elem) => 1 + elem.depth(),
+      Ty::Map(key, value) => 1 + key.depth().max(value.depth()),
+      Ty::Fn(f) => 1 + f.parts().map(Ty::depth).max().unwrap_or(0),
+      _ => 0,
     }
+  }
 }
 
 /// Matches a signature type against an actual type, binding the signature's
 /// type parameters. Parameters inside `actual` belong to the caller and are
 /// treated as ordinary types.
 pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
-    match (pattern, actual) {
-        (Ty::Error, _) | (_, Ty::Error) => true,
-        // A hint can be only partly known; such a type decides nothing.
-        (Ty::Param(..), _) if actual.has_error() => true,
-        (Ty::Param(i, _), _) => match &bindings[*i] {
-            Some(bound) => bound == actual,
-            None => {
-                bindings[*i] = Some(actual.clone());
-                true
-            }
-        },
-        (Ty::Struct(p, pargs), Ty::Struct(a, aargs)) | (Ty::Enum(p, pargs), Ty::Enum(a, aargs)) => {
-            p == a && pargs.iter().zip(aargs).all(|(x, y)| bind(x, y, bindings))
-        }
-        (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => {
-            plen == alen && bind(pelem, aelem, bindings)
-        }
-        (Ty::Vec(pelem), Ty::Vec(aelem))
-        | (Ty::Rc(pelem), Ty::Rc(aelem))
-        | (Ty::Shared(pelem), Ty::Shared(aelem))
-        | (Ty::Weak(pelem), Ty::Weak(aelem))
-        | (Ty::Ptr(pelem), Ty::Ptr(aelem)) => bind(pelem, aelem, bindings),
-        (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => {
-            bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings)
-        }
-        (Ty::Fn(p), Ty::Fn(a)) => {
-            p.escaping == a.escaping
-                && p.params.len() == a.params.len()
-                && p.params
-                    .iter()
-                    .zip(&a.params)
-                    .all(|((x, xm), (y, ym))| xm == ym && bind(x, y, bindings))
-                && bind(&p.ret, &a.ret, bindings)
-        }
-        _ => pattern == actual,
+  match (pattern, actual) {
+    (Ty::Error, _) | (_, Ty::Error) => true,
+    // A hint can be only partly known; such a type decides nothing.
+    (Ty::Param(..), _) if actual.has_error() => true,
+    (Ty::Param(i, _), _) => match &bindings[*i] {
+      Some(bound) => bound == actual,
+      None => {
+        bindings[*i] = Some(actual.clone());
+        true
+      }
+    },
+    (Ty::Struct(p, pargs), Ty::Struct(a, aargs)) | (Ty::Enum(p, pargs), Ty::Enum(a, aargs)) => {
+      p == a && pargs.iter().zip(aargs).all(|(x, y)| bind(x, y, bindings))
     }
+    (Ty::Array(pelem, plen), Ty::Array(aelem, alen)) => {
+      plen == alen && bind(pelem, aelem, bindings)
+    }
+    (Ty::Vec(pelem), Ty::Vec(aelem))
+    | (Ty::Rc(pelem), Ty::Rc(aelem))
+    | (Ty::Shared(pelem), Ty::Shared(aelem))
+    | (Ty::Weak(pelem), Ty::Weak(aelem))
+    | (Ty::Ptr(pelem), Ty::Ptr(aelem)) => bind(pelem, aelem, bindings),
+    (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => {
+      bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings)
+    }
+    (Ty::Fn(p), Ty::Fn(a)) => {
+      p.escaping == a.escaping
+        && p.params.len() == a.params.len()
+        && p
+          .params
+          .iter()
+          .zip(&a.params)
+          .all(|((x, xm), (y, ym))| xm == ym && bind(x, y, bindings))
+        && bind(&p.ret, &a.ret, bindings)
+    }
+    _ => pattern == actual,
+  }
 }
 
 /// The type arguments with which a function of `type_params` type parameters
 /// has exactly the wanted parameter and return types, if there are any.
 pub fn instantiate<'a>(
-    type_params: usize,
-    params: impl ExactSizeIterator<Item = &'a Ty>,
-    ret: &Ty,
-    want_params: &[Ty],
-    want_ret: &Ty,
+  type_params: usize,
+  params: impl ExactSizeIterator<Item = &'a Ty>,
+  ret: &Ty,
+  want_params: &[Ty],
+  want_ret: &Ty,
 ) -> Option<Vec<Ty>> {
-    if params.len() != want_params.len() {
-        return None;
-    }
-    let mut bindings = vec![None; type_params];
-    let fits = params
-        .zip(want_params)
-        .all(|(have, want)| bind(have, want, &mut bindings));
-    if !fits || !bind(ret, want_ret, &mut bindings) {
-        return None;
-    }
-    bindings.into_iter().collect()
+  if params.len() != want_params.len() {
+    return None;
+  }
+  let mut bindings = vec![None; type_params];
+  let fits = params
+    .zip(want_params)
+    .all(|(have, want)| bind(have, want, &mut bindings));
+  if !fits || !bind(ret, want_ret, &mut bindings) {
+    return None;
+  }
+  bindings.into_iter().collect()
 }
 
 /// Every function by name. Functions may share a name when the heads of
@@ -358,96 +357,97 @@ pub fn instantiate<'a>(
 /// first parameter is a type parameter, has no head and has its name alone.
 #[derive(Default)]
 pub struct Overloads {
-    by_name: HashMap<String, Vec<(Option<Head>, usize)>>,
+  by_name: HashMap<String, Vec<(Option<Head>, usize)>>,
 }
 
 impl Overloads {
-    pub fn add(&mut self, name: &str, head: Option<Head>, id: usize) {
-        self.by_name
-            .entry(name.to_string())
-            .or_default()
-            .push((head, id));
-    }
+  pub fn add(&mut self, name: &str, head: Option<Head>, id: usize) {
+    self
+      .by_name
+      .entry(name.to_string())
+      .or_default()
+      .push((head, id));
+  }
 
-    pub fn named(&self, name: &str) -> &[(Option<Head>, usize)] {
-        self.by_name.get(name).map_or(&[], Vec::as_slice)
-    }
+  pub fn named(&self, name: &str) -> &[(Option<Head>, usize)] {
+    self.by_name.get(name).map_or(&[], Vec::as_slice)
+  }
 
-    /// The function of this name for a type in its own package, or else in
-    /// the prelude: the one a bound reaches, and the `drop`, `eq` and `hash`
-    /// that the compiler calls.
-    pub fn find_for(&self, tt: &TypeTable, name: &str, first: &Ty) -> Option<usize> {
-        let pkg = tt.pkg_of(first);
-        self.find(&key(pkg, name), first).or_else(|| {
-            (pkg != PRELUDE_PKG)
-                .then(|| self.find(name, first))
-                .flatten()
-        })
-    }
+  /// The function of this name for a type in its own package, or else in
+  /// the prelude: the one a bound reaches, and the `drop`, `eq` and `hash`
+  /// that the compiler calls.
+  pub fn find_for(&self, tt: &TypeTable, name: &str, first: &Ty) -> Option<usize> {
+    let pkg = tt.pkg_of(first);
+    self.find(&key(pkg, name), first).or_else(|| {
+      (pkg != PRELUDE_PKG)
+        .then(|| self.find(name, first))
+        .flatten()
+    })
+  }
 
-    /// The function of this name that takes a first argument of type `first`.
-    pub fn find(&self, name: &str, first: &Ty) -> Option<usize> {
-        let fns = self.named(name);
-        let head = first.head();
-        let exact = fns.iter().find(|(h, _)| h.is_some() && *h == head);
-        exact
-            .or_else(|| fns.iter().find(|(h, _)| h.is_none()))
-            .map(|(_, id)| *id)
-    }
+  /// The function of this name that takes a first argument of type `first`.
+  pub fn find(&self, name: &str, first: &Ty) -> Option<usize> {
+    let fns = self.named(name);
+    let head = first.head();
+    let exact = fns.iter().find(|(h, _)| h.is_some() && *h == head);
+    exact
+      .or_else(|| fns.iter().find(|(h, _)| h.is_none()))
+      .map(|(_, id)| *id)
+  }
 }
 
 /// The parameters of a declaration as types, for use inside that declaration.
 pub fn own_params(names: &[String]) -> Vec<Ty> {
-    names
-        .iter()
-        .enumerate()
-        .map(|(i, n)| Ty::Param(i, Rc::from(n.as_str())))
-        .collect()
+  names
+    .iter()
+    .enumerate()
+    .map(|(i, n)| Ty::Param(i, Rc::from(n.as_str())))
+    .collect()
 }
 
 /// Field and payload types may mention the declaration's type parameters.
 pub struct StructDef {
-    /// The name as diagnostics show it: after its package's name, unless
-    /// that is the prelude or the main package.
-    pub name: String,
-    /// The package that declares it, where its methods are.
-    pub pkg: usize,
-    pub params: Vec<String>,
-    pub fields: Vec<(String, Ty)>,
-    /// Whether each field is `pub`, in the order of `fields`.
-    pub field_pubs: Vec<bool>,
-    /// `@packed`: C lays the fields out with no padding.
-    pub packed: bool,
-    /// `@align(n)` on the struct, which raises its alignment to `n` bytes.
-    pub align: Option<u64>,
-    /// `@align(n)` on each field, in the order of `fields`.
-    pub field_aligns: Vec<Option<u64>>,
+  /// The name as diagnostics show it: after its package's name, unless
+  /// that is the prelude or the main package.
+  pub name: String,
+  /// The package that declares it, where its methods are.
+  pub pkg: usize,
+  pub params: Vec<String>,
+  pub fields: Vec<(String, Ty)>,
+  /// Whether each field is `pub`, in the order of `fields`.
+  pub field_pubs: Vec<bool>,
+  /// `@packed`: C lays the fields out with no padding.
+  pub packed: bool,
+  /// `@align(n)` on the struct, which raises its alignment to `n` bytes.
+  pub align: Option<u64>,
+  /// `@align(n)` on each field, in the order of `fields`.
+  pub field_aligns: Vec<Option<u64>>,
 }
 
 pub struct VariantDef {
-    pub name: String,
-    pub payload: Vec<Ty>,
+  pub name: String,
+  pub payload: Vec<Ty>,
 }
 
 pub struct EnumDef {
-    pub name: String,
-    pub pkg: usize,
-    pub params: Vec<String>,
-    pub variants: Vec<VariantDef>,
+  pub name: String,
+  pub pkg: usize,
+  pub params: Vec<String>,
+  pub variants: Vec<VariantDef>,
 }
 
 #[derive(Default)]
 pub struct TypeTable {
-    pub structs: Vec<StructDef>,
-    pub enums: Vec<EnumDef>,
-    /// The name of each `extern type`, and the package of each.
-    pub externs: Vec<String>,
-    pub extern_pkgs: Vec<usize>,
-    /// The standard library's packages `vec`, `string` and `map`, which hold
-    /// the functions of `Vec`, `String` and `Map`.
-    pub vec_pkg: usize,
-    pub string_pkg: usize,
-    pub map_pkg: usize,
+  pub structs: Vec<StructDef>,
+  pub enums: Vec<EnumDef>,
+  /// The name of each `extern type`, and the package of each.
+  pub externs: Vec<String>,
+  pub extern_pkgs: Vec<usize>,
+  /// The standard library's packages `vec`, `string` and `map`, which hold
+  /// the functions of `Vec`, `String` and `Map`.
+  pub vec_pkg: usize,
+  pub string_pkg: usize,
+  pub map_pkg: usize,
 }
 
 /// The package of the prelude, whose names every package sees.
@@ -456,112 +456,112 @@ pub const PRELUDE_PKG: usize = 0;
 /// The key a package's declaration of `name` is kept under. The prelude's
 /// names are kept as they are.
 pub fn key(pkg: usize, name: &str) -> String {
-    if pkg == PRELUDE_PKG {
+  if pkg == PRELUDE_PKG {
+    name.to_string()
+  } else {
+    format!("{pkg}:{name}")
+  }
+}
+
+impl TypeTable {
+  /// The package that declares a type, where its methods, and the
+  /// functions that meet a bound for it, are. `Vec`, `String` and `Map`
+  /// have a package of the standard library each, and the other built-in
+  /// types are the prelude's.
+  pub fn pkg_of(&self, ty: &Ty) -> usize {
+    match ty {
+      Ty::Struct(id, _) => self.structs[*id].pkg,
+      Ty::Enum(id, _) => self.enums[*id].pkg,
+      Ty::Extern(id) => self.extern_pkgs[*id],
+      Ty::Rc(inner) => self.pkg_of(inner),
+      Ty::Vec(_) => self.vec_pkg,
+      Ty::Str => self.string_pkg,
+      Ty::Map(..) => self.map_pkg,
+      _ => PRELUDE_PKG,
+    }
+  }
+}
+
+impl TypeTable {
+  /// The type as written in source, for diagnostics.
+  pub fn name(&self, ty: &Ty) -> String {
+    let generic = |name: &str, args: &[Ty]| {
+      if args.is_empty() {
         name.to_string()
-    } else {
-        format!("{pkg}:{name}")
-    }
-}
-
-impl TypeTable {
-    /// The package that declares a type, where its methods, and the
-    /// functions that meet a bound for it, are. `Vec`, `String` and `Map`
-    /// have a package of the standard library each, and the other built-in
-    /// types are the prelude's.
-    pub fn pkg_of(&self, ty: &Ty) -> usize {
-        match ty {
-            Ty::Struct(id, _) => self.structs[*id].pkg,
-            Ty::Enum(id, _) => self.enums[*id].pkg,
-            Ty::Extern(id) => self.extern_pkgs[*id],
-            Ty::Rc(inner) => self.pkg_of(inner),
-            Ty::Vec(_) => self.vec_pkg,
-            Ty::Str => self.string_pkg,
-            Ty::Map(..) => self.map_pkg,
-            _ => PRELUDE_PKG,
-        }
-    }
-}
-
-impl TypeTable {
-    /// The type as written in source, for diagnostics.
-    pub fn name(&self, ty: &Ty) -> String {
-        let generic = |name: &str, args: &[Ty]| {
-            if args.is_empty() {
-                name.to_string()
-            } else {
-                let args: Vec<String> = args.iter().map(|a| self.name(a)).collect();
-                format!("{name}<{}>", args.join(", "))
-            }
+      } else {
+        let args: Vec<String> = args.iter().map(|a| self.name(a)).collect();
+        format!("{name}<{}>", args.join(", "))
+      }
+    };
+    match ty {
+      Ty::Int(t) => t.name().to_string(),
+      Ty::Float(t) => t.name().to_string(),
+      Ty::Bool => "bool".to_string(),
+      Ty::Unit => "no value".to_string(),
+      Ty::Struct(i, args) => generic(&self.structs[*i].name, args),
+      Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
+      Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
+      Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
+      // The box of a field through which a type reaches itself,
+      // which the program never sees.
+      Ty::Rc(inner) => self.name(inner),
+      Ty::Shared(inner) => format!("Shared<{}>", self.name(inner)),
+      Ty::Weak(inner) => format!("Weak<{}>", self.name(inner)),
+      Ty::Ptr(inner) => format!("ptr<{}>", self.name(inner)),
+      Ty::CStr => "cstr".to_string(),
+      Ty::Extern(id) => self.externs[*id].clone(),
+      Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
+      Ty::Str => "String".to_string(),
+      Ty::Fn(f) => {
+        let params: Vec<String> = f
+          .params
+          .iter()
+          .map(|(t, m)| format!("{}{}", if *m { "mut " } else { "" }, self.name(t)))
+          .collect();
+        let ret = if f.ret == Ty::Unit {
+          String::new()
+        } else {
+          format!(": {}", self.name(&f.ret))
         };
-        match ty {
-            Ty::Int(t) => t.name().to_string(),
-            Ty::Float(t) => t.name().to_string(),
-            Ty::Bool => "bool".to_string(),
-            Ty::Unit => "no value".to_string(),
-            Ty::Struct(i, args) => generic(&self.structs[*i].name, args),
-            Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
-            Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
-            Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
-            // The box of a field through which a type reaches itself,
-            // which the program never sees.
-            Ty::Rc(inner) => self.name(inner),
-            Ty::Shared(inner) => format!("Shared<{}>", self.name(inner)),
-            Ty::Weak(inner) => format!("Weak<{}>", self.name(inner)),
-            Ty::Ptr(inner) => format!("ptr<{}>", self.name(inner)),
-            Ty::CStr => "cstr".to_string(),
-            Ty::Extern(id) => self.externs[*id].clone(),
-            Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
-            Ty::Str => "String".to_string(),
-            Ty::Fn(f) => {
-                let params: Vec<String> = f
-                    .params
-                    .iter()
-                    .map(|(t, m)| format!("{}{}", if *m { "mut " } else { "" }, self.name(t)))
-                    .collect();
-                let ret = if f.ret == Ty::Unit {
-                    String::new()
-                } else {
-                    format!(": {}", self.name(&f.ret))
-                };
-                format!(
-                    "{}fn({}){ret}",
-                    if f.escaping { "escaping " } else { "" },
-                    params.join(", ")
-                )
-            }
-            Ty::Param(_, name) => name.to_string(),
-            Ty::Error => "<error>".to_string(),
-        }
+        format!(
+          "{}fn({}){ret}",
+          if f.escaping { "escaping " } else { "" },
+          params.join(", ")
+        )
+      }
+      Ty::Param(_, name) => name.to_string(),
+      Ty::Error => "<error>".to_string(),
     }
+  }
 
-    /// Whether a value of the type holds a heap handle, so that copying it
-    /// must retain and dropping it must release.
-    pub fn managed(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) | Ty::Weak(_) => true,
-            Ty::Fn(f) => f.escaping,
-            Ty::Array(elem, _) => self.managed(elem),
-            Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
-            _ => false,
-        }
+  /// Whether a value of the type holds a heap handle, so that copying it
+  /// must retain and dropping it must release.
+  pub fn managed(&self, ty: &Ty) -> bool {
+    match ty {
+      Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) | Ty::Weak(_) => true,
+      Ty::Fn(f) => f.escaping,
+      Ty::Array(elem, _) => self.managed(elem),
+      Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
+      _ => false,
     }
+  }
 
-    /// The types stored inline in a struct or enum type. A `Vec`, a `String`,
-    /// a `Map`, an `Rc` or a `Shared` stores its contents out of line, so it has none.
-    pub fn members(&self, ty: &Ty) -> Vec<Ty> {
-        match ty {
-            Ty::Struct(id, args) => self.structs[*id]
-                .fields
-                .iter()
-                .map(|(_, t)| t.subst(args))
-                .collect(),
-            Ty::Enum(id, args) => self.enums[*id]
-                .variants
-                .iter()
-                .flat_map(|v| &v.payload)
-                .map(|t| t.subst(args))
-                .collect(),
-            _ => Vec::new(),
-        }
+  /// The types stored inline in a struct or enum type. A `Vec`, a `String`,
+  /// a `Map`, an `Rc` or a `Shared` stores its contents out of line, so it has none.
+  pub fn members(&self, ty: &Ty) -> Vec<Ty> {
+    match ty {
+      Ty::Struct(id, args) => self.structs[*id]
+        .fields
+        .iter()
+        .map(|(_, t)| t.subst(args))
+        .collect(),
+      Ty::Enum(id, args) => self.enums[*id]
+        .variants
+        .iter()
+        .flat_map(|v| &v.payload)
+        .map(|t| t.subst(args))
+        .collect(),
+      _ => Vec::new(),
     }
+  }
 }

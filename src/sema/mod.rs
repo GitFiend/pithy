@@ -39,1150 +39,1151 @@ use traits::*;
 
 #[derive(Clone, PartialEq)]
 struct ParamSig {
-    ty: Ty,
-    is_mut: bool,
+  ty: Ty,
+  is_mut: bool,
 }
 
 struct Sig {
-    type_params: Vec<String>,
-    /// The traits that bound each type parameter.
-    bounds: Vec<Vec<usize>>,
-    params: Vec<ParamSig>,
-    ret: Ty,
+  type_params: Vec<String>,
+  /// The traits that bound each type parameter.
+  bounds: Vec<Vec<usize>>,
+  params: Vec<ParamSig>,
+  ret: Ty,
 }
 
 /// A function that a trait requires. Its signature has one type parameter,
 /// `Self`, which is also the type of its first parameter.
 struct Requirement {
-    name: String,
-    param_names: Vec<String>,
-    sig: Sig,
+  name: String,
+  param_names: Vec<String>,
+  sig: Sig,
 }
 
 impl Requirement {
-    /// The function a type needs in order to meet the requirement, as source.
-    fn show(&self, tt: &TypeTable, ty: &Ty) -> String {
-        let self_arg = [ty.clone()];
-        let params: Vec<String> = self
-            .param_names
-            .iter()
-            .zip(&self.sig.params)
-            .map(|(name, p)| {
-                format!(
-                    "{}{name}: {}",
-                    if p.is_mut { "mut " } else { "" },
-                    tt.name(&p.ty.subst(&self_arg))
-                )
-            })
-            .collect();
-        let ret = match &self.sig.ret {
-            Ty::Unit => String::new(),
-            ret => format!(": {}", tt.name(&ret.subst(&self_arg))),
-        };
-        format!("fn {}({}){ret}", self.name, params.join(", "))
-    }
+  /// The function a type needs in order to meet the requirement, as source.
+  fn show(&self, tt: &TypeTable, ty: &Ty) -> String {
+    let self_arg = [ty.clone()];
+    let params: Vec<String> = self
+      .param_names
+      .iter()
+      .zip(&self.sig.params)
+      .map(|(name, p)| {
+        format!(
+          "{}{name}: {}",
+          if p.is_mut { "mut " } else { "" },
+          tt.name(&p.ty.subst(&self_arg))
+        )
+      })
+      .collect();
+    let ret = match &self.sig.ret {
+      Ty::Unit => String::new(),
+      ret => format!(": {}", tt.name(&ret.subst(&self_arg))),
+    };
+    format!("fn {}({}){ret}", self.name, params.join(", "))
+  }
 }
 
 /// Traits are structural: only the requirements matter, not the name.
 struct TraitDef {
-    name: String,
-    reqs: Vec<Requirement>,
+  name: String,
+  reqs: Vec<Requirement>,
 }
 
 #[derive(Clone, Copy)]
 enum TypeDef {
-    Struct(usize),
-    Enum(usize),
-    /// An `extern type`, which only a `ptr` can name.
-    Extern(usize),
+  Struct(usize),
+  Enum(usize),
+  /// An `extern type`, which only a `ptr` can name.
+  Extern(usize),
 }
 
 /// What a call resolves to.
 #[derive(Clone)]
 enum Callee {
-    User(ir::FuncId),
-    /// A function required by a bound of the caller's type parameter. Which
-    /// function that is depends on the type the caller is compiled for.
-    Required,
-    /// The function value at a place: a function-typed variable or field.
-    Value(Place),
+  User(ir::FuncId),
+  /// A function required by a bound of the caller's type parameter. Which
+  /// function that is depends on the type the caller is compiled for.
+  Required,
+  /// The function value at a place: a function-typed variable or field.
+  Value(Place),
 }
 
 /// What a function name means for one type of first argument.
 enum Found<'g> {
-    Func(ir::FuncId),
-    Required(&'g Requirement),
-    /// The `eq` or `hash` of a struct, an enum, an array or a `Vec`, or the
-    /// `eq` of a `Map`, for which the program defines none. The compiler
-    /// writes it from the members, provided each member has one.
-    Derived,
+  Func(ir::FuncId),
+  Required(&'g Requirement),
+  /// The `eq` or `hash` of a struct, an enum, an array or a `Vec`, or the
+  /// `eq` of a `Map`, for which the program defines none. The compiler
+  /// writes it from the members, provided each member has one.
+  Derived,
 }
 
 /// The packages of a program and what each source file can see.
 pub struct Packages {
-    /// The name of each package, as diagnostics show it. The prelude is
-    /// package 0, and the program's main package is package 1.
-    pub names: Vec<String>,
-    /// The path each package is imported by: `os` for the standard
-    /// library's, and empty for the prelude and a main package with none.
-    pub paths: Vec<String>,
-    /// The first of the standard library's packages, which come last.
-    pub std_base: usize,
-    /// The package of each source file and the packages it imports, by the
-    /// file's index in the source map.
-    pub files: Vec<FileScope>,
+  /// The name of each package, as diagnostics show it. The prelude is
+  /// package 0, and the program's main package is package 1.
+  pub names: Vec<String>,
+  /// The path each package is imported by: `os` for the standard
+  /// library's, and empty for the prelude and a main package with none.
+  pub paths: Vec<String>,
+  /// The first of the standard library's packages, which come last.
+  pub std_base: usize,
+  /// The package of each source file and the packages it imports, by the
+  /// file's index in the source map.
+  pub files: Vec<FileScope>,
 }
 
 pub struct FileScope {
-    pub pkg: usize,
-    /// The packages the file imports, by the name it uses for each.
-    pub imports: HashMap<String, usize>,
-    /// The names the file imports to use alone, by the name it uses for each.
-    pub named: HashMap<String, NamedImport>,
+  pub pkg: usize,
+  /// The packages the file imports, by the name it uses for each.
+  pub imports: HashMap<String, usize>,
+  /// The names the file imports to use alone, by the name it uses for each.
+  pub named: HashMap<String, NamedImport>,
 }
 
 /// A name listed in an import: `import "gui" { Window }`.
 pub struct NamedImport {
-    pub pkg: usize,
-    /// The name the file gives the package.
-    pub pkg_name: String,
-    /// The name in the package.
-    pub name: Ident,
-    /// Where the file's name for it is written.
-    pub local_span: Span,
+  pub pkg: usize,
+  /// The name the file gives the package.
+  pub pkg_name: String,
+  /// The name in the package.
+  pub name: Ident,
+  /// Where the file's name for it is written.
+  pub local_span: Span,
 }
 
 /// The main package. Its names, like the prelude's, are shown without one.
 const MAIN_PKG: usize = 1;
 
 struct Globals<'a> {
-    sm: &'a SourceMap,
-    pkgs: &'a Packages,
-    /// The keys of the `pub` types, traits, globals and constants.
-    pub_keys: HashSet<String>,
-    /// The package of every function that is not the prelude's, and the
-    /// `pub` ones.
-    fn_pkgs: HashMap<ir::FuncId, usize>,
-    pub_fns: HashSet<ir::FuncId>,
-    /// For each function name, the packages other than the prelude that
-    /// declare one. `x.f()` may reach the one in the package of `x`'s type.
-    fn_name_pkgs: HashMap<String, Vec<usize>>,
-    /// Uses of a name another package does not make `pub`, found where no
-    /// list of diagnostics is at hand.
-    private_uses: RefCell<Vec<Diag>>,
-    types: HashMap<String, TypeDef>,
-    tt: TypeTable,
-    overloads: Overloads,
-    /// Signature of every function, by id.
-    sigs: Vec<Sig>,
-    traits: Vec<TraitDef>,
-    trait_ids: HashMap<String, usize>,
-    /// The prelude's `Eq` and `Hash` traits, which give the signatures of a
-    /// derived `eq` and `hash`.
-    eq_trait: usize,
-    hash_trait: usize,
-    /// The prelude's `Ord` trait, whose `compare` `<` calls for a type that
-    /// is not a number, and its `Order` enum, which `compare` returns.
-    ord_trait: usize,
-    order: usize,
-    /// Names that some trait requires. A call to one is always chosen by the
-    /// type of its first argument.
-    required: HashSet<String>,
-    /// The global variables, and the id of each by name.
-    globals: Vec<ir::Global>,
-    global_ids: HashMap<String, ir::GlobalId>,
-    /// The constants, the id of each by name, and how far each has got.
-    const_decls: Vec<&'a ConstDecl>,
-    const_ids: HashMap<String, usize>,
-    consts: RefCell<Vec<ConstState>>,
-    /// The prelude's `shared`, `weak` and `upgrade`, which may take a type
-    /// with a `drop`: they put it in a box or work on a handle to one.
-    boxing_fns: HashSet<ir::FuncId>,
-    /// The functions declared `unsafe fn`, which only `unsafe` code calls.
-    unsafe_fns: HashSet<ir::FuncId>,
-    /// `offset` and `copy_to_vec`, which count in elements, so the size of
-    /// the element must be known.
-    sized_ptr_fns: HashSet<ir::FuncId>,
-    /// The prelude's functions for pointers, which a call does in place, so
-    /// that a trap in one reports the line of the call.
-    ptr_builtins: HashSet<ir::FuncId>,
-    /// The `extern fn`s, whose `ptr` and `cstr` parameters take lends.
-    extern_fns: HashSet<ir::FuncId>,
+  sm: &'a SourceMap,
+  pkgs: &'a Packages,
+  /// The keys of the `pub` types, traits, globals and constants.
+  pub_keys: HashSet<String>,
+  /// The package of every function that is not the prelude's, and the
+  /// `pub` ones.
+  fn_pkgs: HashMap<ir::FuncId, usize>,
+  pub_fns: HashSet<ir::FuncId>,
+  /// For each function name, the packages other than the prelude that
+  /// declare one. `x.f()` may reach the one in the package of `x`'s type.
+  fn_name_pkgs: HashMap<String, Vec<usize>>,
+  /// Uses of a name another package does not make `pub`, found where no
+  /// list of diagnostics is at hand.
+  private_uses: RefCell<Vec<Diag>>,
+  types: HashMap<String, TypeDef>,
+  tt: TypeTable,
+  overloads: Overloads,
+  /// Signature of every function, by id.
+  sigs: Vec<Sig>,
+  traits: Vec<TraitDef>,
+  trait_ids: HashMap<String, usize>,
+  /// The prelude's `Eq` and `Hash` traits, which give the signatures of a
+  /// derived `eq` and `hash`.
+  eq_trait: usize,
+  hash_trait: usize,
+  /// The prelude's `Ord` trait, whose `compare` `<` calls for a type that
+  /// is not a number, and its `Order` enum, which `compare` returns.
+  ord_trait: usize,
+  order: usize,
+  /// Names that some trait requires. A call to one is always chosen by the
+  /// type of its first argument.
+  required: HashSet<String>,
+  /// The global variables, and the id of each by name.
+  globals: Vec<ir::Global>,
+  global_ids: HashMap<String, ir::GlobalId>,
+  /// The constants, the id of each by name, and how far each has got.
+  const_decls: Vec<&'a ConstDecl>,
+  const_ids: HashMap<String, usize>,
+  consts: RefCell<Vec<ConstState>>,
+  /// The prelude's `shared`, `weak` and `upgrade`, which may take a type
+  /// with a `drop`: they put it in a box or work on a handle to one.
+  boxing_fns: HashSet<ir::FuncId>,
+  /// The functions declared `unsafe fn`, which only `unsafe` code calls.
+  unsafe_fns: HashSet<ir::FuncId>,
+  /// `offset` and `copy_to_vec`, which count in elements, so the size of
+  /// the element must be known.
+  sized_ptr_fns: HashSet<ir::FuncId>,
+  /// The prelude's functions for pointers, which a call does in place, so
+  /// that a trap in one reports the line of the call.
+  ptr_builtins: HashSet<ir::FuncId>,
+  /// The `extern fn`s, whose `ptr` and `cstr` parameters take lends.
+  extern_fns: HashSet<ir::FuncId>,
 }
 
 impl Globals<'_> {
-    /// The scope of the file a span is in.
-    fn scope(&self, span: Span) -> &FileScope {
-        &self.pkgs.files[self.sm.file_index(span.start)]
-    }
+  /// The scope of the file a span is in.
+  fn scope(&self, span: Span) -> &FileScope {
+    &self.pkgs.files[self.sm.file_index(span.start)]
+  }
 
-    /// The package a span is in.
-    fn pkg_at(&self, span: Span) -> usize {
-        self.scope(span).pkg
-    }
+  /// The package a span is in.
+  fn pkg_at(&self, span: Span) -> usize {
+    self.scope(span).pkg
+  }
 
-    /// The key a declaration's name is kept under.
-    fn decl_key(&self, name: &Ident) -> String {
-        key(self.pkg_at(name.span), &name.name)
-    }
+  /// The key a declaration's name is kept under.
+  fn decl_key(&self, name: &Ident) -> String {
+    key(self.pkg_at(name.span), &name.name)
+  }
 
-    /// A package's name for diagnostics and generated names: alone in the
-    /// prelude and the main package, and after the package's name elsewhere.
-    fn display(&self, pkg: usize, name: &str) -> String {
-        if pkg <= MAIN_PKG {
-            name.to_string()
-        } else {
-            format!("{}.{name}", self.pkgs.names[pkg])
-        }
+  /// A package's name for diagnostics and generated names: alone in the
+  /// prelude and the main package, and after the package's name elsewhere.
+  fn display(&self, pkg: usize, name: &str) -> String {
+    if pkg <= MAIN_PKG {
+      name.to_string()
+    } else {
+      format!("{}.{name}", self.pkgs.names[pkg])
     }
+  }
 
-    /// Whether a declaration's name is already taken in its package, or by
-    /// the prelude, whose names every package sees.
-    fn taken<T>(&self, map: &HashMap<String, T>, name: &Ident) -> bool {
-        map.contains_key(&self.decl_key(name)) || map.contains_key(&name.name)
+  /// Whether a declaration's name is already taken in its package, or by
+  /// the prelude, whose names every package sees.
+  fn taken<T>(&self, map: &HashMap<String, T>, name: &Ident) -> bool {
+    map.contains_key(&self.decl_key(name)) || map.contains_key(&name.name)
+  }
+
+  /// The keys a name written at a span may be kept under, in the order to
+  /// try them, each with its package. `pkg.name` is the name in an
+  /// imported package; a name alone is the file's package's, one the file
+  /// imports by name, or the prelude's.
+  fn keys(&self, span: Span, name: &str) -> Vec<(String, usize)> {
+    let scope = self.scope(span);
+    if let Some((alias, rest)) = name.split_once('.') {
+      return match scope.imports.get(alias) {
+        Some(&pkg) => vec![(key(pkg, rest), pkg)],
+        None => Vec::new(),
+      };
     }
-
-    /// The keys a name written at a span may be kept under, in the order to
-    /// try them, each with its package. `pkg.name` is the name in an
-    /// imported package; a name alone is the file's package's, one the file
-    /// imports by name, or the prelude's.
-    fn keys(&self, span: Span, name: &str) -> Vec<(String, usize)> {
-        let scope = self.scope(span);
-        if let Some((alias, rest)) = name.split_once('.') {
-            return match scope.imports.get(alias) {
-                Some(&pkg) => vec![(key(pkg, rest), pkg)],
-                None => Vec::new(),
-            };
-        }
-        let mut keys = vec![(key(scope.pkg, name), scope.pkg)];
-        if let Some(named) = scope.named.get(name) {
-            keys.push((key(named.pkg, &named.name.name), named.pkg));
-        }
-        if scope.pkg != PRELUDE_PKG {
-            keys.push((name.to_string(), PRELUDE_PKG));
-        }
-        keys
+    let mut keys = vec![(key(scope.pkg, name), scope.pkg)];
+    if let Some(named) = scope.named.get(name) {
+      keys.push((key(named.pkg, &named.name.name), named.pkg));
     }
-
-    /// The name a file imports by name, when `name` is one.
-    fn named(&self, span: Span, name: &str) -> Option<&NamedImport> {
-        self.scope(span).named.get(name)
+    if scope.pkg != PRELUDE_PKG {
+      keys.push((name.to_string(), PRELUDE_PKG));
     }
+    keys
+  }
 
-    /// What a type, trait, global or constant name written at a span means.
-    /// A name another package does not make `pub` is reported, and found
-    /// anyway so that it causes no more errors. A name imported by name was
-    /// checked at its import.
-    fn find<T: Copy>(&self, map: &HashMap<String, T>, span: Span, name: &str) -> Option<T> {
-        let here = self.pkg_at(span);
-        let (key, pkg) = self
-            .keys(span, name)
-            .into_iter()
-            .find(|(key, _)| map.contains_key(key))?;
-        if pkg != here
-            && pkg != PRELUDE_PKG
-            && !self.pub_keys.contains(&key)
-            && self.named(span, name).is_none()
-        {
-            self.private(span, name, pkg);
-        }
-        map.get(&key).copied()
+  /// The name a file imports by name, when `name` is one.
+  fn named(&self, span: Span, name: &str) -> Option<&NamedImport> {
+    self.scope(span).named.get(name)
+  }
+
+  /// What a type, trait, global or constant name written at a span means.
+  /// A name another package does not make `pub` is reported, and found
+  /// anyway so that it causes no more errors. A name imported by name was
+  /// checked at its import.
+  fn find<T: Copy>(&self, map: &HashMap<String, T>, span: Span, name: &str) -> Option<T> {
+    let here = self.pkg_at(span);
+    let (key, pkg) = self
+      .keys(span, name)
+      .into_iter()
+      .find(|(key, _)| map.contains_key(key))?;
+    if pkg != here
+      && pkg != PRELUDE_PKG
+      && !self.pub_keys.contains(&key)
+      && self.named(span, name).is_none()
+    {
+      self.private(span, name, pkg);
     }
+    map.get(&key).copied()
+  }
 
-    fn private(&self, span: Span, name: &str, pkg: usize) {
-        let short = name.rsplit('.').next().unwrap_or(name);
-        let mut uses = self.private_uses.borrow_mut();
-        // A name can be looked up more than once on its way to a value.
-        if uses.iter().all(|d| d.span != span) {
-            uses.push(Diag::new(
-                span,
-                format!(
-                    "`{short}` is not `pub` in package `{}`",
-                    self.pkgs.names[pkg]
-                ),
-            ));
-        }
-    }
-
-    /// Reports a call from a span to a function another package does not
-    /// make `pub`.
-    fn check_fn_visible(&self, span: Span, name: &str, fid: ir::FuncId) {
-        if let Some(&pkg) = self.fn_pkgs.get(&fid)
-            && pkg != self.pkg_at(span)
-            && !self.pub_fns.contains(&fid)
-        {
-            self.private(span, name, pkg);
-        }
-    }
-
-    /// The package of the standard library with an import path.
-    fn std_pkg(&self, path: &str) -> usize {
-        let std = &self.pkgs.paths[self.pkgs.std_base..];
-        let i = std
-            .iter()
-            .position(|p| p == path)
-            .unwrap_or_else(|| panic!("the standard library has `{path}`"));
-        self.pkgs.std_base + i
-    }
-
-    /// The functions a call written `name(...)` at a span may reach, as
-    /// `call` finds them: `pkg.f` in the package, a name the file imports by
-    /// name in its package, and otherwise what `fns_named` gives.
-    fn callee_fns(&self, span: Span, name: &str) -> Vec<ir::FuncId> {
-        let fns = match name.split_once('.') {
-            Some((alias, rest)) => match self.scope(span).imports.get(alias) {
-                Some(&pkg) => self.overloads.named(&key(pkg, rest)).to_vec(),
-                None => Vec::new(),
-            },
-            None => match self.named(span, name) {
-                Some(n) if self.fns_named(span, name).is_empty() => {
-                    self.overloads.named(&key(n.pkg, &n.name.name)).to_vec()
-                }
-                _ => self.fns_named(span, name),
-            },
-        };
-        fns.into_iter().map(|(_, f)| f).collect()
-    }
-
-    /// The functions of a name, declared in the package of a span or the
-    /// prelude, that a plain call there may reach.
-    fn fns_named(&self, span: Span, name: &str) -> Vec<(Option<Head>, usize)> {
-        let here = self.pkg_at(span);
-        self.keys(span, name)
-            .iter()
-            .filter(|(_, pkg)| *pkg == here || *pkg == PRELUDE_PKG)
-            .flat_map(|(key, _)| self.overloads.named(key).iter().copied())
-            .collect()
-    }
-
-    /// Why a function `name` in package `pkg`, whose first parameter has
-    /// type `first`, cannot be declared: the type's own package already has
-    /// a `pub` one, which a method call outside it would no longer reach.
-    fn hides(
-        &self,
-        name: &str,
-        pkg: usize,
-        head: Option<Head>,
-        first: Option<&Ty>,
-    ) -> Option<String> {
-        let first = first?;
-        let of_type = self.tt.pkg_of(first);
-        if head.is_none() || of_type == pkg || of_type == PRELUDE_PKG || pkg == PRELUDE_PKG {
-            return None;
-        }
-        let theirs = self
-            .overloads
-            .named(&key(of_type, name))
-            .iter()
-            .any(|(h, id)| *h == head && self.pub_fns.contains(id));
-        theirs.then(|| self.hides_msg(name, head, of_type))
-    }
-
-    fn hides_msg(&self, name: &str, head: Option<Head>, of_type: usize) -> String {
+  fn private(&self, span: Span, name: &str, pkg: usize) {
+    let short = name.rsplit('.').next().unwrap_or(name);
+    let mut uses = self.private_uses.borrow_mut();
+    // A name can be looked up more than once on its way to a value.
+    if uses.iter().all(|d| d.span != span) {
+      uses.push(Diag::new(
+        span,
         format!(
-            "function `{name}` for `{}` is already defined in package `{}`, where calls on a `{0}` find it; to give the type functions of your own, wrap it in a struct",
-            head.map_or(String::new(), |h| head_name(&self.tt, h)),
-            self.pkgs.names[of_type],
-        )
+          "`{short}` is not `pub` in package `{}`",
+          self.pkgs.names[pkg]
+        ),
+      ));
     }
+  }
 
-    /// Whether the program gives values of the type a `drop` function.
-    fn has_drop(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Struct(..) | Ty::Enum(..))
-            && self
-                .overloads
-                .named(&key(self.tt.pkg_of(ty), "drop"))
-                .iter()
-                .any(|(h, _)| *h == ty.head())
+  /// Reports a call from a span to a function another package does not
+  /// make `pub`.
+  fn check_fn_visible(&self, span: Span, name: &str, fid: ir::FuncId) {
+    if let Some(&pkg) = self.fn_pkgs.get(&fid)
+      && pkg != self.pkg_at(span)
+      && !self.pub_fns.contains(&fid)
+    {
+      self.private(span, name, pkg);
     }
+  }
 
-    /// A type with a `drop` that a value of `ty` would hold outside of a
-    /// `Shared` box, where nothing would run the `drop`. The fields of a
-    /// struct or enum are checked where it is declared, so only its type
-    /// arguments are looked at here.
-    fn loose_drop(&self, ty: &Ty) -> Option<Ty> {
-        if self.has_drop(ty) {
-            return Some(ty.clone());
+  /// The package of the standard library with an import path.
+  fn std_pkg(&self, path: &str) -> usize {
+    let std = &self.pkgs.paths[self.pkgs.std_base..];
+    let i = std
+      .iter()
+      .position(|p| p == path)
+      .unwrap_or_else(|| panic!("the standard library has `{path}`"));
+    self.pkgs.std_base + i
+  }
+
+  /// The functions a call written `name(...)` at a span may reach, as
+  /// `call` finds them: `pkg.f` in the package, a name the file imports by
+  /// name in its package, and otherwise what `fns_named` gives.
+  fn callee_fns(&self, span: Span, name: &str) -> Vec<ir::FuncId> {
+    let fns = match name.split_once('.') {
+      Some((alias, rest)) => match self.scope(span).imports.get(alias) {
+        Some(&pkg) => self.overloads.named(&key(pkg, rest)).to_vec(),
+        None => Vec::new(),
+      },
+      None => match self.named(span, name) {
+        Some(n) if self.fns_named(span, name).is_empty() => {
+          self.overloads.named(&key(n.pkg, &n.name.name)).to_vec()
         }
-        self.loose_drop_inside(ty)
-    }
+        _ => self.fns_named(span, name),
+      },
+    };
+    fns.into_iter().map(|(_, f)| f).collect()
+  }
 
-    /// As `loose_drop`, for what the value holds rather than the value itself.
-    fn loose_drop_inside(&self, ty: &Ty) -> Option<Ty> {
-        match ty {
-            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().find_map(|a| self.loose_drop(a)),
-            Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => self.loose_drop(elem),
-            Ty::Map(key, value) => self.loose_drop(key).or_else(|| self.loose_drop(value)),
-            _ => None,
-        }
-    }
+  /// The functions of a name, declared in the package of a span or the
+  /// prelude, that a plain call there may reach.
+  fn fns_named(&self, span: Span, name: &str) -> Vec<(Option<Head>, usize)> {
+    let here = self.pkg_at(span);
+    self
+      .keys(span, name)
+      .iter()
+      .filter(|(_, pkg)| *pkg == here || *pkg == PRELUDE_PKG)
+      .flat_map(|(key, _)| self.overloads.named(key).iter().copied())
+      .collect()
+  }
 
-    /// The diagnostic for a value of a type with a `drop` kept outside of a
-    /// `Shared`. `what` says what would hold it.
-    fn loose_drop_msg(&self, what: &str, found: &Ty) -> String {
-        let name = self.tt.name(found);
-        format!(
-            "{what} a `{name}` outside of a `Shared`; `{name}` has a `drop`, which runs only for a value in a `Shared` box, so keep it in one: `shared(...)`"
-        )
+  /// Why a function `name` in package `pkg`, whose first parameter has
+  /// type `first`, cannot be declared: the type's own package already has
+  /// a `pub` one, which a method call outside it would no longer reach.
+  fn hides(
+    &self,
+    name: &str,
+    pkg: usize,
+    head: Option<Head>,
+    first: Option<&Ty>,
+  ) -> Option<String> {
+    let first = first?;
+    let of_type = self.tt.pkg_of(first);
+    if head.is_none() || of_type == pkg || of_type == PRELUDE_PKG || pkg == PRELUDE_PKG {
+      return None;
     }
+    let theirs = self
+      .overloads
+      .named(&key(of_type, name))
+      .iter()
+      .any(|(h, id)| *h == head && self.pub_fns.contains(id));
+    theirs.then(|| self.hides_msg(name, head, of_type))
+  }
+
+  fn hides_msg(&self, name: &str, head: Option<Head>, of_type: usize) -> String {
+    format!(
+      "function `{name}` for `{}` is already defined in package `{}`, where calls on a `{0}` find it; to give the type functions of your own, wrap it in a struct",
+      head.map_or(String::new(), |h| head_name(&self.tt, h)),
+      self.pkgs.names[of_type],
+    )
+  }
+
+  /// Whether the program gives values of the type a `drop` function.
+  fn has_drop(&self, ty: &Ty) -> bool {
+    matches!(ty, Ty::Struct(..) | Ty::Enum(..))
+      && self
+        .overloads
+        .named(&key(self.tt.pkg_of(ty), "drop"))
+        .iter()
+        .any(|(h, _)| *h == ty.head())
+  }
+
+  /// A type with a `drop` that a value of `ty` would hold outside of a
+  /// `Shared` box, where nothing would run the `drop`. The fields of a
+  /// struct or enum are checked where it is declared, so only its type
+  /// arguments are looked at here.
+  fn loose_drop(&self, ty: &Ty) -> Option<Ty> {
+    if self.has_drop(ty) {
+      return Some(ty.clone());
+    }
+    self.loose_drop_inside(ty)
+  }
+
+  /// As `loose_drop`, for what the value holds rather than the value itself.
+  fn loose_drop_inside(&self, ty: &Ty) -> Option<Ty> {
+    match ty {
+      Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().find_map(|a| self.loose_drop(a)),
+      Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => self.loose_drop(elem),
+      Ty::Map(key, value) => self.loose_drop(key).or_else(|| self.loose_drop(value)),
+      _ => None,
+    }
+  }
+
+  /// The diagnostic for a value of a type with a `drop` kept outside of a
+  /// `Shared`. `what` says what would hold it.
+  fn loose_drop_msg(&self, what: &str, found: &Ty) -> String {
+    let name = self.tt.name(found);
+    format!(
+      "{what} a `{name}` outside of a `Shared`; `{name}` has a `drop`, which runs only for a value in a `Shared` box, so keep it in one: `shared(...)`"
+    )
+  }
 }
 
 /// A constant is worked out the first time it is needed, so constants can
 /// use each other in any order.
 #[derive(Clone)]
 enum ConstState {
-    Todo,
-    /// Being worked out: needing it again means it is defined by itself.
-    Busy,
-    /// Its value, or `None` if an error was reported for it.
-    Done(Option<Operand>),
+  Todo,
+  /// Being worked out: needing it again means it is defined by itself.
+  Busy,
+  /// Its value, or `None` if an error was reported for it.
+  Done(Option<Operand>),
 }
 
 pub fn check<'a>(
-    module: &'a Module,
-    sm: &'a SourceMap,
-    pkgs: &'a Packages,
+  module: &'a Module,
+  sm: &'a SourceMap,
+  pkgs: &'a Packages,
 ) -> Result<ir::Program, Vec<Diag>> {
-    let mut diags = Vec::new();
-    let mut g = Globals {
-        sm,
-        pkgs,
-        pub_keys: HashSet::new(),
-        fn_pkgs: HashMap::new(),
-        pub_fns: HashSet::new(),
-        fn_name_pkgs: HashMap::new(),
-        private_uses: RefCell::new(Vec::new()),
-        types: HashMap::new(),
-        tt: TypeTable::default(),
-        overloads: Overloads::default(),
-        sigs: Vec::new(),
-        traits: Vec::new(),
-        trait_ids: HashMap::new(),
-        eq_trait: 0,
-        hash_trait: 0,
-        ord_trait: 0,
-        order: 0,
-        required: HashSet::new(),
-        globals: Vec::new(),
-        global_ids: HashMap::new(),
-        const_decls: Vec::new(),
-        const_ids: HashMap::new(),
-        consts: RefCell::new(Vec::new()),
-        boxing_fns: HashSet::new(),
-        unsafe_fns: HashSet::new(),
-        sized_ptr_fns: HashSet::new(),
-        ptr_builtins: HashSet::new(),
-        extern_fns: HashSet::new(),
+  let mut diags = Vec::new();
+  let mut g = Globals {
+    sm,
+    pkgs,
+    pub_keys: HashSet::new(),
+    fn_pkgs: HashMap::new(),
+    pub_fns: HashSet::new(),
+    fn_name_pkgs: HashMap::new(),
+    private_uses: RefCell::new(Vec::new()),
+    types: HashMap::new(),
+    tt: TypeTable::default(),
+    overloads: Overloads::default(),
+    sigs: Vec::new(),
+    traits: Vec::new(),
+    trait_ids: HashMap::new(),
+    eq_trait: 0,
+    hash_trait: 0,
+    ord_trait: 0,
+    order: 0,
+    required: HashSet::new(),
+    globals: Vec::new(),
+    global_ids: HashMap::new(),
+    const_decls: Vec::new(),
+    const_ids: HashMap::new(),
+    consts: RefCell::new(Vec::new()),
+    boxing_fns: HashSet::new(),
+    unsafe_fns: HashSet::new(),
+    sized_ptr_fns: HashSet::new(),
+    ptr_builtins: HashSet::new(),
+    extern_fns: HashSet::new(),
+  };
+  g.tt.vec_pkg = g.std_pkg("vec");
+  g.tt.string_pkg = g.std_pkg("string");
+  g.tt.map_pkg = g.std_pkg("map");
+
+  // Constants first: a type can use one as an array length.
+  for item in &module.items {
+    let Item::Const(d) = item else { continue };
+    if g.taken(&g.const_ids, &d.name) {
+      diags.push(Diag::new(
+        d.name.span,
+        format!("`{}` is already defined", d.name.name),
+      ));
+      continue;
+    }
+    let key = g.decl_key(&d.name);
+    if d.is_pub {
+      g.pub_keys.insert(key.clone());
+    }
+    g.const_ids.insert(key, g.const_decls.len());
+    g.const_decls.push(d);
+    g.consts.borrow_mut().push(ConstState::Todo);
+  }
+
+  // Type names first, so declarations can refer to each other in any order.
+  let mut declared: Vec<Option<TypeDef>> = Vec::new();
+  for item in &module.items {
+    let (name, type_params) = match item {
+      Item::Struct(s) => (&s.name, &s.type_params),
+      Item::Enum(e) => (&e.name, &e.type_params),
+      Item::ExternType(name, is_pub) => {
+        if Ty::primitive(&name.name).is_some() || g.taken(&g.types, name) {
+          diags.push(Diag::new(
+            name.span,
+            format!("type `{}` is already defined", name.name),
+          ));
+        } else {
+          let key = g.decl_key(name);
+          if *is_pub {
+            g.pub_keys.insert(key.clone());
+          }
+          g.types.insert(key, TypeDef::Extern(g.tt.externs.len()));
+          let pkg = g.pkg_at(name.span);
+          g.tt.externs.push(g.display(pkg, &name.name));
+          g.tt.extern_pkgs.push(pkg);
+        }
+        declared.push(None);
+        continue;
+      }
+      _ => {
+        declared.push(None);
+        continue;
+      }
     };
-    g.tt.vec_pkg = g.std_pkg("vec");
-    g.tt.string_pkg = g.std_pkg("string");
-    g.tt.map_pkg = g.std_pkg("map");
+    let built_in = Ty::primitive(&name.name).is_some()
+      || matches!(
+        name.name.as_str(),
+        "Vec" | "String" | "Map" | "Shared" | "Weak" | "ptr" | "cstr"
+      );
+    if built_in || g.taken(&g.types, name) {
+      diags.push(Diag::new(
+        name.span,
+        format!("type `{}` is already defined", name.name),
+      ));
+      declared.push(None);
+      continue;
+    }
+    let params = type_param_names(type_params.iter(), &mut diags);
+    let pkg = g.pkg_at(name.span);
+    let shown = g.display(pkg, &name.name);
+    let (def, is_pub) = match item {
+      Item::Struct(s) => {
+        g.tt.structs.push(StructDef {
+          name: shown,
+          pkg,
+          params,
+          fields: Vec::new(),
+          field_pubs: Vec::new(),
+          packed: false,
+          align: None,
+          field_aligns: Vec::new(),
+        });
+        (TypeDef::Struct(g.tt.structs.len() - 1), s.is_pub)
+      }
+      Item::Enum(e) => {
+        g.tt.enums.push(EnumDef {
+          name: shown,
+          pkg,
+          params,
+          variants: Vec::new(),
+        });
+        (TypeDef::Enum(g.tt.enums.len() - 1), e.is_pub)
+      }
+      _ => unreachable!(),
+    };
+    let key = g.decl_key(name);
+    if is_pub {
+      g.pub_keys.insert(key.clone());
+    }
+    g.types.insert(key, def);
+    declared.push(Some(def));
+  }
 
-    // Constants first: a type can use one as an array length.
-    for item in &module.items {
-        let Item::Const(d) = item else { continue };
-        if g.taken(&g.const_ids, &d.name) {
+  for (item, def) in module.items.iter().zip(&declared) {
+    match (item, def) {
+      (Item::Struct(s), Some(TypeDef::Struct(id))) => {
+        let mut fields: Vec<(String, Ty)> = Vec::new();
+        let mut field_aligns = Vec::new();
+        let mut field_pubs = Vec::new();
+        for (((fname, fty), align), is_pub) in
+          s.fields.iter().zip(&s.field_aligns).zip(&s.field_pubs)
+        {
+          if fields.iter().any(|(n, _)| *n == fname.name) {
             diags.push(Diag::new(
-                d.name.span,
-                format!("`{}` is already defined", d.name.name),
+              fname.span,
+              format!("duplicate field `{}`", fname.name),
             ));
             continue;
-        }
-        let key = g.decl_key(&d.name);
-        if d.is_pub {
-            g.pub_keys.insert(key.clone());
-        }
-        g.const_ids.insert(key, g.const_decls.len());
-        g.const_decls.push(d);
-        g.consts.borrow_mut().push(ConstState::Todo);
-    }
-
-    // Type names first, so declarations can refer to each other in any order.
-    let mut declared: Vec<Option<TypeDef>> = Vec::new();
-    for item in &module.items {
-        let (name, type_params) = match item {
-            Item::Struct(s) => (&s.name, &s.type_params),
-            Item::Enum(e) => (&e.name, &e.type_params),
-            Item::ExternType(name, is_pub) => {
-                if Ty::primitive(&name.name).is_some() || g.taken(&g.types, name) {
-                    diags.push(Diag::new(
-                        name.span,
-                        format!("type `{}` is already defined", name.name),
-                    ));
-                } else {
-                    let key = g.decl_key(name);
-                    if *is_pub {
-                        g.pub_keys.insert(key.clone());
-                    }
-                    g.types.insert(key, TypeDef::Extern(g.tt.externs.len()));
-                    let pkg = g.pkg_at(name.span);
-                    g.tt.externs.push(g.display(pkg, &name.name));
-                    g.tt.extern_pkgs.push(pkg);
-                }
-                declared.push(None);
-                continue;
-            }
-            _ => {
-                declared.push(None);
-                continue;
-            }
-        };
-        let built_in = Ty::primitive(&name.name).is_some()
-            || matches!(
-                name.name.as_str(),
-                "Vec" | "String" | "Map" | "Shared" | "Weak" | "ptr" | "cstr"
-            );
-        if built_in || g.taken(&g.types, name) {
+          }
+          let ty = resolve_type(&g, &g.tt.structs[*id].params, fty, &mut diags);
+          // A packed struct's fields can sit at any address, so
+          // only those that no pointer is ever made to, or whose
+          // pointers need no alignment, can go in one.
+          // A generic one is reported once, below.
+          if s.packed.is_some()
+            && s.type_params.is_empty()
+            && ty != Ty::Error
+            && !packable(&ty, true)
+          {
             diags.push(Diag::new(
-                name.span,
-                format!("type `{}` is already defined", name.name),
-            ));
-            declared.push(None);
-            continue;
-        }
-        let params = type_param_names(type_params.iter(), &mut diags);
-        let pkg = g.pkg_at(name.span);
-        let shown = g.display(pkg, &name.name);
-        let (def, is_pub) = match item {
-            Item::Struct(s) => {
-                g.tt.structs.push(StructDef {
-                    name: shown,
-                    pkg,
-                    params,
-                    fields: Vec::new(),
-                    field_pubs: Vec::new(),
-                    packed: false,
-                    align: None,
-                    field_aligns: Vec::new(),
-                });
-                (TypeDef::Struct(g.tt.structs.len() - 1), s.is_pub)
-            }
-            Item::Enum(e) => {
-                g.tt.enums.push(EnumDef {
-                    name: shown,
-                    pkg,
-                    params,
-                    variants: Vec::new(),
-                });
-                (TypeDef::Enum(g.tt.enums.len() - 1), e.is_pub)
-            }
-            _ => unreachable!(),
-        };
-        let key = g.decl_key(name);
-        if is_pub {
-            g.pub_keys.insert(key.clone());
-        }
-        g.types.insert(key, def);
-        declared.push(Some(def));
-    }
-
-    for (item, def) in module.items.iter().zip(&declared) {
-        match (item, def) {
-            (Item::Struct(s), Some(TypeDef::Struct(id))) => {
-                let mut fields: Vec<(String, Ty)> = Vec::new();
-                let mut field_aligns = Vec::new();
-                let mut field_pubs = Vec::new();
-                for (((fname, fty), align), is_pub) in
-                    s.fields.iter().zip(&s.field_aligns).zip(&s.field_pubs)
-                {
-                    if fields.iter().any(|(n, _)| *n == fname.name) {
-                        diags.push(Diag::new(
-                            fname.span,
-                            format!("duplicate field `{}`", fname.name),
-                        ));
-                        continue;
-                    }
-                    let ty = resolve_type(&g, &g.tt.structs[*id].params, fty, &mut diags);
-                    // A packed struct's fields can sit at any address, so
-                    // only those that no pointer is ever made to, or whose
-                    // pointers need no alignment, can go in one.
-                    // A generic one is reported once, below.
-                    if s.packed.is_some()
-                        && s.type_params.is_empty()
-                        && ty != Ty::Error
-                        && !packable(&ty, true)
-                    {
-                        diags.push(Diag::new(
                             fty.span(),
                             "a field of a `@packed` struct may be misaligned, so it can only be a number, a `bool`, a `ptr`, or a fixed array of `u8`, `i8` or `bool`",
                         ));
-                    }
-                    fields.push((fname.name.clone(), ty));
-                    field_pubs.push(*is_pub);
-                    field_aligns.push(align.and_then(|a| check_align(a, &mut diags)));
-                }
-                if let Some(span) = s.packed
-                    && !s.type_params.is_empty()
-                {
-                    diags.push(Diag::new(
+          }
+          fields.push((fname.name.clone(), ty));
+          field_pubs.push(*is_pub);
+          field_aligns.push(align.and_then(|a| check_align(a, &mut diags)));
+        }
+        if let Some(span) = s.packed
+          && !s.type_params.is_empty()
+        {
+          diags.push(Diag::new(
                         span,
                         "a `@packed` struct cannot have type parameters, because each of its fields must be checked",
                     ));
-                }
-                let def = &mut g.tt.structs[*id];
-                def.fields = fields;
-                def.field_pubs = field_pubs;
-                def.field_aligns = field_aligns;
-                def.packed = s.packed.is_some();
-                def.align = s.align.and_then(|a| check_align(a, &mut diags));
-            }
-            (Item::Enum(e), Some(TypeDef::Enum(id))) => {
-                let mut variants: Vec<VariantDef> = Vec::new();
-                for v in &e.variants {
-                    if variants.iter().any(|d| d.name == v.name.name) {
-                        diags.push(Diag::new(
-                            v.name.span,
-                            format!("duplicate variant `{}`", v.name.name),
-                        ));
-                        continue;
-                    }
-                    let payload = v
-                        .payload
-                        .iter()
-                        .map(|t| resolve_type(&g, &g.tt.enums[*id].params, t, &mut diags))
-                        .collect();
-                    variants.push(VariantDef {
-                        name: v.name.name.clone(),
-                        payload,
-                    });
-                }
-                g.tt.enums[*id].variants = variants;
-            }
-            _ => {}
         }
-    }
-
-    // A type stored inline inside itself would have infinite size, so a
-    // field or payload through which a type reaches itself is kept in a box
-    // of its own. Nothing about the type changes for the program: the box
-    // is looked through wherever the field is used. Boxing one field can
-    // break the cycle for other types, so the table is updated as it goes.
-    for def in declared.iter().flatten() {
-        let (kind, id) = match *def {
-            TypeDef::Struct(id) => (true, id),
-            TypeDef::Enum(id) => (false, id),
-            TypeDef::Extern(_) => continue,
-        };
-        let count = if kind {
-            g.tt.structs[id].fields.len()
-        } else {
-            g.tt.enums[id].variants.len()
-        };
-        for i in 0..count {
-            let slots = if kind {
-                1
-            } else {
-                g.tt.enums[id].variants[i].payload.len()
-            };
-            for j in 0..slots {
-                let ty = if kind {
-                    g.tt.structs[id].fields[i].1.clone()
-                } else {
-                    g.tt.enums[id].variants[i].payload[j].clone()
-                };
-                if !reaches(&ty, *def, &g.tt, 0) {
-                    continue;
-                }
-                let boxed = Ty::Rc(Rc::new(ty));
-                if kind {
-                    g.tt.structs[id].fields[i].1 = boxed;
-                } else {
-                    g.tt.enums[id].variants[i].payload[j] = boxed;
-                }
-            }
-        }
-    }
-
-    // A type that holds itself with larger type arguments, such as
-    // `Grow<T>` holding a `Vec<Grow<[T; 2]>>`, needs an endless series of
-    // types, which cannot be compiled.
-    for (item, def) in module.items.iter().zip(&declared) {
-        let (Some(def), Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. })) =
-            (def, item)
-        else {
-            continue;
-        };
-        let ty = match def {
-            TypeDef::Struct(id) => Ty::Struct(*id, own_params(&g.tt.structs[*id].params)),
-            TypeDef::Enum(id) => Ty::Enum(*id, own_params(&g.tt.enums[*id].params)),
-            TypeDef::Extern(_) => continue,
-        };
-        if grows(&ty, &g.tt, &mut HashSet::new()) {
+        let def = &mut g.tt.structs[*id];
+        def.fields = fields;
+        def.field_pubs = field_pubs;
+        def.field_aligns = field_aligns;
+        def.packed = s.packed.is_some();
+        def.align = s.align.and_then(|a| check_align(a, &mut diags));
+      }
+      (Item::Enum(e), Some(TypeDef::Enum(id))) => {
+        let mut variants: Vec<VariantDef> = Vec::new();
+        for v in &e.variants {
+          if variants.iter().any(|d| d.name == v.name.name) {
             diags.push(Diag::new(
+              v.name.span,
+              format!("duplicate variant `{}`", v.name.name),
+            ));
+            continue;
+          }
+          let payload = v
+            .payload
+            .iter()
+            .map(|t| resolve_type(&g, &g.tt.enums[*id].params, t, &mut diags))
+            .collect();
+          variants.push(VariantDef {
+            name: v.name.name.clone(),
+            payload,
+          });
+        }
+        g.tt.enums[*id].variants = variants;
+      }
+      _ => {}
+    }
+  }
+
+  // A type stored inline inside itself would have infinite size, so a
+  // field or payload through which a type reaches itself is kept in a box
+  // of its own. Nothing about the type changes for the program: the box
+  // is looked through wherever the field is used. Boxing one field can
+  // break the cycle for other types, so the table is updated as it goes.
+  for def in declared.iter().flatten() {
+    let (kind, id) = match *def {
+      TypeDef::Struct(id) => (true, id),
+      TypeDef::Enum(id) => (false, id),
+      TypeDef::Extern(_) => continue,
+    };
+    let count = if kind {
+      g.tt.structs[id].fields.len()
+    } else {
+      g.tt.enums[id].variants.len()
+    };
+    for i in 0..count {
+      let slots = if kind {
+        1
+      } else {
+        g.tt.enums[id].variants[i].payload.len()
+      };
+      for j in 0..slots {
+        let ty = if kind {
+          g.tt.structs[id].fields[i].1.clone()
+        } else {
+          g.tt.enums[id].variants[i].payload[j].clone()
+        };
+        if !reaches(&ty, *def, &g.tt, 0) {
+          continue;
+        }
+        let boxed = Ty::Rc(Rc::new(ty));
+        if kind {
+          g.tt.structs[id].fields[i].1 = boxed;
+        } else {
+          g.tt.enums[id].variants[i].payload[j] = boxed;
+        }
+      }
+    }
+  }
+
+  // A type that holds itself with larger type arguments, such as
+  // `Grow<T>` holding a `Vec<Grow<[T; 2]>>`, needs an endless series of
+  // types, which cannot be compiled.
+  for (item, def) in module.items.iter().zip(&declared) {
+    let (Some(def), Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. })) =
+      (def, item)
+    else {
+      continue;
+    };
+    let ty = match def {
+      TypeDef::Struct(id) => Ty::Struct(*id, own_params(&g.tt.structs[*id].params)),
+      TypeDef::Enum(id) => Ty::Enum(*id, own_params(&g.tt.enums[*id].params)),
+      TypeDef::Extern(_) => continue,
+    };
+    if grows(&ty, &g.tt, &mut HashSet::new()) {
+      diags.push(Diag::new(
                 name.span,
                 format!(
                     "type `{}` holds itself with ever larger type arguments, which would need an endless series of types",
                     name.name
                 ),
             ));
-        }
     }
+  }
 
-    let Some(TypeDef::Enum(option)) = g.types.get("Option").copied() else {
-        panic!("the prelude must declare the `Option` enum");
-    };
-    // Traits. A trait cannot mention another, so one pass is enough.
-    let self_param = ["Self".to_string()];
-    for item in &module.items {
-        let Item::Trait(t) = item else { continue };
-        if g.taken(&g.trait_ids, &t.name) {
-            diags.push(Diag::new(
-                t.name.span,
-                format!("trait `{}` is already defined", t.name.name),
-            ));
-            continue;
-        }
-        let mut reqs: Vec<Requirement> = Vec::new();
-        for f in &t.funcs {
-            if reqs.iter().any(|r| r.name == f.name.name) {
-                let msg = format!(
-                    "trait `{}` already requires a function `{}`",
-                    t.name.name, f.name.name
-                );
-                diags.push(Diag::new(f.name.span, msg));
-                continue;
-            }
-            let params: Vec<ParamSig> = f
-                .params
-                .iter()
-                .map(|p| ParamSig {
-                    ty: resolve_type(&g, &self_param, &p.ty, &mut diags),
-                    is_mut: p.is_mut,
-                })
-                .collect();
-            let ret = f
-                .ret
-                .as_ref()
-                .map_or(Ty::Unit, |t| resolve_type(&g, &self_param, t, &mut diags));
-            match params.first().map(|p| &p.ty) {
-                Some(Ty::Param(..)) => {}
-                Some(Ty::Error) => continue,
-                _ => {
-                    diags.push(Diag::new(
+  let Some(TypeDef::Enum(option)) = g.types.get("Option").copied() else {
+    panic!("the prelude must declare the `Option` enum");
+  };
+  // Traits. A trait cannot mention another, so one pass is enough.
+  let self_param = ["Self".to_string()];
+  for item in &module.items {
+    let Item::Trait(t) = item else { continue };
+    if g.taken(&g.trait_ids, &t.name) {
+      diags.push(Diag::new(
+        t.name.span,
+        format!("trait `{}` is already defined", t.name.name),
+      ));
+      continue;
+    }
+    let mut reqs: Vec<Requirement> = Vec::new();
+    for f in &t.funcs {
+      if reqs.iter().any(|r| r.name == f.name.name) {
+        let msg = format!(
+          "trait `{}` already requires a function `{}`",
+          t.name.name, f.name.name
+        );
+        diags.push(Diag::new(f.name.span, msg));
+        continue;
+      }
+      let params: Vec<ParamSig> = f
+        .params
+        .iter()
+        .map(|p| ParamSig {
+          ty: resolve_type(&g, &self_param, &p.ty, &mut diags),
+          is_mut: p.is_mut,
+        })
+        .collect();
+      let ret = f
+        .ret
+        .as_ref()
+        .map_or(Ty::Unit, |t| resolve_type(&g, &self_param, t, &mut diags));
+      match params.first().map(|p| &p.ty) {
+        Some(Ty::Param(..)) => {}
+        Some(Ty::Error) => continue,
+        _ => {
+          diags.push(Diag::new(
                         f.name.span,
                         "the first parameter of a trait function must have the type `Self`, which decides the function a call reaches",
                     ));
-                    continue;
-                }
-            }
-            g.required.insert(f.name.name.clone());
-            reqs.push(Requirement {
-                name: f.name.name.clone(),
-                param_names: f.params.iter().map(|p| p.name.name.clone()).collect(),
-                sig: Sig {
-                    type_params: self_param.to_vec(),
-                    bounds: vec![Vec::new()],
-                    params,
-                    ret,
-                },
-            });
+          continue;
         }
-        let key = g.decl_key(&t.name);
-        if t.is_pub {
-            g.pub_keys.insert(key.clone());
-        }
-        g.trait_ids.insert(key, g.traits.len());
-        let pkg = g.pkg_at(t.name.span);
-        g.traits.push(TraitDef {
-            name: g.display(pkg, &t.name.name),
-            reqs,
-        });
+      }
+      g.required.insert(f.name.name.clone());
+      reqs.push(Requirement {
+        name: f.name.name.clone(),
+        param_names: f.params.iter().map(|p| p.name.name.clone()).collect(),
+        sig: Sig {
+          type_params: self_param.to_vec(),
+          bounds: vec![Vec::new()],
+          params,
+          ret,
+        },
+      });
     }
+    let key = g.decl_key(&t.name);
+    if t.is_pub {
+      g.pub_keys.insert(key.clone());
+    }
+    g.trait_ids.insert(key, g.traits.len());
+    let pkg = g.pkg_at(t.name.span);
+    g.traits.push(TraitDef {
+      name: g.display(pkg, &t.name.name),
+      reqs,
+    });
+  }
 
-    let prelude_trait = |name: &str, func: &str| match g.trait_ids.get(name) {
-        Some(&id) if matches!(&g.traits[id].reqs[..], [req] if req.name == func) => id,
-        _ => panic!("the prelude must declare the `{name}` trait, which requires `{func}`"),
-    };
-    g.eq_trait = prelude_trait("Eq", "eq");
-    g.hash_trait = prelude_trait("Hash", "hash");
-    g.ord_trait = prelude_trait("Ord", "compare");
-    g.order = match g.types.get("Order") {
-        Some(&TypeDef::Enum(id))
-            if g.tt.enums[id]
-                .variants
-                .iter()
-                .map(|v| v.name.as_str())
-                .eq(["Less", "Equal", "Greater"]) =>
-        {
-            id
-        }
-        _ => panic!("the prelude must declare `enum Order {{ Less Equal Greater }}`"),
-    };
+  let prelude_trait = |name: &str, func: &str| match g.trait_ids.get(name) {
+    Some(&id) if matches!(&g.traits[id].reqs[..], [req] if req.name == func) => id,
+    _ => panic!("the prelude must declare the `{name}` trait, which requires `{func}`"),
+  };
+  g.eq_trait = prelude_trait("Eq", "eq");
+  g.hash_trait = prelude_trait("Hash", "hash");
+  g.ord_trait = prelude_trait("Ord", "compare");
+  g.order = match g.types.get("Order") {
+    Some(&TypeDef::Enum(id))
+      if g.tt.enums[id]
+        .variants
+        .iter()
+        .map(|v| v.name.as_str())
+        .eq(["Less", "Equal", "Greater"]) =>
+    {
+      id
+    }
+    _ => panic!("the prelude must declare `enum Order {{ Less Equal Greater }}`"),
+  };
 
-    // The compiler's own functions come first, so a program that redefines
-    // one gets the error on its own declaration.
-    let mut funcs = builtin_funcs(&mut g);
-    let first_user = funcs.len();
+  // The compiler's own functions come first, so a program that redefines
+  // one gets the error on its own declaration.
+  let mut funcs = builtin_funcs(&mut g);
+  let first_user = funcs.len();
 
-    let mut func_decls: Vec<&FuncDecl> = Vec::new();
-    for item in &module.items {
-        let Item::Func(f) = item else { continue };
-        let type_params = type_param_names(f.type_params.iter().map(|p| &p.name), &mut diags);
-        let bounds: Vec<Vec<usize>> = f
-            .type_params
-            .iter()
-            .map(|p| {
-                p.bounds
-                    .iter()
-                    .filter_map(|b| trait_named(&g, b, &mut diags))
-                    .collect()
-            })
-            .collect();
-        let params: Vec<ParamSig> = f
-            .params
-            .iter()
-            .map(|p| ParamSig {
-                ty: if f.extern_sym.is_some() {
-                    resolve_extern_param(&g, &p.ty, &mut diags)
-                } else {
-                    resolve_param_type(&g, &type_params, &p.ty, &mut diags)
-                },
-                is_mut: p.is_mut,
-            })
-            .collect();
-        let ret = f
-            .ret
-            .as_ref()
-            .map_or(Ty::Unit, |t| resolve_type(&g, &type_params, t, &mut diags));
+  let mut func_decls: Vec<&FuncDecl> = Vec::new();
+  for item in &module.items {
+    let Item::Func(f) = item else { continue };
+    let type_params = type_param_names(f.type_params.iter().map(|p| &p.name), &mut diags);
+    let bounds: Vec<Vec<usize>> = f
+      .type_params
+      .iter()
+      .map(|p| {
+        p.bounds
+          .iter()
+          .filter_map(|b| trait_named(&g, b, &mut diags))
+          .collect()
+      })
+      .collect();
+    let params: Vec<ParamSig> = f
+      .params
+      .iter()
+      .map(|p| ParamSig {
+        ty: if f.extern_sym.is_some() {
+          resolve_extern_param(&g, &p.ty, &mut diags)
+        } else {
+          resolve_param_type(&g, &type_params, &p.ty, &mut diags)
+        },
+        is_mut: p.is_mut,
+      })
+      .collect();
+    let ret = f
+      .ret
+      .as_ref()
+      .map_or(Ty::Unit, |t| resolve_type(&g, &type_params, t, &mut diags));
 
-        // Functions may share a name when the first parameter tells them apart.
-        let name = &f.name.name;
-        // A `drop` is called by the compiler, for every value of its type.
-        if name == "drop" {
-            let fits = matches!(&params[..], [p] if p.is_mut && matches!(p.ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Error))
-                && ret == Ty::Unit;
-            let why = if !fits {
-                Some(
-                    "a `drop` function takes a struct or an enum as its one parameter and returns nothing: `fn drop(mut x: Type)`",
-                )
-            } else if bounds.iter().any(|b| !b.is_empty()) {
-                Some(
-                    "a `drop` function runs for every value of its type, so its type parameters cannot have bounds",
-                )
-            } else {
-                None
-            };
-            if let Some(why) = why {
-                diags.push(Diag::new(f.name.span, why));
-                continue;
-            }
-        }
-        // The compiler calls these by itself, where no `unsafe` is written.
-        if f.is_unsafe && matches!(name.as_str(), "main" | "drop" | "eq" | "hash" | "compare") {
-            let why = match name.as_str() {
+    // Functions may share a name when the first parameter tells them apart.
+    let name = &f.name.name;
+    // A `drop` is called by the compiler, for every value of its type.
+    if name == "drop" {
+      let fits = matches!(&params[..], [p] if p.is_mut && matches!(p.ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Error))
+        && ret == Ty::Unit;
+      let why = if !fits {
+        Some(
+          "a `drop` function takes a struct or an enum as its one parameter and returns nothing: `fn drop(mut x: Type)`",
+        )
+      } else if bounds.iter().any(|b| !b.is_empty()) {
+        Some(
+          "a `drop` function runs for every value of its type, so its type parameters cannot have bounds",
+        )
+      } else {
+        None
+      };
+      if let Some(why) = why {
+        diags.push(Diag::new(f.name.span, why));
+        continue;
+      }
+    }
+    // The compiler calls these by itself, where no `unsafe` is written.
+    if f.is_unsafe && matches!(name.as_str(), "main" | "drop" | "eq" | "hash" | "compare") {
+      let why = match name.as_str() {
                 "main" => "`main` is called when the program starts, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "drop" => "`drop` runs by itself, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "eq" => "`eq` is called by `==`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "compare" => "`compare` is called by `<`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 _ => "`hash` is called for `Map` keys, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
             };
-            diags.push(Diag::new(f.name.span, why));
-        }
-        let first = params.first().map(|p| &p.ty);
-        let head = first.and_then(Ty::head);
-        let others = g.fns_named(f.name.span, name);
-        let clash = if name == "print" {
-            Some(String::new())
-        } else if head.is_some() && others.iter().any(|(h, _)| *h == head) {
-            Some(format!(" for `{}`", head_name(&g.tt, head.unwrap())))
-        } else if !others.is_empty()
-            && first != Some(&Ty::Error)
-            && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
-        {
-            Some("; functions can share a name only when their first parameters have different types".to_string())
-        } else {
-            None
-        };
-        if let Some(detail) = clash {
-            // The prelude's names are every package's.
-            let by_prelude =
-                !f.in_prelude && others.iter().all(|(_, id)| !g.fn_pkgs.contains_key(id));
-            let by = if by_prelude { " by the prelude" } else { "" };
-            diags.push(Diag::new(
-                f.name.span,
-                if detail.starts_with(';') {
-                    format!("function `{name}` is already defined{by}{detail}")
-                } else {
-                    format!("function `{name}` is already defined{detail}{by}")
-                },
-            ));
-            continue;
-        }
-        // The compiler finds these in the package of their type, so that
-        // every package releases, compares and hashes a type the same way.
-        let pkg = g.pkg_at(f.name.span);
-        if matches!(name.as_str(), "drop" | "eq" | "hash" | "compare")
-            && pkg != PRELUDE_PKG
-            && let Some(first) = params.first()
-            && first.ty != Ty::Error
-            && !matches!(first.ty, Ty::Param(..))
-            && g.tt.pkg_of(&first.ty) != pkg
-        {
-            let of_type = g.tt.pkg_of(&first.ty);
-            let place = if !first.ty.is_declared() {
-                "a built-in type has only the language's own".to_string()
-            } else {
-                format!("it goes in package `{}`", g.pkgs.names[of_type])
-            };
-            diags.push(Diag::new(
-                f.name.span,
-                format!(
-                    "`{name}` for `{}` is found in the package of its type, which is not this one; {place}",
-                    g.tt.name(&first.ty)
-                ),
-            ));
-            continue;
-        }
-        // A method call looks in its own package before the type's, so a
-        // function here of a name the type's package has would hide that one.
-        if let Some(clash) = g.hides(name, pkg, head, params.first().map(|p| &p.ty)) {
-            diags.push(Diag::new(f.name.span, clash));
-            continue;
-        }
-        if f.is_pub
-            && let Some(first) = params.first()
-            && head.is_some()
-            && pkg != PRELUDE_PKG
-            && g.tt.pkg_of(&first.ty) == pkg
-        {
-            // ...and the same when the type's package comes later.
-            for &other in g.fn_name_pkgs.get(name).into_iter().flatten() {
-                for &(h, id) in g.overloads.named(&key(other, name)) {
-                    if h == head && other != pkg {
-                        let span = func_decls[id - first_user].name.span;
-                        diags.push(Diag::new(span, g.hides_msg(name, head, pkg)));
-                    }
-                }
-            }
-        }
-        if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
-            g.boxing_fns.insert(g.sigs.len());
-        }
-        if f.body.is_none() && f.extern_sym.is_none() {
-            if matches!(name.as_str(), "offset" | "copy_to_vec") {
-                g.sized_ptr_fns.insert(g.sigs.len());
-            }
-            if matches!(
-                name.as_str(),
-                "null" | "is_null" | "offset" | "copy_to_vec" | "from_cstr"
-            ) {
-                g.ptr_builtins.insert(g.sigs.len());
-            }
-        }
-        if f.is_unsafe {
-            g.unsafe_fns.insert(g.sigs.len());
-        }
-        if f.extern_sym.is_some() {
-            g.extern_fns.insert(g.sigs.len());
-        }
-        let pkg = g.pkg_at(f.name.span);
-        g.overloads.add(&key(pkg, name), head, g.sigs.len());
-        if pkg != PRELUDE_PKG {
-            g.fn_pkgs.insert(g.sigs.len(), pkg);
-            let pkgs = g.fn_name_pkgs.entry(name.clone()).or_default();
-            if !pkgs.contains(&pkg) {
-                pkgs.push(pkg);
-            }
-        }
-        if f.is_pub {
-            g.pub_fns.insert(g.sigs.len());
-        }
-        g.sigs.push(Sig {
-            type_params,
-            bounds,
-            params,
-            ret,
-        });
-        func_decls.push(f);
+      diags.push(Diag::new(f.name.span, why));
     }
-
-    // An `extern fn` takes and returns plain data, which has the same
-    // layout in C and is passed the same way.
-    for (i, f) in func_decls.iter().enumerate() {
-        if f.extern_sym.is_none() {
-            continue;
-        }
-        let sig = &g.sigs[first_user + i];
-        if f.name.name == "main" {
-            diags.push(Diag::new(f.name.span, "`main` cannot be an `extern fn`"));
-        }
-        for (p, ps) in f.params.iter().zip(&sig.params) {
-            let why = match &ps.ty {
-                Ty::Ptr(_) => None,
-                Ty::CStr if p.is_mut => {
-                    Some("C only reads a `cstr`, so it cannot be `mut`".to_string())
-                }
-                Ty::CStr => None,
-                ty => not_plain(&g.tt, ty, "passed to"),
-            };
-            if let Some(why) = why {
-                diags.push(Diag::new(p.ty.span(), why));
-            }
-        }
-        if let Some(texpr) = &f.ret
-            && let Some(why) = not_plain(&g.tt, &sig.ret, "returned from")
-        {
-            diags.push(Diag::new(texpr.span(), why));
-        }
-    }
-
-    // Now that every `drop` is known: a value of a type with one can only
-    // be kept in a `Shared`, which runs it.
-    for (item, def) in module.items.iter().zip(&declared) {
-        match (item, def) {
-            (Item::Struct(s), Some(TypeDef::Struct(id))) => {
-                for ((_, texpr), (_, ty)) in s.fields.iter().zip(&g.tt.structs[*id].fields) {
-                    if let Some(found) = g.loose_drop(ty) {
-                        diags.push(Diag::new(
-                            texpr.span(),
-                            g.loose_drop_msg("this field would hold", &found),
-                        ));
-                    }
-                }
-            }
-            (Item::Enum(e), Some(TypeDef::Enum(id))) => {
-                for (v, vd) in e.variants.iter().zip(&g.tt.enums[*id].variants) {
-                    for (texpr, ty) in v.payload.iter().zip(&vd.payload) {
-                        if let Some(found) = g.loose_drop(ty) {
-                            diags.push(Diag::new(
-                                texpr.span(),
-                                g.loose_drop_msg("this variant would hold", &found),
-                            ));
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    for (i, f) in func_decls.iter().enumerate() {
-        if let Some(texpr) = &f.ret
-            && let Some(found) = g.loose_drop(&g.sigs[first_user + i].ret)
-        {
-            diags.push(Diag::new(
-                texpr.span(),
-                g.loose_drop_msg("this function would return", &found),
-            ));
-        }
-    }
-
-    for item in &module.items {
-        let Item::Check(c) = item else { continue };
-        let ty = resolve_type(&g, &[], &c.ty, &mut diags);
-        for t in &c.traits {
-            let Some(trait_id) = trait_named(&g, t, &mut diags) else {
-                continue;
-            };
-            if ty == Ty::Error {
-                continue;
-            }
-            if let Err(why) = satisfies(&g, &[], &ty, trait_id, &mut Vec::new()) {
-                diags.push(Diag::new(c.ty.span(), why));
-            }
-        }
-    }
-
-    // Global variables. Each states its type, so functions can use them in
-    // any order.
-    let mut global_decls: Vec<&GlobalDecl> = Vec::new();
-    for item in &module.items {
-        let Item::Global(d) = item else { continue };
-        let name = &d.name.name;
-        let ty = resolve_type(&g, &[], &d.ty, &mut diags);
-        let clash = if g.taken(&g.global_ids, &d.name) || g.taken(&g.const_ids, &d.name) {
-            Some("defined")
-        } else if !g.fns_named(d.name.span, name).is_empty() {
-            Some("a function")
-        } else {
-            None
-        };
-        if let Some(what) = clash {
-            diags.push(Diag::new(
-                d.name.span,
-                format!("`{name}` is already {what}"),
-            ));
-            continue;
-        }
-        if let Some(found) = g.loose_drop(&ty) {
-            diags.push(Diag::new(
-                d.ty.span(),
-                g.loose_drop_msg("this global would hold", &found),
-            ));
-        }
-        let key = g.decl_key(&d.name);
-        if d.is_pub {
-            g.pub_keys.insert(key.clone());
-        }
-        g.global_ids.insert(key, g.globals.len());
-        let pkg = g.pkg_at(d.name.span);
-        g.globals.push(ir::Global {
-            name: g.display(pkg, name),
-            ty,
-        });
-        global_decls.push(d);
-    }
-
-    check_named_imports(&g, &mut diags);
-
-    // Every constant is worked out, used or not.
-    for (id, d) in g.const_decls.iter().enumerate() {
-        if !g.fns_named(d.name.span, &d.name.name).is_empty() {
-            diags.push(Diag::new(
-                d.name.span,
-                format!("`{}` is already a function", d.name.name),
-            ));
-        }
-        const_value(&g, id, d.name.span, &mut diags);
-    }
-
-    // The function each closure body becomes, numbered after the declared ones.
-    let mut closures = Vec::new();
-    let closure_base = first_user + func_decls.len();
-    for (i, f) in func_decls.iter().enumerate() {
-        funcs.push(match &f.body {
-            Some(body) => check_func(
-                &g,
-                f,
-                body,
-                first_user + i,
-                closure_base,
-                &mut closures,
-                &mut diags,
-            ),
-            None if f.extern_sym.is_some() => extern_func(&g, f, first_user + i),
-            None => prelude_func(&g, f, first_user + i),
-        });
-    }
-    let init = if global_decls.is_empty() {
-        None
+    let first = params.first().map(|p| &p.ty);
+    let head = first.and_then(Ty::head);
+    let others = g.fns_named(f.name.span, name);
+    let clash = if name == "print" {
+      Some(String::new())
+    } else if head.is_some() && others.iter().any(|(h, _)| *h == head) {
+      Some(format!(" for `{}`", head_name(&g.tt, head.unwrap())))
+    } else if !others.is_empty()
+      && first != Some(&Ty::Error)
+      && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
+    {
+      Some(
+        "; functions can share a name only when their first parameters have different types"
+          .to_string(),
+      )
     } else {
-        Some(check_globals(
-            &g,
-            &global_decls,
-            closure_base,
-            &mut closures,
-            &mut diags,
-        ))
+      None
     };
-    funcs.extend(closures);
-    let init = init.map(|f| {
-        funcs.push(f);
-        funcs.len() - 1
+    if let Some(detail) = clash {
+      // The prelude's names are every package's.
+      let by_prelude = !f.in_prelude && others.iter().all(|(_, id)| !g.fn_pkgs.contains_key(id));
+      let by = if by_prelude { " by the prelude" } else { "" };
+      diags.push(Diag::new(
+        f.name.span,
+        if detail.starts_with(';') {
+          format!("function `{name}` is already defined{by}{detail}")
+        } else {
+          format!("function `{name}` is already defined{detail}{by}")
+        },
+      ));
+      continue;
+    }
+    // The compiler finds these in the package of their type, so that
+    // every package releases, compares and hashes a type the same way.
+    let pkg = g.pkg_at(f.name.span);
+    if matches!(name.as_str(), "drop" | "eq" | "hash" | "compare")
+      && pkg != PRELUDE_PKG
+      && let Some(first) = params.first()
+      && first.ty != Ty::Error
+      && !matches!(first.ty, Ty::Param(..))
+      && g.tt.pkg_of(&first.ty) != pkg
+    {
+      let of_type = g.tt.pkg_of(&first.ty);
+      let place = if !first.ty.is_declared() {
+        "a built-in type has only the language's own".to_string()
+      } else {
+        format!("it goes in package `{}`", g.pkgs.names[of_type])
+      };
+      diags.push(Diag::new(
+        f.name.span,
+        format!(
+          "`{name}` for `{}` is found in the package of its type, which is not this one; {place}",
+          g.tt.name(&first.ty)
+        ),
+      ));
+      continue;
+    }
+    // A method call looks in its own package before the type's, so a
+    // function here of a name the type's package has would hide that one.
+    if let Some(clash) = g.hides(name, pkg, head, params.first().map(|p| &p.ty)) {
+      diags.push(Diag::new(f.name.span, clash));
+      continue;
+    }
+    if f.is_pub
+      && let Some(first) = params.first()
+      && head.is_some()
+      && pkg != PRELUDE_PKG
+      && g.tt.pkg_of(&first.ty) == pkg
+    {
+      // ...and the same when the type's package comes later.
+      for &other in g.fn_name_pkgs.get(name).into_iter().flatten() {
+        for &(h, id) in g.overloads.named(&key(other, name)) {
+          if h == head && other != pkg {
+            let span = func_decls[id - first_user].name.span;
+            diags.push(Diag::new(span, g.hides_msg(name, head, pkg)));
+          }
+        }
+      }
+    }
+    if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
+      g.boxing_fns.insert(g.sigs.len());
+    }
+    if f.body.is_none() && f.extern_sym.is_none() {
+      if matches!(name.as_str(), "offset" | "copy_to_vec") {
+        g.sized_ptr_fns.insert(g.sigs.len());
+      }
+      if matches!(
+        name.as_str(),
+        "null" | "is_null" | "offset" | "copy_to_vec" | "from_cstr"
+      ) {
+        g.ptr_builtins.insert(g.sigs.len());
+      }
+    }
+    if f.is_unsafe {
+      g.unsafe_fns.insert(g.sigs.len());
+    }
+    if f.extern_sym.is_some() {
+      g.extern_fns.insert(g.sigs.len());
+    }
+    let pkg = g.pkg_at(f.name.span);
+    g.overloads.add(&key(pkg, name), head, g.sigs.len());
+    if pkg != PRELUDE_PKG {
+      g.fn_pkgs.insert(g.sigs.len(), pkg);
+      let pkgs = g.fn_name_pkgs.entry(name.clone()).or_default();
+      if !pkgs.contains(&pkg) {
+        pkgs.push(pkg);
+      }
+    }
+    if f.is_pub {
+      g.pub_fns.insert(g.sigs.len());
+    }
+    g.sigs.push(Sig {
+      type_params,
+      bounds,
+      params,
+      ret,
     });
+    func_decls.push(f);
+  }
 
-    // `main` may take the command-line arguments, which `os.args` makes, and
-    // may return the exit status.
-    let mut args_fn = None;
-    let main = match g.overloads.named(&key(MAIN_PKG, "main")) {
-        [(_, id), ..] => {
-            let sig = &g.sigs[*id];
-            let takes_args = match &sig.params[..] {
-                [] => Some(false),
-                [p] if !p.is_mut && p.ty == Ty::Vec(Rc::new(Ty::Str)) => Some(true),
-                _ => None,
-            };
-            let ret_ok = matches!(sig.ret, Ty::Unit | Ty::Int(IntTy::I32));
-            match takes_args {
+  // An `extern fn` takes and returns plain data, which has the same
+  // layout in C and is passed the same way.
+  for (i, f) in func_decls.iter().enumerate() {
+    if f.extern_sym.is_none() {
+      continue;
+    }
+    let sig = &g.sigs[first_user + i];
+    if f.name.name == "main" {
+      diags.push(Diag::new(f.name.span, "`main` cannot be an `extern fn`"));
+    }
+    for (p, ps) in f.params.iter().zip(&sig.params) {
+      let why = match &ps.ty {
+        Ty::Ptr(_) => None,
+        Ty::CStr if p.is_mut => Some("C only reads a `cstr`, so it cannot be `mut`".to_string()),
+        Ty::CStr => None,
+        ty => not_plain(&g.tt, ty, "passed to"),
+      };
+      if let Some(why) = why {
+        diags.push(Diag::new(p.ty.span(), why));
+      }
+    }
+    if let Some(texpr) = &f.ret
+      && let Some(why) = not_plain(&g.tt, &sig.ret, "returned from")
+    {
+      diags.push(Diag::new(texpr.span(), why));
+    }
+  }
+
+  // Now that every `drop` is known: a value of a type with one can only
+  // be kept in a `Shared`, which runs it.
+  for (item, def) in module.items.iter().zip(&declared) {
+    match (item, def) {
+      (Item::Struct(s), Some(TypeDef::Struct(id))) => {
+        for ((_, texpr), (_, ty)) in s.fields.iter().zip(&g.tt.structs[*id].fields) {
+          if let Some(found) = g.loose_drop(ty) {
+            diags.push(Diag::new(
+              texpr.span(),
+              g.loose_drop_msg("this field would hold", &found),
+            ));
+          }
+        }
+      }
+      (Item::Enum(e), Some(TypeDef::Enum(id))) => {
+        for (v, vd) in e.variants.iter().zip(&g.tt.enums[*id].variants) {
+          for (texpr, ty) in v.payload.iter().zip(&vd.payload) {
+            if let Some(found) = g.loose_drop(ty) {
+              diags.push(Diag::new(
+                texpr.span(),
+                g.loose_drop_msg("this variant would hold", &found),
+              ));
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  for (i, f) in func_decls.iter().enumerate() {
+    if let Some(texpr) = &f.ret
+      && let Some(found) = g.loose_drop(&g.sigs[first_user + i].ret)
+    {
+      diags.push(Diag::new(
+        texpr.span(),
+        g.loose_drop_msg("this function would return", &found),
+      ));
+    }
+  }
+
+  for item in &module.items {
+    let Item::Check(c) = item else { continue };
+    let ty = resolve_type(&g, &[], &c.ty, &mut diags);
+    for t in &c.traits {
+      let Some(trait_id) = trait_named(&g, t, &mut diags) else {
+        continue;
+      };
+      if ty == Ty::Error {
+        continue;
+      }
+      if let Err(why) = satisfies(&g, &[], &ty, trait_id, &mut Vec::new()) {
+        diags.push(Diag::new(c.ty.span(), why));
+      }
+    }
+  }
+
+  // Global variables. Each states its type, so functions can use them in
+  // any order.
+  let mut global_decls: Vec<&GlobalDecl> = Vec::new();
+  for item in &module.items {
+    let Item::Global(d) = item else { continue };
+    let name = &d.name.name;
+    let ty = resolve_type(&g, &[], &d.ty, &mut diags);
+    let clash = if g.taken(&g.global_ids, &d.name) || g.taken(&g.const_ids, &d.name) {
+      Some("defined")
+    } else if !g.fns_named(d.name.span, name).is_empty() {
+      Some("a function")
+    } else {
+      None
+    };
+    if let Some(what) = clash {
+      diags.push(Diag::new(
+        d.name.span,
+        format!("`{name}` is already {what}"),
+      ));
+      continue;
+    }
+    if let Some(found) = g.loose_drop(&ty) {
+      diags.push(Diag::new(
+        d.ty.span(),
+        g.loose_drop_msg("this global would hold", &found),
+      ));
+    }
+    let key = g.decl_key(&d.name);
+    if d.is_pub {
+      g.pub_keys.insert(key.clone());
+    }
+    g.global_ids.insert(key, g.globals.len());
+    let pkg = g.pkg_at(d.name.span);
+    g.globals.push(ir::Global {
+      name: g.display(pkg, name),
+      ty,
+    });
+    global_decls.push(d);
+  }
+
+  check_named_imports(&g, &mut diags);
+
+  // Every constant is worked out, used or not.
+  for (id, d) in g.const_decls.iter().enumerate() {
+    if !g.fns_named(d.name.span, &d.name.name).is_empty() {
+      diags.push(Diag::new(
+        d.name.span,
+        format!("`{}` is already a function", d.name.name),
+      ));
+    }
+    const_value(&g, id, d.name.span, &mut diags);
+  }
+
+  // The function each closure body becomes, numbered after the declared ones.
+  let mut closures = Vec::new();
+  let closure_base = first_user + func_decls.len();
+  for (i, f) in func_decls.iter().enumerate() {
+    funcs.push(match &f.body {
+      Some(body) => check_func(
+        &g,
+        f,
+        body,
+        first_user + i,
+        closure_base,
+        &mut closures,
+        &mut diags,
+      ),
+      None if f.extern_sym.is_some() => extern_func(&g, f, first_user + i),
+      None => prelude_func(&g, f, first_user + i),
+    });
+  }
+  let init = if global_decls.is_empty() {
+    None
+  } else {
+    Some(check_globals(
+      &g,
+      &global_decls,
+      closure_base,
+      &mut closures,
+      &mut diags,
+    ))
+  };
+  funcs.extend(closures);
+  let init = init.map(|f| {
+    funcs.push(f);
+    funcs.len() - 1
+  });
+
+  // `main` may take the command-line arguments, which `os.args` makes, and
+  // may return the exit status.
+  let mut args_fn = None;
+  let main = match g.overloads.named(&key(MAIN_PKG, "main")) {
+    [(_, id), ..] => {
+      let sig = &g.sigs[*id];
+      let takes_args = match &sig.params[..] {
+        [] => Some(false),
+        [p] if !p.is_mut && p.ty == Ty::Vec(Rc::new(Ty::Str)) => Some(true),
+        _ => None,
+      };
+      let ret_ok = matches!(sig.ret, Ty::Unit | Ty::Int(IntTy::I32));
+      match takes_args {
                 Some(takes) if ret_ok && sig.type_params.is_empty() => {
                     if takes {
                         let os = g.std_pkg("os");
@@ -1197,210 +1198,210 @@ pub fn check<'a>(
                     "`main` is `fn main()` or `fn main(args: Vec<String>)`, and may return an `i32` exit status",
                 )),
             }
-            *id
-        }
-        [] => {
-            let end = sm.end();
-            diags.push(Diag::new(Span { start: end, end }, "no `main` function"));
-            0
-        }
-    };
-
-    diags.append(&mut g.private_uses.borrow_mut());
-    if diags.is_empty() {
-        Ok(ir::Program {
-            types: g.tt,
-            funcs,
-            main,
-            args_fn,
-            globals: g.globals,
-            init,
-            option,
-            overloads: g.overloads,
-            key_fns: HashMap::new(),
-            drops: HashMap::new(),
-        })
-    } else {
-        diags.sort_by_key(|d| d.span.start);
-        Err(diags)
+      *id
     }
+    [] => {
+      let end = sm.end();
+      diags.push(Diag::new(Span { start: end, end }, "no `main` function"));
+      0
+    }
+  };
+
+  diags.append(&mut g.private_uses.borrow_mut());
+  if diags.is_empty() {
+    Ok(ir::Program {
+      types: g.tt,
+      funcs,
+      main,
+      args_fn,
+      globals: g.globals,
+      init,
+      option,
+      overloads: g.overloads,
+      key_fns: HashMap::new(),
+      drops: HashMap::new(),
+    })
+  } else {
+    diags.sort_by_key(|d| d.span.start);
+    Err(diags)
+  }
 }
 
 /// Checks the names each file imports by name: each must be a `pub` name of
 /// the package other than a variable, and the name the file uses for it must
 /// mean nothing else there.
 fn check_named_imports(g: &Globals, diags: &mut Vec<Diag>) {
-    let declares = |k: &str| {
-        g.types.contains_key(k)
-            || g.trait_ids.contains_key(k)
-            || g.const_ids.contains_key(k)
-            || g.global_ids.contains_key(k)
-            || !g.overloads.named(k).is_empty()
-    };
-    for scope in &g.pkgs.files {
-        let mut named: Vec<(&String, &NamedImport)> = scope.named.iter().collect();
-        named.sort_by_key(|(_, n)| n.local_span.start);
-        for (local, n) in named {
-            let name = &n.name.name;
-            let k = key(n.pkg, name);
-            let fns = g.overloads.named(&k);
-            let problem = if g.global_ids.contains_key(&k) {
-                Some(format!(
-                    "`{name}` is a variable, and variables are not imported by name, so that a change to one shows where it is made; write `{}.{name}`",
-                    n.pkg_name
-                ))
-            } else if !declares(&k) {
-                Some(format!("package `{}` has no `{name}`", n.pkg_name))
-            } else if !g.pub_keys.contains(&k) && !fns.iter().any(|(_, f)| g.pub_fns.contains(f)) {
-                Some(format!(
-                    "`{name}` is not `pub` in package `{}`",
-                    g.pkgs.names[n.pkg]
-                ))
-            } else {
-                None
-            };
-            if let Some(msg) = problem {
-                diags.push(Diag::new(n.name.span, msg));
-            }
-            let clash = if declares(&key(scope.pkg, local)) {
-                Some("is declared in this package as well")
-            } else if declares(local) || Ty::primitive(local).is_some() {
-                Some("is a name in the prelude")
-            } else if scope.imports.contains_key(local) {
-                Some("is the name of an imported package")
-            } else {
-                None
-            };
-            if let Some(what) = clash {
-                diags.push(Diag::new(
-                    n.local_span,
-                    format!("`{local}` {what}; import it under another name with `as`"),
-                ));
-            }
-        }
+  let declares = |k: &str| {
+    g.types.contains_key(k)
+      || g.trait_ids.contains_key(k)
+      || g.const_ids.contains_key(k)
+      || g.global_ids.contains_key(k)
+      || !g.overloads.named(k).is_empty()
+  };
+  for scope in &g.pkgs.files {
+    let mut named: Vec<(&String, &NamedImport)> = scope.named.iter().collect();
+    named.sort_by_key(|(_, n)| n.local_span.start);
+    for (local, n) in named {
+      let name = &n.name.name;
+      let k = key(n.pkg, name);
+      let fns = g.overloads.named(&k);
+      let problem = if g.global_ids.contains_key(&k) {
+        Some(format!(
+          "`{name}` is a variable, and variables are not imported by name, so that a change to one shows where it is made; write `{}.{name}`",
+          n.pkg_name
+        ))
+      } else if !declares(&k) {
+        Some(format!("package `{}` has no `{name}`", n.pkg_name))
+      } else if !g.pub_keys.contains(&k) && !fns.iter().any(|(_, f)| g.pub_fns.contains(f)) {
+        Some(format!(
+          "`{name}` is not `pub` in package `{}`",
+          g.pkgs.names[n.pkg]
+        ))
+      } else {
+        None
+      };
+      if let Some(msg) = problem {
+        diags.push(Diag::new(n.name.span, msg));
+      }
+      let clash = if declares(&key(scope.pkg, local)) {
+        Some("is declared in this package as well")
+      } else if declares(local) || Ty::primitive(local).is_some() {
+        Some("is a name in the prelude")
+      } else if scope.imports.contains_key(local) {
+        Some("is the name of an imported package")
+      } else {
+        None
+      };
+      if let Some(what) = clash {
+        diags.push(Diag::new(
+          n.local_span,
+          format!("`{local}` {what}; import it under another name with `as`"),
+        ));
+      }
     }
+  }
 }
 
 fn check_func(
-    g: &Globals,
-    f: &FuncDecl,
-    block: &Block,
-    id: ir::FuncId,
-    closure_base: usize,
-    closures: &mut Vec<ir::Func>,
-    diags: &mut Vec<Diag>,
+  g: &Globals,
+  f: &FuncDecl,
+  block: &Block,
+  id: ir::FuncId,
+  closure_base: usize,
+  closures: &mut Vec<ir::Func>,
+  diags: &mut Vec<Diag>,
 ) -> ir::Func {
-    let sig = &g.sigs[id];
-    let mut cx = FnCx::new(
-        g,
-        diags,
-        &f.name.name,
-        closure_base,
-        closures,
-        &sig.type_params,
-        &sig.bounds,
-        sig.ret.clone(),
+  let sig = &g.sigs[id];
+  let mut cx = FnCx::new(
+    g,
+    diags,
+    &f.name.name,
+    closure_base,
+    closures,
+    &sig.type_params,
+    &sig.bounds,
+    sig.ret.clone(),
+  );
+  // The body of an `unsafe fn` is unsafe code throughout.
+  cx.unsafe_depth = u32::from(f.is_unsafe);
+  for (p, ps) in f.params.iter().zip(&sig.params) {
+    let kind = if ps.is_mut {
+      VarKind::MutParam
+    } else {
+      VarKind::Param
+    };
+    cx.declare(&p.name, ps.ty.clone(), kind);
+  }
+  let mut body = Vec::new();
+  cx.push(&mut body, f.name.span, ir::StmtKind::StackCheck);
+  let gives = sig.ret != Ty::Unit && sig.ret != Ty::Error;
+  let tail = tail_expr(block).filter(|_| gives);
+  if let Some(t) = tail {
+    cx.value_tails.push(t.span);
+  }
+  cx.block(block, &mut body);
+  if gives && !exits(block, false) {
+    let msg = format!(
+      "function `{}` must return a value of type `{}` on every path",
+      f.name.name,
+      g.tt.name(&sig.ret)
     );
-    // The body of an `unsafe fn` is unsafe code throughout.
-    cx.unsafe_depth = u32::from(f.is_unsafe);
-    for (p, ps) in f.params.iter().zip(&sig.params) {
-        let kind = if ps.is_mut {
-            VarKind::MutParam
-        } else {
-            VarKind::Param
-        };
-        cx.declare(&p.name, ps.ty.clone(), kind);
+    match tail {
+      Some(t) => cx.err(
+        t.span,
+        format!("{msg}; its last line is not its value, so write `return` in front of it"),
+      ),
+      None => cx.err(f.name.span, msg),
     }
-    let mut body = Vec::new();
-    cx.push(&mut body, f.name.span, ir::StmtKind::StackCheck);
-    let gives = sig.ret != Ty::Unit && sig.ret != Ty::Error;
-    let tail = tail_expr(block).filter(|_| gives);
-    if let Some(t) = tail {
-        cx.value_tails.push(t.span);
-    }
-    cx.block(block, &mut body);
-    if gives && !exits(block, false) {
-        let msg = format!(
-            "function `{}` must return a value of type `{}` on every path",
-            f.name.name,
-            g.tt.name(&sig.ret)
-        );
-        match tail {
-            Some(t) => cx.err(
-                t.span,
-                format!("{msg}; its last line is not its value, so write `return` in front of it"),
-            ),
-            None => cx.err(f.name.span, msg),
-        }
-    }
-    ir::Func {
-        name: g.display(g.pkg_at(f.name.span), &f.name.name),
-        span: f.name.span,
-        overloaded: g.overloads.named(&g.decl_key(&f.name)).len() > 1,
-        builtin: f.in_prelude,
-        type_params: sig.type_params.len(),
-        type_args: Vec::new(),
-        params: f.params.len(),
-        ret: sig.ret.clone(),
-        locals: cx.locals,
-        body,
-        map_keys: cx.map_keys,
-        captures: None,
-        boxed: false,
-        extern_sym: None,
-    }
+  }
+  ir::Func {
+    name: g.display(g.pkg_at(f.name.span), &f.name.name),
+    span: f.name.span,
+    overloaded: g.overloads.named(&g.decl_key(&f.name)).len() > 1,
+    builtin: f.in_prelude,
+    type_params: sig.type_params.len(),
+    type_args: Vec::new(),
+    params: f.params.len(),
+    ret: sig.ret.clone(),
+    locals: cx.locals,
+    body,
+    map_keys: cx.map_keys,
+    captures: None,
+    boxed: false,
+    extern_sym: None,
+  }
 }
 
 /// The function that gives every global its first value, in the order they
 /// are declared. It runs before `main`.
 fn check_globals(
-    g: &Globals,
-    decls: &[&GlobalDecl],
-    closure_base: usize,
-    closures: &mut Vec<ir::Func>,
-    diags: &mut Vec<Diag>,
+  g: &Globals,
+  decls: &[&GlobalDecl],
+  closure_base: usize,
+  closures: &mut Vec<ir::Func>,
+  diags: &mut Vec<Diag>,
 ) -> ir::Func {
-    let mut cx = FnCx::new(
-        g,
-        diags,
-        "globals",
-        closure_base,
-        closures,
-        &[],
-        &[],
-        Ty::Unit,
-    );
-    let mut body = Vec::new();
-    for (id, d) in decls.iter().enumerate() {
-        if let Err(span) = constant(g, &d.init) {
-            cx.err(
+  let mut cx = FnCx::new(
+    g,
+    diags,
+    "globals",
+    closure_base,
+    closures,
+    &[],
+    &[],
+    Ty::Unit,
+  );
+  let mut body = Vec::new();
+  for (id, d) in decls.iter().enumerate() {
+    if let Err(span) = constant(g, &d.init) {
+      cx.err(
                 span,
                 "a global starts as a constant: a literal, a `const`, a closure, `null()`, a struct, an enum, an array or a `Vec` of constants, or an empty `Map`; set anything else from a function",
             );
-            continue;
-        }
-        let ty = &g.globals[id].ty;
-        if *ty == Ty::Error {
-            continue;
-        }
-        let (op, got) = cx.expr(&d.init, Some(ty), &mut body);
-        cx.expect(&got, ty, d.init.span);
-        cx.push(&mut body, d.init.span, ir::StmtKind::GlobalInit(id, op));
+      continue;
     }
-    ir::Func {
-        name: "globals".to_string(),
-        span: Span { start: 0, end: 0 },
-        overloaded: false,
-        builtin: false,
-        type_params: 0,
-        type_args: Vec::new(),
-        params: 0,
-        ret: Ty::Unit,
-        locals: cx.locals,
-        body,
-        map_keys: cx.map_keys,
-        captures: None,
-        boxed: false,
-        extern_sym: None,
+    let ty = &g.globals[id].ty;
+    if *ty == Ty::Error {
+      continue;
     }
+    let (op, got) = cx.expr(&d.init, Some(ty), &mut body);
+    cx.expect(&got, ty, d.init.span);
+    cx.push(&mut body, d.init.span, ir::StmtKind::GlobalInit(id, op));
+  }
+  ir::Func {
+    name: "globals".to_string(),
+    span: Span { start: 0, end: 0 },
+    overloaded: false,
+    builtin: false,
+    type_params: 0,
+    type_args: Vec::new(),
+    params: 0,
+    ret: Ty::Unit,
+    locals: cx.locals,
+    body,
+    map_keys: cx.map_keys,
+    captures: None,
+    boxed: false,
+    extern_sym: None,
+  }
 }
