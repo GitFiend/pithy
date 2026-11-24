@@ -5,6 +5,7 @@ pub mod cgen;
 pub mod diag;
 pub mod ir;
 pub mod lexer;
+pub mod link;
 pub mod mono;
 pub mod own;
 pub mod parser;
@@ -88,6 +89,22 @@ pub struct Package {
   /// The `.c` files of the directory, which are compiled and linked with
   /// any program that has the package.
   pub c_files: Vec<PathBuf>,
+  /// The C libraries its files name with `link "name"`, which are linked
+  /// with any program that has the package.
+  pub links: Vec<link::Library>,
+}
+
+impl Package {
+  fn read(path: String, dir: &Path) -> Result<Package, String> {
+    let files = read_dir_or_file(dir)?;
+    let links = files.iter().flat_map(|f| header_of(f).1).collect();
+    Ok(Package {
+      path,
+      files,
+      c_files: c_files_of(dir)?,
+      links,
+    })
+  }
 }
 
 /// Compiles a program to C. `packages[0]` is the main package, whose `main`
@@ -253,18 +270,15 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
       "the module `{module}` has the name of a package of the standard library; choose another in {MOD_FILE}"
     ));
   }
-  let mut packages = vec![Package {
-    path: main_path,
-    files: read_dir_or_file(input)?,
-    c_files: c_files_of(input)?,
-  }];
+  let mut packages = vec![Package::read(main_path, input)?];
   let mut next = 0;
   while next < packages.len() {
     let imports: Vec<(String, String)> = packages[next]
       .files
       .iter()
       .flat_map(|f| {
-        imports_of(&f.text)
+        header_of(f)
+          .0
           .into_iter()
           .map(|path| (f.name.clone(), path))
       })
@@ -297,11 +311,7 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
           pkg_dir.display()
         ));
       }
-      packages.push(Package {
-        path: path.clone(),
-        files: read_dir_or_file(&pkg_dir)?,
-        c_files: c_files_of(&pkg_dir)?,
-      });
+      packages.push(Package::read(path.clone(), &pkg_dir)?);
     }
     next += 1;
   }
@@ -355,25 +365,41 @@ fn package_path(root: &Path, module: &str, dir: &Path) -> String {
   }
 }
 
-/// The paths a file imports, from the `import` lines at its top. A file
-/// that does not lex has none here; compiling it reports why.
-fn imports_of(text: &str) -> Vec<String> {
-  let Ok(tokens) = lexer::lex(text) else {
-    return Vec::new();
+/// The paths a file imports and the libraries it links, from the `import`
+/// and `link` lines at its top. A file that does not lex has none here;
+/// compiling it reports why.
+fn header_of(file: &Source) -> (Vec<String>, Vec<link::Library>) {
+  let Ok(tokens) = lexer::lex(&file.text) else {
+    return (Vec::new(), Vec::new());
   };
   let mut paths = Vec::new();
-  let mut toks = tokens.iter().map(|t| &t.tok).peekable();
-  while let Some(tok) = toks.next() {
-    match tok {
+  let mut links = Vec::new();
+  let mut toks = tokens.iter().peekable();
+  while let Some(t) = toks.next() {
+    match &t.tok {
       lexer::Tok::Newline | lexer::Tok::Semi => {}
+      lexer::Tok::Ident(w) if w == "link" => {
+        let Some(lexer::Token {
+          tok: lexer::Tok::Str(name),
+          ..
+        }) = toks.next()
+        else {
+          break;
+        };
+        let line = file.text[..t.span.start as usize].matches('\n').count() + 1;
+        links.push(link::Library {
+          name: name.clone(),
+          at: format!("{}:{line}", file.name),
+        });
+      }
       lexer::Tok::Import => {
-        if let Some(lexer::Tok::Str(path)) = toks.peek() {
+        if let Some(lexer::Tok::Str(path)) = toks.peek().map(|t| &t.tok) {
           paths.push(path.clone());
         }
         // The list of names may go on for several lines.
         let mut depth = 0;
-        while let Some(t) = toks.next_if(|t| depth > 0 || **t != lexer::Tok::Newline) {
-          match t {
+        while let Some(t) = toks.next_if(|t| depth > 0 || t.tok != lexer::Tok::Newline) {
+          match t.tok {
             lexer::Tok::LBrace => depth += 1,
             lexer::Tok::RBrace => depth -= 1,
             _ => {}
@@ -383,7 +409,7 @@ fn imports_of(text: &str) -> Vec<String> {
       _ => break,
     }
   }
-  paths
+  (paths, links)
 }
 
 /// The `.c` files of a package's directory, in name order. A single file

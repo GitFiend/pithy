@@ -6,7 +6,8 @@ const USAGE: &str =
   "usage: pithy <command> <file.pithy | dir> [C inputs] [options] [-- program arguments]
 
 A directory is one program: every .pithy file in it, compiled together.
-The .c files of the program's packages are compiled and linked with it.
+The .c files of the program's packages are compiled and linked with it,
+and so are the C libraries their `link \"name\"` lines name.
 
 commands:
   build     compile to an executable
@@ -85,6 +86,14 @@ fn run() -> Result<ExitCode, String> {
   if !program_args.is_empty() && command != "run" {
     return Err(format!("only `run` takes program arguments\n\n{USAGE}"));
   }
+  let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_string());
+  let libraries = || {
+    let all: Vec<pithy::link::Library> = packages
+      .iter()
+      .flat_map(|p| p.links.iter().cloned())
+      .collect();
+    pithy::link::resolve(&all, &compiler)
+  };
   match command.as_str() {
     "emit-c" => {
       print!("{c_source}");
@@ -106,12 +115,12 @@ fn run() -> Result<ExitCode, String> {
           exe.display()
         ));
       }
-      cc(&c_source, &exe, sanitize, &link)?;
+      cc(&c_source, &exe, sanitize, &link, &libraries()?)?;
       Ok(ExitCode::SUCCESS)
     }
     "run" => {
       let exe = env::temp_dir().join(format!("pithy-{}", std::process::id()));
-      cc(&c_source, &exe, sanitize, &link)?;
+      cc(&c_source, &exe, sanitize, &link, &libraries()?)?;
       let status = Command::new(&exe).args(&program_args).status();
       let _ = fs::remove_file(&exe);
       let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
@@ -128,9 +137,16 @@ fn is_c_input(arg: &str) -> bool {
     .is_some_and(|e| matches!(e.to_str(), Some("c" | "o" | "a" | "so" | "dylib")))
 }
 
-/// Compiles the generated C, then links it with the C inputs. The two steps
-/// are separate so that a failure is blamed on the right one.
-fn cc(c_source: &str, exe: &Path, sanitize: bool, link: &[String]) -> Result<(), String> {
+/// Compiles the generated C, then links it with the C inputs and the
+/// libraries. The two steps are separate so that a failure is blamed on the
+/// right one.
+fn cc(
+  c_source: &str,
+  exe: &Path,
+  sanitize: bool,
+  link: &[String],
+  libraries: &pithy::link::Flags,
+) -> Result<(), String> {
   let base = env::temp_dir().join(format!("pithy-{}", std::process::id()));
   let c_path = base.with_extension("c");
   let o_path = base.with_extension("o");
@@ -154,7 +170,11 @@ fn cc(c_source: &str, exe: &Path, sanitize: bool, link: &[String]) -> Result<(),
         .args(["-O1", "-o"])
         .arg(exe)
         .arg(&o_path)
+        // For the packages' `.c` files, which may include the
+        // libraries' headers.
+        .args(&libraries.cflags)
         .args(link)
+        .args(&libraries.libs)
         // The C library's maths, which the `math` package uses, is
         // apart from the rest of it on Linux.
         .arg("-lm")
@@ -163,7 +183,7 @@ fn cc(c_source: &str, exe: &Path, sanitize: bool, link: &[String]) -> Result<(),
       match status {
                 Ok(s) if s.success() => Ok(()),
                 Ok(_) => Err(
-                    "linking failed; if a C function the program declares is missing, pass the C file or library that defines it"
+                    "linking failed; if a C function the program declares is missing, add a `link \"name\"` line for the library that defines it"
                         .to_string(),
                 ),
                 Err(e) => Err(format!("cannot run the C compiler `{compiler}`: {e}")),

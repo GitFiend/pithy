@@ -1,0 +1,11 @@
+// A package that links a C library: every program that imports it is
+// linked with it, with nothing on the command line.
+
+link "pthread"
+
+@name("pthread_self") extern fn self_handle(): u64
+
+// Whether the program runs on a thread C's thread library knows.
+pub fn on_a_thread(): bool {
+    return self_handle() != 0
+}

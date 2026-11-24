@@ -38,7 +38,36 @@ fn grow(mut s: Shape) {
     }
 }
 
+// An arm that binds nothing holds no borrow, so it can change the value
+// the scrutinee is part of.
+enum State { Idle, Running(i64), Done }
+struct Machine { state: State, steps: i64 }
+
+fn start(mut m: Machine) {
+    m.state = State.Running(3)
+}
+
+fn step(mut m: Machine) {
+    m.steps += 1
+    match m.state {
+        State.Idle => start(mut m)
+        State.Running(left) => {
+            print(left)
+            m.steps += 10           // a field apart from the scrutinee
+        }
+        State.Done => m = Machine { state: State.Idle, steps: 0 }
+    }
+}
+
 fn main() {
+    var m = Machine { state: State.Idle, steps: 0 }
+    step(mut m)
+    step(mut m)                     // expect: 3
+    print(m.steps)                  // expect: 12
+    m.state = State.Done
+    step(mut m)
+    print(m.steps)                  // expect: 0
+
     var evens = 0
     print(tally([1, 0, 2, 1, 4, -1, 1], mut evens))     // expect: 2
     print(evens)                                        // expect: 2

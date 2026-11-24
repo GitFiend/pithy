@@ -74,14 +74,14 @@ pithy emit-c examples/tour.pithy
 | `-o <path>` | `build` | Output path. The default is the source path without its extension. |
 | `--sanitize` | `build`, `run` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
 | `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run` | Compiled and linked with the program, for [calling C](#calling-c). |
-| `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. |
+| `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](#calling-c). |
 | `-- <args>` | `run` | Passes the rest of the arguments to the program. |
 
 A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the standard library is a file such as `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1. `pithy run` exits with the program's status.
 
 ## The language so far
 
-[`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc.pithy) counts words, [`calc`](examples/calc.pithy) parses and evaluates arithmetic, and [`route`](examples/route) finds the cheapest path across a map, with a priority queue in a package of its own. Each program in [`tests/cases`](tests/cases) exercises one area.
+[`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc.pithy) counts words, [`calc`](examples/calc.pithy) parses and evaluates arithmetic, [`route`](examples/route) finds the cheapest path across a map, with a priority queue in a package of its own, and [`drift`](examples/drift) is a small game over [raylib](https://www.raylib.com), whose bindings are a package that links the library. Each program in [`tests/cases`](tests/cases) exercises one area.
 
 ### Declarations
 
@@ -232,7 +232,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
   - Patterns with `|` between them, which match when any of them does: `'+' | '-'`, `Token.End | Token.Op(')')`. They cannot bind names; give each its own arm.
 - An arm can have a guard, `pattern if condition =>`, and is taken only if the condition holds. The guard sees the names the pattern binds, and cannot change the matched value.
 - The arms are tried in order, and the first that matches is taken. Together they must cover every value, which the compiler checks, naming a value they miss, such as `` `Option.Some(false)` ``. An arm with a guard counts as covering nothing. An arm, or one side of a `|`, that can match nothing the arms before it do not is an error.
-- The names a `match` binds are read-only copies, and the matched value cannot be changed inside the arms.
+- The names a `match` binds are read-only copies, and an arm that binds one cannot change the matched value, or anything it is part of. An arm that binds none can: `match g.phase { Phase.Title => start(mut g) ... }` is allowed.
 - `match mut` makes each name the value itself, so assigning to it changes the matched value, which must be reachable from a `var` or a `mut` parameter. An arm that names a value cannot use the matched value in any other way. An arm that names none can, for example to assign a different variant.
 - `let Pattern = value else { ... }` binds the names in the pattern when the value matches it, such as `let Option.Some(Token.Name(name)) = t else { return }`. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable. There is no `if let` or `while let`: `let ... else`, or a `match` with a `_ => {}` arm, does the same.
 - An `if` with an `else`, and a `match`, can be used as a value. The last line of the branch that runs is the value, and a branch can instead leave with `return`, `break` or `continue`:
@@ -770,14 +770,22 @@ normalize(mut v)
 print(sqrt(2.0))
 ```
 
-```sh
-pithy build game.pithy glue.c -lSDL2
+A C library is named in the source, at the top of a file with its imports:
+
 ```
+import "math"
+link "SDL2"
+```
+
+- **`link "name"`** links the library with any program that has the package, as the package's `.c` files are, so a package that binds a library carries it with it. A name in more than one `link` is linked once.
+- **The name is found with `pkg-config`** when it knows it, which also gives the package's `.c` files the library's headers. Otherwise it is linked as `-lname`. A library that neither finds is an error before linking, at the `link` line. Set `PKG_CONFIG_PATH` or `LIBRARY_PATH` for one installed somewhere else.
+- `link` is special only at the top of a file, so it can still be a name.
+- C files and libraries can also be given on the command line: `pithy build game.pithy glue.c -lSDL2`.
 
 - An `extern fn` has no body. It calls the C function with its name, or with the one `@name("...")` gives. Its declaration is a promise the compiler cannot check: if the C function takes other types, the program's behaviour is undefined.
 - It takes and returns only plain data: numbers, `bool`, `ptr`s, and structs whose fields are plain data or fixed arrays of it. A fixed array is not passed alone, because C passes arrays by pointer; put it in a struct.
 - A parameter without `mut` is passed by value. A `mut` parameter is a pointer to one value, `T *` in C, and the argument is marked `mut` at the call like any other.
-- No C header is needed. The compiler writes the declaration itself and binds it to the symbol. Macros, variadic functions such as `printf`, and variables such as `errno` have no such symbol; wrap them in a C file and pass it to the build.
+- No C header is needed. The compiler writes the declaration itself and binds it to the symbol. Macros, variadic functions such as `printf`, and variables such as `errno` have no such symbol; wrap them in a C file in the package.
 - An `extern fn` that is never called is left out, so a binding to a function the platform lacks does no harm.
 - Pithy's types map to C's by width: `i32` for `int`, `i64` for `long` on the 64-bit Unix targets the compiler supports, `u8` for `unsigned char`, `bool` for `bool`, `f32` for `float`.
 
@@ -924,6 +932,8 @@ The test runner compiles every program in `tests/cases` and `examples`, each a `
 | `// trap: <text>` | The program traps on this line, in this file, with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
 | `// error: <text>` | Compilation fails with a diagnostic containing this text. |
 | `// link: <inputs>` | C files next to the program, and flags such as `-lz`, to compile and link with it. |
+
+A program whose `link` lines name a library that is not installed is skipped, with a note on standard error, so that `drift` needs raylib only where it is there.
 | `// args: <words>` | Command-line arguments for the program. |
 | `// stdin: <text>` | The next line of standard input, with its spaces kept as for `// expect:`. |
 | `// status: <n>` | The exit status the program must end with, instead of 0. |
@@ -947,4 +957,5 @@ A directory's comments are read from its files in name order. A file with `// er
 | `src/std/vec`, `src/std/string`, `src/std/map` | The functions of `Vec`, `String` and `Map`, which method calls find through the type. |
 | `src/diag.rs` | The table of source files, positions, and error rendering. |
 | `src/lib.rs` | Finding a program's packages from `pithy.mod`, and the steps from source to C. |
+| `src/link.rs` | Finding the C libraries that `link` lines name, with `pkg-config` or the C compiler. |
 | `src/main.rs` | The command line. |

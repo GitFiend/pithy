@@ -1,0 +1,16 @@
+// `link "name"` at the top of a file links a C library with any program
+// that has the package. The same library named twice is linked once.
+
+import "app/threads"
+link "pthread"
+
+// `link` is a word only at the top of a file, so it is still a name.
+struct Node { value: i64, link: i64 }
+
+fn link(n: Node): i64 { return n.link }
+
+fn main() {
+    print(threads.on_a_thread())                // expect: true
+    let link = Node { value: 1, link: 2 }
+    print(link.link())                          // expect: 2
+}

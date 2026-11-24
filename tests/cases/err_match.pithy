@@ -26,3 +26,16 @@ fn main() {
     let Shape.Rect(w, h) = s else { return }
     w = h                           // error: `w` is declared with `let`
 }
+
+struct Holder { shape: Shape, n: i64 }
+fn clear(mut h: Holder) { h.n = 0 }
+
+// An arm that binds a value borrows the scrutinee, and so everything that
+// contains it; one that binds nothing does not.
+fn arms(mut h: Holder) {
+    match h.shape {
+        Shape.Circle(r) => clear(mut h)     // error: cannot mutably borrow this place: `h` is borrowed by the enclosing `match`
+        Shape.Rect(_, _) => clear(mut h)
+        Shape.Empty => h.shape = Shape.Circle(1)
+    }
+}

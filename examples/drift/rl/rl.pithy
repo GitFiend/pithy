@@ -1,0 +1,46 @@
+// Bindings for the parts of raylib that drift uses. Any program that
+// imports this package is linked with raylib.
+
+link "raylib"
+
+pub struct Vector2 { pub x: f32, pub y: f32 }
+pub struct Color { pub r: u8, pub g: u8, pub b: u8, pub a: u8 }
+
+pub const KEY_SPACE: i32 = 32
+pub const KEY_ENTER: i32 = 257
+pub const KEY_RIGHT: i32 = 262
+pub const KEY_LEFT: i32 = 263
+pub const KEY_DOWN: i32 = 264
+pub const KEY_UP: i32 = 265
+pub const KEY_A: i32 = 65
+pub const KEY_D: i32 = 68
+pub const KEY_W: i32 = 87
+
+pub const FLAG_MSAA_4X_HINT: u32 = 0x20
+pub const FLAG_VSYNC_HINT: u32 = 0x40
+
+@name("InitWindow") pub extern fn init_window(width: i32, height: i32, title: cstr)
+@name("CloseWindow") pub extern fn close_window()
+@name("WindowShouldClose") pub extern fn window_should_close(): bool
+@name("SetConfigFlags") pub extern fn set_config_flags(flags: u32)
+@name("SetTargetFPS") pub extern fn set_target_fps(fps: i32)
+@name("GetFrameTime") pub extern fn frame_time(): f32
+@name("GetTime") pub extern fn time(): f64
+
+@name("BeginDrawing") pub extern fn begin_drawing()
+@name("EndDrawing") pub extern fn end_drawing()
+@name("ClearBackground") pub extern fn clear_background(c: Color)
+
+@name("IsKeyDown") pub extern fn is_key_down(key: i32): bool
+@name("IsKeyPressed") pub extern fn is_key_pressed(key: i32): bool
+
+@name("DrawCircleV") pub extern fn draw_circle(centre: Vector2, radius: f32, c: Color)
+@name("DrawCircleLinesV") pub extern fn draw_circle_lines(centre: Vector2, radius: f32, c: Color)
+@name("DrawTriangle") pub extern fn draw_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color)
+@name("DrawLineEx") pub extern fn draw_line(from: Vector2, to: Vector2, thick: f32, c: Color)
+@name("DrawPoly") pub extern fn draw_poly(centre: Vector2, sides: i32, radius: f32, rotation: f32, c: Color)
+@name("DrawRing") pub extern fn draw_ring(centre: Vector2, inner: f32, outer: f32, start: f32, end: f32, segments: i32, c: Color)
+@name("DrawText") pub extern fn draw_text(text: cstr, x: i32, y: i32, size: i32, c: Color)
+@name("MeasureText") pub extern fn measure_text(text: cstr, size: i32): i32
+@name("Fade") pub extern fn fade(c: Color, alpha: f32): Color
+@name("TakeScreenshot") pub extern fn take_screenshot(file: cstr)

@@ -12,6 +12,9 @@
 //! - `// stdin: <text>` — one line of standard input, in order.
 //! - `// status: <n>` — the exit status the program must end with (default 0).
 //!
+//! A program whose `link` lines name a C library that is not installed is
+//! skipped, with a note.
+//!
 //! Generated C is built with warnings as errors and run under ASan and UBSan.
 
 use std::io::Write;
@@ -120,6 +123,18 @@ fn run_case(path: &Path) -> Result<(), String> {
     }
   };
 
+  let links: Vec<pithy::link::Library> = packages
+    .iter()
+    .flat_map(|p| p.links.iter().cloned())
+    .collect();
+  let libraries = match pithy::link::resolve(&links, "cc") {
+    Ok(flags) => flags,
+    Err(msg) => {
+      eprintln!("SKIP {}: {msg}", path.display());
+      return Ok(());
+    }
+  };
+
   let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
   let c_path = dir.join(format!("{name}.c"));
   let exe = dir.join(format!("{name}.bin"));
@@ -137,6 +152,7 @@ fn run_case(path: &Path) -> Result<(), String> {
     .arg("-o")
     .arg(&exe)
     .arg(&c_path)
+    .args(&libraries.cflags)
     .args(packages.iter().flat_map(|p| &p.c_files))
     .args(
       expectations(&src, "// link:")
@@ -152,6 +168,7 @@ fn run_case(path: &Path) -> Result<(), String> {
           }
         }),
     )
+    .args(&libraries.libs)
     // As `pithy build` does, for the `math` package.
     .arg("-lm")
     .output()

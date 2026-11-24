@@ -225,7 +225,7 @@ At each call site the compiler computes a path for every borrowed argument: a ro
 - `for x of v` borrows `v` immutably. The body cannot mutate `v`, so iterator invalidation is a compile error.
 - `for mut x of v` borrows `v` mutably. The body changes elements through `x` and cannot touch `v` otherwise.
 - `for k, v of m` and `for k, mut v of m` do the same for a `Map`. A key is never mutable.
-- `match` arm bindings borrow the scrutinee immutably. Assigning to the scrutinee inside the arm is rejected.
+- `match` arm bindings borrow the scrutinee immutably. Assigning to the scrutinee inside an arm that binds a value is rejected. An arm that binds nothing holds no borrow, as for `match mut`, so `match g.phase { Phase.Title => start(mut g) }` works. The bindings are copies today, so no arm needs the borrow; it is kept for the ones that bind, so that binding by reference stays open.
 - `match mut` arm bindings are the payload values themselves. An arm that binds one borrows the scrutinee mutably, so changing the variant while a payload is borrowed is a compile error. An arm that binds nothing holds no borrow and may assign to the scrutinee.
 - `let Pattern = value else { ... }` copies the payload out and holds no borrow.
 
@@ -378,7 +378,7 @@ extern fn create_window(title: cstr, w: i32, h: i32, flags: u32): ptr<Window>
 - **Parameters.** A parameter without `mut` is passed by value, as C does. `mut x: T` is a pointer to exactly one `T`, `T *` in C, lent like any `mut` argument. `ptr<T>` is for everything else: arrays, buffers, and pointers C keeps.
 - **No headers.** The compiler writes its own prototype for each `extern fn`, bound to the symbol with an `asm` label so that it cannot clash with a declaration in a system header the runtime includes. A binding therefore needs no C header, and the generated C does not depend on the headers being installed.
 - **What a declaration cannot reach.** Macros, inline functions in headers, variadic functions such as `printf`, and variables such as `errno` and `stdout` have no symbol with a fixed signature. They are reached through a small C file that wraps them, passed to the build.
-- **Linking.** `pithy build main.pithy shim.c -lm -L lib` passes C sources, objects, archives, `-l` and `-L` through to the C compiler. Naming libraries in the source is left for later.
+- **Linking.** A package names the C libraries it needs with `link "raylib"` lines among its imports; see Open questions. `pithy build main.pithy shim.c -lm -L lib` also passes C sources, objects, archives, `-l` and `-L` through to the C compiler.
 
 ### Lending pointers to C
 
@@ -809,6 +809,6 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **Maths.** The standard library's `math` package binds C's <math.h> for `f64` and `f32`, picked by the first argument, with `PI`, `TAU` and `E` as constants (decided Nov 23, 2026). Every program links `-lm`, which Linux needs for it. None of the functions traps, as float arithmetic does not.
 - [ ] **Unused imports.** Whether an import, or a name it lists, that the file does not use is an error, as in Go. It keeps imports honest, at the cost of edits while code is being written.
 - [ ] **Marking C use.** Whether a file that declares an `extern fn` or uses `unsafe` must `import "c"`, as Go requires `import "C"` for cgo, so that every file that touches C can be found from its imports.
-- [ ] **Linking from source.** Whether a package names the C libraries it needs, such as `@link("SDL2")`, so that a program using it does not pass `-lSDL2` itself.
+- [x] **Linking from source.** A package names the C libraries it needs with `link "name"` at the top of a file, among its imports, and any program with the package is linked with them (decided Nov 24, 2026). It belongs to the package, as its `.c` files do, so a binding package carries its library. The name is looked up with `pkg-config`, which gives the link flags and, for the package's `.c` files, the header paths, and is otherwise `-lname`, checked by linking an empty program so that a missing library is reported at its `link` line. `link` is a word only there. An attribute such as `@link("SDL2")` was the other form considered, but attributes belong to a declaration, and this belongs to the package. Still open: macOS frameworks (`-framework Cocoa`), libraries for one platform only, and static linking (`pkg-config --static`).
 - [ ] **Checked lengths for C.** A parameter annotation tying a size argument to a lent `Vec`, such as `mut out: ptr<u8> @len(size)`, so that the compiler can check the size against `len`, or pass it.
 - [ ] **Names.** `own` is a placeholder. For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. The standard library's names, such as `os.Error`, `os.read_file`, `os.eprint`, `time.now_ns` and `math.hypot`, and `pithy.mod`, are placeholders.

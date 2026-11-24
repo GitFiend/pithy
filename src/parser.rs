@@ -30,10 +30,20 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
   let mut items = Vec::new();
   let mut diags = Vec::new();
   // Imports come first, so that the names of the packages are known when
-  // the rest is parsed.
+  // the rest is parsed. `link` lines go among them; `load` reads them, and
+  // here they are only checked.
   let mut named: Vec<String> = Vec::new();
   loop {
     p.skip_terminators();
+    if matches!(p.peek(), Tok::Ident(w) if w == "link") {
+      if let Err(d) = p.link() {
+        diags.push(d);
+        while !matches!(p.peek(), Tok::Eof | Tok::Newline) {
+          p.bump();
+        }
+      }
+      continue;
+    }
     if *p.peek() != Tok::Import {
       break;
     }
@@ -89,6 +99,15 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
         p.span(),
         "imports come before the other declarations of a file",
       ));
+      p.bump();
+      continue;
+    }
+    if p.at_link() {
+      diags.push(Diag::new(
+        p.span(),
+        "`link` lines come before the other declarations of a file, with the imports",
+      ));
+      p.bump();
       p.bump();
       continue;
     }
@@ -192,6 +211,32 @@ impl Parser {
   }
 
   /// `import "path"` or `import "path" as name`, then `{ a, b as c }`.
+  /// Whether the next tokens are `link "name"`. `link` is a word only
+  /// here, so a program can still use it as a name.
+  fn at_link(&self) -> bool {
+    matches!(self.peek(), Tok::Ident(w) if w == "link") && matches!(self.peek2(), Tok::Str(_))
+  }
+
+  /// `link "raylib"`: a C library that every program with this package is
+  /// linked with. The line ends after the name.
+  fn link(&mut self) -> PResult<()> {
+    self.bump();
+    let Tok::Str(name) = self.peek().clone() else {
+      return self.unexpected("the library's name in quotes");
+    };
+    let span = self.bump().span;
+    if !crate::link::is_library_name(&name) {
+      return Err(Diag::new(
+        span,
+        "a library's name is letters, digits, `_`, `-`, `+` and `.`, as in `link \"raylib\"` for `-lraylib`",
+      ));
+    }
+    if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
+      return self.unexpected("the end of the line");
+    }
+    Ok(())
+  }
+
   fn import(&mut self) -> PResult<ImportDecl> {
     let start = self.bump().span;
     let Tok::Str(path) = self.peek().clone() else {

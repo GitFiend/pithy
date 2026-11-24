@@ -1,0 +1,482 @@
+// drift: steer a small ship around the screen, collect sparks, and keep
+// clear of the mines, which grow in number the longer you last.
+//
+// Arrow keys or WASD steer and thrust. Enter or space starts a round.
+//
+//     cargo run -- run examples/drift
+//
+// With `--demo`, the ship flies itself for a few seconds, and the program
+// saves a screenshot as drift-demo.png and ends. With `--selftest` it
+// plays a minute of rounds by itself with no window, for the tests.
+//
+// args: --selftest
+// expect: flew 3600 frames
+// expect: collected sparks: true
+
+import "math"
+import "os"
+import "time"
+import "drift/rl" { Vector2, Color }
+
+const WIDTH: f32 = 960
+const HEIGHT: f32 = 640
+
+const SHIP_RADIUS: f32 = 12
+const SPARK_RADIUS: f32 = 7
+const TURN_SPEED: f32 = 4.2      // radians a second
+const THRUST: f32 = 420          // pixels a second, each second
+const DRAG: f32 = 0.6            // the part of its speed the ship keeps after a second
+const MAX_SPARKS = 3
+const FIRST_MINES = 4
+const MINE_EVERY: f32 = 6        // seconds between new mines
+
+struct Ship {
+    pos: Vector2
+    vel: Vector2
+    angle: f32
+    thrusting: bool
+}
+
+struct Mine {
+    pos: Vector2
+    vel: Vector2
+    radius: f32
+    spin: f32
+}
+
+struct Spark {
+    pos: Vector2
+    age: f32
+}
+
+struct Particle {
+    pos: Vector2
+    vel: Vector2
+    life: f32
+    max_life: f32
+    size: f32
+    color: Color
+}
+
+enum Phase {
+    Title
+    Playing
+    Over
+}
+
+// What the player asks for in one frame.
+struct Input {
+    left: bool
+    right: bool
+    thrust: bool
+    start: bool
+}
+
+struct Game {
+    phase: Phase
+    ship: Ship
+    mines: Vec<Mine>
+    sparks: Vec<Spark>
+    particles: Vec<Particle>
+    score: i64
+    best: i64
+    // Seconds since the round, or the end of the round, began.
+    clock: f32
+    next_mine: f32
+    shake: f32
+}
+
+fn main(args: Vec<String>): i32 {
+    let mode = if args.len > 1 { args[1] } else { "" }
+    if mode == "--selftest" {
+        selftest()
+        return 0
+    }
+    if mode != "" && mode != "--demo" {
+        os.eprint("usage: drift [--demo | --selftest]")
+        return 2
+    }
+    let demo = mode == "--demo"
+
+    rl.set_config_flags(rl.FLAG_MSAA_4X_HINT | rl.FLAG_VSYNC_HINT)
+    rl.init_window(WIDTH as i32, HEIGHT as i32, "drift")
+    rl.set_target_fps(60)
+    seed(time.now_ns() as u64 | 1)
+
+    let best = if demo { 0 } else { load_best() }
+    var game = new_game(best)
+    var frames = 0
+    while !rl.window_should_close() {
+        let dt = math.min(rl.frame_time(), 0.05)
+        let input = if demo { autopilot(game) } else { read_keys() }
+        update(mut game, input, dt)
+        rl.begin_drawing()
+        draw(game)
+        rl.end_drawing()
+        frames += 1
+        if demo && frames == 300 {
+            rl.take_screenshot("drift-demo.png")
+            break
+        }
+    }
+    rl.close_window()
+    if game.best > best {
+        save_best(game.best)
+    }
+    return 0
+}
+
+// A minute of play at 60 frames a second, with the autopilot flying and no
+// window. The numbers depend on the platform's floating-point functions, so
+// only what must hold on any of them is printed.
+fn selftest() {
+    seed(1)
+    var game = new_game(0)
+    var collected = 0
+    for _ of 0..3600 {
+        let before = game.score
+        update(mut game, autopilot(game), 1.0 / 60)
+        if game.score > before {
+            collected += game.score - before
+        }
+        if game.particles.len > 2000 {
+            print("too many particles: " + game.particles.len.str())
+        }
+        if game.ship.pos.x < -SHIP_RADIUS - 1 || game.ship.pos.x > WIDTH + SHIP_RADIUS + 1 {
+            print("ship off screen")
+        }
+    }
+    print("flew 3600 frames")
+    print("collected sparks: " + (collected > 0).str())
+}
+
+fn new_game(best: i64): Game {
+    return Game {
+        phase: Phase.Title
+        ship: new_ship()
+        mines: []
+        sparks: []
+        particles: []
+        score: 0
+        best: best
+        clock: 0
+        next_mine: 0
+        shake: 0
+    }
+}
+
+fn new_ship(): Ship {
+    return Ship {
+        pos: v2(WIDTH / 2, HEIGHT / 2)
+        vel: v2(0, 0)
+        angle: -math.PI as f32 / 2
+        thrusting: false
+    }
+}
+
+fn start_round(mut g: Game) {
+    g.phase = Phase.Playing
+    g.ship = new_ship()
+    g.mines = []
+    g.sparks = []
+    g.score = 0
+    g.clock = 0
+    g.next_mine = MINE_EVERY
+    for _ of 0..FIRST_MINES {
+        g.mines.push(new_mine(g.ship.pos))
+    }
+    for _ of 0..MAX_SPARKS {
+        g.sparks.push(new_spark(g.ship.pos))
+    }
+}
+
+fn read_keys(): Input {
+    return Input {
+        left: rl.is_key_down(rl.KEY_LEFT) || rl.is_key_down(rl.KEY_A)
+        right: rl.is_key_down(rl.KEY_RIGHT) || rl.is_key_down(rl.KEY_D)
+        thrust: rl.is_key_down(rl.KEY_UP) || rl.is_key_down(rl.KEY_W)
+        start: rl.is_key_pressed(rl.KEY_ENTER) || rl.is_key_pressed(rl.KEY_SPACE)
+    }
+}
+
+fn update(mut g: Game, input: Input, dt: f32) {
+    g.clock += dt
+    g.shake = math.max(g.shake - dt * 2, 0)
+    update_particles(mut g.particles, dt)
+    match g.phase {
+        Phase.Title => if input.start { start_round(mut g) }
+        Phase.Playing => play(mut g, input, dt)
+        // A moment's pause, so that a key held at the crash does not
+        // start the next round at once.
+        Phase.Over => if g.clock > 0.75 && input.start { start_round(mut g) }
+    }
+}
+
+fn play(mut g: Game, input: Input, dt: f32) {
+    steer(mut g.ship, input, dt)
+    if g.ship.thrusting {
+        exhaust(mut g.particles, g.ship)
+    }
+    for mut m of g.mines {
+        m.pos = wrap(m.pos.plus(m.vel.times(dt)), m.radius)
+        m.spin += dt
+    }
+    for mut s of g.sparks {
+        s.age += dt
+    }
+
+    var i = 0
+    while i < g.sparks.len {
+        let s = g.sparks[i]
+        if s.pos.minus(g.ship.pos).length() < SHIP_RADIUS + SPARK_RADIUS {
+            burst(mut g.particles, s.pos, gold(), 28, 160)
+            g.score += 1
+            g.sparks[i] = new_spark(g.ship.pos)
+        }
+        i += 1
+    }
+
+    g.next_mine -= dt
+    if g.next_mine <= 0 {
+        g.mines.push(new_mine(g.ship.pos))
+        g.next_mine = MINE_EVERY
+    }
+
+    var hit = false
+    for m of g.mines {
+        if m.pos.minus(g.ship.pos).length() < m.radius + SHIP_RADIUS * 0.8 {
+            hit = true
+        }
+    }
+    if hit {
+        crash(mut g)
+    }
+}
+
+fn steer(mut ship: Ship, input: Input, dt: f32) {
+    if input.left {
+        ship.angle -= TURN_SPEED * dt
+    }
+    if input.right {
+        ship.angle += TURN_SPEED * dt
+    }
+    ship.thrusting = input.thrust
+    if ship.thrusting {
+        ship.vel = ship.vel.plus(heading(ship.angle).times(THRUST * dt))
+    }
+    ship.vel = ship.vel.times(math.pow(DRAG, dt))
+    ship.pos = wrap(ship.pos.plus(ship.vel.times(dt)), SHIP_RADIUS)
+}
+
+// Flies towards the nearest spark, and away from any mine close by.
+fn autopilot(g: Game): Input {
+    var input = Input { left: false, right: false, thrust: false, start: true }
+    if g.sparks.len == 0 {
+        return input
+    }
+    let ship = g.ship
+    var target = g.sparks[0].pos
+    for s of g.sparks {
+        if s.pos.minus(ship.pos).length() < target.minus(ship.pos).length() {
+            target = s.pos
+        }
+    }
+    var want = target.minus(ship.pos)
+    want = want.times(1 / math.max(want.length(), 1))
+    for m of g.mines {
+        let away = ship.pos.minus(m.pos)
+        let d = away.length()
+        if d < m.radius + 90 {
+            want = want.plus(away.times(2.5 / math.max(d, 1)))
+        }
+    }
+    // The turn from the ship's heading to the one wanted, from -π to π.
+    let turn = math.atan2(want.y, want.x) - ship.angle
+    let off = math.atan2(math.sin(turn), math.cos(turn))
+    input.left = off < -0.1
+    input.right = off > 0.1
+    input.thrust = math.abs(off) < 0.6
+    return input
+}
+
+fn crash(mut g: Game) {
+    burst(mut g.particles, g.ship.pos, rgb(255, 120, 80), 90, 320)
+    burst(mut g.particles, g.ship.pos, rgb(255, 230, 160), 40, 180)
+    g.shake = 1
+    g.phase = Phase.Over
+    g.clock = 0
+    if g.score > g.best {
+        g.best = g.score
+    }
+}
+
+// A mine at an edge of the screen, well away from `avoid`, drifting inwards.
+fn new_mine(avoid: Vector2): Mine {
+    var pos = v2(0, 0)
+    while true {
+        pos = v2(random(0, WIDTH), random(0, HEIGHT))
+        if pos.minus(avoid).length() > 220 {
+            break
+        }
+    }
+    let speed = random(40, 110)
+    let angle = random(0, math.TAU as f32)
+    return Mine {
+        pos: pos
+        vel: heading(angle).times(speed)
+        radius: random(14, 26)
+        spin: random(0, 6)
+    }
+}
+
+fn new_spark(avoid: Vector2): Spark {
+    var pos = v2(0, 0)
+    while true {
+        pos = v2(random(40, WIDTH - 40), random(40, HEIGHT - 40))
+        if pos.minus(avoid).length() > 150 {
+            break
+        }
+    }
+    return Spark { pos: pos, age: 0 }
+}
+
+// Particles
+
+fn update_particles(mut ps: Vec<Particle>, dt: f32) {
+    var i = 0
+    while i < ps.len {
+        ps[i].life -= dt
+        if ps[i].life <= 0 {
+            // The order of particles does not matter, so the last one
+            // takes the place of the one that has gone.
+            ps.swap(i, ps.len - 1)
+            ps.pop()
+            continue
+        }
+        ps[i].pos = ps[i].pos.plus(ps[i].vel.times(dt))
+        ps[i].vel = ps[i].vel.times(math.pow(0.15 as f32, dt))
+        i += 1
+    }
+}
+
+fn burst(mut ps: Vec<Particle>, at: Vector2, color: Color, count: i64, speed: f32) {
+    for _ of 0..count {
+        let life = random(0.4, 1.1)
+        ps.push(Particle {
+            pos: at
+            vel: heading(random(0, math.TAU as f32)).times(random(0.2, 1) * speed)
+            life: life
+            max_life: life
+            size: random(1.5, 3.5)
+            color: color
+        })
+    }
+}
+
+fn exhaust(mut ps: Vec<Particle>, ship: Ship) {
+    let back = heading(ship.angle).times(-1)
+    let life = random(0.2, 0.45)
+    ps.push(Particle {
+        pos: ship.pos.plus(back.times(SHIP_RADIUS))
+        vel: ship.vel.plus(heading(ship.angle + random(-0.4, 0.4)).times(-random(80, 160)))
+        life: life
+        max_life: life
+        size: random(1.5, 3)
+        color: rgb(120, 200, 255)
+    })
+}
+
+// Drawing
+
+fn draw(g: Game) {
+    rl.clear_background(rgb(12, 14, 24))
+    // The screen shakes after a crash by moving everything drawn.
+    let offset = match g.shake > 0 {
+        true => v2(random(-1, 1), random(-1, 1)).times(g.shake * 8)
+        false => v2(0, 0)
+    }
+
+    for p of g.particles {
+        let alpha = p.life / p.max_life
+        rl.draw_circle(p.pos.plus(offset), p.size * alpha + 0.5, rl.fade(p.color, alpha))
+    }
+    for s of g.sparks {
+        let pulse = 1 + 0.25 * math.sin(s.age * 6)
+        let pos = s.pos.plus(offset)
+        rl.draw_circle(pos, SPARK_RADIUS * 2.2 * pulse, rl.fade(gold(), 0.12))
+        rl.draw_circle(pos, SPARK_RADIUS * pulse, gold())
+    }
+    for m of g.mines {
+        draw_mine(m, offset)
+    }
+    match g.phase {
+        Phase.Title => {
+            centred("DRIFT", HEIGHT / 2 - 90, 72, rgb(235, 240, 255))
+            centred("collect the sparks, avoid the mines", HEIGHT / 2, 22, grey())
+            centred("arrows or WASD to fly, enter to start", HEIGHT / 2 + 34, 22, grey())
+        }
+        Phase.Playing => {
+            draw_ship(g.ship, offset)
+            hud(g)
+        }
+        Phase.Over => {
+            hud(g)
+            centred("CRASHED", HEIGHT / 2 - 60, 56, rgb(255, 120, 80))
+            centred("score " + g.score.str() + "   best " + g.best.str(), HEIGHT / 2 + 10, 26, grey())
+            if g.clock > 0.75 {
+                centred("enter to fly again", HEIGHT / 2 + 50, 22, grey())
+            }
+        }
+    }
+}
+
+fn draw_ship(ship: Ship, offset: Vector2) {
+    let pos = ship.pos.plus(offset)
+    let forward = heading(ship.angle)
+    let side = v2(-forward.y, forward.x)
+    let nose = pos.plus(forward.times(SHIP_RADIUS * 1.4))
+    let left = pos.minus(forward.times(SHIP_RADIUS)).plus(side.times(SHIP_RADIUS * 0.9))
+    let right = pos.minus(forward.times(SHIP_RADIUS)).minus(side.times(SHIP_RADIUS * 0.9))
+    // raylib wants the corners counter-clockwise on the screen.
+    rl.draw_triangle(nose, right, left, rgb(235, 240, 255))
+}
+
+fn draw_mine(m: Mine, offset: Vector2) {
+    let pos = m.pos.plus(offset)
+    let red = rgb(255, 80, 90)
+    rl.draw_poly(pos, 8, m.radius, m.spin * 40, rl.fade(red, 0.25))
+    rl.draw_poly(pos, 4, m.radius * 0.7, -m.spin * 90, red)
+    rl.draw_circle_lines(pos, m.radius, red)
+}
+
+fn hud(g: Game) {
+    let white = rgb(235, 240, 255)
+    rl.draw_text("score " + g.score.str(), 20, 16, 24, white)
+    let best = "best " + g.best.str()
+    rl.draw_text(best, WIDTH as i32 - 20 - rl.measure_text(best, 24), 16, 24, grey())
+}
+
+fn centred(text: String, y: f32, size: i32, color: Color) {
+    let width = rl.measure_text(text, size)
+    rl.draw_text(text, (WIDTH as i32 - width) / 2, y as i32, size, color)
+}
+
+fn rgb(r: u8, g: u8, b: u8): Color {
+    return Color { r: r, g: g, b: b, a: 255 }
+}
+
+fn gold(): Color { return rgb(255, 210, 90) }
+fn grey(): Color { return rgb(150, 160, 180) }
+
+// The best score, kept in a file between runs.
+
+fn load_best(): i64 {
+    let Result.Ok(text) = os.read_file("drift.best") else { return 0 }
+    let Option.Some(n) = text.trim().parse_int() else { return 0 }
+    return n
+}
+
+fn save_best(n: i64) {
+    // Losing the best score is not worth stopping the game for.
+    let _ = os.write_file("drift.best", n.str())
+}

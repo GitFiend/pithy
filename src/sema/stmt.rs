@@ -718,11 +718,12 @@ impl<'a> FnCx<'a> {
     }
   }
 
-  /// `match` copies each value a pattern binds and borrows the scrutinee
-  /// for the arms, so they cannot change it. `match mut` makes each binding
-  /// the value itself. An arm that binds one borrows the scrutinee mutably
-  /// and cannot use it in any other way; an arm that binds nothing can, for
-  /// example to assign another variant.
+  /// `match` copies each value a pattern binds, and an arm that binds one
+  /// borrows the scrutinee, so it cannot change it. `match mut` makes each
+  /// binding the value itself. An arm that binds one borrows the scrutinee
+  /// mutably and cannot use it in any other way. Either way, an arm that
+  /// binds nothing holds no borrow and can change the scrutinee, for example
+  /// to assign another variant, or pass the struct it is a field of as `mut`.
   ///
   /// When every arm is a variant whose values are bound to names or `_`,
   /// the `match` is a `switch` on the tag. Otherwise it is a chain: each
@@ -759,13 +760,8 @@ impl<'a> FnCx<'a> {
       .collect();
     self.check_coverage(&coverage, &pi.ty, false, span);
 
-    // Arm bindings borrow the scrutinee, so it may not change inside the arms.
     if is_mut {
       self.check_writable(&pi, scrutinee.span, "mutably borrow");
-    }
-    let freezes = pi.var.is_some() && !is_mut;
-    if freezes {
-      self.frozen.push((pi.path.clone(), "match"));
     }
     let place = self.steady(&pi, is_mut, scrutinee.span, out);
     let kind = if is_mut {
@@ -834,9 +830,14 @@ impl<'a> FnCx<'a> {
       let mut body = Vec::new();
       self.scopes.push(HashMap::new());
       self.pattern_bind(pat, &place, &pi.ty, kind, &mut body);
+      // Arm bindings borrow the scrutinee, so it may not change inside
+      // an arm that has them.
       let locks = is_mut && pi.var.is_some() && pat.binds();
+      let freezes = !is_mut && pi.var.is_some() && pat.binds();
       if locks {
         self.locked.push((pi.path.clone(), "`match mut` arm"));
+      } else if freezes {
+        self.frozen.push((pi.path.clone(), "match"));
       }
       match value.as_deref_mut() {
         Some(target) => self.value_block(&arm.body, target, &mut body),
@@ -844,12 +845,11 @@ impl<'a> FnCx<'a> {
       }
       if locks {
         self.locked.pop();
+      } else if freezes {
+        self.frozen.pop();
       }
       self.scopes.pop();
       tested.push((cond_ir, cond, body));
-    }
-    if freezes {
-      self.frozen.pop();
     }
 
     if flat {
