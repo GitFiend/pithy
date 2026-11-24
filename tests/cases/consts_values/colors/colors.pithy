@@ -1,0 +1,7 @@
+pub struct Color { pub r: u8, pub g: u8, pub b: u8 }
+
+const FULL: u8 = 255
+// A constant of another package is worked out where it is declared, so it
+// can use that package's private names.
+pub const WHITE = Color { r: FULL, g: FULL, b: FULL }
+pub const NAME = "colors"

@@ -144,13 +144,23 @@ const DEBUG = false
 struct Grid { cells: [u8; CELLS] }
 
 let row = [0; WIDTH]
+
+struct Color { r: u8, g: u8, b: u8 }
+
+const WHITE = Color { r: 255, g: 255, b: 255 }
+const DIM = Color { r: WHITE.r / 2, g: 0, b: 0 }
+const SAVE_FILE = NAME + ".save"
+const NAME = "drift"
+const LEVELS: [i64; 3] = [1, 2, 4]
 ```
 
 - A `const` is declared outside any function and is worked out when the program is compiled. Using one costs the same as writing its value.
-- It is an integer, a float or a `bool`. Its type is that of its value, as for `let`, so `WIDTH` above is an `i64`; an annotation gives another.
-- Its value can use numbers, `true` and `false`, other constants, operators and `as`. It cannot call a function or use a variable.
+- It is an integer, a float, a `bool` or a `String`, or a struct, an enum or a fixed array made of these. Its type is that of its value, as for `let`, so `WIDTH` above is an `i64`; an annotation gives another.
+- Its value can use numbers, `true` and `false`, strings, other constants and their fields and elements, operators, `as`, and literals of structs, enum variants and fixed arrays. It cannot call a function or use a variable. A type that holds a `Vec`, a `Map`, a `Shared`, a pointer or a function, or that contains itself, cannot be a constant's.
+- A use of a constant that is not a number or a `bool` builds its value there, from literals, as writing it out would. A `String` constant allocates as a string literal does.
+- A `String` constant can be a pattern, as its text: `QUIT => return`.
 - Constants can use each other in any order. One that is defined in terms of itself is an error.
-- What would trap in a running program is a compile error in a constant: overflow, division by zero, and a conversion that does not fit. A float constant must be finite.
+- What would trap in a running program is a compile error in a constant: overflow, division by zero, an index out of bounds, and a conversion that does not fit. A float constant must be finite.
 - A constant can be used wherever a value can, including the first value of a [global](#globals). It is also the one name that can appear in the length of a fixed array, in a type such as `[u8; CELLS]` and in a literal such as `let row: [u8; WIDTH] = [0; WIDTH]`. A length can be any integer type.
 - A local variable of the same name hides a constant. A constant cannot have the name of a function or a global.
 
@@ -740,8 +750,9 @@ fn main(args: Vec<String>): i32 {
 | `math.floor`, `ceil`, `round`, `trunc`, `abs` | `round` takes halves away from zero |
 | `math.pow(x, y)`, `atan2(y, x)`, `hypot(x, y)`, `min(a, b)`, `max(a, b)` | `min` and `max` give the other value when one is `NaN` |
 | `math.is_nan(x)`, `math.is_finite(x)` | A `bool` |
+| `math.min(a, b)`, `max(a, b)`, `abs(x)` on integers | For every integer type, and `abs` for every signed one. `abs` traps with `integer overflow` on the most negative value, as negating it does |
 
-Each function in `math` takes and returns an `f64`, or an `f32` when its first argument is one. Like float arithmetic, none of them traps: a result out of range is infinite, and one with no answer, such as `math.sqrt(-1.0)`, is `NaN`. Programs are linked with C's maths library, `-lm`.
+Each function in `math` takes and returns an `f64`, or an `f32` when its first argument is one, apart from the integer `min`, `max` and `abs`. Like float arithmetic, none of them traps: a result out of range is infinite, and one with no answer, such as `math.sqrt(-1.0)`, is `NaN`. Programs are linked with C's maths library, `-lm`.
 
 | `import "time"` | Does |
 | --- | --- |
@@ -911,7 +922,7 @@ Inference flows from the context into an expression and never from later code:
 
 ### Not implemented yet
 
-- A `const` that is a `String`, a struct or an array, a `const` inside a function, and a global whose first value is computed.
+- A `const` that is a `Vec` or a `Map`, a `const` inside a function, and a global whose first value is computed.
 - For strings: slices that share the buffer, upper and lower case, and interpolation such as `"{x}"`.
 - A trap inside a function of the standard library, such as `s.slice(a, b)`, names the library's line rather than the caller's.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.

@@ -436,7 +436,7 @@ enum ConstState {
   /// Being worked out: needing it again means it is defined by itself.
   Busy,
   /// Its value, or `None` if an error was reported for it.
-  Done(Option<Operand>),
+  Done(Option<ConstValue>),
 }
 
 pub fn check<'a>(

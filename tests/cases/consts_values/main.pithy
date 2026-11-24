@@ -1,0 +1,62 @@
+// A constant can be a `String`, or a struct, an enum or a fixed array made
+// of numbers, `bool`s and strings. It is worked out when the program is
+// compiled, and each use builds it from literals.
+
+import "app/colors" { Color, WHITE }
+
+enum Shape { Circle(f32), Square(f32), Empty }
+struct Named { name: String, color: Color }
+
+const GREY: Color = Color { r: 128, g: 128, b: 128 }
+const DIM = Color { r: WHITE.r / 2, g: GREY.g, b: 0 }
+const FILE = colors.NAME + ".txt"
+const IS_COLORS = colors.NAME == "colors"
+const UNIT = Shape.Circle(1)
+const NOTHING: Option<i64> = Option.None
+const LEVELS: [i64; 3] = [1, 2, 4]
+const TOP = LEVELS[2] * 10
+const COUNT = LEVELS.len
+const ZEROS: [u8; 4] = [0; 4]
+const PALETTE: [Named; 2] = [Named { name: "white", color: WHITE }, Named { name: "grey", color: GREY }]
+const QUIT = "quit"
+
+// A global can start as one.
+var background: Color = GREY
+
+fn command(word: String): String {
+    return match word {
+        QUIT => "bye"
+        _ => "?"
+    }
+}
+
+fn main() {
+    // A local of the same name as one the constant uses changes nothing.
+    let FULL = 1
+    print(WHITE.r)                  // expect: 255
+    print(DIM.r)                    // expect: 127
+    print(FILE)                     // expect: colors.txt
+    print(IS_COLORS)                // expect: true
+    print(TOP)                      // expect: 40
+    print(COUNT)                    // expect: 3
+    print(ZEROS[3])                 // expect: 0
+    print(PALETTE[1].name)          // expect: grey
+    print(command("quit"))          // expect: bye
+    print(command("stay"))          // expect: ?
+
+    // Each use is a copy, as it would be of a literal.
+    var c = WHITE
+    c.r = 1
+    print(c.r)                      // expect: 1
+    print(WHITE.r)                  // expect: 255
+    background.b = 7
+    print(background.b)             // expect: 7
+    print(GREY.b)                   // expect: 128
+
+    match UNIT {
+        Shape.Circle(r) => print(r) // expect: 1
+        _ => {}
+    }
+    let Option.None = NOTHING else { return }
+    print(FULL)                     // expect: 1
+}

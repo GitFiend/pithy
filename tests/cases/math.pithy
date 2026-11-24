@@ -39,4 +39,11 @@ fn main() {
     print(math.is_finite(math.inf()))       // expect: false
     print(math.is_finite(x))                // expect: true
     print(math.log(0.0) == -math.inf())     // expect: true
+
+    // `min`, `max` and `abs` also exist for every integer type.
+    print(math.min(3, -5))                  // expect: -5
+    print(math.max(3 as u8, 200))           // expect: 200
+    let n: i32 = -7
+    print(math.abs(n))                      // expect: 7
+    print(math.max(2.5, 1))                 // expect: 2.5
 }

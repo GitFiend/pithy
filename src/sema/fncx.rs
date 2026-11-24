@@ -402,19 +402,49 @@ impl<'a> FnCx<'a> {
     }
   }
 
-  /// The value and type of a constant, used at `span`.
-  pub(super) fn const_operand(&mut self, name: &str, span: Span) -> (Operand, Ty) {
+  /// The value of a constant, used at `span`, or `None` if it has an error.
+  pub(super) fn const_value_of(&mut self, name: &str, span: Span) -> Option<ConstValue> {
     let id = self
       .g
       .find(&self.g.const_ids, span, name)
       .expect("a constant");
-    match const_value(self.g, id, span, self.diags) {
-      Some(op) => {
-        let ty = operand_type(&op);
-        (op, ty)
+    const_value(self.g, id, span, self.diags)
+  }
+
+  /// The value and type of a constant, used at `span`. One that is not a
+  /// number or a `bool` is built here from literals, as if its value were
+  /// written out.
+  pub(super) fn const_operand(
+    &mut self,
+    name: &str,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    match self.const_value_of(name, span) {
+      Some(value) => {
+        let ty = value.ty();
+        (self.const_build(&value, span, out), ty)
       }
       None => bad(),
     }
+  }
+
+  fn const_build(&mut self, value: &ConstValue, span: Span, out: &mut Vec<ir::Stmt>) -> Operand {
+    let all = |cx: &mut Self, values: &[ConstValue], out: &mut Vec<ir::Stmt>| {
+      values
+        .iter()
+        .map(|v| cx.const_build(v, span, out))
+        .collect::<Vec<_>>()
+    };
+    let rv = match value {
+      ConstValue::Op(op) => return op.clone(),
+      ConstValue::Str(text) => Rvalue::Str(text.clone()),
+      ConstValue::Struct(_, values) => Rvalue::Struct(all(self, values, out)),
+      ConstValue::Variant(_, idx, values) => Rvalue::Variant(*idx, all(self, values, out)),
+      ConstValue::Array(_, values) => Rvalue::Array(all(self, values, out)),
+      ConstValue::Repeat(_, value, n) => Rvalue::Repeat(self.const_build(value, span, out), *n),
+    };
+    self.temp(out, value.ty(), rv, span)
   }
 
   pub(super) fn err(&mut self, span: Span, msg: impl Into<String>) {

@@ -48,6 +48,34 @@ pub(super) fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
   }
 }
 
+/// The value of a constant: a number or a `bool`, which is an operand, or
+/// a `String`, a struct, an enum or a fixed array built from them, which
+/// each use builds again from literals.
+#[derive(Clone)]
+pub(super) enum ConstValue {
+  Op(Operand),
+  Str(String),
+  /// A struct, an enum's variant or an array, of the type given.
+  Struct(Ty, Vec<ConstValue>),
+  Variant(Ty, usize, Vec<ConstValue>),
+  Array(Ty, Vec<ConstValue>),
+  /// An array of copies of the value, as many as the number.
+  Repeat(Ty, Box<ConstValue>, u64),
+}
+
+impl ConstValue {
+  pub(super) fn ty(&self) -> Ty {
+    match self {
+      ConstValue::Op(op) => operand_type(op),
+      ConstValue::Str(_) => Ty::Str,
+      ConstValue::Struct(ty, _)
+      | ConstValue::Variant(ty, ..)
+      | ConstValue::Array(ty, _)
+      | ConstValue::Repeat(ty, ..) => ty.clone(),
+    }
+  }
+}
+
 /// The value of a constant, worked out the first time it is needed. `span`
 /// is where it is needed.
 pub(super) fn const_value(
@@ -55,7 +83,7 @@ pub(super) fn const_value(
   id: usize,
   span: Span,
   diags: &mut Vec<Diag>,
-) -> Option<Operand> {
+) -> Option<ConstValue> {
   let d = g.const_decls[id];
   let state = g.consts.borrow()[id].clone();
   match state {
@@ -69,16 +97,9 @@ pub(super) fn const_value(
   }
   g.consts.borrow_mut()[id] = ConstState::Busy;
   let want = d.ty.as_ref().map(|t| resolve_type(g, &[], t, diags));
-  let value = match (&want, &d.ty) {
-    (Some(Ty::Error), _) => None,
-    (Some(ty), Some(written)) if !ty.is_numeric() && *ty != Ty::Bool => {
-      diags.push(Diag::new(
-        written.span(),
-        "a constant is a number or a `bool`",
-      ));
-      None
-    }
-    _ => const_eval(g, &d.init, want.as_ref(), true, diags).map(|(op, _)| op),
+  let value = match &want {
+    Some(Ty::Error) => None,
+    _ => const_eval_value(g, &d.init, want.as_ref(), true, diags),
   };
   g.consts.borrow_mut()[id] = ConstState::Done(value.clone());
   value
@@ -105,10 +126,8 @@ pub(super) fn const_len(g: &Globals, e: &Expr, diags: &mut Vec<Diag>) -> Option<
   }
 }
 
-/// Works an expression out while the program is compiled. It is checked
-/// and lowered like any other, so it has the type and the value it would
-/// have in a function, and then the few statements it lowers to are run
-/// here. With `exact`, the hint is the type it must have.
+/// Works a number or a `bool` out while the program is compiled, as
+/// `const_eval_value` does.
 pub(super) fn const_eval(
   g: &Globals,
   e: &Expr,
@@ -116,10 +135,37 @@ pub(super) fn const_eval(
   exact: bool,
   diags: &mut Vec<Diag>,
 ) -> Option<(Operand, Ty)> {
+  match const_eval_value(g, e, hint, exact, diags)? {
+    ConstValue::Op(op) => {
+      let ty = operand_type(&op);
+      Some((op, ty))
+    }
+    other => {
+      let msg = format!(
+        "a number is needed here, found `{}`",
+        g.tt.name(&other.ty())
+      );
+      diags.push(Diag::new(e.span, msg));
+      None
+    }
+  }
+}
+
+/// Works an expression out while the program is compiled. It is checked
+/// and lowered like any other, so it has the type and the value it would
+/// have in a function, and then the few statements it lowers to are run
+/// here. With `exact`, the hint is the type it must have.
+pub(super) fn const_eval_value(
+  g: &Globals,
+  e: &Expr,
+  hint: Option<&Ty>,
+  exact: bool,
+  diags: &mut Vec<Diag>,
+) -> Option<ConstValue> {
   if let Err(span) = const_form(g, e) {
     diags.push(Diag::new(
             span,
-            "this must be known when the program is compiled: it can use numbers, `true` and `false`, constants, operators and `as`",
+            "this must be known when the program is compiled: it can use numbers, `true` and `false`, strings, constants, operators, `as`, and structs, enums and fixed arrays of these",
         ));
     return None;
   }
@@ -134,9 +180,14 @@ pub(super) fn const_eval(
   if cx.diags.len() > errors || ty == Ty::Error {
     return None;
   }
+  if let Some(why) = const_type_problem(g, &ty) {
+    cx.err(e.span, format!("a constant cannot hold {why}"));
+    return None;
+  }
   let mut env = HashMap::new();
-  match const_run(&body, &mut env).and_then(|()| const_get(&op, &env)) {
-    Ok(value) => Some((value, ty)),
+  let locals = &cx.locals;
+  match const_run(&body, locals, &mut env).and_then(|()| const_get(&op, &env)) {
+    Ok(value) => Some(value),
     Err(why) => {
       diags.push(Diag::new(e.span, format!("{why} in a constant")));
       None
@@ -144,16 +195,58 @@ pub(super) fn const_eval(
   }
 }
 
+/// What makes a type one no constant can have: a heap buffer other than a
+/// `String`'s, a pointer, a function, or a part that is the type itself.
+/// `None` for a type a constant can have.
+fn const_type_problem(g: &Globals, ty: &Ty) -> Option<String> {
+  match ty {
+    Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => None,
+    Ty::Array(elem, _) => const_type_problem(g, elem),
+    Ty::Struct(..) | Ty::Enum(..) => {
+      let members = g.tt.members(ty);
+      // A field through which a type reaches itself is kept in a box.
+      if members.iter().any(|t| matches!(t, Ty::Rc(_))) {
+        return Some(format!("`{}`, which contains itself", g.tt.name(ty)));
+      }
+      members.iter().find_map(|t| const_type_problem(g, t))
+    }
+    other => Some(format!("a `{}`", g.tt.name(other))),
+  }
+}
+
 /// Whether an expression is one that can be worked out here. On failure,
 /// gives the part that is not.
 pub(super) fn const_form(g: &Globals, e: &Expr) -> Result<(), Span> {
+  let is_enum = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if matches!(g.find(&g.types, e.span, n), Some(TypeDef::Enum(_))));
   match &e.kind {
-    ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Float(_) | ExprKind::Bool(_) => Ok(()),
+    ExprKind::Int(_)
+    | ExprKind::Char(_)
+    | ExprKind::Float(_)
+    | ExprKind::Bool(_)
+    | ExprKind::Str(_) => Ok(()),
     ExprKind::Name(n) if g.find(&g.const_ids, e.span, n).is_some() => Ok(()),
     ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => const_form(g, a),
     ExprKind::Binary(_, a, b) => {
       const_form(g, a)?;
       const_form(g, b)
+    }
+    ExprKind::ArrayRepeat(a, n) => {
+      const_form(g, a)?;
+      const_form(g, n)
+    }
+    ExprKind::ArrayLit(items) => items.iter().try_for_each(|item| const_form(g, item)),
+    ExprKind::StructLit { fields, .. } => fields
+      .iter()
+      .try_for_each(|(_, value)| const_form(g, value)),
+    ExprKind::Field(base, _) if is_enum(base) => Ok(()),
+    ExprKind::MethodCall { recv, args, .. } if is_enum(recv) => {
+      args.iter().try_for_each(|arg| const_form(g, &arg.expr))
+    }
+    // A part of another constant, such as `WHITE.r` or `LEVELS[2]`.
+    ExprKind::Field(base, _) => const_form(g, base),
+    ExprKind::Index(base, index, None) => {
+      const_form(g, base)?;
+      const_form(g, index)
     }
     _ => Err(e.span),
   }
@@ -168,34 +261,57 @@ pub(super) fn operand_type(op: &Operand) -> Ty {
   }
 }
 
-pub(super) type ConstEnv = HashMap<LocalId, Operand>;
+pub(super) type ConstEnv = HashMap<LocalId, ConstValue>;
 
 pub(super) const NOT_CONST: &str = "something that only a running program can do";
 
-pub(super) fn const_get(op: &Operand, env: &ConstEnv) -> Result<Operand, &'static str> {
+pub(super) fn const_get(op: &Operand, env: &ConstEnv) -> Result<ConstValue, &'static str> {
   match op {
     Operand::Local(id) => env.get(id).cloned().ok_or(NOT_CONST),
-    other => Ok(other.clone()),
+    other => Ok(ConstValue::Op(other.clone())),
   }
 }
 
-/// Runs the statements of a constant expression. What would trap in a
-/// running program is an error here, named as the trap is.
-pub(super) fn const_run(stmts: &[ir::Stmt], env: &mut ConstEnv) -> Result<(), &'static str> {
+/// The value of an operand that must be a number or a `bool`.
+fn const_scalar(op: &Operand, env: &ConstEnv) -> Result<Operand, &'static str> {
+  match const_get(op, env)? {
+    ConstValue::Op(op) => Ok(op),
+    _ => Err(NOT_CONST),
+  }
+}
+
+/// Runs the statements of a constant expression, whose locals are
+/// `locals`. What would trap in a running program is an error here, named
+/// as the trap is.
+pub(super) fn const_run(
+  stmts: &[ir::Stmt],
+  locals: &[ir::Local],
+  env: &mut ConstEnv,
+) -> Result<(), &'static str> {
   for stmt in stmts {
     match &stmt.kind {
       ir::StmtKind::Let(id, rv) => {
-        let value = const_rvalue(rv, env)?;
+        let value = const_rvalue(rv, &locals[*id].ty, env)?;
         env.insert(*id, value);
       }
       ir::StmtKind::Assign(place, op) if place.proj.is_empty() => {
         let value = const_get(op, env)?;
         env.insert(place.local, value);
       }
+      // `+` on strings lowers to this.
+      ir::StmtKind::Append(place, op) if place.proj.is_empty() => {
+        let (Some(ConstValue::Str(left)), ConstValue::Str(right)) =
+          (env.get(&place.local), const_get(op, env)?)
+        else {
+          return Err(NOT_CONST);
+        };
+        let joined = ConstValue::Str(format!("{left}{right}"));
+        env.insert(place.local, joined);
+      }
       // `&&` and `||` lower to this.
-      ir::StmtKind::If(cond, then, els) => match const_get(cond, env)? {
-        Operand::Bool(true) => const_run(then, env)?,
-        Operand::Bool(false) => const_run(els, env)?,
+      ir::StmtKind::If(cond, then, els) => match const_scalar(cond, env)? {
+        Operand::Bool(true) => const_run(then, locals, env)?,
+        Operand::Bool(false) => const_run(els, locals, env)?,
         _ => return Err(NOT_CONST),
       },
       _ => return Err(NOT_CONST),
@@ -241,9 +357,65 @@ pub(super) fn wrap_int(v: i128, t: IntTy) -> i128 {
   }
 }
 
-pub(super) fn const_rvalue(rv: &Rvalue, env: &ConstEnv) -> Result<Operand, &'static str> {
+/// The value of an rvalue of type `ty`.
+pub(super) fn const_rvalue(
+  rv: &Rvalue,
+  ty: &Ty,
+  env: &ConstEnv,
+) -> Result<ConstValue, &'static str> {
+  let all = |ops: &[Operand]| -> Result<Vec<ConstValue>, &'static str> {
+    ops.iter().map(|op| const_get(op, env)).collect()
+  };
+  Ok(match rv {
+    Rvalue::Use(op) => const_get(op, env)?,
+    Rvalue::Str(text) => ConstValue::Str(text.clone()),
+    Rvalue::Struct(ops) => ConstValue::Struct(ty.clone(), all(ops)?),
+    Rvalue::Variant(idx, ops) => ConstValue::Variant(ty.clone(), *idx, all(ops)?),
+    Rvalue::Array(ops) => ConstValue::Array(ty.clone(), all(ops)?),
+    Rvalue::Repeat(op, n) => ConstValue::Repeat(ty.clone(), Box::new(const_get(op, env)?), *n),
+    Rvalue::Read(place) => {
+      let mut value = env.get(&place.local).ok_or(NOT_CONST)?;
+      for step in &place.proj {
+        value = match (step, value) {
+          (Proj::Field(i), ConstValue::Struct(_, fields)) => &fields[*i],
+          (Proj::Index(i), ConstValue::Array(_, items)) => {
+            let i = const_index(i, items.len() as u64, env)?;
+            &items[i as usize]
+          }
+          (Proj::Index(i), ConstValue::Repeat(_, item, n)) => {
+            const_index(i, *n, env)?;
+            item
+          }
+          _ => return Err(NOT_CONST),
+        };
+      }
+      value.clone()
+    }
+    Rvalue::Bin(op @ (BinOp::Eq | BinOp::Ne), a, b, Ty::Str) => {
+      match (const_get(a, env)?, const_get(b, env)?) {
+        (ConstValue::Str(a), ConstValue::Str(b)) => {
+          ConstValue::Op(Operand::Bool((a == b) == (*op == BinOp::Eq)))
+        }
+        _ => return Err(NOT_CONST),
+      }
+    }
+    _ => ConstValue::Op(const_scalar_rvalue(rv, env)?),
+  })
+}
+
+/// An index into an array of `len` elements.
+fn const_index(i: &Operand, len: u64, env: &ConstEnv) -> Result<u64, &'static str> {
+  match const_scalar(i, env)? {
+    Operand::Int(i, _) if (0..len as i128).contains(&i) => Ok(i as u64),
+    Operand::Int(..) => Err("index out of bounds"),
+    _ => Err(NOT_CONST),
+  }
+}
+
+fn const_scalar_rvalue(rv: &Rvalue, env: &ConstEnv) -> Result<Operand, &'static str> {
   let overflow = "integer overflow";
   let range = "conversion out of range";
+  let const_get = const_scalar;
   Ok(match rv {
     Rvalue::Use(op) => const_get(op, env)?,
     Rvalue::Not(op) => match const_get(op, env)? {

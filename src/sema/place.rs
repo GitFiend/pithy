@@ -280,7 +280,7 @@ impl<'a> FnCx<'a> {
             return self.global_place(id, e.span, out);
           }
           if g.find(&g.const_ids, e.span, n).is_some() {
-            let (op, ty) = self.const_operand(n, e.span);
+            let (op, ty) = self.const_operand(n, e.span, out);
             let mut pi = self.temp_place(op, ty, e.span, out)?;
             pi.var = Some((VarKind::Const, n.clone()));
             return Some(pi);

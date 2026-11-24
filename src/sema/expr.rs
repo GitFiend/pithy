@@ -79,7 +79,7 @@ impl<'a> FnCx<'a> {
       ExprKind::Name(n)
         if !self.visible(n) && self.g.find(&self.g.const_ids, e.span, n).is_some() =>
       {
-        self.const_operand(n, e.span)
+        self.const_operand(n, e.span, out)
       }
       ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
         let Some(pi) = self.lower_place(e, false, out) else {

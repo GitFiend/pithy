@@ -4,6 +4,8 @@
 // first argument: `math.sqrt(2.0)` is an `f64`, and `math.sqrt(x)` is an
 // `f32` when `x` is. Like the arithmetic operators on floats, none of them
 // traps: what is out of range gives `inf` or `NaN`.
+//
+// `min`, `max` and `abs` also exist for every integer type, at the end.
 
 pub const PI: f64 = 3.141592653589793
 pub const TAU: f64 = 6.283185307179586
@@ -161,3 +163,29 @@ pub extern fn is_nan(x: f32): bool
 pub extern fn is_finite(x: f64): bool
 @name("pithy_math_is_finitef")
 pub extern fn is_finite(x: f32): bool
+
+// The lesser and the greater of two integers, and the size of a signed one.
+// `abs` traps on the most negative value, whose size its type cannot hold,
+// as negating it does.
+pub fn min(a: i8, b: i8): i8 { return if b < a { b } else { a } }
+pub fn min(a: i16, b: i16): i16 { return if b < a { b } else { a } }
+pub fn min(a: i32, b: i32): i32 { return if b < a { b } else { a } }
+pub fn min(a: i64, b: i64): i64 { return if b < a { b } else { a } }
+pub fn min(a: u8, b: u8): u8 { return if b < a { b } else { a } }
+pub fn min(a: u16, b: u16): u16 { return if b < a { b } else { a } }
+pub fn min(a: u32, b: u32): u32 { return if b < a { b } else { a } }
+pub fn min(a: u64, b: u64): u64 { return if b < a { b } else { a } }
+pub fn min(a: usize, b: usize): usize { return if b < a { b } else { a } }
+pub fn max(a: i8, b: i8): i8 { return if b > a { b } else { a } }
+pub fn max(a: i16, b: i16): i16 { return if b > a { b } else { a } }
+pub fn max(a: i32, b: i32): i32 { return if b > a { b } else { a } }
+pub fn max(a: i64, b: i64): i64 { return if b > a { b } else { a } }
+pub fn max(a: u8, b: u8): u8 { return if b > a { b } else { a } }
+pub fn max(a: u16, b: u16): u16 { return if b > a { b } else { a } }
+pub fn max(a: u32, b: u32): u32 { return if b > a { b } else { a } }
+pub fn max(a: u64, b: u64): u64 { return if b > a { b } else { a } }
+pub fn max(a: usize, b: usize): usize { return if b > a { b } else { a } }
+pub fn abs(x: i8): i8 { return if x < 0 { -x } else { x } }
+pub fn abs(x: i16): i16 { return if x < 0 { -x } else { x } }
+pub fn abs(x: i32): i32 { return if x < 0 { -x } else { x } }
+pub fn abs(x: i64): i64 { return if x < 0 { -x } else { x } }

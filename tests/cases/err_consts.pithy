@@ -9,7 +9,7 @@ const taken = 3                     // error: `taken` is already a function
 var A: i64 = 0                      // error: 9:5: error: `A` is already defined
 const B = seven()                   // error: this must be known when the program is compiled
 const C = counter + 1               // error: 11:11: error: this must be known when the program is compiled
-const D = "text"                    // error: 12:11: error: this must be known when the program is compiled
+const D = [1, 2]                    // error: 12:11: error: a constant cannot hold a `Vec<i64>`
 const E = E + 1                     // error: constant `E` is defined in terms of itself
 const F = G
 const G = F                         // error: constant `F` is defined in terms of itself
@@ -19,7 +19,7 @@ const J = 1 / (A - 1)               // error: division by zero in a constant
 const K = 300 as u8                 // error: conversion out of range in a constant
 const L = 1.0 / 0.0                 // error: a result that is not a finite number in a constant
 const M: i64 = 1.5                  // error: expected `i64`, found `f64`
-const N: String = 1                 // error: a constant is a number or a `bool`
+const N: String = 1                 // error: 22:19: error: expected `String`
 const O = 9223372036854775807 + A   // error: 23:11: error: integer overflow in a constant
 const P = 1e300 as i64              // error: 24:11: error: conversion out of range in a constant
 const Q = A + 1.5                   // error: `+` needs operands of the same type
@@ -37,3 +37,14 @@ fn main() {
     let a: [i64; 2] = [0; n]        // error: 37:27: error: this must be known when the program is compiled
     let b: u64 = A                // error: expected `u64`, found `i64`
 }
+
+struct Node { value: i64, next: Option<Node> }
+struct Holder { items: Vec<i64> }
+
+const W: Map<i64, i64> = []         // error: a constant cannot hold a `Map<i64, i64>`
+const X = Node { value: 1, next: Option.None }  // error: a constant cannot hold `Node`, which contains itself
+const Y = Holder { items: [] }      // error: a constant cannot hold a `Vec<i64>`
+const LEVELS: [i64; 2] = [1, 2]
+const Z = LEVELS[2]                 // error: index out of bounds in a constant
+const AA = "count: " + A            // error: `+` needs operands of the same type
+const AC: [u8; LEVELS] = [0; 2]     // error: a number is needed here, found `[i64; 2]`

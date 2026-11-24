@@ -30,6 +30,17 @@ const MAX_SPARKS = 3
 const FIRST_MINES = 4
 const MINE_EVERY: f32 = 6        // seconds between new mines
 
+const BEST_FILE = "drift.best"
+
+const BACKGROUND = Color { r: 12, g: 14, b: 24, a: 255 }
+const WHITE = Color { r: 235, g: 240, b: 255, a: 255 }
+const GREY = Color { r: 150, g: 160, b: 180, a: 255 }
+const GOLD = Color { r: 255, g: 210, b: 90, a: 255 }
+const RED = Color { r: 255, g: 80, b: 90, a: 255 }
+const FLAME = Color { r: 255, g: 120, b: 80, a: 255 }
+const EMBER = Color { r: 255, g: 230, b: 160, a: 255 }
+const EXHAUST = Color { r: 120, g: 200, b: 255, a: 255 }
+
 struct Ship {
     pos: Vector2
     vel: Vector2
@@ -229,7 +240,7 @@ fn play(mut g: Game, input: Input, dt: f32) {
     while i < g.sparks.len {
         let s = g.sparks[i]
         if s.pos.minus(g.ship.pos).length() < SHIP_RADIUS + SPARK_RADIUS {
-            burst(mut g.particles, s.pos, gold(), 28, 160)
+            burst(mut g.particles, s.pos, GOLD, 28, 160)
             g.score += 1
             g.sparks[i] = new_spark(g.ship.pos)
         }
@@ -300,14 +311,12 @@ fn autopilot(g: Game): Input {
 }
 
 fn crash(mut g: Game) {
-    burst(mut g.particles, g.ship.pos, rgb(255, 120, 80), 90, 320)
-    burst(mut g.particles, g.ship.pos, rgb(255, 230, 160), 40, 180)
+    burst(mut g.particles, g.ship.pos, FLAME, 90, 320)
+    burst(mut g.particles, g.ship.pos, EMBER, 40, 180)
     g.shake = 1
     g.phase = Phase.Over
     g.clock = 0
-    if g.score > g.best {
-        g.best = g.score
-    }
+    g.best = math.max(g.best, g.score)
 }
 
 // A mine at an edge of the screen, well away from `avoid`, drifting inwards.
@@ -382,14 +391,14 @@ fn exhaust(mut ps: Vec<Particle>, ship: Ship) {
         life: life
         max_life: life
         size: random(1.5, 3)
-        color: rgb(120, 200, 255)
+        color: EXHAUST
     })
 }
 
 // Drawing
 
 fn draw(g: Game) {
-    rl.clear_background(rgb(12, 14, 24))
+    rl.clear_background(BACKGROUND)
     // The screen shakes after a crash by moving everything drawn.
     let offset = match g.shake > 0 {
         true => v2(random(-1, 1), random(-1, 1)).times(g.shake * 8)
@@ -403,17 +412,17 @@ fn draw(g: Game) {
     for s of g.sparks {
         let pulse = 1 + 0.25 * math.sin(s.age * 6)
         let pos = s.pos.plus(offset)
-        rl.draw_circle(pos, SPARK_RADIUS * 2.2 * pulse, rl.fade(gold(), 0.12))
-        rl.draw_circle(pos, SPARK_RADIUS * pulse, gold())
+        rl.draw_circle(pos, SPARK_RADIUS * 2.2 * pulse, rl.fade(GOLD, 0.12))
+        rl.draw_circle(pos, SPARK_RADIUS * pulse, GOLD)
     }
     for m of g.mines {
         draw_mine(m, offset)
     }
     match g.phase {
         Phase.Title => {
-            centred("DRIFT", HEIGHT / 2 - 90, 72, rgb(235, 240, 255))
-            centred("collect the sparks, avoid the mines", HEIGHT / 2, 22, grey())
-            centred("arrows or WASD to fly, enter to start", HEIGHT / 2 + 34, 22, grey())
+            centred("DRIFT", HEIGHT / 2 - 90, 72, WHITE)
+            centred("collect the sparks, avoid the mines", HEIGHT / 2, 22, GREY)
+            centred("arrows or WASD to fly, enter to start", HEIGHT / 2 + 34, 22, GREY)
         }
         Phase.Playing => {
             draw_ship(g.ship, offset)
@@ -421,10 +430,10 @@ fn draw(g: Game) {
         }
         Phase.Over => {
             hud(g)
-            centred("CRASHED", HEIGHT / 2 - 60, 56, rgb(255, 120, 80))
-            centred("score " + g.score.str() + "   best " + g.best.str(), HEIGHT / 2 + 10, 26, grey())
+            centred("CRASHED", HEIGHT / 2 - 60, 56, FLAME)
+            centred("score " + g.score.str() + "   best " + g.best.str(), HEIGHT / 2 + 10, 26, GREY)
             if g.clock > 0.75 {
-                centred("enter to fly again", HEIGHT / 2 + 50, 22, grey())
+                centred("enter to fly again", HEIGHT / 2 + 50, 22, GREY)
             }
         }
     }
@@ -438,22 +447,20 @@ fn draw_ship(ship: Ship, offset: Vector2) {
     let left = pos.minus(forward.times(SHIP_RADIUS)).plus(side.times(SHIP_RADIUS * 0.9))
     let right = pos.minus(forward.times(SHIP_RADIUS)).minus(side.times(SHIP_RADIUS * 0.9))
     // raylib wants the corners counter-clockwise on the screen.
-    rl.draw_triangle(nose, right, left, rgb(235, 240, 255))
+    rl.draw_triangle(nose, right, left, WHITE)
 }
 
 fn draw_mine(m: Mine, offset: Vector2) {
     let pos = m.pos.plus(offset)
-    let red = rgb(255, 80, 90)
-    rl.draw_poly(pos, 8, m.radius, m.spin * 40, rl.fade(red, 0.25))
-    rl.draw_poly(pos, 4, m.radius * 0.7, -m.spin * 90, red)
-    rl.draw_circle_lines(pos, m.radius, red)
+    rl.draw_poly(pos, 8, m.radius, m.spin * 40, rl.fade(RED, 0.25))
+    rl.draw_poly(pos, 4, m.radius * 0.7, -m.spin * 90, RED)
+    rl.draw_circle_lines(pos, m.radius, RED)
 }
 
 fn hud(g: Game) {
-    let white = rgb(235, 240, 255)
-    rl.draw_text("score " + g.score.str(), 20, 16, 24, white)
+    rl.draw_text("score " + g.score.str(), 20, 16, 24, WHITE)
     let best = "best " + g.best.str()
-    rl.draw_text(best, WIDTH as i32 - 20 - rl.measure_text(best, 24), 16, 24, grey())
+    rl.draw_text(best, WIDTH as i32 - 20 - rl.measure_text(best, 24), 16, 24, GREY)
 }
 
 fn centred(text: String, y: f32, size: i32, color: Color) {
@@ -461,22 +468,16 @@ fn centred(text: String, y: f32, size: i32, color: Color) {
     rl.draw_text(text, (WIDTH as i32 - width) / 2, y as i32, size, color)
 }
 
-fn rgb(r: u8, g: u8, b: u8): Color {
-    return Color { r: r, g: g, b: b, a: 255 }
-}
-
-fn gold(): Color { return rgb(255, 210, 90) }
-fn grey(): Color { return rgb(150, 160, 180) }
 
 // The best score, kept in a file between runs.
 
 fn load_best(): i64 {
-    let Result.Ok(text) = os.read_file("drift.best") else { return 0 }
+    let Result.Ok(text) = os.read_file(BEST_FILE) else { return 0 }
     let Option.Some(n) = text.trim().parse_int() else { return 0 }
     return n
 }
 
 fn save_best(n: i64) {
     // Losing the best score is not worth stopping the game for.
-    let _ = os.write_file("drift.best", n.str())
+    let _ = os.write_file(BEST_FILE, n.str())
 }

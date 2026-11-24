@@ -315,6 +315,18 @@ impl<'a> FnCx<'a> {
       }
       return Some(Lit::Str(text.clone()));
     }
+    // A `String` constant is matched as its text.
+    if let ExprKind::Name(n) = &e.kind
+      && *ty == Ty::Str
+    {
+      return match self.const_value_of(n, e.span)? {
+        ConstValue::Str(text) => Some(Lit::Str(text)),
+        other => {
+          self.expect(&other.ty(), ty, e.span);
+          None
+        }
+      };
+    }
     // Numbers, `true`, `false` and constants are values with no code.
     let mut none = Vec::new();
     let (op, got) = self.expr(e, Some(ty), &mut none);
