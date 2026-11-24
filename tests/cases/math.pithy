@@ -5,7 +5,8 @@ const HALF_PI: f32 = (math.PI / 2) as f32
 fn main() {
     print(math.sqrt(16.0))                  // expect: 4
     print(math.pow(2.0, 10.0))              // expect: 1024
-    print(math.cbrt(27.0))                  // expect: 3
+    // C libraries differ in the last digits of `cbrt`, even on a perfect cube.
+    print(math.abs(math.cbrt(27.0) - 3.0) < 0.000000000001)  // expect: true
     print(math.abs(-2.5))                   // expect: 2.5
     print(math.floor(-1.5))                 // expect: -2
     print(math.ceil(-1.5))                  // expect: -1
