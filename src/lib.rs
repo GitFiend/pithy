@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod cgen;
 pub mod diag;
+pub mod doc;
 pub mod ir;
 pub mod lexer;
 pub mod link;
@@ -156,7 +157,7 @@ pub fn compile(program: &str, packages: &[Package]) -> Result<String, String> {
         .iter()
         .map(move |f| (f.name.as_str(), f.text.as_str(), i + 1))
     }));
-  let mut items = Vec::new();
+  let mut program_module = ast::Module::default();
   let mut diags = Vec::new();
   for (name, text, pkg) in all {
     let base = sm.add(name, text);
@@ -224,14 +225,14 @@ pub fn compile(program: &str, packages: &[Package]) -> Result<String, String> {
       }
     }
     pkgs.files.push(scope);
-    items.append(&mut module.items);
+    program_module.items.append(&mut module.items);
+    program_module.spans.append(&mut module.spans);
   }
   if !diags.is_empty() {
     return Err(render(&sm, diags));
   }
-  let module = ast::Module { items };
 
-  let program_ir = sema::check(&module, &sm, &pkgs).map_err(|d| render(&sm, d))?;
+  let program_ir = sema::check(&program_module, &sm, &pkgs).map_err(|d| render(&sm, d))?;
   let mut program_ir = mono::monomorphize(program_ir).map_err(|d| render(&sm, vec![d]))?;
   own::insert(&mut program_ir);
   let names: Vec<&str> = sm.names().collect();
@@ -251,18 +252,8 @@ pub const MOD_FILE: &str = "pithy.mod";
 /// line makes `game/geom` the directory `geom` next to it. Packages may
 /// import each other in a cycle.
 pub fn load(input: &Path) -> Result<Vec<Package>, String> {
-  let dir = if input.is_dir() {
-    input.to_path_buf()
-  } else {
-    input
-      .parent()
-      .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-  };
+  let dir = dir_of(input);
   let root = find_module(&dir)?;
-  let main_path = match (&root, input.is_dir()) {
-    (Some((root_dir, module)), true) => package_path(root_dir, module, input),
-    _ => String::new(),
-  };
   if let Some((_, module)) = &root
     && is_std(module.split('/').next().unwrap_or(""))
   {
@@ -270,7 +261,7 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
       "the module `{module}` has the name of a package of the standard library; choose another in {MOD_FILE}"
     ));
   }
-  let mut packages = vec![Package::read(main_path, input)?];
+  let mut packages = vec![Package::read(import_path(&root, input), input)?];
   let mut next = 0;
   while next < packages.len() {
     let imports: Vec<(String, String)> = packages[next]
@@ -316,6 +307,32 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
     next += 1;
   }
   Ok(packages)
+}
+
+/// Reads the package that `input`, a file or a directory, is, and none of
+/// the packages it imports.
+fn load_one(input: &Path) -> Result<Package, String> {
+  let root = find_module(&dir_of(input))?;
+  Package::read(import_path(&root, input), input)
+}
+
+/// The directory of a program given as a file or a directory.
+fn dir_of(input: &Path) -> PathBuf {
+  if input.is_dir() {
+    return input.to_path_buf();
+  }
+  input
+    .parent()
+    .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+/// The path other packages import `input` by, given what `find_module` says
+/// of it. Empty when there is none, as for a single file.
+fn import_path(root: &Option<(PathBuf, String)>, input: &Path) -> String {
+  match (root, input.is_dir()) {
+    (Some((root_dir, module)), true) => package_path(root_dir, module, input),
+    _ => String::new(),
+  }
 }
 
 /// The directory holding `pithy.mod` in `dir` or above, and the module name

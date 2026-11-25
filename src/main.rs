@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
@@ -13,6 +14,7 @@ commands:
   build     compile to an executable
   run       compile, then run the program
   emit-c    print the generated C
+  doc       print documentation: `pithy doc` says of what
 
 C inputs, for `build` and `run`: C sources, objects and libraries
 (.c, .o, .a, .so, .dylib) to compile and link with the program.
@@ -68,6 +70,17 @@ fn run() -> Result<ExitCode, String> {
       _ if is_c_input(&arg) => link.push(arg),
       _ => return Err(format!("unexpected argument `{arg}`\n\n{USAGE}")),
     }
+  }
+  if command.as_deref() == Some("doc") {
+    if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
+      return Err(format!(
+        "`doc` takes one thing to describe and no options\n\n{USAGE}"
+      ));
+    }
+    let text = pithy::doc::doc(input.as_deref().and_then(Path::to_str))?;
+    // A reader such as `head` may close the pipe early.
+    let _ = std::io::stdout().write_all(text.as_bytes());
+    return Ok(ExitCode::SUCCESS);
   }
   let (Some(command), Some(input)) = (command, input) else {
     return Err(USAGE.to_string());

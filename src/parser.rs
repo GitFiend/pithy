@@ -28,6 +28,7 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
     imports: Vec::new(),
   };
   let mut items = Vec::new();
+  let mut spans = Vec::new();
   let mut diags = Vec::new();
   // Imports come first, so that the names of the packages are known when
   // the rest is parsed. `link` lines go among them; `load` reads them, and
@@ -47,6 +48,7 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
     if *p.peek() != Tok::Import {
       break;
     }
+    let start = p.span();
     match p.import() {
       Ok(import) => {
         if p.imports.contains(&import.name.name) {
@@ -71,6 +73,7 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
           }
           named.push(local.name.clone());
         }
+        spans.push(p.span_from(start));
         items.push(Item::Import(import));
       }
       Err(d) => {
@@ -94,6 +97,7 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
       break;
     }
     let start = p.pos;
+    let start_span = p.span();
     if *p.peek() == Tok::Import {
       diags.push(Diag::new(
         p.span(),
@@ -112,7 +116,10 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
       continue;
     }
     match p.item() {
-      Ok(item) => items.push(item),
+      Ok(item) => {
+        spans.push(p.span_from(start_span));
+        items.push(item);
+      }
       Err(d) => {
         diags.push(d);
         if p.pos == start {
@@ -137,7 +144,7 @@ fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
       }
     }
   }
-  (Module { items }, diags)
+  (Module { items, spans }, diags)
 }
 
 struct Parser {
@@ -401,16 +408,19 @@ impl Parser {
         let mut fields = Vec::new();
         let mut field_aligns = Vec::new();
         let mut field_pubs = Vec::new();
+        let mut field_spans = Vec::new();
         loop {
           self.skip_separators();
           if self.eat(&Tok::RBrace) {
             break;
           }
+          let field_start = self.span();
           let mut field_attrs = self.attrs()?;
           field_pubs.push(self.eat(&Tok::Pub));
           let field = self.ident("a field name")?;
           self.expect(Tok::Colon)?;
           fields.push((field, self.type_expr()?));
+          field_spans.push(self.span_from(field_start));
           field_aligns.push(take_align(&mut field_attrs)?);
           no_attrs(&field_attrs, "a field")?;
         }
@@ -420,6 +430,7 @@ impl Parser {
           type_params,
           fields,
           field_pubs,
+          field_spans,
           field_aligns,
           packed,
           align,

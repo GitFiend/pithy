@@ -29,9 +29,12 @@ impl TypeExpr {
   }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Module {
   pub items: Vec<Item>,
+  /// The source each item covers, attributes included, in the order of
+  /// `items`.
+  pub spans: Vec<Span>,
 }
 
 #[derive(Debug)]
@@ -125,6 +128,9 @@ pub struct StructDecl {
   pub fields: Vec<(Ident, TypeExpr)>,
   /// Whether each field is `pub`, in the order of `fields`.
   pub field_pubs: Vec<bool>,
+  /// The source each field covers, attributes included, in the order of
+  /// `fields`.
+  pub field_spans: Vec<Span>,
   /// The `@align(n)` of each field, in the order of `fields`.
   pub field_aligns: Vec<Option<Align>>,
   /// `@packed`: no padding between fields.

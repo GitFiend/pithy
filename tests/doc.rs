@@ -1,0 +1,236 @@
+//! What `pithy doc` prints.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn doc(target: &str) -> String {
+  pithy::doc::doc(Some(target)).unwrap()
+}
+
+fn doc_err(target: &str) -> String {
+  pithy::doc::doc(Some(target)).unwrap_err()
+}
+
+/// Writes the files of a project, and returns its directory.
+fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
+  let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+    .join("doc")
+    .join(name);
+  let _ = fs::remove_dir_all(&dir);
+  for (path, text) in files {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+  }
+  dir
+}
+
+#[test]
+fn index_lists_every_package() {
+  let index = pithy::doc::doc(None).unwrap();
+  let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/std");
+  let packages: Vec<String> = fs::read_dir(std)
+    .unwrap()
+    .map(|e| e.unwrap().path())
+    .filter(|p| p.is_dir())
+    .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+    .collect();
+  assert!(!packages.is_empty());
+  for name in packages.iter().map(String::as_str).chain(["prelude"]) {
+    let row = index
+      .lines()
+      .find(|l| l.split_whitespace().next() == Some(name))
+      .unwrap_or_else(|| panic!("no `{name}` in:\n{index}"));
+    assert!(row.split_whitespace().count() > 1, "no summary in {row:?}");
+    assert!(doc(name).contains("fn "), "{name}");
+  }
+}
+
+#[test]
+fn language_is_the_guide_and_the_tour() {
+  let text = doc("language");
+  assert!(text.starts_with("# The Pithy language\n"));
+  assert!(text.contains("\n## Closures\n"));
+  assert!(text.contains("\n## A tour\n"));
+  assert!(text.ends_with("}\n```\n"));
+}
+
+#[test]
+fn std_package_shows_only_what_is_public() {
+  let os = doc("os");
+  assert!(os.contains("\n// ---- files ----\n"));
+  assert!(os.contains(
+    "\n// The contents of a file, as bytes.\npub fn read_bytes(path: String): Result<Vec<u8>, Error>\n"
+  ));
+  // Neither the bindings, their heading nor any body.
+  for hidden in ["os_getenv", "the C side ----", "@name", "import", "return"] {
+    assert!(!os.contains(hidden), "{hidden} in:\n{os}");
+  }
+  // A C symbol is left out, and overloads stay together.
+  assert!(doc("math").contains(
+    "\n// The cube root.\npub extern fn cbrt(x: f64): f64\npub extern fn cbrt(x: f32): f32\n\n"
+  ));
+}
+
+#[test]
+fn names() {
+  let abs = "// package math, without function bodies
+
+// `x` without its sign.
+pub extern fn abs(x: f64): f64
+pub extern fn abs(x: f32): f32
+
+// The lesser and the greater of two integers, and the size of a signed one.
+// `abs` traps on the most negative value, whose size its type cannot hold,
+// as negating it does.
+pub fn abs(x: i8): i8
+pub fn abs(x: i16): i16
+pub fn abs(x: i32): i32
+pub fn abs(x: i64): i64
+";
+  assert_eq!(doc("math.abs"), abs);
+  assert_eq!(doc("abs"), abs);
+  assert_eq!(doc("Vec.push"), doc("vec.push"));
+  // A comment set apart from its declaration is found, but not a heading.
+  assert!(doc("prelude.Eq").contains("means `eq(a, b)`"));
+  assert!(!doc("os.read_file").contains("----"));
+  let remove = doc("remove");
+  for package in ["map", "os", "vec"] {
+    assert!(
+      remove.contains(&format!("// package {package},")),
+      "{remove}"
+    );
+  }
+}
+
+#[test]
+fn unknown_names() {
+  assert!(doc_err("math.nope").contains("`math` has no `nope`"));
+  assert!(doc_err("print").contains("pithy doc language"));
+  assert!(doc_err("no/such/dir").contains("not a file, a directory"));
+}
+
+#[test]
+fn user_package() {
+  let dir = project(
+    "user",
+    &[
+      ("pithy.mod", "module game\n"),
+      (
+        "geom/a.pithy",
+        r#"// Shapes. And more.
+link "m"
+import "math" {
+    sqrt
+}
+// Not shown.
+const SECRET = 1 // nor this
+
+// A point.
+@packed
+pub struct Point {
+    pub x: u8, // across
+    pub y: u8
+}
+
+// A handle: { not the body }.
+pub struct Handle<T> {
+    // Private.
+    id: i64, // private too
+
+    // Which one.
+    pub name: String, // its name
+    count: i64
+    @align(16) pub value: T
+}
+
+pub struct Opaque { id: i64 }
+
+pub const LIMIT = 4 // at most
+pub var count: i64 = 0
+pub enum Kind { A, B(i64) }
+
+// Far
+// apart.
+
+pub fn far(
+    a: i64, // first
+    b: [u8; LIMIT],
+): i64 { // not shown
+    return a
+} // not shown
+
+// For the one below.
+fn hidden() {}
+pub fn after_hidden() {}
+
+check Point: Eq
+pub trait Size { fn size(x: Self): i64 }
+pub extern type File
+@name("puts") pub unsafe extern fn put(s: cstr): i32"#,
+      ),
+      ("geom/b.pithy", "pub fn second() {}\n"),
+    ],
+  );
+  let wanted = "// package game/geom, without function bodies
+
+// Shapes. And more.
+
+// A point.
+@packed
+pub struct Point {
+    pub x: u8, // across
+    pub y: u8
+}
+
+// A handle: { not the body }.
+pub struct Handle<T> {
+    // Which one.
+    pub name: String // its name
+    @align(16) pub value: T
+    // and private fields
+}
+
+pub struct Opaque {
+    // and private fields
+}
+
+pub const LIMIT = 4 // at most
+pub var count: i64 = 0
+pub enum Kind { A, B(i64) }
+
+// Far
+// apart.
+
+pub fn far(
+    a: i64, // first
+    b: [u8; LIMIT],
+): i64
+
+pub fn after_hidden()
+
+pub trait Size { fn size(x: Self): i64 }
+pub extern type File
+pub unsafe extern fn put(s: cstr): i32
+
+pub fn second()
+";
+  let shown = doc(dir.join("geom").to_str().unwrap());
+  assert_eq!(shown, wanted, "got:\n{shown}");
+}
+
+#[test]
+fn user_package_errors() {
+  let dir = project(
+    "errors",
+    &[
+      ("empty/a.pithy", "fn main() {}\n"),
+      ("bad/a.pithy", "\npub fn (\n"),
+      ("lex/a.pithy", "pub fn f() {}\n#\n"),
+    ],
+  );
+  let err = |name: &str| doc_err(dir.join(name).to_str().unwrap());
+  assert!(err("empty").contains("has no `pub` declarations"));
+  assert!(err("bad").contains("a.pithy:2:8: error: expected a function name"));
+  assert!(err("lex").contains("a.pithy:2:1: error: unexpected character"));
+}
