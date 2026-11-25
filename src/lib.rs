@@ -1,9 +1,11 @@
 //! The Pithy compiler: source text in, C source out.
 
 pub mod ast;
+pub mod cc;
 pub mod cgen;
 pub mod diag;
 pub mod doc;
+pub mod fmt;
 pub mod ir;
 pub mod lexer;
 pub mod link;

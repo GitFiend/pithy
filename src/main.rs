@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
+use pithy::cc;
+
 const USAGE: &str =
   "usage: pithy <command> <file.pithy | dir> [C inputs] [options] [-- program arguments]
 
@@ -14,6 +16,7 @@ commands:
   build     compile to an executable
   run       compile, then run the program
   emit-c    print the generated C
+  fmt       format a file, or every .pithy file in a directory and below it
   doc       print documentation: `pithy doc` says of what
 
 C inputs, for `build` and `run`: C sources, objects and libraries
@@ -23,6 +26,7 @@ options:
   -o <path>     output path for `build` (default: the source name without its extension)
   -l<name>      link the C library `name`, as `-lm`
   -L<dir>       look for libraries in `dir`
+  --check       for `fmt`: change nothing, and list the files that would change
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
   -- <args>     for `run`: pass the rest of the arguments to the program
 
@@ -46,6 +50,7 @@ fn run() -> Result<ExitCode, String> {
   let mut input = None;
   let mut output = None;
   let mut sanitize = false;
+  let mut check = false;
   // Passed on to the C compiler after the generated C, in order.
   let mut link: Vec<String> = Vec::new();
   let mut program_args: Vec<String> = Vec::new();
@@ -58,6 +63,7 @@ fn run() -> Result<ExitCode, String> {
       }
       "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
       "--sanitize" => sanitize = true,
+      "--check" => check = true,
       "-l" | "-L" => {
         let value = args.next().ok_or(format!("`{arg}` needs a value"))?;
         link.push(format!("{arg}{value}"));
@@ -70,6 +76,9 @@ fn run() -> Result<ExitCode, String> {
       _ if is_c_input(&arg) => link.push(arg),
       _ => return Err(format!("unexpected argument `{arg}`\n\n{USAGE}")),
     }
+  }
+  if check && command.as_deref() != Some("fmt") {
+    return Err(format!("only `fmt` takes `--check`\n\n{USAGE}"));
   }
   if command.as_deref() == Some("doc") {
     if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
@@ -85,6 +94,24 @@ fn run() -> Result<ExitCode, String> {
   let (Some(command), Some(input)) = (command, input) else {
     return Err(USAGE.to_string());
   };
+  if command == "fmt" {
+    if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
+      return Err(format!(
+        "`fmt` takes one file or directory, and `--check`\n\n{USAGE}"
+      ));
+    }
+    let report = pithy::fmt::fmt(&input, check)?;
+    if check {
+      for name in &report.changed {
+        println!("{name}");
+      }
+    }
+    for msg in &report.errors {
+      eprintln!("{}", msg.trim_end());
+    }
+    let ok = report.errors.is_empty() && !(check && !report.changed.is_empty());
+    return Ok(ExitCode::from(u8::from(!ok)));
+  }
 
   let packages = pithy::load(&input)?;
   let c_source = pithy::compile(&input.to_string_lossy(), &packages)?;
@@ -99,7 +126,7 @@ fn run() -> Result<ExitCode, String> {
   if !program_args.is_empty() && command != "run" {
     return Err(format!("only `run` takes program arguments\n\n{USAGE}"));
   }
-  let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_string());
+  let compiler = cc::compiler();
   let libraries = || {
     let all: Vec<pithy::link::Library> = packages
       .iter()
@@ -128,12 +155,12 @@ fn run() -> Result<ExitCode, String> {
           exe.display()
         ));
       }
-      cc(&c_source, &exe, sanitize, &link, &libraries()?)?;
+      cc::build(&c_source, &exe, sanitize, &link, &libraries()?)?;
       Ok(ExitCode::SUCCESS)
     }
     "run" => {
       let exe = env::temp_dir().join(format!("pithy-{}", std::process::id()));
-      cc(&c_source, &exe, sanitize, &link, &libraries()?)?;
+      cc::build(&c_source, &exe, sanitize, &link, &libraries()?)?;
       let status = Command::new(&exe).args(&program_args).status();
       let _ = fs::remove_file(&exe);
       let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
@@ -148,63 +175,4 @@ fn is_c_input(arg: &str) -> bool {
   Path::new(arg)
     .extension()
     .is_some_and(|e| matches!(e.to_str(), Some("c" | "o" | "a" | "so" | "dylib")))
-}
-
-/// Compiles the generated C, then links it with the C inputs and the
-/// libraries. The two steps are separate so that a failure is blamed on the
-/// right one.
-fn cc(
-  c_source: &str,
-  exe: &Path,
-  sanitize: bool,
-  link: &[String],
-  libraries: &pithy::link::Flags,
-) -> Result<(), String> {
-  let base = env::temp_dir().join(format!("pithy-{}", std::process::id()));
-  let c_path = base.with_extension("c");
-  let o_path = base.with_extension("o");
-  fs::write(&c_path, c_source).map_err(|e| format!("cannot write {}: {e}", c_path.display()))?;
-  let compiler = env::var("CC").unwrap_or_else(|_| "cc".to_string());
-  let sanitize_flags: &[&str] = if sanitize {
-    &["-g", "-fsanitize=address,undefined"]
-  } else {
-    &[]
-  };
-  let status = Command::new(&compiler)
-    .args(["-std=c11", "-O1", "-c", "-o"])
-    .arg(&o_path)
-    .arg(&c_path)
-    .args(sanitize_flags)
-    .status();
-  let _ = fs::remove_file(&c_path);
-  let result = match status {
-    Ok(s) if s.success() => {
-      let status = Command::new(&compiler)
-        .args(["-O1", "-o"])
-        .arg(exe)
-        .arg(&o_path)
-        // For the packages' `.c` files, which may include the
-        // libraries' headers.
-        .args(&libraries.cflags)
-        .args(link)
-        .args(&libraries.libs)
-        // The C library's maths, which the `math` package uses, is
-        // apart from the rest of it on Linux.
-        .arg("-lm")
-        .args(sanitize_flags)
-        .status();
-      match status {
-                Ok(s) if s.success() => Ok(()),
-                Ok(_) => Err(
-                    "linking failed; if a C function the program declares is missing, add a `link \"name\"` line for the library that defines it"
-                        .to_string(),
-                ),
-                Err(e) => Err(format!("cannot run the C compiler `{compiler}`: {e}")),
-            }
-    }
-    Ok(_) => Err("the C compiler rejected the generated code; this is a bug in pithy".to_string()),
-    Err(e) => Err(format!("cannot run the C compiler `{compiler}`: {e}")),
-  };
-  let _ = fs::remove_file(&o_path);
-  result
 }

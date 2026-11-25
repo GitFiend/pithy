@@ -69,9 +69,18 @@ Print the generated C without compiling it:
 pithy emit-c examples/tour.pithy
 ```
 
+Format a file, or every `.pithy` file in a directory and below it:
+
+```sh
+pithy fmt examples/tour.pithy
+pithy fmt game
+pithy fmt --check game    # change nothing, and list the files that would change
+```
+
 | Option | Applies to | Effect |
 | --- | --- | --- |
 | `-o <path>` | `build` | Output path. The default is the source path without its extension. |
+| `--check` | `fmt` | Changes nothing, lists the files that are not formatted, and exits with code 1 if there are any. |
 | `--sanitize` | `build`, `run` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
 | `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
 | `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
@@ -84,6 +93,19 @@ A program exits with the status `main` returns, or 0. One that traps prints `tra
 The language is described in [the language guide](docs/language.md), which `pithy doc language` also prints.
 
 [`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc.pithy) counts words, [`calc`](examples/calc.pithy) parses and evaluates arithmetic, [`route`](examples/route) finds the cheapest path across a map, with a priority queue in a package of its own, and [`drift`](examples/drift) is a small game over [raylib](https://www.raylib.com), whose bindings are a package that links the library. Each program in [`tests/cases`](tests/cases) exercises one area.
+
+## Formatting
+
+`pithy fmt` keeps your line breaks, since they end statements, and sets the rest:
+
+- Four spaces for each level of indentation, and one more level for a line that carries on from the one above.
+- The spaces within a line.
+- At most one empty line in a row, and none at the start or end of a block.
+- One column for the comments that end consecutive lines at the same indentation, a space after the longest of them. A comment on a line of its own below one, further in than the code, stays in the column.
+
+Files in hidden directories and symbolic links are left out of a directory. A file with a syntax error is reported and left as it is.
+
+The formatter is a Pithy program, [`src/fmt/fmt.pithy`](src/fmt/fmt.pithy). It is compiled the first time it is needed and kept in `$XDG_CACHE_HOME/pithy`, or `~/.cache/pithy`. Before a file is written, the compiler checks that its tokens and comments are still the same.
 
 ## Documentation
 
@@ -141,7 +163,7 @@ A directory case with a `pithy.mod` is a project, and its subdirectories are its
 
 A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
-`tests/doc.rs` covers `pithy doc`.
+`tests/doc.rs` covers `pithy doc`, and `tests/fmt.rs` covers `pithy fmt`.
 
 ## Source layout
 
@@ -159,5 +181,8 @@ A directory's comments are read from its files in name order. A file with `// er
 | `src/diag.rs` | The table of source files, positions, and error rendering. |
 | `src/lib.rs` | Finding a program's packages from `pithy.mod`, and the steps from source to C. |
 | `src/link.rs` | Finding the C libraries that `link` lines name, with `pkg-config` or the C compiler. |
+| `src/cc.rs` | Running the C compiler on the generated C. |
+| `src/fmt.rs` | `pithy fmt`: finding the files, compiling and running the formatter, and checking its output. |
+| `src/fmt/fmt.pithy` | The formatter. Its tokens must match those of `src/lexer.rs`. |
 | `src/doc.rs` | `pithy doc`: declarations and their comments, from a package's source. |
 | `src/main.rs` | The command line. |
