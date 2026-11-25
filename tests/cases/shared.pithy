@@ -1,5 +1,5 @@
-// `Shared<T>` is one value that every copy of the handle reaches.
-struct State { count: i64, names: Vec<String>, stock: Map<String, i64> }
+// `Shared[T]` is one value that every copy of the handle reaches.
+struct State { count: i64, names: Vec[String], stock: Map[String, i64] }
 
 enum Mode {
     Idle
@@ -16,7 +16,7 @@ fn bump(mut n: i64) {
     n += 1
 }
 
-fn total(v: Vec<i64>): i64 {
+fn total(v: Vec[i64]): i64 {
     var sum = 0
     for x of v { sum += x }
     return sum
@@ -34,11 +34,11 @@ fn press(b: Button) {
     b.on_click()
 }
 
-fn tick(m: Shared<Machine>) {
+fn tick(m: Shared[Machine]) {
     m.value.ticks += 1
 }
 
-fn first_big(list: Shared<Vec<i64>>, limit: i64): i64 {
+fn first_big(list: Shared[Vec[i64]], limit: i64): i64 {
     for mut x of list.value {
         if x > limit {
             x = 0
@@ -52,7 +52,7 @@ fn apply(f: fn(i64), x: i64) {
     f(x)
 }
 
-fn set<T>(s: Shared<T>, value: T) {
+fn set[T](s: Shared[T], value: T) {
     s.value = value
 }
 
@@ -71,7 +71,7 @@ fn main() {
     n.value += 1
     bump(mut n.value)
     print(n.value)                          // expect: 43
-    let list: Shared<Vec<i64>> = shared([1, 2])
+    let list: Shared[Vec[i64]] = shared([1, 2])
     list.value.push(3)
     print(total(list.value))                // expect: 6
     print(list.value.len)                   // expect: 3
@@ -141,7 +141,7 @@ fn main() {
     slot.value.run = fn() { return 0 }
 
     // Handles in collections.
-    var all: Vec<Shared<i64>> = []
+    var all: Vec[Shared[i64]] = []
     for i of 0..3 { all.push(shared(i)) }
     let first = all[0]
     all[0].value = 7
@@ -150,7 +150,7 @@ fn main() {
     print(all[0].value + all[1].value + all[2].value)    // expect: 13
 
     // Leaving a loop early ends its borrow.
-    let big: Shared<Vec<i64>> = shared([1, 50, 3])
+    let big: Shared[Vec[i64]] = shared([1, 50, 3])
     print(first_big(big, 10))               // expect: 1
     print(big.value[1])                     // expect: 0
     for mut x of big.value {
@@ -168,7 +168,7 @@ fn main() {
     // A `mut` borrow of a value under a key, and of a variant's payload.
     bump(mut state.value.stock["nails"])
     print(state.value.stock["nails"])       // expect: 6
-    let modes: Shared<Map<String, Mode>> = shared(["a": Mode.Running(1)])
+    let modes: Shared[Map[String, Mode]] = shared(["a": Mode.Running(1)])
     match mut modes.value["a"] {
         Mode.Running(speed) => { speed += 5 }
         Mode.Idle => {}

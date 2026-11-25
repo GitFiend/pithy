@@ -2,7 +2,7 @@
 
 import "c"
 
-extern fn bad_text(): ptr<u8>
+extern fn bad_text(): ptr[u8]
 
 fn main() {
     let text = unsafe { c.from_cstr(bad_text()) }  // trap: invalid UTF-8 at

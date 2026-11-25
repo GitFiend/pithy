@@ -1,6 +1,6 @@
 // `main` can take the command-line arguments and return the exit status.
 
-fn main(args: Vec<String>): i32 {
+fn main(args: Vec[String]): i32 {
     print(args.len)                     // expect: 3
     print(args[0].len > 0)              // expect: true
     print(args[1])                      // expect: one

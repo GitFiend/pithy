@@ -4,21 +4,21 @@ struct File { fd: i64, name: String }
 
 struct Texture { id: i64 }
 
-struct Node { id: i64, next: Option<Shared<Node>> }
+struct Node { id: i64, next: Option[Shared[Node]] }
 
-struct Pair<T> { a: T, b: T }
+struct Pair[T] { a: T, b: T }
 
-struct Tracked { id: i64, home: Option<Weak<Tracked>> }
+struct Tracked { id: i64, home: Option[Weak[Tracked]] }
 
-struct Key { id: i64, res: Shared<Texture> }
+struct Key { id: i64, res: Shared[Texture] }
 
 check File: Drop
-check Pair<String>: Drop
+check Pair[String]: Drop
 
-var closed: Vec<i64> = []
+var closed: Vec[i64] = []
 var dropped: i64 = 0
-var live: Map<Key, i64> = []
-var kept: Option<Shared<File>> = Option.None
+var live: Map[Key, i64] = []
+var kept: Option[Shared[File]] = Option.None
 
 fn drop(mut f: File) {
     closed.push(f.fd)
@@ -33,7 +33,7 @@ fn drop(mut n: Node) {
     dropped += 1
 }
 
-fn drop<T>(mut p: Pair<T>) {
+fn drop[T](mut p: Pair[T]) {
     print("pair")
 }
 
@@ -50,12 +50,12 @@ fn drop(mut t: Tracked) {
 fn eq(a: Key, b: Key): bool { return a.id == b.id }
 fn hash(k: Key): u64 { return hash(k.id) }
 
-fn unwrap_or<T>(o: Option<T>, fallback: T): T {
+fn unwrap_or[T](o: Option[T], fallback: T): T {
     let Option.Some(value) = o else { return fallback }
     return value
 }
 
-fn open(fd: i64, name: String): Shared<File> {
+fn open(fd: i64, name: String): Shared[File] {
     return shared(File { fd: fd, name: name })
 }
 
@@ -82,7 +82,7 @@ fn main() {
     print(f.value.fd)               // expect: 14
 
     // In a collection, and in a closure.
-    var files: Vec<Shared<File>> = [open(5, "e"), open(6, "f")]
+    var files: Vec[Shared[File]] = [open(5, "e"), open(6, "f")]
     let popped = files.pop()
     files = []                      // expect: close e
     print("cleared")                // expect: cleared
@@ -90,7 +90,7 @@ fn main() {
     print(name())                   // expect: f
 
     // A long chain is dropped without a call per box on the C stack.
-    var head: Option<Shared<Node>> = Option.None
+    var head: Option[Shared[Node]] = Option.None
     for i of 0..200000 {
         head = Option.Some(shared(Node { id: i, next: head }))
     }

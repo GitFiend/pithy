@@ -1,7 +1,7 @@
 // `Eq` comes from the prelude.
 struct Point { x: i32 }
 check Point: Eq extra                               // error: expected the end of the line, found `extra`
-struct Wrap<T: Eq> { value: T }                     // error: a type's parameters take no bounds
+struct Wrap[T: Eq] { value: T }                     // error: a type's parameters take no bounds
 trait Body { fn run(x: Self) {} }                   // error: a function in a trait has no body
 
 fn main() {}

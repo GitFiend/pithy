@@ -143,7 +143,7 @@ pub enum StmtKind {
   MapSet(Place, Operand, Operand),
   /// Appends the bytes of the `String` operand to the `String` at the place.
   Append(Place, Operand),
-  /// Traps unless the `Vec<u8>` operand holds valid UTF-8.
+  /// Traps unless the `Vec[u8]` operand holds valid UTF-8.
   CheckUtf8(Operand),
   /// Declares a `by_ref` local that points at the place.
   Borrow(LocalId, Place),
@@ -235,13 +235,13 @@ pub enum Rvalue {
   /// how many there are, as a `usize`.
   PtrToVec(Operand, Operand),
   /// A new `String` with the bytes before the first zero byte that a
-  /// `ptr<u8>` points at. Traps if they are not UTF-8.
+  /// `ptr[u8]` points at. Traps if they are not UTF-8.
   FromCStr(Operand),
   /// The text of a number or a `bool` of the type given, as `str` makes it.
   ToStr(Operand, Ty),
-  /// The `i64` a `String` spells, as an `Option<i64>`.
+  /// The `i64` a `String` spells, as an `Option[i64]`.
   ParseInt(Operand),
-  /// The `f64` a `String` spells, as an `Option<f64>`.
+  /// The `f64` a `String` spells, as an `Option[f64]`.
   ParseFloat(Operand),
   /// A `String` whose bytes are followed by a zero byte, for lending as C
   /// text. It is the same buffer when that has room, and traps if the

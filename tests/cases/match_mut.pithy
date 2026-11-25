@@ -3,7 +3,7 @@ struct Point { x: i64, y: i64 }
 
 enum Shape {
     Circle(Point, i64)
-    Path(Vec<Point>)
+    Path(Vec[Point])
     Empty
 }
 
@@ -26,7 +26,7 @@ fn insert(mut t: Tree, key: i64) {
     }
 }
 
-fn walk(t: Tree, mut keys: Vec<i64>) {
+fn walk(t: Tree, mut keys: Vec[i64]) {
     match t {
         Tree.Leaf => {}
         Tree.Node(n) => {
@@ -100,7 +100,7 @@ fn main() {
     }
 
     // Inside a `Vec` and a `Map`.
-    var shapes: Vec<Shape> = [Shape.Empty, Shape.Circle(Point { x: 0, y: 0 }, 1)]
+    var shapes: Vec[Shape] = [Shape.Empty, Shape.Circle(Point { x: 0, y: 0 }, 1)]
     for i of 0..shapes.len {
         match mut shapes[i] {
             Shape.Circle(_, r) => { r *= 10 }
@@ -122,11 +122,11 @@ fn main() {
     }
     let snapshot = tree
     insert(mut tree, 4)
-    var keys: Vec<i64> = []
+    var keys: Vec[i64] = []
     walk(tree, mut keys)
     print(keys.len)                 // expect: 7
     print(keys[3])                  // expect: 4
-    var old_keys: Vec<i64> = []
+    var old_keys: Vec[i64] = []
     walk(snapshot, mut old_keys)
     print(old_keys.len)             // expect: 6
     print(old_keys[3])              // expect: 5

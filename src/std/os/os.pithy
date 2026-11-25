@@ -14,10 +14,10 @@ pub struct Error {
 // ---- the command line and the process ----
 
 // The command-line arguments, starting with the name the program was run
-// by. An argument that is not UTF-8 traps. `fn main(args: Vec<String>)`
+// by. An argument that is not UTF-8 traps. `fn main(args: Vec[String])`
 // gets them from here.
-pub fn args(): Vec<String> {
-    var out: Vec<String> = []
+pub fn args(): Vec[String] {
+    var out: Vec[String] = []
     let n = os_argc()
     var i: i32 = 0
     while i < n {
@@ -29,7 +29,7 @@ pub fn args(): Vec<String> {
 
 // The value of an environment variable, or `None` when it is not set. A
 // value that is not UTF-8 traps.
-pub fn env(name: String): Option<String> {
+pub fn env(name: String): Option[String] {
     let value = os_getenv(name)
     if c.is_null(value) {
         return Option.None
@@ -44,7 +44,7 @@ pub extern fn exit(status: i32)
 // ---- files ----
 
 // The contents of a file, which must be UTF-8 text.
-pub fn read_file(path: String): Result<String, Error> {
+pub fn read_file(path: String): Result[String, Error] {
     return match read_bytes(path) {
         Result.Ok(bytes) => {
             let code = os_check_utf8(bytes, bytes.len as usize)
@@ -55,7 +55,7 @@ pub fn read_file(path: String): Result<String, Error> {
 }
 
 // The contents of a file, as bytes.
-pub fn read_bytes(path: String): Result<Vec<u8>, Error> {
+pub fn read_bytes(path: String): Result[Vec[u8], Error] {
     var size: usize = 0
     var code: i32 = 0
     let data = os_read(path, mut size, mut code)
@@ -68,20 +68,20 @@ pub fn read_bytes(path: String): Result<Vec<u8>, Error> {
 }
 
 // Replaces a file's contents, creating it if needed.
-pub fn write_file(path: String, text: String): Result<(), Error> {
+pub fn write_file(path: String, text: String): Result[(), Error] {
     return result(os_write(path, text, text.len as usize, false))
 }
 
-pub fn write_bytes(path: String, data: Vec<u8>): Result<(), Error> {
+pub fn write_bytes(path: String, data: Vec[u8]): Result[(), Error] {
     return result(os_write(path, data, data.len as usize, false))
 }
 
 // Adds to the end of a file, creating it if needed.
-pub fn append_file(path: String, text: String): Result<(), Error> {
+pub fn append_file(path: String, text: String): Result[(), Error] {
     return result(os_write(path, text, text.len as usize, true))
 }
 
-pub fn remove(path: String): Result<(), Error> {
+pub fn remove(path: String): Result[(), Error] {
     return result(os_remove(path))
 }
 
@@ -93,7 +93,7 @@ pub fn exists(path: String): bool {
 
 // The next line of standard input, without its line ending, or `None` at
 // the end of the input. A line that is not UTF-8 traps.
-pub fn read_line(): Option<String> {
+pub fn read_line(): Option[String] {
     var size: usize = 0
     let line = os_read_line(mut size)
     if c.is_null(line) {
@@ -126,7 +126,7 @@ fn error(code: i32): Error {
     return Error { code: code, message: unsafe { c.from_cstr(os_strerror(code)) } }
 }
 
-fn result(code: i32): Result<(), Error> {
+fn result(code: i32): Result[(), Error] {
     if code == 0 {
         return Result.Ok(())
     }
@@ -136,24 +136,24 @@ fn result(code: i32): Result<(), Error> {
 @name("pithy_os_argc")
 extern fn os_argc(): i32
 @name("pithy_os_argv")
-extern fn os_argv(i: i32): ptr<u8>
+extern fn os_argv(i: i32): ptr[u8]
 @name("getenv")
-extern fn os_getenv(name: cstr): ptr<u8>
+extern fn os_getenv(name: cstr): ptr[u8]
 @name("free")
-extern fn os_free(p: ptr<u8>)
+extern fn os_free(p: ptr[u8])
 @name("pithy_os_strerror")
-extern fn os_strerror(code: i32): ptr<u8>
+extern fn os_strerror(code: i32): ptr[u8]
 @name("pithy_os_read")
-extern fn os_read(path: cstr, mut size: ptr<usize>, mut err: ptr<i32>): ptr<u8>
+extern fn os_read(path: cstr, mut size: ptr[usize], mut err: ptr[i32]): ptr[u8]
 @name("pithy_os_write")
-extern fn os_write(path: cstr, data: ptr<u8>, size: usize, append: bool): i32
+extern fn os_write(path: cstr, data: ptr[u8], size: usize, append: bool): i32
 @name("pithy_os_remove")
 extern fn os_remove(path: cstr): i32
 @name("pithy_os_exists")
 extern fn os_exists(path: cstr): bool
 @name("pithy_os_check_utf8")
-extern fn os_check_utf8(data: ptr<u8>, size: usize): i32
+extern fn os_check_utf8(data: ptr[u8], size: usize): i32
 @name("pithy_os_read_line")
-extern fn os_read_line(mut size: ptr<usize>): ptr<u8>
+extern fn os_read_line(mut size: ptr[usize]): ptr[u8]
 @name("pithy_os_write_stream")
-extern fn os_write_stream(to_stderr: bool, data: ptr<u8>, size: usize)
+extern fn os_write_stream(to_stderr: bool, data: ptr[u8], size: usize)

@@ -18,7 +18,7 @@ fn name(n: i64): String {
     return if small { "small" } else if n < 100 { "medium" } else { "large" }
 }
 
-fn first_word(words: Vec<String>): String {
+fn first_word(words: Vec[String]): String {
     // A branch can run statements first, and can leave instead of giving a value.
     let w = if words.len > 0 {
         let first = words[0]
@@ -29,8 +29,8 @@ fn first_word(words: Vec<String>): String {
     return w
 }
 
-fn sizes(shapes: Vec<Shape>): Vec<String> {
-    var out: Vec<String> = []
+fn sizes(shapes: Vec[Shape]): Vec[String] {
+    var out: Vec[String] = []
     for s of shapes {
         let label = match s {
             Shape.Circle(_) => "circle"
@@ -64,7 +64,7 @@ fn main() {
     print(b)                                // expect: 200
 
     // A copy of a variable, so changing the result leaves the variable as it was.
-    var v: Vec<i64> = [1, 2]
+    var v: Vec[i64] = [1, 2]
     var w = if true { v } else { [] }
     w.push(3)
     print(v.len)                            // expect: 2

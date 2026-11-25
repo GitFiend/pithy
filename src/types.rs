@@ -90,7 +90,7 @@ pub enum Ty {
   Array(Rc<Ty>, u64),
   /// A growable array: a handle to a reference-counted buffer.
   Vec(Rc<Ty>),
-  /// UTF-8 text: a handle to the same kind of buffer as a `Vec<u8>`.
+  /// UTF-8 text: a handle to the same kind of buffer as a `Vec[u8]`.
   Str,
   /// A hash table from keys to values: a handle to a reference-counted table.
   Map(Rc<Ty>, Rc<Ty>),
@@ -106,7 +106,7 @@ pub enum Ty {
   /// A function passed as an argument: a pointer to its code and one to
   /// the variables it uses from where it was written.
   Fn(Rc<FnTy>),
-  /// `ptr<T>`, a C pointer to `T`: a plain value. Going through it needs
+  /// `ptr[T]`, a C pointer to `T`: a plain value. Going through it needs
   /// `unsafe`. As the type of an `extern fn` parameter, it also takes a
   /// place lent for the call.
   Ptr(Rc<Ty>),
@@ -255,7 +255,7 @@ impl Ty {
     }
   }
 
-  /// `Vec<u8>`, the type a `String` converts to and from.
+  /// `Vec[u8]`, the type a `String` converts to and from.
   pub fn bytes() -> Ty {
     Ty::Vec(Rc::new(Ty::Int(IntTy::U8)))
   }
@@ -502,7 +502,7 @@ impl TypeTable {
         name.to_string()
       } else {
         let args: Vec<String> = args.iter().map(|a| self.name(a)).collect();
-        format!("{name}<{}>", args.join(", "))
+        format!("{name}[{}]", args.join(", "))
       }
     };
     match ty {
@@ -513,16 +513,16 @@ impl TypeTable {
       Ty::Struct(i, args) => generic(&self.structs[*i].name, args),
       Ty::Enum(i, args) => generic(&self.enums[*i].name, args),
       Ty::Array(elem, len) => format!("[{}; {}]", self.name(elem), len),
-      Ty::Vec(elem) => format!("Vec<{}>", self.name(elem)),
+      Ty::Vec(elem) => format!("Vec[{}]", self.name(elem)),
       // The box of a field through which a type reaches itself,
       // which the program never sees.
       Ty::Rc(inner) => self.name(inner),
-      Ty::Shared(inner) => format!("Shared<{}>", self.name(inner)),
-      Ty::Weak(inner) => format!("Weak<{}>", self.name(inner)),
-      Ty::Ptr(inner) => format!("ptr<{}>", self.name(inner)),
+      Ty::Shared(inner) => format!("Shared[{}]", self.name(inner)),
+      Ty::Weak(inner) => format!("Weak[{}]", self.name(inner)),
+      Ty::Ptr(inner) => format!("ptr[{}]", self.name(inner)),
       Ty::CStr => "cstr".to_string(),
       Ty::Extern(id) => self.externs[*id].clone(),
-      Ty::Map(key, value) => format!("Map<{}, {}>", self.name(key), self.name(value)),
+      Ty::Map(key, value) => format!("Map[{}, {}]", self.name(key), self.name(value)),
       Ty::Str => "String".to_string(),
       Ty::Fn(f) => {
         let params: Vec<String> = f

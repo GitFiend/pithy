@@ -12,7 +12,7 @@ const DIM = Color { r: WHITE.r / 2, g: GREY.g, b: 0 }
 const FILE = colors.NAME + ".txt"
 const IS_COLORS = colors.NAME == "colors"
 const UNIT = Shape.Circle(1)
-const NOTHING: Option<i64> = Option.None
+const NOTHING: Option[i64] = Option.None
 const LEVELS: [i64; 3] = [1, 2, 4]
 const TOP = LEVELS[2] * 10
 const COUNT = LEVELS.len

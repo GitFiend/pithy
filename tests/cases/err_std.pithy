@@ -4,7 +4,7 @@ import "os"
 
 fn main() {
     let text = read_file("x")                   // error: unknown function `read_file`
-    let p: ptr<u8> = null()                     // error: unknown function `null`
+    let p: ptr[u8] = null()                     // error: unknown function `null`
     var size: usize = 0
     var code: i32 = 0
     let data = os.os_read("x", mut size, mut code)  // error: `os_read` is not `pub` in package `os`

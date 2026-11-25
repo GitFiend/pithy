@@ -695,7 +695,7 @@ pub fn check<'a>(
   }
 
   // A type that holds itself with larger type arguments, such as
-  // `Grow<T>` holding a `Vec<Grow<[T; 2]>>`, needs an endless series of
+  // `Grow[T]` holding a `Vec[Grow[[T; 2]]]`, needs an endless series of
   // types, which cannot be compiled.
   for (item, def) in module.items.iter().zip(&declared) {
     let (Some(def), Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. })) =
@@ -1209,12 +1209,12 @@ pub fn check<'a>(
                         args_fn = g.overloads.named(&key(os, "args")).iter().map(|&(_, f)| f).find(|&f| {
                             g.sigs[f].params.is_empty() && g.sigs[f].ret == sig.params[0].ty
                         });
-                        assert!(args_fn.is_some(), "`os` declares `fn args(): Vec<String>`");
+                        assert!(args_fn.is_some(), "`os` declares `fn args(): Vec[String]`");
                     }
                 }
                 _ => diags.push(Diag::new(
                     func_decls[*id - first_user].name.span,
-                    "`main` is `fn main()` or `fn main(args: Vec<String>)`, and may return an `i32` exit status",
+                    "`main` is `fn main()` or `fn main(args: Vec[String])`, and may return an `i32` exit status",
                 )),
             }
       *id

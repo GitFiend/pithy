@@ -21,7 +21,7 @@ enum Shape {
     Rect(Point, Point)
 }
 
-fn describe(t: Option<Token>): String {
+fn describe(t: Option[Token]): String {
     return match t {
         Option.Some(Token.Op('+') | Token.Op('-')) => "a sign"
         Option.Some(Token.Op(c)) if c == '*' || c == '/' => "a product"
@@ -60,7 +60,7 @@ fn show(e: Expr): String {
     }
 }
 
-fn classify(r: Result<Option<i64>, String>): String {
+fn classify(r: Result[Option[i64], String]): String {
     match r {
         Result.Ok(Option.Some(0)) => return "zero"
         Result.Ok(Option.Some(n)) if n > 100 => return "big"
@@ -71,7 +71,7 @@ fn classify(r: Result<Option<i64>, String>): String {
     }
 }
 
-fn both(a: bool, b: Option<bool>): String {
+fn both(a: bool, b: Option[bool]): String {
     return match b {
         Option.Some(true) if a => "both"
         Option.Some(true) => "only b"

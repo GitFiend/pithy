@@ -51,7 +51,7 @@ fn yes_no(b: bool): String {
     }
 }
 
-fn words(): Vec<String> {
+fn words(): Vec[String] {
     return ["one", "two"]
 }
 

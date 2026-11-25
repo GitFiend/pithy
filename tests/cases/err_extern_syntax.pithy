@@ -1,6 +1,6 @@
 // Syntax errors in `extern fn` and attributes.
 
-extern fn generic<T>(x: T)                       // error: an `extern fn` cannot have type parameters
+extern fn generic[T](x: T)                       // error: an `extern fn` cannot have type parameters
 extern fn with_body() { }                        // error: an `extern fn` has no body
 @name(12) extern fn f()                          // error: `@name` takes the C symbol as a string
 @name("not a symbol") extern fn g()              // error: a C symbol is a C identifier
@@ -14,4 +14,4 @@ extern struct X { x: u8 }                        // error: expected `fn` or `typ
 
 fn main() {}
 unsafe struct Y { x: u8 }                        // error: expected `fn` or `extern fn` after `unsafe`
-extern type Z<T>                                 // error: an `extern type` cannot have type parameters
+extern type Z[T]                                 // error: an `extern type` cannot have type parameters

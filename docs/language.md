@@ -36,16 +36,18 @@ var frames: i64 = 0
 | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `usize` | Arithmetic traps on overflow. `i64` is the everyday integer: an integer literal with no other type, and every `.len`, is one. |
 | `f32` `f64` | |
 | `bool` | |
-| `()` | The unit type, whose one value is also written `()`. It is what a `Result<(), E>` holds when there is nothing to give back. |
+| `()` | The unit type, whose one value is also written `()`. It is what a `Result[(), E]` holds when there is nothing to give back. |
 | `[T; N]` | Fixed array, stored inline. `N` is a literal or a [constant](#constants) expression. A `[...]` literal is one only when its type says so, as in `let a: [u8; 4] = [1, 2, 3, 4]`. `xs.len` is its length; indexing takes any integer type and is bounds-checked. |
-| `Vec<T>` | Growable array on the heap. See [Vec](#vec). |
+| `Vec[T]` | Growable array on the heap. See [Vec](#vec). |
 | `String` | UTF-8 text on the heap. See [String](#string). |
-| `Map<K, V>` | Hash table on the heap. See [Map](#map). |
-| `Shared<T>` `Weak<T>` | One `T` that every copy of the handle reaches. See [Shared](#shared). |
+| `Map[K, V]` | Hash table on the heap. See [Map](#map). |
+| `Shared[T]` `Weak[T]` | One `T` that every copy of the handle reaches. See [Shared](#shared). |
 | `fn(A, mut B): R` | A function value. See [Closures](#closures). |
 | Structs and enums | Nominal. A type can contain itself; see [Recursive types](#recursive-types). |
 
-Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps.
+Type parameters and arguments are written in square brackets: `fn first[T](v: Vec[T]): Option[T]`.
+
+Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps. `as` binds looser than an index, so the result of one is indexed in parentheses: `(s as Vec[u8])[0]`.
 
 ## Variables
 
@@ -196,7 +198,7 @@ print(v.len)                // 4
 var w = v                   // shares v's buffer
 w.push(5)                   // w gets its own buffer first; v still has 4 elements
 
-let last = w.pop()          // Option<i64>
+let last = w.pop()          // Option[i64]
 ```
 
 - A `[...]` or `[x; n]` literal is a `Vec` unless the context requires a fixed array, such as an annotation, a field or a parameter of that type. An empty `[]` always needs a required type.
@@ -219,7 +221,7 @@ print(t == "hello, world!")     // true
 print(s.len)                    // 12, counted in bytes
 print(s[0])                     // 104, a u8
 
-var bytes = s as Vec<u8>        // the same buffer, seen as bytes
+var bytes = s as Vec[u8]        // the same buffer, seen as bytes
 bytes[0] = 72
 let again = bytes as String     // checked to be UTF-8
 
@@ -229,11 +231,11 @@ let Option.Some(width) = parts[1].trim().parse_int() else { return }
 print("width is " + width.str())    // width is 40
 ```
 
-- A `String` is UTF-8 text held in the same kind of buffer as a `Vec<u8>`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
+- A `String` is UTF-8 text held in the same kind of buffer as a `Vec[u8]`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 - A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
-- `s as Vec<u8>` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
+- `s as Vec[u8]` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
 - A `String`'s functions are in the standard library's package `string`, which `pithy doc string` prints. As for a `Vec`, a method call `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
 - `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
@@ -241,10 +243,10 @@ print("width is " + width.str())    // width is 40
 
   | Function | Gives |
   | --- | --- |
-  | `s.split(sep)` | The parts between each `sep`, as a `Vec<String>`. Two in a row give an empty part. |
+  | `s.split(sep)` | The parts between each `sep`, as a `Vec[String]`. Two in a row give an empty part. |
   | `s.words()` | The runs of text between spaces, tabs and line endings, with no empty ones. |
   | `s.trim()` | `s` without spaces, tabs and line endings at either end. |
-  | `s.find(sub)` | Where `sub` first starts, as an `Option<i64>`. |
+  | `s.find(sub)` | Where `sub` first starts, as an `Option[i64]`. |
   | `s.contains(sub)`, `s.starts_with(p)`, `s.ends_with(p)` | A `bool`. |
   | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
   | `s.replace(old, new)` | `s` with each `old` replaced. |
@@ -256,17 +258,17 @@ print("width is " + width.str())    // width is 40
 ## Map
 
 ```
-var ages = ["ann": 31, "bo": 27]    // Map<String, i64>
+var ages = ["ann": 31, "bo": 27]    // Map[String, i64]
 ages["cy"] = 40                     // adds the key, or replaces its value
 print(ages["ann"])                  // 31
 ages["ann"] += 1                    // changes the value in place
 
 let Option.Some(age) = ages.get("dee") else { return }
-let gone = ages.remove("bo")        // Option<i64>
+let gone = ages.remove("bo")        // Option[i64]
 print(ages.has("cy"))               // true
 print(ages.len)                     // 2
 
-var counts: Map<String, i64> = []
+var counts: Map[String, i64] = []
 for word of words {
     counts[word else 0] += 1        // a missing word starts at 0
 }
@@ -275,7 +277,7 @@ for name, age of ages { ... }
 for name, mut age of ages { age += 1 }
 ```
 
-- A `Map<K, V>` is a hash table from keys to values. Looking a key up needs the key type to have `eq` and `hash`, which most types do; see [Equality and hashing](#equality-and-hashing).
+- A `Map[K, V]` is a hash table from keys to values. Looking a key up needs the key type to have `eq` and `hash`, which most types do; see [Equality and hashing](#equality-and-hashing).
 - A `[key: value, ...]` literal is always a `Map`. The required type, or else the first entry, gives the types of the keys and values, and a later entry replaces an earlier one with an equal key. The empty map is `[]`, where the context gives its type.
 - `m[key]` is the value under a key, and traps if the key is missing. `m[key] = value` adds the key or replaces its value, and is the only form that adds one: `m[key] += 1` and `m[key].field = x` change the value in place and trap on a missing key.
 - `m[key else fallback]` uses the fallback for a missing key. Reading it leaves the map as it is, so it works on a read-only map. Changing it in place, as in `m[key else 0] += 1` or `m[key else []].push(x)`, first stores the fallback under the key. The fallback is evaluated whether or not the key is there.
@@ -292,7 +294,7 @@ enum Expr {
     Neg(Expr)
 }
 
-struct Node { value: i64, next: Option<Node> }
+struct Node { value: i64, next: Option[Node] }
 
 let e = Expr.Add(Expr.Num(1.0), Expr.Neg(Expr.Num(2.0)))
 ```
@@ -300,12 +302,12 @@ let e = Expr.Add(Expr.Num(1.0), Expr.Neg(Expr.Num(2.0)))
 - A struct or enum can contain itself, directly or through other types. The compiler keeps each field or payload through which a type reaches itself in a box of its own on the heap, which the program never sees: the field is used like any other.
 - The box is copy-on-write, like the buffer of a `Vec`. Copying a value shares its boxes, and changing a copy gives it its own first. Two values never see each other's changes, so a value cannot end up inside itself: after `node.next = Option.Some(node)`, the inner node is the value as it was.
 - Freeing a list of any length uses a fixed amount of stack. The `eq` and `hash` the compiler writes make one nested call per level, so comparing two very long lists traps with `stack overflow`.
-- A type cannot contain itself with ever larger type arguments, as `struct Grow<T> { next: Vec<Grow<[T; 2]>> }` would: that needs an endless series of types.
+- A type cannot contain itself with ever larger type arguments, as `struct Grow[T] { next: Vec[Grow[[T; 2]]] }` would: that needs an endless series of types.
 
 ## Shared
 
 ```
-struct State { count: i64, names: Vec<String> }
+struct State { count: i64, names: Vec[String] }
 
 let state = shared(State { count: 0, names: [] })
 let alias = state               // the same box, not a copy
@@ -319,7 +321,7 @@ state.value.names.push("ann")
 let copy = state.value          // a `State` of its own
 ```
 
-- A `Shared<T>` is a handle to one `T` in a box on the heap. Copying the handle does not copy the value: every copy reaches the same one. It is the only type like that. Use it for state that several owners change, such as what a stored closure counts, or a graph whose nodes point at each other.
+- A `Shared[T]` is a handle to one `T` in a box on the heap. Copying the handle does not copy the value: every copy reaches the same one. It is the only type like that. Use it for state that several owners change, such as what a stored closure counts, or a graph whose nodes point at each other.
 - `shared(value)` puts a value in a new box.
 - `s.value` is the value, and the only way to it. It is a place like a variable: it can be read, assigned, indexed, looped over, matched, and passed as a `mut` argument. Every use of shared state therefore has `.value` in it.
 - The value can be changed through any handle, including one declared with `let` and one that a stored closure captured. Declaring the handle with `var` only allows pointing it at a different box.
@@ -329,7 +331,7 @@ let copy = state.value          // a `State` of its own
 - The value is freed with its last handle. Boxes that hold handles to each other in a ring are never freed; make one direction a `Weak`.
 
 ```
-struct Node { name: String, parent: Option<Weak<Node>>, kids: Vec<Shared<Node>> }
+struct Node { name: String, parent: Option[Weak[Node]], kids: Vec[Shared[Node]] }
 
 let root = shared(Node { name: "root", parent: Option.None, kids: [] })
 let kid = shared(Node { name: "kid", parent: Option.Some(weak(root)), kids: [] })
@@ -340,7 +342,7 @@ let Option.Some(parent) = upgrade(w) else { return }
 print(parent.value.name)        // root
 ```
 
-- A `Weak<T>` is a handle to the box of a `Shared<T>` that does not keep the value alive. `weak(s)` makes one.
+- A `Weak[T]` is a handle to the box of a `Shared[T]` that does not keep the value alive. `weak(s)` makes one.
 - `upgrade(w)` gives `Option.Some` of a `Shared` for the box, or `Option.None` once the last `Shared` is gone. A `Weak` has no `.value`, no `==` and no `hash`.
 
 A stored closure gets a copy of each variable it uses, and a copy of a handle reaches the same box. That is how a stored closure keeps state:
@@ -373,7 +375,7 @@ let copy = f.value              // error: a `File` can only be kept in a `Shared
 ```
 
 - `drop` runs once on the value of a `Shared` box, when the last handle to the box goes: at the end of a scope, when a variable or a field is given another handle, when a collection lets go of it, and for a global when `main` returns. It runs before the value's own fields are released.
-- It is a function named `drop` with a struct or an enum as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop<T>(mut p: Pair<T>)`, cannot have bounds. `check File: Drop` confirms that a type has one. The program cannot call it: it runs by itself.
+- It is a function named `drop` with a struct or an enum as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop[T](mut p: Pair[T])`, cannot have bounds. `check File: Drop` confirms that a type has one. The program cannot call it: it runs by itself.
 - Only a box runs it, so a value of a type with a `drop` is kept only in a `Shared`. It is made as the argument of `shared(...)`, written out there as a struct literal or a variant, and nothing can hold a copy of it outside a box: no variable, field, element, global or return value, and no closure that can be stored. Assigning a whole new value to `f.value` is an error too, because the old one's `drop` would not run. A parameter can take one, because it only borrows, so `f.value` can be passed to a function, and its fields can be read and changed like any others.
 - While it runs, no handle to the box is left: an `upgrade` of a `Weak` for it gives `Option.None`.
 - It can run in the middle of other code, wherever the last handle goes. If that is inside a `mut` borrow of a `Shared` or a global, such as a call that has it as a `mut` argument, then `drop` cannot use that value: doing so traps with `borrow conflict`, as it would for any other code.
@@ -382,15 +384,15 @@ let copy = f.value              // error: a `File` can only be kept in a `Shared
 ## Closures
 
 ```
-fn each<T>(v: Vec<T>, f: fn(T)) {
+fn each[T](v: Vec[T], f: fn(T)) {
     for x of v {
         f(x)
     }
 }
 
-fn map<T, U>(v: Vec<T>, f: fn(T): U): Vec<U> { ... }
+fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] { ... }
 
-fn update<T>(mut v: Vec<T>, i: i64, f: fn(mut T)) {
+fn update[T](mut v: Vec[T], i: i64, f: fn(mut T)) {
     f(mut v[i])
 }
 
@@ -444,7 +446,7 @@ struct Settings { volume: i64, muted: bool }
 
 var frames: i64 = 0
 var settings: Settings = Settings { volume: 7, muted: false }
-var log: Vec<String> = []
+var log: Vec[String] = []
 var on_error: fn(String) = fn(msg) { print(msg) }
 
 fn tick() {
@@ -464,43 +466,43 @@ fn tick() {
 ## Generics
 
 ```
-struct Pair<A, B> { first: A, second: B }
+struct Pair[A, B] { first: A, second: B }
 
-fn unwrap_or<T>(o: Option<T>, fallback: T): T {
+fn unwrap_or[T](o: Option[T], fallback: T): T {
     let Option.Some(value) = o else { return fallback }
     return value
 }
 
-let found = Option.Some(5)                  // Option<i64>
-let nothing: Option<i64> = Option.None      // the annotation supplies T
+let found = Option.Some(5)                  // Option[i64]
+let nothing: Option[i64] = Option.None      // the annotation supplies T
 print(unwrap_or(nothing, 7))
 ```
 
 - Structs, enums and functions can take type parameters. Each use is compiled as its own copy.
 - Type arguments are never written at a call or constructor. They come from the arguments, read left to right, or from the type the context requires. So a function's type parameter must be in the type of a parameter or in the return type.
 - Without a bound, a function can only copy, pass and return a value of type `T`. A bound lets it call functions on one; see [Traits and bounds](#traits-and-bounds).
-- `Option<T>`, with variants `Some(T)` and `None`, is declared for every program.
+- `Option[T]`, with variants `Some(T)` and `None`, is declared for every program.
 
 ## Errors and `try`
 
 ```
-fn backup(path: String): Result<i64, os.Error> {
+fn backup(path: String): Result[i64, os.Error] {
     let text = try os.read_file(path)       // returns the `Err` if there is one
-    try os.write_file(path + ".bak", text)  // a `Result<(), os.Error>`
+    try os.write_file(path + ".bak", text)  // a `Result[(), os.Error]`
     return Result.Ok(text.len)
 }
 
-fn last_word(text: String): Option<String> {
+fn last_word(text: String): Option[String] {
     var words = text.words()
     let word = try words.pop()              // returns `None` if there is none
     return Option.Some(word)
 }
 ```
 
-- A function that can fail returns a `Result<T, E>`, the prelude's enum with variants `Ok(T)` and `Err(E)`. One with nothing to give back returns a `Result<(), E>`.
+- A function that can fail returns a `Result[T, E]`, the prelude's enum with variants `Ok(T)` and `Err(E)`. One with nothing to give back returns a `Result[(), E]`.
 - `try e` takes apart a `Result`. For `Ok(x)` its value is `x`. For `Err(e)` it returns `Result.Err(e)` from the function, which must return a `Result` with the same error type. Nothing converts one error type into another.
 - On an `Option`, `try` gives the value of a `Some` and returns `Option.None` from a function that returns an `Option`.
-- The operand takes its type from what the context requires of the `try` and from the function's return type. In a function that returns a `Result<(), E>`, `let n: i64 = try f()` requires a `Result<i64, E>` from `f`.
+- The operand takes its type from what the context requires of the `try` and from the function's return type. In a function that returns a `Result[(), E]`, `let n: i64 = try f()` requires a `Result[i64, E]` from `f`.
 - `try f(x)` can stand alone as a statement, which checks the call and drops what it gave back.
 - In a closure, `try` returns from the closure, whose return type must then be written.
 - To handle an error rather than pass it on, use `match` or `let ... else`.
@@ -519,7 +521,7 @@ struct Square { side: f32 }
 fn area(c: Circle): f32 { return 3.14159 * c.r * c.r }
 fn area(s: Square): f32 { return s.side * s.side }
 
-fn total<S: Shape>(shapes: Vec<S>): f32 {
+fn total[S: Shape](shapes: Vec[S]): f32 {
     var sum: f32 = 0
     for s of shapes {
         sum += s.area()
@@ -531,7 +533,7 @@ check Circle: Shape
 ```
 
 - A trait is a named list of function signatures written with `Self`. The first parameter of each must have the type `Self`.
-- A type satisfies a trait when a function with each signature exists for it in the type's own [package](#packages). There is nothing to declare, and the function can be generic: `fn show<T: Show>(b: Bag<T>): String` covers every `Bag` whose contents have `show`.
+- A type satisfies a trait when a function with each signature exists for it in the type's own [package](#packages). There is nothing to declare, and the function can be generic: `fn show[T: Show](b: Bag[T]): String` covers every `Bag` whose contents have `show`.
 - A bound for a built-in type is met by the compiler's functions or the standard library's: those of `vec`, `string` and `map` for their types, and the prelude's for the others, such as the numbers and `Option`. A program's own function for one of them can be called but meets no bound.
 - A bound is written on a function's type parameter, as `T: Shape` or `T: Eq + Hash`. Inside the function, a value of type `T` can be passed to the functions its bounds require. Each call is checked against the trait once, and each use of the function is checked against the type it is given.
 - Only the signatures count, not the trait's name. A `T: Key` can be passed where `T: Eq` is wanted if `Key` requires the same `eq`.
@@ -540,7 +542,7 @@ check Circle: Shape
 
 Functions can share a name when their first parameters have different types:
 
-- There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option<T>`, covers all its type arguments, so `show` for `Option<i64>` cannot be added beside it.
+- There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option[T]`, covers all its type arguments, so `show` for `Option[i64]` cannot be added beside it.
 - A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
 - When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a `Vec`.
 
@@ -622,7 +624,7 @@ fn main() {
 - **Packages may import each other,** in a cycle or not. No code runs before `main`, so there is no order to start them in.
 - **`pub`** makes a declaration usable from other packages: `pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub var`, `pub extern fn` and `pub extern type`. Each struct field is `pub` on its own, and a struct with a field that is not can only be written as a literal in its own package. The variants of a `pub enum` are all public.
 - **A type's methods are in its package.** `x.f()` finds `f` in the current package, or else in the package of the type of `x`, so `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`. `Vec`, `String` and `Map` belong to the packages `vec`, `string` and `map`, so `v.sort()` works anywhere with no import.
-- **A package cannot hide a type's own functions.** A function whose first parameter is another package's type cannot take a name that package gives a `pub` function for the type, since `x.f()` here would then find it instead. `fn find(v: Vec<i64>, x: i64)` is an error for this reason. To give such a type functions of your own, wrap it in a struct.
+- **A package cannot hide a type's own functions.** A function whose first parameter is another package's type cannot take a name that package gives a `pub` function for the type, since `x.f()` here would then find it instead. `fn find(v: Vec[i64], x: i64)` is an error for this reason. To give such a type functions of your own, wrap it in a struct.
 - **A bound is met in the type's package.** `T: Measure` for a `Crate` is met by a `measure` in the package that declares `Crate`. `eq`, `hash` and `drop` are found the same way, whether `pub` or not, and declaring one in another package is an error.
 - **Generated C names carry the package,** as `p_geom_length`. Diagnostics and traps show a name from another package as `geom.Point`.
 
@@ -631,7 +633,7 @@ fn main() {
 ```
 import "os"
 
-fn main(args: Vec<String>): i32 {
+fn main(args: Vec[String]): i32 {
     if args.len < 2 {
         os.eprint("usage: count <file>")
         return 2
@@ -647,21 +649,21 @@ fn main(args: Vec<String>): i32 {
 }
 ```
 
-`main` is `fn main()` or `fn main(args: Vec<String>)`, and either may return an `i32`, which becomes the exit status. `args[0]` is the name the program was run by, and `main` gets them with no import. The rest of what a program needs from the operating system is in the standard library's packages, written in Pithy over the C library. They are embedded in the compiler and compiled with every program, but a file sees a package's names only when it imports it, and only the functions a program calls end up in it.
+`main` is `fn main()` or `fn main(args: Vec[String])`, and either may return an `i32`, which becomes the exit status. `args[0]` is the name the program was run by, and `main` gets them with no import. The rest of what a program needs from the operating system is in the standard library's packages, written in Pithy over the C library. They are embedded in the compiler and compiled with every program, but a file sees a package's names only when it imports it, and only the functions a program calls end up in it.
 
 | `import "os"` | Does |
 | --- | --- |
-| `os.args(): Vec<String>` | The command-line arguments, as `main` gets them |
-| `os.env(name): Option<String>` | An environment variable, or `None` when it is not set |
+| `os.args(): Vec[String]` | The command-line arguments, as `main` gets them |
+| `os.env(name): Option[String]` | An environment variable, or `None` when it is not set |
 | `os.exit(status: i32)` | Ends the program at once. Standard output is flushed, but no value is released and no `drop` runs |
-| `os.read_file(path): Result<String, os.Error>` | A file's contents as text. Bytes that are not UTF-8 are an error |
-| `os.read_bytes(path): Result<Vec<u8>, os.Error>` | A file's contents as bytes |
-| `os.write_file(path, text): Result<(), os.Error>` | Replaces a file's contents, creating it if needed |
-| `os.write_bytes(path, data): Result<(), os.Error>` | The same, for a `Vec<u8>` |
-| `os.append_file(path, text): Result<(), os.Error>` | Adds to the end of a file, creating it if needed |
-| `os.remove(path): Result<(), os.Error>` | Deletes a file |
+| `os.read_file(path): Result[String, os.Error]` | A file's contents as text. Bytes that are not UTF-8 are an error |
+| `os.read_bytes(path): Result[Vec[u8], os.Error]` | A file's contents as bytes |
+| `os.write_file(path, text): Result[(), os.Error]` | Replaces a file's contents, creating it if needed |
+| `os.write_bytes(path, data): Result[(), os.Error]` | The same, for a `Vec[u8]` |
+| `os.append_file(path, text): Result[(), os.Error]` | Adds to the end of a file, creating it if needed |
+| `os.remove(path): Result[(), os.Error]` | Deletes a file |
 | `os.exists(path): bool` | Whether something is at the path |
-| `os.read_line(): Option<String>` | The next line of standard input, without its line ending, or `None` at the end |
+| `os.read_line(): Option[String]` | The next line of standard input, without its line ending, or `None` at the end |
 | `os.write_stdout(text)` | Writes to standard output with no newline |
 | `os.write_stderr(text)`, `os.eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
 
@@ -684,7 +686,7 @@ Each function in `math` takes and returns an `f64`, or an `f32` when its first a
 | `time.monotonic_ns(): i64` | Nanoseconds on a clock that never goes back, for measuring time |
 | `time.sleep_ms(ms: i64)` | Waits at least that many milliseconds |
 
-- `Result<T, E>` is the prelude's: an enum with the variants `Ok(T)` and `Err(E)`. `os.Error` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
+- `Result[T, E]` is the prelude's: an enum with the variants `Ok(T)` and `Err(E)`. `os.Error` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
 - An argument, an environment variable or a line of input that is not UTF-8 traps with `invalid UTF-8`, and so does a path or name containing a zero byte, with `zero byte in C string`. A program that needs raw bytes calls C itself.
 - A program may declare these names for itself, since they are in their packages. The packages' C bindings are private to them.
 - A package of the standard library that has a C side, `os.c`, `time.c` or `math.c`, has it included in the generated C when a program reaches one of its functions.
@@ -724,37 +726,37 @@ link "SDL2"
 - An `extern fn` that is never called is left out, so a binding to a function the platform lacks does no harm.
 - Pithy's types map to C's by width: `i32` for `int`, `i64` for `long` on the 64-bit Unix targets the compiler supports, `u8` for `unsigned char`, `bool` for `bool`, `f32` for `float`.
 
-A `ptr<T>` parameter takes a pointer, and a `cstr` parameter takes C text:
+A `ptr[T]` parameter takes a pointer, and a `cstr` parameter takes C text:
 
 ```
-extern fn upload(data: ptr<Vertex>, count: usize)
-extern fn readback(mut out: ptr<u8>, size: usize)
+extern fn upload(data: ptr[Vertex], count: usize)
+extern fn readback(mut out: ptr[u8], size: usize)
 extern fn puts(s: cstr): i32
 
-upload(verts, verts.len as usize)       // the elements of a Vec<Vertex>
+upload(verts, verts.len as usize)       // the elements of a Vec[Vertex]
 readback(mut pixels, pixels.len as usize)
 puts("hello")
 puts(name + "!")
 ```
 
 - The argument is lent to C for the call, like any borrow. A `Vec` or `String` lends its elements, an array its elements, and anything else its own address. An empty `Vec` lends a valid pointer to no data, never `NULL`.
-- A `ptr<T>` takes a `T`, a `Vec<T>` or a `[T; n]`. A `ptr<u8>` is also C's `void *`: it takes a `String`, or any plain data as its bytes.
-- Without `mut`, C may only read. With `mut`, the parameter is `mut p: ptr<T>`, the argument is marked `mut`, and C may change the elements in place. A `Vec` gets a buffer of its own first, so its copies keep their value. A `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8.
+- A `ptr[T]` takes a `T`, a `Vec[T]` or a `[T; n]`. A `ptr[u8]` is also C's `void *`: it takes a `String`, or any plain data as its bytes.
+- Without `mut`, C may only read. With `mut`, the parameter is `mut p: ptr[T]`, the argument is marked `mut`, and C may change the elements in place. A `Vec` gets a buffer of its own first, so its copies keep their value. A `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8.
 - The length is not passed for you, and C must stay within it.
 - A `cstr` is C's `const char *`. A string literal is passed as it stands. Any other `String` gets a zero byte after its text: in its own buffer when there is room, which it usually has after it has grown, and otherwise in a copy for the call. Text that contains a zero byte traps, because C would see only the part before it.
 - `cstr` is only a parameter type of an `extern fn`; elsewhere, text is a `String`.
 
-A `ptr<T>` is also a value: C can return one, and a program can keep it in a variable, a field, a `Vec` or a global, compare two with `==`, and pass it back. Going through one needs `unsafe`, because the compiler cannot check it. The functions for pointers are in the standard library's `c` package, as Go's are in `unsafe`, so a file that works with pointers says so:
+A `ptr[T]` is also a value: C can return one, and a program can keep it in a variable, a field, a `Vec` or a global, compare two with `==`, and pass it back. Going through one needs `unsafe`, because the compiler cannot check it. The functions for pointers are in the standard library's `c` package, as Go's are in `unsafe`, so a file that works with pointers says so:
 
 ```
 import "c"
 
 extern type FILE                        // a C type known only by name
-extern fn fopen(path: cstr, mode: cstr): ptr<FILE>
-extern fn fclose(f: ptr<FILE>): i32
-extern fn table(): ptr<i32>
+extern fn fopen(path: cstr, mode: cstr): ptr[FILE]
+extern fn fclose(f: ptr[FILE]): i32
+extern fn table(): ptr[i32]
 
-var log: ptr<FILE> = c.null()
+var log: ptr[FILE] = c.null()
 
 let f = fopen("out.txt", "w")
 if !c.is_null(f) { fclose(f) }
@@ -771,14 +773,14 @@ let rest = unsafe { c.copy_to_vec(c.offset(t, 1), 4) }
 | `p as usize`, `p as u64` | Its address | No |
 | `p.value`, `p[i]` | What it points at, as a place to read or write. `p[i]` is not bounds-checked, and `i` may be negative | Yes |
 | `c.offset(p, n)` | The pointer `n` elements on | Yes |
-| `p as ptr<U>`, `n as ptr<T>` | Another pointer, or one made from an address | Yes |
+| `p as ptr[U]`, `n as ptr[T]` | Another pointer, or one made from an address | Yes |
 | `c.copy_to_vec(p, n)` | A `Vec` holding copies of `n` elements | Yes |
-| `c.from_cstr(p)` | A `String` holding the C text at a `ptr<u8>`; traps if it is not UTF-8 | Yes |
+| `c.from_cstr(p)` | A `String` holding the C text at a `ptr[u8]`; traps if it is not UTF-8 | Yes |
 
-- `T` is plain data, another `ptr`, or an `extern type`. An `extern type` has no size Pithy knows, so it only appears as `ptr<Name>`: C makes it, uses it and frees it.
+- `T` is plain data, another `ptr`, or an `extern type`. An `extern type` has no size Pithy knows, so it only appears as `ptr[Name]`: C makes it, uses it and frees it.
 - `unsafe { ... }` is a block, written as a statement or used as a value like `if`. Nothing else is relaxed inside it.
 - `unsafe fn` declares a function whose calls must be inside `unsafe`; its body is unsafe code. `unsafe extern fn` marks a C function the same way. Since every call must be written inside `unsafe`, an `unsafe fn` cannot meet a trait's requirement, and `main`, `drop`, `eq` and `hash` cannot be `unsafe fn`s, because the compiler calls them itself.
-- An `extern fn` parameter of type `ptr<T>` takes a `ptr<T>` value as it is, and lends anything else, as above. To have C fill in a pointer, lend a pointer variable to a `mut out: ptr<ptr<T>>` parameter.
+- An `extern fn` parameter of type `ptr[T]` takes a `ptr[T]` value as it is, and lends anything else, as above. To have C fill in a pointer, lend a pointer variable to a `mut out: ptr[ptr[T]]` parameter.
 - A `ptr` is not tracked: what it points at can be freed while it is kept. Keep a C object that must be freed in a struct with a `drop`, inside a `Shared`, so that it is freed with the last handle.
 
 A struct is laid out in declaration order with C's padding, so it matches a C struct with the same fields. Two attributes change the layout:

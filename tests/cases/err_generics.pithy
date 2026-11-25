@@ -1,35 +1,35 @@
-// `Option<T>` comes from the prelude.
-struct Pair<A, B> { first: A, second: B }
-struct Twin<T, T> { a: T }                          // error: duplicate type parameter `T`
+// `Option[T]` comes from the prelude.
+struct Pair[A, B] { first: A, second: B }
+struct Twin[T, T] { a: T }                          // error: duplicate type parameter `T`
 
-fn none<T>(): Option<T> { return Option.None }
-fn same<T>(a: T, b: T): T { return a }
+fn none[T](): Option[T] { return Option.None }
+fn same[T](a: T, b: T): T { return a }
 fn nothing() {}
 
-fn add<T>(a: T, b: T): T {
+fn add[T](a: T, b: T): T {
     print(a)                                        // error: `print` cannot be applied to `T`; give `T` a bound that requires `str`, such as `T: Str`
     return a + b                                    // error: `+` cannot be applied to `T`
 }
 
-fn unused<T>(n: i64): i64 { return n }              // error: 14:11: error: no call of `unused` could say what the type parameter `T` is
-fn one_of<A, B: Eq>(a: A): Vec<A> { return [a] }    // error: 15:14: error: no call of `one_of` could say what the type parameter `B` is
-fn in_body<T>() { let v: Vec<T> = [] }              // error: no call of `in_body` could say what the type parameter `T` is
-fn in_fn<T>(f: fn(T)) {}
-fn in_fn_ret<T>(): Option<fn(Map<String, T>): bool> { return Option.None }
+fn unused[T](n: i64): i64 { return n }              // error: 14:11: error: no call of `unused` could say what the type parameter `T` is
+fn one_of[A, B: Eq](a: A): Vec[A] { return [a] }    // error: 15:14: error: no call of `one_of` could say what the type parameter `B` is
+fn in_body[T]() { let v: Vec[T] = [] }              // error: no call of `in_body` could say what the type parameter `T` is
+fn in_fn[T](f: fn(T)) {}
+fn in_fn_ret[T](): Option[fn(Map[String, T]): bool] { return Option.None }
 
 fn main() {
     let a = Option.None                             // error: cannot infer the type parameter `T` of `Option.None`
     let b = none()                                  // error: cannot infer the type parameter `T` of `none`
     let c: Option = Option.Some(1)                  // error: `Option` takes 1 type argument(s), but 0 were given
-    let d: Pair<i64> = Pair { first: 1, second: 2 } // error: `Pair` takes 2 type argument(s), but 1 were given
-    let e: Option<i64> = Option.Some(true)          // error: expected `i64`, found `bool`
+    let d: Pair[i64] = Pair { first: 1, second: 2 } // error: `Pair` takes 2 type argument(s), but 1 were given
+    let e: Option[i64] = Option.Some(true)          // error: expected `i64`, found `bool`
     let f = same(1, true)                           // error: 26:21: error: expected `i64`, found `bool`
-    let g: Option<i64> = Pair { first: 1, second: 2 }   // error: expected `Option<i64>`, found `Pair<i64, i64>`
+    let g: Option[i64] = Pair { first: 1, second: 2 }   // error: expected `Option[i64]`, found `Pair[i64, i64]`
     let h: T = 1                                    // error: unknown type `T`
     let i = same(nothing(), 1)                      // error: expected `T`, but this call returns no value
-    let j: Option<i64> = same(Option.Some(1), 2)    // error: expected `Option<i64>`, found `i64`
-    print(Option.Some(1))                           // error: `print` cannot be applied to `Option<i64>`; it has no `str`
+    let j: Option[i64] = same(Option.Some(1), 2)    // error: expected `Option[i64]`, found `i64`
+    print(Option.Some(1))                           // error: `print` cannot be applied to `Option[i64]`; it has no `str`
 }
 
-struct Grow<T> { v: T, next: Option<Grow<[T; 2]>> }     // error: type `Grow` holds itself with ever larger type arguments
-struct Spread<T> { v: T, kids: Vec<Spread<Option<T>>> } // error: type `Spread` holds itself with ever larger type arguments
+struct Grow[T] { v: T, next: Option[Grow[[T; 2]]] }     // error: type `Grow` holds itself with ever larger type arguments
+struct Spread[T] { v: T, kids: Vec[Spread[Option[T]]] } // error: type `Spread` holds itself with ever larger type arguments

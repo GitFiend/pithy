@@ -12,7 +12,7 @@ fn compare(a: Version, b: Version): Order {
 }
 
 // A bound of `Ord` allows `<` on a type parameter.
-fn least<T: Ord>(xs: Vec<T>): T {
+fn least[T: Ord](xs: Vec[T]): T {
     var best = xs[0]
     for x of xs {
         if x < best {
@@ -64,10 +64,10 @@ fn main() {
     print([["x"], ["y"]] < [["x"], ["z"]])      // expect: true
 
     // `None` comes first, then `Some` by value; `Ok` before `Err`.
-    let none: Option<i64> = Option.None
+    let none: Option[i64] = Option.None
     print(none < Option.Some(-5))               // expect: true
     print(Option.Some(2) > Option.Some(1))      // expect: true
-    let ok: Result<i64, String> = Result.Ok(9)
+    let ok: Result[i64, String] = Result.Ok(9)
     print(ok < Result.Err("a"))                 // expect: true
 
     // A struct with its own `compare`.

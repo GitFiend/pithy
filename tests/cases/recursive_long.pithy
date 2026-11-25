@@ -5,7 +5,7 @@ enum List {
     Nil
 }
 
-struct Chain { value: i64, rest: Option<Chain> }
+struct Chain { value: i64, rest: Option[Chain] }
 
 fn main() {
     var list = List.Nil

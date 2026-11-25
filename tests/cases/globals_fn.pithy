@@ -40,12 +40,12 @@ fn globals(): i64 {
     return calls
 }
 
-fn tally<T>(items: Vec<T>): i64 {
+fn tally[T](items: Vec[T]): i64 {
     for _ of items { calls += 1 }
     each_of(items, fn(x) { calls += 1 })
     return globals()
 }
 
-fn each_of<T>(items: Vec<T>, f: fn(T)) {
+fn each_of[T](items: Vec[T], f: fn(T)) {
     for x of items { f(x) }
 }

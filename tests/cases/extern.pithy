@@ -60,7 +60,7 @@ fn main() {
     print(r.min.x)                                 // expect: -1
     print(r.max.y)                                 // expect: 3
 
-    var rects: Vec<Rect> = [r, r]
+    var rects: Vec[Rect] = [r, r]
     ext_grow(mut rects[1], 0.5)
     print(rects[0].max.x)                          // expect: 5
     print(rects[1].max.x)                          // expect: 5.5
@@ -79,7 +79,7 @@ fn main() {
     print(ext_block_align())                       // expect: 64
     var b = Block { v: [1, 2, 3, 4] }
     print(ext_aligned(mut b))                      // expect: true
-    var blocks: Vec<Block> = []
+    var blocks: Vec[Block] = []
     var i = 0
     while i < 20 {
         blocks.push(b)

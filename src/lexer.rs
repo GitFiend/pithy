@@ -3,13 +3,6 @@
 //! Statements end at a newline. The lexer emits a `Newline` token only where a
 //! statement could end: after a token that can finish an expression, and not
 //! while the innermost open bracket is `(` or `[`.
-//!
-//! One case needs the parser: the `>` that closes `x as Vec<u8>` can finish an
-//! expression, while the `>` of a comparison cannot, and the lexer cannot tell
-//! them apart. So a token that follows a dropped newline is marked, and the
-//! parser ends the statement itself after a type's closing `>`.
-
-use std::mem::take;
 
 use crate::diag::{Diag, Span};
 
@@ -80,9 +73,8 @@ pub enum Tok {
   Amp,
   Pipe,
   Caret,
-  /// `<<`. A `>>` is two `>` tokens, which the parser joins, because one
-  /// can also close two type argument lists, as in `Vec<Vec<u8>>`.
   Shl,
+  Shr,
   PlusPercent,
   MinusPercent,
   StarPercent,
@@ -90,6 +82,7 @@ pub enum Tok {
   PipeEq,
   CaretEq,
   ShlEq,
+  ShrEq,
   PlusPercentEq,
   MinusPercentEq,
   StarPercentEq,
@@ -134,10 +127,12 @@ const KEYWORDS: &[(&str, Tok)] = &[
 /// Longest first, so `==` wins over `=`.
 const PUNCT: &[(&str, Tok)] = &[
   ("<<=", Tok::ShlEq),
+  (">>=", Tok::ShrEq),
   ("+%=", Tok::PlusPercentEq),
   ("-%=", Tok::MinusPercentEq),
   ("*%=", Tok::StarPercentEq),
   ("<<", Tok::Shl),
+  (">>", Tok::Shr),
   ("+%", Tok::PlusPercent),
   ("-%", Tok::MinusPercent),
   ("*%", Tok::StarPercent),
@@ -228,9 +223,6 @@ impl Tok {
 pub struct Token {
   pub tok: Tok,
   pub span: Span,
-  /// The token starts a line, and the newline before it was dropped because
-  /// the token before that cannot end a statement.
-  pub after_break: bool,
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
@@ -238,7 +230,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
   let mut i = 0;
   let mut toks: Vec<Token> = Vec::new();
   let mut delims: Vec<u8> = Vec::new();
-  let mut dropped_newline = false;
   let span = |start: usize, end: usize| Span {
     start: start as u32,
     end: end as u32,
@@ -253,10 +244,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
         toks.push(Token {
           tok: Tok::Newline,
           span: span(i, i + 1),
-          after_break: false,
         });
-      } else if !inside_parens && toks.last().is_some_and(|t| t.tok != Tok::Newline) {
-        dropped_newline = true;
       }
       i += 1;
     } else if c == b' ' || c == b'\t' || c == b'\r' {
@@ -271,7 +259,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
       toks.push(Token {
         tok,
         span: span(start, i),
-        after_break: take(&mut dropped_newline),
       });
     } else if c == b'\'' {
       let tok =
@@ -279,7 +266,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
       toks.push(Token {
         tok,
         span: span(start, i),
-        after_break: take(&mut dropped_newline),
       });
     } else if c.is_ascii_digit() {
       let tok =
@@ -287,7 +273,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
       toks.push(Token {
         tok,
         span: span(start, i),
-        after_break: take(&mut dropped_newline),
       });
     } else if c == b'_' || c.is_ascii_alphabetic() {
       while i < b.len() && (b[i] == b'_' || b[i].is_ascii_alphanumeric()) {
@@ -302,7 +287,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
       toks.push(Token {
         tok,
         span: span(start, i),
-        after_break: take(&mut dropped_newline),
       });
     } else if let Some((text, tok)) = PUNCT.iter().find(|(p, _)| src[i..].starts_with(p)) {
       match c {
@@ -316,7 +300,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
       toks.push(Token {
         tok: tok.clone(),
         span: span(start, i),
-        after_break: take(&mut dropped_newline),
       });
     } else {
       let ch = src[i..].chars().next().unwrap();
@@ -329,7 +312,6 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
   toks.push(Token {
     tok: Tok::Eof,
     span: span(b.len(), b.len()),
-    after_break: dropped_newline,
   });
   Ok(toks)
 }

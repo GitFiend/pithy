@@ -1,6 +1,6 @@
 struct Counter { n: i32 }
 
-fn add_other(mut n: i32, other: Shared<Counter>) {
+fn add_other(mut n: i32, other: Shared[Counter]) {
     n += other.value.n              // trap: borrow conflict at
 }
 

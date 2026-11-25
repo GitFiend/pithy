@@ -2,8 +2,8 @@
 
 struct Person { name: String, age: i64 }
 
-fn show(v: Vec<i64>): String {
-    var parts: Vec<String> = []
+fn show(v: Vec[i64]): String {
+    var parts: Vec[String] = []
     for x of v {
         parts.push(x.str())
     }
@@ -33,7 +33,7 @@ fn main() {
     print(words[0] + kept[0])                   // expect: ba
 
     // Equal elements keep their order.
-    var people: Vec<Person> = [
+    var people: Vec[Person] = [
         Person { name: "c", age: 3 },
         Person { name: "a", age: 1 },
         Person { name: "b", age: 3 },
@@ -46,12 +46,12 @@ fn main() {
     }
     print(names)                                // expect: adcb
 
-    var empty: Vec<i64> = []
+    var empty: Vec[i64] = []
     empty.sort()
     empty.reverse()
     print(empty.len)                            // expect: 0
 
-    var big: Vec<i64> = []
+    var big: Vec[i64] = []
     for i of 0..1000 {
         big.push((i * 7919) % 1000)
     }

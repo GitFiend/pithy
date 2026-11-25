@@ -1,5 +1,5 @@
 fn main() {
-    let v: Vec<Vec<i32>> = []
+    let v: Vec[Vec[i32]] = []
     print(v.len)        // expect: 0
     print(v[0].len)     // trap: index out of bounds at
 }

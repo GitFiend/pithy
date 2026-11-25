@@ -6,7 +6,7 @@ struct Id { n: i64 }
 // A poor hash: many keys share one, and the rest differ only in low bits.
 fn hash(id: Id): u64 { return (id.n / 4) as u64 }
 
-fn check(m: Map<Id, i64>, present: Vec<bool>, values: Vec<i64>): bool {
+fn check(m: Map[Id, i64], present: Vec[bool], values: Vec[i64]): bool {
     var count: i64 = 0
     for i of 0..present.len {
         let id = Id { n: i as i64 }
@@ -24,9 +24,9 @@ fn check(m: Map<Id, i64>, present: Vec<bool>, values: Vec<i64>): bool {
 
 fn main() {
     let range = 200
-    var m: Map<Id, i64> = []
-    var present: Vec<bool> = []
-    var values: Vec<i64> = []
+    var m: Map[Id, i64] = []
+    var present: Vec[bool] = []
+    var values: Vec[i64] = []
     for i of 0..range {
         present.push(false)
         values.push(0)

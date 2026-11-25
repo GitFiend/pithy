@@ -5,7 +5,7 @@ enum Shape {
     Square(i64)
 }
 
-fn tally(xs: Vec<i64>, mut evens: i64): i64 {
+fn tally(xs: Vec[i64], mut evens: i64): i64 {
     var ones = 0
     for x of xs {
         match x {
@@ -82,7 +82,7 @@ fn main() {
     let Shape.Square(side) = s else { return }
     print(side)                     // expect: 6
 
-    var log: Vec<String> = []
+    var log: Vec[String] = []
     for word of "go stop go".words() {
         match word {
             "go" => log.push("moving")

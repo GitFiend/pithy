@@ -1,9 +1,9 @@
 // Programs that would leak, free twice or use freed memory if the compiler
 // retained and released at the wrong points. The test run fails on any of those.
-struct Tree { value: i64, kids: Vec<Tree> }
+struct Tree { value: i64, kids: Vec[Tree] }
 
 enum Shape {
-    Polygon(Vec<i64>)
+    Polygon(Vec[i64])
     Dot
 }
 
@@ -19,16 +19,16 @@ fn total(t: Tree): i64 {
     return sum
 }
 
-fn make(n: i64): Vec<i64> {
+fn make(n: i64): Vec[i64] {
     return [n; 3]
 }
 
-fn keep(v: Vec<i64>): Vec<i64> {
+fn keep(v: Vec[i64]): Vec[i64] {
     // Returning a borrowed parameter gives the caller its own share.
     return v
 }
 
-fn longest(a: Vec<i64>, b: Vec<i64>): Vec<i64> {
+fn longest(a: Vec[i64], b: Vec[i64]): Vec[i64] {
     if a.len >= b.len {
         return a
     }
@@ -36,11 +36,11 @@ fn longest(a: Vec<i64>, b: Vec<i64>): Vec<i64> {
     return copy
 }
 
-fn replace(mut slot: Vec<i64>, with: Vec<i64>) {
+fn replace(mut slot: Vec[i64], with: Vec[i64]) {
     slot = with
 }
 
-fn append_self(mut v: Vec<i64>, extra: Vec<i64>) {
+fn append_self(mut v: Vec[i64], extra: Vec[i64]) {
     for x of extra {
         v.push(x)
     }
@@ -53,7 +53,7 @@ fn sides(s: Shape): i64 {
     }
 }
 
-fn find_list(lists: Vec<Vec<i64>>, wanted: i64): Option<Vec<i64>> {
+fn find_list(lists: Vec[Vec[i64]], wanted: i64): Option[Vec[i64]] {
     for list of lists {
         for x of list {
             if x == wanted {
@@ -65,7 +65,7 @@ fn find_list(lists: Vec<Vec<i64>>, wanted: i64): Option<Vec<i64>> {
     return Option.None
 }
 
-fn count_until(lists: Vec<Vec<i64>>, stop: i64): i64 {
+fn count_until(lists: Vec[Vec[i64]], stop: i64): i64 {
     var seen = 0
     for list of lists {
         let copy = list
@@ -94,14 +94,14 @@ fn main() {
     print(old[0])                               // expect: 2
 
     // The same value as both the `mut` argument and an immutable one.
-    var w: Vec<i64> = [1, 2]
+    var w: Vec[i64] = [1, 2]
     append_self(mut w, w)
     print(w.len)                                // expect: 4
     replace(mut w, w)
     print(w.len)                                // expect: 4
 
     // A value moved into a struct, an enum and a `Vec`.
-    var shapes: Vec<Shape> = [Shape.Polygon(make(1)), Shape.Dot]
+    var shapes: Vec[Shape] = [Shape.Polygon(make(1)), Shape.Dot]
     shapes.push(Shape.Polygon([1, 2, 3, 4]))
     print(sides(shapes[2]))                     // expect: 4
     shapes[0] = Shape.Dot
@@ -124,13 +124,13 @@ fn main() {
     print(total(snapshot))                      // expect: 52
 
     // Leaving loops and functions early.
-    let lists: Vec<Vec<i64>> = [[1, 2], [], [3, 4], [5]]
+    let lists: Vec[Vec[i64]] = [[1, 2], [], [3, 4], [5]]
     print(or_len(find_list(lists, 4)))               // expect: 2
     print(or_len(find_list(lists, 8)))               // expect: 0
     print(count_until(lists, 5))                // expect: 2
 
     // Popped values and options holding a `Vec`.
-    var stack: Vec<Vec<i64>> = [[1], [2, 2]]
+    var stack: Vec[Vec[i64]] = [[1], [2, 2]]
     let top = stack.pop()
     print(or_len(top))                          // expect: 2
     stack.pop()
@@ -146,7 +146,7 @@ fn main() {
     print(many[3][2])                           // expect: 5
 }
 
-fn or_len(o: Option<Vec<i64>>): i64 {
+fn or_len(o: Option[Vec[i64]]): i64 {
     match o {
         Option.Some(v) => { return v.len }
         Option.None => { return 0 }

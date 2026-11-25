@@ -14,7 +14,7 @@ fn measure(c: Crate): i64 { return c.weight }
 fn length(c: Crate): i64 { return 0 }
 
 // A bound may name another package's trait.
-fn lightest<T: geom.Measure>(xs: Vec<T>): i64 {
+fn lightest[T: geom.Measure](xs: Vec[T]): i64 {
     var best = 1000
     for x of xs {
         if measure(x) < best { best = measure(x) }
@@ -51,13 +51,13 @@ fn main() {
     print(geom.Point { x: 1, y: 1 }.in_meters().v)          // expect: 2
 
     // `geom` gives `Point` its own `eq` and `hash`, which every package uses.
-    var seen: Map<geom.Point, i64> = []
+    var seen: Map[geom.Point, i64] = []
     seen[geom.Point { x: 1, y: 99 }] = 5
     print(seen[geom.Point { x: 1, y: 0 }])      // expect: 5
     print(geom.Point { x: 2, y: 1 } == geom.Point { x: 2, y: 7 })     // expect: true
 
     // A generic function in `geom`, with a bound met here.
-    let crates: Vec<Crate> = [Crate { weight: 3 }, Crate { weight: 9 }]
+    let crates: Vec[Crate] = [Crate { weight: 3 }, Crate { weight: 9 }]
     print(geom.heaviest(crates))                // expect: 9
     print(lightest(crates))                     // expect: 3
     print(length(crates[0]))                    // expect: 0

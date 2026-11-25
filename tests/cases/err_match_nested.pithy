@@ -6,7 +6,7 @@ enum Token {
 
 const LIMIT = 10
 
-fn coverage(t: Option<Token>, b: Option<bool>, r: Result<Option<i64>, String>) {
+fn coverage(t: Option[Token], b: Option[bool], r: Result[Option[i64], String]) {
     match t {   // error: `match` does not cover `Option.Some(Token.Op(_))`, `Option.Some(Token.End)`
         Option.Some(Token.Num(_)) => {}
         Option.None => {}
@@ -31,7 +31,7 @@ fn coverage(t: Option<Token>, b: Option<bool>, r: Result<Option<i64>, String>) {
     }
 }
 
-fn reachability(t: Option<Token>) {
+fn reachability(t: Option[Token]) {
     match t {
         Option.Some(_) => {}
         Option.Some(Token.Num(1)) => {}     // error: this arm is unreachable: the arms before it match every value it does
@@ -45,7 +45,7 @@ fn reachability(t: Option<Token>) {
     }
 }
 
-fn names(t: Token, p: Option<Option<i64>>) {
+fn names(t: Token, p: Option[Option[i64]]) {
     match t {
         Token.Num(LIMIT) => {}      // error: `LIMIT` is a constant, but inside a variant's parentheses a name binds a new variable
         _ => {}
@@ -65,7 +65,7 @@ fn names(t: Token, p: Option<Option<i64>>) {
     }
 }
 
-fn floats(x: Option<f64>) {
+fn floats(x: Option[f64]) {
     match x {
         Option.Some(1.5) => {}      // error: a float cannot be matched against a literal
         _ => {}

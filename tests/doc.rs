@@ -60,7 +60,7 @@ fn std_package_shows_only_what_is_public() {
   let os = doc("os");
   assert!(os.contains("\n// ---- files ----\n"));
   assert!(os.contains(
-    "\n// The contents of a file, as bytes.\npub fn read_bytes(path: String): Result<Vec<u8>, Error>\n"
+    "\n// The contents of a file, as bytes.\npub fn read_bytes(path: String): Result[Vec[u8], Error]\n"
   ));
   // Neither the bindings, their heading nor any body.
   for hidden in ["os_getenv", "the C side ----", "@name", "import", "return"] {
@@ -134,7 +134,7 @@ pub struct Point {
 }
 
 // A handle: { not the body }.
-pub struct Handle<T> {
+pub struct Handle[T] {
     // Private.
     id: i64, // private too
 
@@ -184,7 +184,7 @@ pub struct Point {
 }
 
 // A handle: { not the body }.
-pub struct Handle<T> {
+pub struct Handle[T] {
     // Which one.
     pub name: String // its name
     @align(16) pub value: T

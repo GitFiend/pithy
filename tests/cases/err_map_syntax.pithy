@@ -1,9 +1,9 @@
-fn a(m: Map<i32, i32>) {
+fn a(m: Map[i32, i32]) {
     for mut k, v of m {}                // error: the key of a `Map` cannot be changed; mark the value instead
 }
 
 fn b() {
-    let m: Map<i32, i32> = [:]          // error: an empty `Map` is written `[]`
+    let m: Map[i32, i32] = [:]          // error: an empty `Map` is written `[]`
 }
 
 fn c() {

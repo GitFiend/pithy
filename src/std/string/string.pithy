@@ -10,8 +10,8 @@
 // The number a whole `String` spells, or `None`. `parse_int` takes an
 // optional `-` and decimal digits; `parse_float` takes C's notation, such as
 // "2.5", "-1e9" or "inf". Neither skips spaces.
-pub fn parse_int(s: String): Option<i64>
-pub fn parse_float(s: String): Option<f64>
+pub fn parse_int(s: String): Option[i64]
+pub fn parse_float(s: String): Option[f64]
 
 // The `String` itself, so that `T: Str` covers text too.
 pub fn str(s: String): String {
@@ -37,7 +37,7 @@ pub fn slice(s: String, start: i64, end: i64): String {
     if start > end {
         let check = s[s.len] // traps: index out of bounds
     }
-    var out: Vec<u8> = []
+    var out: Vec[u8] = []
     for i of start..end {
         out.push(s[i])
     }
@@ -45,7 +45,7 @@ pub fn slice(s: String, start: i64, end: i64): String {
 }
 
 // Where `sub` first appears in `s`, or `None`.
-pub fn find(s: String, sub: String): Option<i64> {
+pub fn find(s: String, sub: String): Option[i64] {
     for i of 0..s.len - sub.len + 1 {
         var j = 0
         while j < sub.len && s[i + j] == sub[j] {
@@ -102,8 +102,8 @@ pub fn trim(s: String): String {
 
 // The parts of `s` between each `sep`. Two `sep`s in a row give an empty
 // part, and an empty `sep` gives `s` alone.
-pub fn split(s: String, sep: String): Vec<String> {
-    var out: Vec<String> = []
+pub fn split(s: String, sep: String): Vec[String] {
+    var out: Vec[String] = []
     if sep.len == 0 {
         out.push(s)
         return out
@@ -129,8 +129,8 @@ pub fn split(s: String, sep: String): Vec<String> {
 
 // The words of `s`: the runs of text between spaces, tabs and line endings.
 // There are no empty ones.
-pub fn words(s: String): Vec<String> {
-    var out: Vec<String> = []
+pub fn words(s: String): Vec[String] {
+    var out: Vec[String] = []
     var start = -1 // where the current word began, or -1 between words
     for i of 0..s.len {
         let b = s[i]

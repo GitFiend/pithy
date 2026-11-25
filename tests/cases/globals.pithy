@@ -8,21 +8,21 @@ enum Mode {
     Running(i64)
 }
 
-struct Node { value: i64, next: Option<Node> }
+struct Node { value: i64, next: Option[Node] }
 
 var count: i64 = 0
 var limit: i64 = 4 * 10 - 2
 var ratio: f64 = -1.5
-var names: Vec<String> = []
-var primes: Vec<i64> = [2, 3, 5]
+var names: Vec[String] = []
+var primes: Vec[i64] = [2, 3, 5]
 var grid: [u8; 4] = [7; 4]
-var stock: Map<String, i64> = []
+var stock: Map[String, i64] = []
 var config: Config = Config { name: "main", size: 3, origin: Point { x: 1, y: 2 } }
 var mode: Mode = Mode.Idle
-var best: Option<i64> = Option.Some(9)
-var list: Option<Node> = Option.None
-var on_tick: Option<fn(i64): i64> = Option.None
-var handle: Option<Shared<Point>> = Option.None
+var best: Option[i64] = Option.Some(9)
+var list: Option[Node] = Option.None
+var on_tick: Option[fn(i64): i64] = Option.None
+var handle: Option[Shared[Point]] = Option.None
 var title: String = "pithy"
 
 fn bump(mut n: i64) {
@@ -34,7 +34,7 @@ fn next_id(): i64 {
     return count
 }
 
-fn total(v: Vec<i64>): i64 {
+fn total(v: Vec[i64]): i64 {
     var sum = 0
     for x of v { sum += x }
     return sum
@@ -44,11 +44,11 @@ fn remember(name: String) {
     names.push(name)
 }
 
-fn grow(mut v: Vec<i64>, from: Vec<i64>) {
+fn grow(mut v: Vec[i64], from: Vec[i64]) {
     for x of from { v.push(x * 10) }
 }
 
-fn each(v: Vec<i64>, f: fn(i64)) {
+fn each(v: Vec[i64], f: fn(i64)) {
     for x of v { f(x) }
 }
 

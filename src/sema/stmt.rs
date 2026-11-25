@@ -63,7 +63,7 @@ impl<'a> FnCx<'a> {
       StmtKind::Assign { target, op, value } => self.assign(target, *op, value, s.span, out),
       StmtKind::Expr(e) => {
         // `try f(x)` alone checks a call for failure and drops what
-        // it gave back, such as the `()` of a `Result<(), E>`.
+        // it gave back, such as the `()` of a `Result[(), E]`.
         let call = |e: &Expr| matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. });
         let used = match &e.kind {
           ExprKind::Try(inner) => call(inner),
@@ -269,7 +269,7 @@ impl<'a> FnCx<'a> {
     if is_mut && pi.ty == Ty::Str {
       self.err(
                 iter.span,
-                "cannot change the bytes of a `String` in place; convert it with `as Vec<u8>`, change that, and convert back",
+                "cannot change the bytes of a `String` in place; convert it with `as Vec[u8]`, change that, and convert back",
             );
     } else if is_mut {
       self.check_writable(&pi, iter.span, "mutably borrow");

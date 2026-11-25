@@ -6,22 +6,22 @@
 //! collide with a C keyword, macro or library function. Each instance of a
 //! generic type or function gets its own C name.
 //!
-//! A `Vec<T>` is a pointer to a buffer `{ count, len, cap, data[] }`, null
+//! A `Vec[T]` is a pointer to a buffer `{ count, len, cap, data[] }`, null
 //! when empty. For every type that holds such a pointer the emitter writes a
 //! `retain` and a `release` function, and for every `Vec` type its operations.
-//! A `String` is a `Vec<u8>` in C: it has the same C type and shares those
+//! A `String` is a `Vec[u8]` in C: it has the same C type and shares those
 //! functions, and adds a few of its own.
 //!
-//! An `Rc<T>` is a pointer to a box `{ count, value }`, never null.
+//! An `Rc[T]` is a pointer to a box `{ count, value }`, never null.
 //!
-//! A `Shared<T>` is a pointer to a box `{ count, weak, busy, value }`, never
-//! null, and a `Weak<T>` is a pointer to the same box. `count` is the number
+//! A `Shared[T]` is a pointer to a box `{ count, weak, busy, value }`, never
+//! null, and a `Weak[T]` is a pointer to the same box. `count` is the number
 //! of `Shared` handles and `weak` the number of `Weak` ones, plus one while
 //! any `Shared` is left. The value is released when `count` reaches zero and
 //! the box is freed when `weak` does. `busy` is set while a `mut` borrow
 //! points into the value, and every other use of the value then traps.
 //!
-//! A `Map<K, V>` is a pointer to one allocation, null when empty: a header
+//! A `Map[K, V]` is a pointer to one allocation, null when empty: a header
 //! `{ count, len, cap }`, then one control byte per slot, then `cap` slots of
 //! `{ key, value }`. `cap` is a power of two. A control byte is zero for an
 //! empty slot and otherwise holds seven bits of the key's hash, so a lookup
@@ -846,7 +846,7 @@ impl Gen<'_> {
     text
   }
 
-  /// An `Rc<T>` is a pointer to a box `{ count, value }`, never null.
+  /// An `Rc[T]` is a pointer to a box `{ count, value }`, never null.
   ///
   /// Releasing the last owner of a box must release the value in it, which
   /// can hold the last owner of another box, and so on down a list of any
@@ -914,7 +914,7 @@ static void {release}({n} *h) {{
     )
   }
 
-  /// A `Shared<T>` is a pointer to a box `{ count, weak, busy, value }`,
+  /// A `Shared[T]` is a pointer to a box `{ count, weak, busy, value }`,
   /// never null. A dead box waits in a list like that of an `Rc`, linked
   /// through `busy`, because `count` must stay zero for any `Weak` left.
   fn shared_helpers(&self, shared: &Ty, inner: &Ty) -> String {
@@ -998,7 +998,7 @@ static void {release}({n} *h) {{
     }
   }
 
-  /// A `Weak<T>` is a pointer to the box of a `Shared<T>`.
+  /// A `Weak[T]` is a pointer to the box of a `Shared[T]`.
   fn weak_helpers(&self, weak: &Ty, inner: &Ty) -> String {
     let n = &self.type_names[weak];
     let h = |kind| self.helper(kind, weak);

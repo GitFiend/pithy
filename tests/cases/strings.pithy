@@ -8,7 +8,7 @@ fn shout(mut s: String) {
     s += "!"
 }
 
-fn first<T>(v: Vec<T>, fallback: T): T {
+fn first[T](v: Vec[T], fallback: T): T {
     for x of v { return x }
     return fallback
 }
@@ -89,7 +89,7 @@ fn main() {
     print(q.name)                       // expect: Ada L.!
     print(p.name)                       // expect: Grace
 
-    var words: Vec<String> = ["a", "b"]
+    var words: Vec[String] = ["a", "b"]
     words.push("c" + "d")
     words[0] += "!"
     words[1] += words[1]
@@ -105,13 +105,13 @@ fn main() {
     let Option.Some(last) = words.pop() else { return }
     print(last)                         // expect: cd?
     print(first(words, "none"))         // expect: a!?
-    let none: Vec<String> = []
+    let none: Vec[String] = []
     print(first(none, "none"))          // expect: none
 
     print(count("banana", 97))          // expect: 3
 
     // To bytes and back, without copying when the value is not used again.
-    var bytes = "abc" as Vec<u8>
+    var bytes = "abc" as Vec[u8]
     bytes[0] = 65
     bytes.push(33)
     let back = bytes as String
@@ -119,11 +119,11 @@ fn main() {
     print(bytes.len)                    // expect: 4
     print([104, 105] as String)         // expect: hi
     let kept = "keep"
-    var raw = kept as Vec<u8>
+    var raw = kept as Vec[u8]
     raw[0] = 75
     print(kept)                         // expect: keep
     print(raw as String)                // expect: Keep
-    let empty: Vec<u8> = []
+    let empty: Vec[u8] = []
     print((empty as String).len)        // expect: 0
     print([0xE2, 0x9C, 0x93] as String) // expect: ✓
 }

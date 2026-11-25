@@ -25,7 +25,7 @@ enum Expr {
     Var(String, i64)
     Neg(Expr)
     Bin(u8, Expr, Expr)
-    Call(String, Vec<Expr>, i64)
+    Call(String, Vec[Expr], i64)
 }
 
 struct Error {
@@ -33,12 +33,12 @@ struct Error {
     message: String
 }
 
-fn fail<T>(at: i64, message: String): Result<T, Error> {
+fn fail[T](at: i64, message: String): Result[T, Error] {
     return Result.Err(Error { at: at, message: message })
 }
 
 fn main(): i32 {
-    var vars: Map<String, f64> = ["pi": math.PI, "e": math.E]
+    var vars: Map[String, f64] = ["pi": math.PI, "e": math.E]
     var errors = 0
     while true {
         let Option.Some(line) = os.read_line() else { break }
@@ -59,7 +59,7 @@ fn main(): i32 {
 }
 
 // Runs one line, and gives the text to print for it.
-fn run(line: String, mut vars: Map<String, f64>): Result<String, Error> {
+fn run(line: String, mut vars: Map[String, f64]): Result[String, Error] {
     var p = Parser { toks: try tokenize(line), pos: 0 }
 
     // `let name = ...` names the value. Anything else is an expression.
@@ -86,8 +86,8 @@ fn run(line: String, mut vars: Map<String, f64>): Result<String, Error> {
 
 // Tokens
 
-fn tokenize(s: String): Result<Vec<Tok>, Error> {
-    var toks: Vec<Tok> = []
+fn tokenize(s: String): Result[Vec[Tok], Error] {
+    var toks: Vec[Tok] = []
     var i = 0
     while i < s.len {
         let b = s[i]
@@ -143,7 +143,7 @@ fn describe(t: Token): String {
 // Parsing
 
 struct Parser {
-    toks: Vec<Tok>
+    toks: Vec[Tok]
     pos: i64
 }
 
@@ -168,7 +168,7 @@ fn accept(mut p: Parser, op: u8): bool {
     return false
 }
 
-fn expect(mut p: Parser, op: u8): Result<(), Error> {
+fn expect(mut p: Parser, op: u8): Result[(), Error] {
     if !p.accept(op) {
         return fail(p.at(), "expected '" + ([op] as String) + "'")
     }
@@ -180,7 +180,7 @@ fn expect(mut p: Parser, op: u8): Result<(), Error> {
 // unary  = '-' unary | power
 // power  = atom ('^' unary)?
 // atom   = number | name | name '(' args ')' | '(' expr ')'
-fn expr(mut p: Parser): Result<Expr, Error> {
+fn expr(mut p: Parser): Result[Expr, Error] {
     var left = try p.term()
     while true {
         let op = match p.peek() {
@@ -193,7 +193,7 @@ fn expr(mut p: Parser): Result<Expr, Error> {
     return Result.Ok(left)
 }
 
-fn term(mut p: Parser): Result<Expr, Error> {
+fn term(mut p: Parser): Result[Expr, Error] {
     var left = try p.unary()
     while true {
         let op = match p.peek() {
@@ -206,14 +206,14 @@ fn term(mut p: Parser): Result<Expr, Error> {
     return Result.Ok(left)
 }
 
-fn unary(mut p: Parser): Result<Expr, Error> {
+fn unary(mut p: Parser): Result[Expr, Error] {
     if p.accept('-') {
         return Result.Ok(Expr.Neg(try p.unary()))
     }
     return p.power()
 }
 
-fn power(mut p: Parser): Result<Expr, Error> {
+fn power(mut p: Parser): Result[Expr, Error] {
     let base = try p.atom()
     if p.accept('^') {
         return Result.Ok(Expr.Bin('^', base, try p.unary()))
@@ -221,7 +221,7 @@ fn power(mut p: Parser): Result<Expr, Error> {
     return Result.Ok(base)
 }
 
-fn atom(mut p: Parser): Result<Expr, Error> {
+fn atom(mut p: Parser): Result[Expr, Error] {
     let at = p.at()
     match p.peek() {
         Token.Num(n) => {
@@ -233,7 +233,7 @@ fn atom(mut p: Parser): Result<Expr, Error> {
             if !p.accept('(') {
                 return Result.Ok(Expr.Var(name, at))
             }
-            var args: Vec<Expr> = []
+            var args: Vec[Expr] = []
             if !p.accept(')') {
                 args.push(try p.expr())
                 while p.accept(',') {
@@ -256,7 +256,7 @@ fn atom(mut p: Parser): Result<Expr, Error> {
 
 // Evaluation
 
-fn eval(e: Expr, vars: Map<String, f64>): Result<f64, Error> {
+fn eval(e: Expr, vars: Map[String, f64]): Result[f64, Error] {
     return match e {
         Expr.Num(n) => Result.Ok(n)
         Expr.Var(name, at) => {
@@ -276,7 +276,7 @@ fn eval(e: Expr, vars: Map<String, f64>): Result<f64, Error> {
             })
         }
         Expr.Call(name, args, at) => {
-            var xs: Vec<f64> = []
+            var xs: Vec[f64] = []
             for a of args {
                 xs.push(try eval(a, vars))
             }
@@ -285,7 +285,7 @@ fn eval(e: Expr, vars: Map<String, f64>): Result<f64, Error> {
     }
 }
 
-fn call(name: String, xs: Vec<f64>, at: i64): Result<f64, Error> {
+fn call(name: String, xs: Vec[f64], at: i64): Result[f64, Error] {
     if (name == "min" || name == "max") && xs.len > 0 {
         var best = xs[0]
         for x of xs {

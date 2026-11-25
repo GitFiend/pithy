@@ -301,7 +301,7 @@ impl<'a> FnCx<'a> {
             _ => {
               self.err(
                                 e.span,
-                                "cannot tell what type this empty `[]` is; give it one, for example `let v: Vec<i32> = []`",
+                                "cannot tell what type this empty `[]` is; give it one, for example `let v: Vec[i32] = []`",
                             );
               bad()
             }
@@ -976,7 +976,7 @@ impl<'a> FnCx<'a> {
       _ if self.infer_ret => {
         self.err(
                     span,
-                    "`try` returns from this closure, so write its return type: `fn(...): Result<T, E> { ... }`",
+                    "`try` returns from this closure, so write its return type: `fn(...): Result[T, E] { ... }`",
                 );
         return bad();
       }
@@ -986,9 +986,9 @@ impl<'a> FnCx<'a> {
     };
     if !fits {
       let want = if is_result {
-        format!("Result<_, {}>", self.name(&args[1]))
+        format!("Result[_, {}]", self.name(&args[1]))
       } else {
-        "Option<_>".to_string()
+        "Option[_]".to_string()
       };
       let found = if ret == Ty::Unit {
         "returns nothing".to_string()

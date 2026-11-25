@@ -1,6 +1,6 @@
 // The prelude's functions for `String`, which count in bytes.
 
-fn show(v: Vec<String>): String {
+fn show(v: Vec[String]): String {
     return "[" + v.join("|") + "]"
 }
 
@@ -21,6 +21,6 @@ fn main() {
     print("héllo".slice(0, 3))                  // expect: hé
     print("a.b.c".replace(".", "::"))           // expect: a::b::c
     print("<" + "aaa".replace("a", "") + ">")   // expect: <>
-    let parts: Vec<String> = ["x", "y", "z"]
+    let parts: Vec[String] = ["x", "y", "z"]
     print(parts.join(", "))                     // expect: x, y, z
 }

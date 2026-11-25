@@ -6,7 +6,7 @@ pub struct Window {
 pub enum Widget {
     Label(String)
     Button(String)
-    Column(Vec<Widget>)
+    Column(Vec[Widget])
 }
 
 pub trait Draw {
@@ -19,7 +19,7 @@ pub var frames: i64 = 0
 
 pub fn label(text: String): Widget { return Widget.Label(text) }
 pub fn button(text: String): Widget { return Widget.Button(text) }
-pub fn column(items: Vec<Widget>): Widget { return Widget.Column(items) }
+pub fn column(items: Vec[Widget]): Widget { return Widget.Column(items) }
 
 // One name for two types: a named import brings both.
 pub fn describe(w: Widget): String {

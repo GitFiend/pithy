@@ -1,10 +1,10 @@
-// `Option<T>` and the traits `Eq` and `Hash` come from the prelude.
+// `Option[T]` and the traits `Eq` and `Hash` come from the prelude.
 struct Point { x: i64, y: i64 }
 struct Plain { n: i64 }
 struct Odd { n: i64 }
 struct Holder { odd: Odd, n: i64 }
 struct Reading { value: f64 }
-struct Cell<T> { value: T }
+struct Cell[T] { value: T }
 
 trait Shape {
     fn area(s: Self): f32
@@ -20,9 +20,9 @@ fn eq(a: Point, b: Point): bool { return a.x == b.x }
 fn eq(a: Point, b: Point): bool { return true }     // error: function `eq` is already defined for `Point`
 fn eq(a: i64, b: i64): bool { return true }         // error: function `eq` is already defined for `i64`
 fn hash(s: String): u64 { return 0 }                // error: function `hash` is already defined for `String`
-fn eq<T>(a: T, b: T): bool { return true }          // error: function `eq` is already defined; functions can share a name only when their first parameters have different types
-fn eq<T: Eq>(a: Option<T>, b: Option<T>): bool { return true }     // error: `eq` for `Option<T>` is found in the package of its type
-fn eq(a: Option<i64>, b: Option<i64>): bool { return true }     // error: `eq` for `Option<i64>` is found in the package of its type
+fn eq[T](a: T, b: T): bool { return true }          // error: function `eq` is already defined; functions can share a name only when their first parameters have different types
+fn eq[T: Eq](a: Option[T], b: Option[T]): bool { return true }     // error: `eq` for `Option[T]` is found in the package of its type
+fn eq(a: Option[i64], b: Option[i64]): bool { return true }     // error: `eq` for `Option[i64]` is found in the package of its type
 fn eq(a: Odd, b: i64): bool { return true }
 fn hash(mut o: Odd): u64 { return 0 }
 fn grow(x: Plain) {}
@@ -31,23 +31,23 @@ fn twice() {}                                       // error: function `twice` i
 
 fn area(p: Point): f32 { return 0 }
 
-fn needs_eq<T: Eq>(x: T) {}
-fn needs_both<T: Eq + Hash>(x: T) {}
-fn unknown_bound<T: Missing>(x: T) {}               // error: unknown trait `Missing`
+fn needs_eq[T: Eq](x: T) {}
+fn needs_both[T: Eq + Hash](x: T) {}
+fn unknown_bound[T: Missing](x: T) {}               // error: unknown trait `Missing`
 fn trait_as_type(x: Eq) {}                          // error: `Eq` is a trait, not a type
 fn self_outside(x: Self) {}                         // error: `Self` can only be used inside a trait
 
-fn unbounded<T>(a: T, b: T): bool {
+fn unbounded[T](a: T, b: T): bool {
     needs_eq(a)                                     // error: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
     print(hash(a))                                  // error: no bound of `T` requires a function `hash`
     return a == b                                   // error: `==` cannot be applied to `T`; give `T` a bound that requires `eq`, such as `T: Eq`
 }
 
-fn cells<T>(a: Cell<T>, b: Cell<T>): bool {
-    return a == b                                   // error: `==` cannot be applied to `Cell<T>`: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
+fn cells[T](a: Cell[T], b: Cell[T]): bool {
+    return a == b                                   // error: `==` cannot be applied to `Cell[T]`: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
 }
 
-fn only_eq<T: Eq>(a: T, b: T): bool {
+fn only_eq[T: Eq](a: T, b: T): bool {
     needs_both(a)                                   // error: `T` does not satisfy `Hash`: none of its bounds requires `fn hash(x: T): u64`
     let n: i64 = eq(a, b)                           // error: expected `i64`, found `bool`
     eq(a, 1)                                        // error: expected `T`, found `i64`
@@ -60,10 +60,10 @@ check Odd: Eq                                       // error: `Odd` does not sat
 check Odd: Hash                                     // error: `Odd` does not satisfy `Hash`: its `hash` does not have the signature `fn hash(x: Odd): u64`
 check Plain: Grow                                   // error: `Plain` does not satisfy `Grow`: its `grow` does not have the signature `fn grow(mut x: Plain)`
 check f64: Hash                                     // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-check Option<Odd>: Eq                               // error: `Option<Odd>` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
+check Option[Odd]: Eq                               // error: `Option[Odd]` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
 // A derived `eq` or `hash` needs one from every member.
 check Holder: Eq                                    // error: `Holder` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature
-check Vec<[Reading; 2]>: Hash                       // error: `Vec<[Reading; 2]>` does not satisfy `Hash`: `[Reading; 2]` does not satisfy `Hash`: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
+check Vec[[Reading; 2]]: Hash                       // error: `Vec[[Reading; 2]]` does not satisfy `Hash`: `[Reading; 2]` does not satisfy `Hash`: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
 check Plain: OddEq                                  // error: `Plain` does not satisfy `OddEq`: its `eq` does not have the signature `fn eq(a: Plain, b: i64): bool`
 check Point: Nothing                                // error: unknown trait `Nothing`
 check Option: Eq                                    // error: `Option` takes 1 type argument(s), but 0 were given

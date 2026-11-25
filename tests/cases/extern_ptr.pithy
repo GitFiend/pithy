@@ -6,34 +6,34 @@ import "c" { null, is_null, offset, copy_to_vec, from_cstr }
 
 extern type Counter
 
-extern fn counter_new(start: i64): ptr<Counter>
-extern fn counter_add(c: ptr<Counter>, n: i64)
-extern fn counter_get(c: ptr<Counter>): i64
-extern fn counter_free(c: ptr<Counter>)
+extern fn counter_new(start: i64): ptr[Counter]
+extern fn counter_add(c: ptr[Counter], n: i64)
+extern fn counter_get(c: ptr[Counter]): i64
+extern fn counter_free(c: ptr[Counter])
 extern fn counters_freed(): i64
-extern fn counter_open(mut out: ptr<ptr<Counter>>, start: i64): i32
+extern fn counter_open(mut out: ptr[ptr[Counter]], start: i64): i32
 extern fn weighted_total(w: Weighted): i64
-extern fn prime_table(): ptr<i32>
-extern fn greeting(): ptr<u8>
-extern fn malloc(size: usize): ptr<u8>
-extern fn free(p: ptr<u8>)
-extern fn sum_bytes(p: ptr<u8>, n: usize): i64
-extern fn fill_bytes(mut p: ptr<u8>, n: usize)
+extern fn prime_table(): ptr[i32]
+extern fn greeting(): ptr[u8]
+extern fn malloc(size: usize): ptr[u8]
+extern fn free(p: ptr[u8])
+extern fn sum_bytes(p: ptr[u8], n: usize): i64
+extern fn fill_bytes(mut p: ptr[u8], n: usize)
 
-struct Weighted { counter: ptr<Counter>, weight: i32 }
+struct Weighted { counter: ptr[Counter], weight: i32 }
 struct Pair { a: i32, b: i32 }
 
 // A C object owned by a `Shared` box, freed with its last handle.
-struct Handle { c: ptr<Counter> }
+struct Handle { c: ptr[Counter] }
 
 fn drop(mut h: Handle) {
     counter_free(h.c)
 }
 
-var current: ptr<Counter> = null()
+var current: ptr[Counter] = null()
 
 // Going through a pointer is up to the caller of an `unsafe fn`.
-unsafe fn sum_n(p: ptr<i32>, n: i64): i64 {
+unsafe fn sum_n(p: ptr[i32], n: i64): i64 {
     var total: i64 = 0
     for i of 0..n {
         total += p[i] as i64
@@ -41,15 +41,15 @@ unsafe fn sum_n(p: ptr<i32>, n: i64): i64 {
     return total
 }
 
-fn first<T>(p: ptr<T>): T {
+fn first[T](p: ptr[T]): T {
     return unsafe { p.value }
 }
 
 // A pointer out of an `Option` is passed, or converted, as it is.
-fn last(ptrs: Vec<ptr<Counter>>): Option<i64> {
+fn last(ptrs: Vec[ptr[Counter]]): Option[i64] {
     var v = ptrs
     let address = (try v.pop()) as usize
-    let p = unsafe { (try v.pop()) as ptr<Counter> }
+    let p = unsafe { (try v.pop()) as ptr[Counter] }
     let n = counter_get(try v.pop())
     return Option.Some(if address > 0 && !is_null(p) { n } else { 0 })
 }
@@ -61,7 +61,7 @@ fn main() {
     print(is_null(ctr))                              // expect: false
 
     // An out-parameter: C writes a pointer into a variable.
-    var opened: ptr<Counter> = null()
+    var opened: ptr[Counter] = null()
     print(is_null(opened))                         // expect: true
     print(counter_open(mut opened, 100))           // expect: 0
     print(counter_get(opened))                     // expect: 100
@@ -74,7 +74,7 @@ fn main() {
     print(last([ctr, opened, ctr]) == Option.Some(15))          // expect: true
     let w1 = Weighted { counter: ctr, weight: 1 }
     print(w1 == Weighted { counter: same, weight: 1 })          // expect: true
-    let all: Vec<ptr<Counter>> = [ctr, opened]
+    let all: Vec[ptr[Counter]] = [ctr, opened]
     print(counter_get(all[1]))                     // expect: 100
     current = opened
     counter_add(current, 1)
@@ -96,7 +96,7 @@ fn main() {
 
     // Writing through a pointer to memory C allocated.
     let raw = malloc(16)
-    let pairs = unsafe { raw as ptr<Pair> }
+    let pairs = unsafe { raw as ptr[Pair] }
     unsafe {
         pairs.value = Pair { a: 1, b: 2 }
         pairs[1] = Pair { a: 3, b: 4 }
@@ -107,7 +107,7 @@ fn main() {
     fill_bytes(mut raw, 16)
     print(sum_bytes(raw, 16))                      // expect: 16
     print((raw as usize) % 8)                      // expect: 0
-    let back = unsafe { (raw as usize) as ptr<u8> }
+    let back = unsafe { (raw as usize) as ptr[u8] }
     print(back == raw)                             // expect: true
     // A closure written inside `unsafe` is unsafe code too.
     let doubled = unsafe { map_bytes(raw, fn(i) { return raw[i] as i64 * 2 }) }
@@ -124,6 +124,6 @@ fn main() {
     counter_free(ctr)
 }
 
-fn map_bytes(p: ptr<u8>, f: fn(i64): i64): i64 {
+fn map_bytes(p: ptr[u8], f: fn(i64): i64): i64 {
     return f(3)
 }

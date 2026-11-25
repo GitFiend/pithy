@@ -9,7 +9,7 @@ const taken = 3                     // error: `taken` is already a function
 var A: i64 = 0                      // error: 9:5: error: `A` is already defined
 const B = seven()                   // error: this must be known when the program is compiled
 const C = counter + 1               // error: 11:11: error: this must be known when the program is compiled
-const D = [1, 2]                    // error: 12:11: error: a constant cannot hold a `Vec<i64>`
+const D = [1, 2]                    // error: 12:11: error: a constant cannot hold a `Vec[i64]`
 const E = E + 1                     // error: constant `E` is defined in terms of itself
 const F = G
 const G = F                         // error: constant `F` is defined in terms of itself
@@ -38,12 +38,12 @@ fn main() {
     let b: u64 = A                // error: expected `u64`, found `i64`
 }
 
-struct Node { value: i64, next: Option<Node> }
-struct Holder { items: Vec<i64> }
+struct Node { value: i64, next: Option[Node] }
+struct Holder { items: Vec[i64] }
 
-const W: Map<i64, i64> = []         // error: a constant cannot hold a `Map<i64, i64>`
+const W: Map[i64, i64] = []         // error: a constant cannot hold a `Map[i64, i64]`
 const X = Node { value: 1, next: Option.None }  // error: a constant cannot hold `Node`, which contains itself
-const Y = Holder { items: [] }      // error: a constant cannot hold a `Vec<i64>`
+const Y = Holder { items: [] }      // error: a constant cannot hold a `Vec[i64]`
 const LEVELS: [i64; 2] = [1, 2]
 const Z = LEVELS[2]                 // error: index out of bounds in a constant
 const AA = "count: " + A            // error: `+` needs operands of the same type

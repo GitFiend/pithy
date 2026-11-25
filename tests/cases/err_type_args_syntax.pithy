@@ -1,0 +1,37 @@
+// Type parameters and arguments go in square brackets.
+struct P<T> { v: T }                    // error: 2:9: error: type parameters and arguments go in square brackets, as in `Vec[i64]`
+
+enum E<T> { A(T) }                      // error: 4:7: error: type parameters and arguments go in square brackets
+
+fn f<T>(x: T) {}                        // error: 6:5: error: type parameters and arguments go in square brackets
+
+fn g(v: Vec<Vec<i64>>) {}               // error: 8:12: error: type parameters and arguments go in square brackets
+
+fn inner() {
+    let v: Vec[Vec<i64>] = []           // error: 11:19: error: type parameters and arguments go in square brackets
+}
+
+fn cast(s: String) {
+    let b = s as Vec<u8>                // error: 15:21: error: type parameters and arguments go in square brackets
+}
+
+extern fn e<T>(x: T)                    // error: 18:12: error: an `extern fn` cannot have type parameters
+
+fn chain(n: i64) {
+    let b = n as i32 < 2 < 3            // error: comparison operators cannot be chained; use `&&`
+}
+
+// An index after `as` needs parentheses.
+fn index(n: i64) {
+    let x = n as i32[0]                 // error: 26:22: error: to index the result of an `as`, put it in parentheses, as in `(x as T)[0]`
+}
+
+fn index_bytes(s: String) {
+    let x = s as Vec[u8][0]             // error: 30:25: error: to index the result of an `as`, put it in parentheses
+}
+
+fn array() {
+    let x: i32[4] = [1, 2, 3, 4]        // error: expected a type, found a number; a fixed array is written `[T; n]`
+}
+
+fn main() {}

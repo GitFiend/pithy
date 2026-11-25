@@ -2,22 +2,22 @@
 // them directly, for as long as the call lasts.
 struct Point { x: i64, y: i64 }
 
-fn each<T>(v: Vec<T>, f: fn(T)) {
+fn each[T](v: Vec[T], f: fn(T)) {
     for x of v {
         f(x)
     }
 }
 
-fn map<T, U>(v: Vec<T>, f: fn(T): U): Vec<U> {
-    var out: Vec<U> = []
+fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
+    var out: Vec[U] = []
     for x of v {
         out.push(f(x))
     }
     return out
 }
 
-fn filter<T>(v: Vec<T>, keep: fn(T): bool): Vec<T> {
-    var out: Vec<T> = []
+fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
+    var out: Vec[T] = []
     // The closure is passed on to another function.
     each(v, fn(x) {
         if keep(x) { out.push(x) }
@@ -25,7 +25,7 @@ fn filter<T>(v: Vec<T>, keep: fn(T): bool): Vec<T> {
     return out
 }
 
-fn update<T>(mut v: Vec<T>, i: i64, f: fn(mut T)) {
+fn update[T](mut v: Vec[T], i: i64, f: fn(mut T)) {
     f(mut v[i])
 }
 
@@ -38,7 +38,7 @@ fn apply(x: i64, f: fn(i64): i64): i64 {
     return f(x)
 }
 
-fn fold<T, A>(v: Vec<T>, start: A, f: fn(A, T): A): A {
+fn fold[T, A](v: Vec[T], start: A, f: fn(A, T): A): A {
     var acc = start
     for x of v {
         acc = f(acc, x)
@@ -47,14 +47,14 @@ fn fold<T, A>(v: Vec<T>, start: A, f: fn(A, T): A): A {
 }
 
 // Adds to `v`, for a guard to call.
-fn grow(mut v: Vec<i64>): bool {
+fn grow(mut v: Vec[i64]): bool {
     for i of 0..100 {
         v.push(i)
     }
     return false
 }
 
-fn count_where<K: Eq + Hash, V>(m: Map<K, V>, f: fn(K, V): bool): i64 {
+fn count_where[K: Eq + Hash, V](m: Map[K, V], f: fn(K, V): bool): i64 {
     var n = 0
     for k, v of m {
         if f(k, v) { n += 1 }
@@ -63,7 +63,7 @@ fn count_where<K: Eq + Hash, V>(m: Map<K, V>, f: fn(K, V): bool): i64 {
 }
 
 fn main() {
-    let nums: Vec<i64> = [1, 2, 3, 4]
+    let nums: Vec[i64] = [1, 2, 3, 4]
 
     // A captured `var` is changed in place.
     var total = 0
@@ -86,7 +86,7 @@ fn main() {
     print(evens[1])                 // expect: 4
 
     // A `mut` parameter is the value itself.
-    var points: Vec<Point> = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+    var points: Vec[Point] = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
     let shift = 10
     update(mut points, 1, fn(mut p) {
         p.x += shift
@@ -96,7 +96,7 @@ fn main() {
     print(points[1].y)              // expect: 0
 
     // Captured heap values: read, changed, and replaced.
-    var log: Vec<String> = []
+    var log: Vec[String] = []
     var text = "a"
     twice(fn() {
         log.push(text)
@@ -107,7 +107,7 @@ fn main() {
     print(text)                     // expect: abb
 
     // The function sees the argument as it was, whatever the closure does.
-    var grow: Vec<i64> = [1, 2, 3]
+    var grow: Vec[i64] = [1, 2, 3]
     each(grow, fn(x) { grow.push(x * 10) })
     print(grow.len)                 // expect: 6
     print(grow[5])                  // expect: 30
@@ -137,7 +137,7 @@ fn main() {
     print(count_where(ages, fn(name, age) { return age > limit && name != "cy" }))     // expect: 1
 
     // Captures inside loops and `match mut`.
-    var grid: Vec<Vec<i64>> = [[1, 2], [3, 4]]
+    var grid: Vec[Vec[i64]] = [[1, 2], [3, 4]]
     for mut row of grid {
         each([0, 1], fn(i) { row[i] *= 2 })
     }

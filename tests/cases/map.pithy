@@ -1,8 +1,8 @@
-// `Map<K, V>`: literals, lookups, changes in place, and loops.
+// `Map[K, V]`: literals, lookups, changes in place, and loops.
 struct Point { x: i64, y: i64 }
-struct Stock { count: i64, tags: Vec<String> }
+struct Stock { count: i64, tags: Vec[String] }
 
-fn total(m: Map<String, i64>): i64 {
+fn total(m: Map[String, i64]): i64 {
     var sum = 0
     for _, n of m {
         sum += n
@@ -10,15 +10,15 @@ fn total(m: Map<String, i64>): i64 {
     return sum
 }
 
-fn count_words(words: Vec<String>): Map<String, i64> {
-    var counts: Map<String, i64> = []
+fn count_words(words: Vec[String]): Map[String, i64] {
+    var counts: Map[String, i64] = []
     for w of words {
         counts[w else 0] += 1
     }
     return counts
 }
 
-fn or_zero(m: Map<String, i64>, key: String): i64 {
+fn or_zero(m: Map[String, i64], key: String): i64 {
     let Option.Some(n) = m.get(key) else { return 0 }
     return n
 }
@@ -63,9 +63,9 @@ fn main() {
     print(total(ages))                  // expect: 170
 
     // The literal's types come from the required type, or the first entry.
-    let wide: Map<i64, f32> = [1: 2, 3: 4]
+    let wide: Map[i64, f32] = [1: 2, 3: 4]
     print(wide[3])                      // expect: 4
-    let empty: Map<i64, i64> = []
+    let empty: Map[i64, i64] = []
     print(empty.len)                    // expect: 0
     print(empty.has(1))                 // expect: false
     print(empty[1 else 7])              // expect: 7
@@ -74,7 +74,7 @@ fn main() {
     print(dup[1])                       // expect: 30
 
     // Keys can be any type with `eq` and `hash`.
-    var grid: Map<Point, String> = []
+    var grid: Map[Point, String] = []
     grid[Point { x: 1, y: 2 }] = "a"
     grid[Point { x: 2, y: 1 }] = "b"
     print(grid[Point { x: 2, y: 1 }])   // expect: b
@@ -84,7 +84,7 @@ fn main() {
     print(by_list.len)                  // expect: 2
 
     // A value is changed where it is, through any path.
-    var shop: Map<String, Stock> = []
+    var shop: Map[String, Stock] = []
     shop["nails"] = Stock { count: 10, tags: [] }
     shop["nails"].count -= 3
     shop["nails"].tags.push("steel")
@@ -92,13 +92,13 @@ fn main() {
     print(shop["nails"].count)          // expect: 7
     print(shop["nails"].tags[0])        // expect: steel
     print(shop["glue"].tags.len)        // expect: 1
-    var groups: Map<i64, Vec<String>> = []
+    var groups: Map[i64, Vec[String]] = []
     for w of ["a", "bb", "cc", "d", "eee"] {
         groups[w.len as i64 else []].push(w)
     }
     print(groups[2].len)                // expect: 2
     print(groups[2][1])                 // expect: cc
-    var nested: Map<String, Map<i64, i64>> = []
+    var nested: Map[String, Map[i64, i64]] = []
     nested["x" else []][5] = 50
     nested["x"][6] = 60
     nested["x"][5] += 1
@@ -133,7 +133,7 @@ fn main() {
     }
 
     // Many entries, so the table grows and removals close their gaps.
-    var squares: Map<i64, i64> = []
+    var squares: Map[i64, i64] = []
     for i of 0..1000 {
         squares[i] = i * i
     }

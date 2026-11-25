@@ -2,7 +2,7 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call. The memory model, and the design of the rest of the language, are described in [the design document](design.md).
 
-The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec<T>`, `String` and `Map<K, V>`, recursive types, closures, `Shared<T>`, the one type whose copies see each other's changes, calls to C functions that take plain data and pointers, and a small library for the command line, files, standard input and output, and time.
+The compiler is written in Rust. It covers the value core of that document, the copy-on-write heap types `Vec[T]`, `String` and `Map[K, V]`, recursive types, closures, `Shared[T]`, the one type whose copies see each other's changes, calls to C functions that take plain data and pointers, and a small library for the command line, files, standard input and output, and time.
 
 ```
 fn scale(mut p: Point, k: f32) {

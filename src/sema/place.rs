@@ -75,7 +75,7 @@ impl<'a> FnCx<'a> {
     self.require_unsafe(span, "going through a pointer");
     if let Ty::Extern(eid) = inner {
       let msg = format!(
-        "`{0}` is a C type whose contents Pithy cannot see; only C can go through a `ptr<{0}>`",
+        "`{0}` is a C type whose contents Pithy cannot see; only C can go through a `ptr[{0}]`",
         self.g.tt.externs[*eid]
       );
       self.err(span, msg);
@@ -196,7 +196,7 @@ impl<'a> FnCx<'a> {
   pub(super) fn check_writable(&mut self, pi: &PlaceInfo, span: Span, action: &str) {
     if pi.string_byte {
       let msg = format!(
-        "cannot {action} a byte of a `String`; convert it with `as Vec<u8>`, change that, and convert back"
+        "cannot {action} a byte of a `String`; convert it with `as Vec[u8]`, change that, and convert back"
       );
       self.err(span, msg);
       return;

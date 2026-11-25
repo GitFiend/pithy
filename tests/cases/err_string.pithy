@@ -12,10 +12,10 @@ fn main() {
     print(s - s)                        // error: `-` cannot be applied to `String`
     print(s + 1)                        // error: `+` needs operands of the same type, found `String` and `i64`
     s += 1                              // error: expected `String`, found `i64`
-    let v: Vec<u8> = s                  // error: expected `Vec<u8>`, found `String`
+    let v: Vec[u8] = s                  // error: expected `Vec[u8]`, found `String`
     let w = 5 as String                 // error: cannot convert `i64` to `String`
-    let ints: Vec<i64> = [1]
-    let x = ints as String              // error: cannot convert `Vec<i64>` to `String`
+    let ints: Vec[i64] = [1]
+    let x = ints as String              // error: cannot convert `Vec[i64]` to `String`
     let fixed = "ro"
     fixed += "x"                        // error: `fixed` is declared with `let`
     for b of s {

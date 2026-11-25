@@ -30,9 +30,9 @@ fn scale(mut p: Point, k: f32) {
     p.y *= k
 }
 
-// `Vec<T>` is a growable array. Like everything else it is a value.
-fn largest(shapes: Vec<Shape>): Option<i64> {
-    var best: Option<i64> = Option.None
+// `Vec[T]` is a growable array. Like everything else it is a value.
+fn largest(shapes: Vec[Shape]): Option[i64] {
+    var best: Option[i64] = Option.None
     var best_area: f32 = 0
     for i of 0..shapes.len {
         let a = area(shapes[i])
@@ -44,7 +44,7 @@ fn largest(shapes: Vec<Shape>): Option<i64> {
     return best
 }
 
-fn total_area(shapes: Vec<Shape>): f32 {
+fn total_area(shapes: Vec[Shape]): f32 {
     var total: f32 = 0
     for s of shapes {
         total += area(s)
@@ -53,7 +53,7 @@ fn total_area(shapes: Vec<Shape>): f32 {
 }
 
 // `for mut` gives the elements themselves, so they can be changed in place.
-fn shift(mut points: Vec<Point>, dx: f32) {
+fn shift(mut points: Vec[Point], dx: f32) {
     for mut p of points {
         p.x += dx
     }
@@ -69,15 +69,15 @@ fn describe(s: Shape): String {
 
 // A `Map` finds a value by its key. After `else` comes the value to use for
 // a key that is missing, which is stored when the entry is changed in place.
-fn count_kinds(shapes: Vec<Shape>): Map<String, i64> {
-    var counts: Map<String, i64> = []
+fn count_kinds(shapes: Vec[Shape]): Map[String, i64] {
+    var counts: Map[String, i64] = []
     for s of shapes {
         counts[describe(s) else 0] += 1
     }
     return counts
 }
 
-fn unwrap_or<T>(o: Option<T>, fallback: T): T {
+fn unwrap_or[T](o: Option[T], fallback: T): T {
     // A pattern that might not match needs an `else` that leaves the block.
     let Option.Some(value) = o else { return fallback }
     return value
@@ -86,7 +86,7 @@ fn unwrap_or<T>(o: Option<T>, fallback: T): T {
 // The bound `T: Eq` lets the function compare values of type `T`. A type
 // satisfies `Eq` by having an `eq`, and nothing has to declare it. The
 // compiler writes `eq` for a struct such as `Point` from its fields.
-fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<i64> {
+fn index_of[T: Eq](xs: Vec[T], wanted: T): Option[i64] {
     for i of 0..xs.len {
         if xs[i] == wanted { return Option.Some(i) }
     }
@@ -107,7 +107,7 @@ fn main() {
     corner.scale(0.5)
 
     // A `[...]` literal is a `Vec` when that is the type required.
-    var shapes: Vec<Shape> = [
+    var shapes: Vec[Shape] = [
         Shape.Circle(origin, 1),
         Shape.Rect(origin, corner),
     ]
@@ -118,7 +118,7 @@ fn main() {
     print(total_area(shapes) > 9)   // expect: true
 
     // Copying a `Vec` is cheap: both share one buffer until one is changed.
-    var corners: Vec<Point> = [origin, corner]
+    var corners: Vec[Point] = [origin, corner]
     let before = corners
     corners.shift(10)
     corners.pop()

@@ -10,4 +10,4 @@ const LIMIT: i64 = 3
 var counter: i64 = 0
 
 pub trait Measure { fn measure(x: Self): i64 }
-pub fn total<T: Measure>(xs: Vec<T>): i64 { return 0 }
+pub fn total[T: Measure](xs: Vec[T]): i64 { return 0 }

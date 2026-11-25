@@ -2,7 +2,7 @@
 
 import "os" { exit, write_stdout }
 
-struct Big { items: Vec<i64> }
+struct Big { items: Vec[i64] }
 
 fn finish(code: i32) {
     write_stdout("done\n")

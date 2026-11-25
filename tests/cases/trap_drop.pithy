@@ -1,6 +1,6 @@
 struct Texture { id: i32 }
 
-var textures: Vec<Shared<Texture>> = []
+var textures: Vec[Shared[Texture]] = []
 var count: i32 = 0
 
 fn drop(mut t: Texture) {
@@ -10,7 +10,7 @@ fn drop(mut t: Texture) {
     print(textures.len)             // trap: borrow conflict at
 }
 
-fn clear(mut v: Vec<Shared<Texture>>) {
+fn clear(mut v: Vec[Shared[Texture]]) {
     v = []
 }
 

@@ -1,5 +1,5 @@
 // Traits, bounds on type parameters, and functions that share a name.
-// `Option<T>` and the traits `Eq` and `Hash` come from the prelude.
+// `Option[T]` and the traits `Eq` and `Hash` come from the prelude.
 
 struct Point { x: i64, y: i64 }
 struct Name { text: String }
@@ -50,18 +50,18 @@ fn describe(x: i64): String { return "an i64" }
 fn describe(x: bool): String { return "a bool" }
 fn describe(x: Point): String { return "a point" }
 
-fn index_of<T: Eq>(xs: Vec<T>, wanted: T): Option<i64> {
+fn index_of[T: Eq](xs: Vec[T], wanted: T): Option[i64] {
     for i of 0..xs.len {
         if xs[i] == wanted { return Option.Some(i) }
     }
     return Option.None
 }
 
-fn same_bucket<K: Eq + Hash>(a: K, b: K, buckets: u64): bool {
+fn same_bucket[K: Eq + Hash](a: K, b: K, buckets: u64): bool {
     return hash(a) % buckets == b.hash() % buckets
 }
 
-fn count<K: Key>(keys: Vec<K>, wanted: K): i64 {
+fn count[K: Key](keys: Vec[K], wanted: K): i64 {
     var n = 0
     for k of keys {
         // `K: Key` is enough for a function that wants `Eq`.
@@ -71,9 +71,9 @@ fn count<K: Key>(keys: Vec<K>, wanted: K): i64 {
     return n
 }
 
-fn differ<T: Eq>(a: T, b: T): bool { return !eq(a, b) }
+fn differ[T: Eq](a: T, b: T): bool { return !eq(a, b) }
 
-fn total<S: Shape>(shapes: Vec<S>): f32 {
+fn total[S: Shape](shapes: Vec[S]): f32 {
     var sum: f32 = 0
     for s of shapes {
         sum += s.area()
@@ -81,18 +81,18 @@ fn total<S: Shape>(shapes: Vec<S>): f32 {
     return sum
 }
 
-fn announce<S: Shape>(s: S): String { return "a " + name(s) }
+fn announce[S: Shape](s: S): String { return "a " + name(s) }
 
-fn advance<C: Steps>(mut c: C): C {
+fn advance[C: Steps](mut c: C): C {
     c.step(1)
     step(mut c, 2)
     return doubled(c)
 }
 
-fn tag<T: Labelled + Anything>(x: T): String { return label(x) + "!" }
+fn tag[T: Labelled + Anything](x: T): String { return label(x) + "!" }
 
 check Point: Eq + Hash + Key + Labelled
-check Option<Vec<Name>>: Eq
+check Option[Vec[Name]]: Eq
 check i64: Key
 check String: Eq + Hash
 check f64: Eq + Anything
@@ -130,7 +130,7 @@ fn main() {
     let nested = Option.Some(Option.Some(3))
     print(nested == Option.Some(Option.Some(3)))    // expect: true
     print(nested == Option.Some(Option.None))       // expect: false
-    let names: Vec<Name> = [Name { text: "a" }, Name { text: "b" }]
+    let names: Vec[Name] = [Name { text: "a" }, Name { text: "b" }]
     var others = names
     print(names == others)                          // expect: true
     others[1].text += "c"
@@ -138,10 +138,10 @@ fn main() {
     print(Option.Some(names) == Option.Some(names)) // expect: true
 
     // Bounded type parameters.
-    let words: Vec<String> = ["a", "b", "c"]
+    let words: Vec[String] = ["a", "b", "c"]
     let Option.Some(at) = index_of(words, "c") else { return }
     print(at)                                       // expect: 2
-    let points: Vec<Point> = [p, q, p]
+    let points: Vec[Point] = [p, q, p]
     let Option.Some(found) = points.index_of(q) else { return }
     print(found)                                    // expect: 1
     let Option.Some(deep) = index_of([Option.Some(p), Option.None], Option.None) else { return }
@@ -161,7 +161,7 @@ fn main_two() {
     print(count([1, 2, 1, 1], 1))                   // expect: 3
 
     // A trait of the program's own.
-    let circles: Vec<Circle> = [Circle { r: 1 }, Circle { r: 2 }]
+    let circles: Vec[Circle] = [Circle { r: 1 }, Circle { r: 2 }]
     print(total(circles))                           // expect: 15
     print(total([Square { side: 2 }]))              // expect: 4
     print(announce(Square { side: 1 }))             // expect: a square

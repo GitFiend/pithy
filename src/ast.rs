@@ -10,7 +10,7 @@ pub struct Ident {
 
 #[derive(Debug)]
 pub enum TypeExpr {
-  /// A named type with its type arguments: `i32`, `Option<i32>`.
+  /// A named type with its type arguments: `i32`, `Option[i32]`.
   Name(Ident, Vec<TypeExpr>),
   /// `[T; len]`, where the length is a constant expression.
   Array(Box<TypeExpr>, Box<Expr>, Span),

@@ -2,19 +2,19 @@
 // A binary heap kept in a `Vec`, where the children of the element at `i`
 // are at `2i + 1` and `2i + 2`.
 
-pub struct Heap<T> {
-    items: Vec<T>
+pub struct Heap[T] {
+    items: Vec[T]
 }
 
-pub fn new<T>(): Heap<T> {
+pub fn new[T](): Heap[T] {
     return Heap { items: [] }
 }
 
-pub fn is_empty<T>(h: Heap<T>): bool {
+pub fn is_empty[T](h: Heap[T]): bool {
     return h.items.len == 0
 }
 
-pub fn push<T: Ord>(mut h: Heap<T>, x: T) {
+pub fn push[T: Ord](mut h: Heap[T], x: T) {
     h.items.push(x)
     var i = h.items.len - 1
     while i > 0 {
@@ -27,7 +27,7 @@ pub fn push<T: Ord>(mut h: Heap<T>, x: T) {
     }
 }
 
-pub fn pop<T: Ord>(mut h: Heap<T>): Option<T> {
+pub fn pop[T: Ord](mut h: Heap[T]): Option[T] {
     let last = try h.items.pop()
     if h.items.len == 0 {
         return Option.Some(last)

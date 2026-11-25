@@ -11,16 +11,16 @@ enum Expr {
     Neg(Expr)
 }
 
-struct Node { value: i64, next: Option<Node> }
+struct Node { value: i64, next: Option[Node] }
 
 // Two types that reach each other.
-struct Dir { name: String, parent: Option<Entry> }
+struct Dir { name: String, parent: Option[Entry] }
 struct Entry { dir: Dir, size: i64 }
 
 // A generic one.
-enum Tree<T> {
+enum Tree[T] {
     Leaf(T)
-    Branch(Tree<T>, Tree<T>)
+    Branch(Tree[T], Tree[T])
 }
 
 fn eval(e: Expr): i64 {
@@ -42,7 +42,7 @@ fn length(list: List): i64 {
     return n
 }
 
-fn sum<T>(t: Tree<T>, f: fn(T): i64): i64 {
+fn sum[T](t: Tree[T], f: fn(T): i64): i64 {
     match t {
         Tree.Leaf(x) => { return f(x) }
         Tree.Branch(l, r) => { return sum(l, f) + sum(r, f) }
@@ -114,7 +114,7 @@ fn main() {
     print(list == List.Cons(1, List.Cons(2, List.Nil)))     // expect: true
     print(list == List.Cons(1, List.Nil))                   // expect: false
     print(hash(list) == hash(List.Cons(1, List.Cons(2, List.Nil))))     // expect: true
-    var seen: Map<List, i64> = []
+    var seen: Map[List, i64] = []
     seen[list] = 1
     print(seen[List.Cons(1, List.Cons(2, List.Nil))])       // expect: 1
 }

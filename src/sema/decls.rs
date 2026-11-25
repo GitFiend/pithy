@@ -383,7 +383,7 @@ pub(super) fn resolve_type(
           Some(TypeDef::Enum(eid)) => (g.tt.enums[*eid].params.len(), Ty::Enum(*eid, args.clone())),
           Some(TypeDef::Extern(_)) => {
             let msg = format!(
-              "`{0}` is a C type whose size Pithy does not know, so it can only be used behind a pointer: `ptr<{0}>`",
+              "`{0}` is a C type whose size Pithy does not know, so it can only be used behind a pointer: `ptr[{0}]`",
               id.name
             );
             diags.push(Diag::new(id.span, msg));
@@ -442,7 +442,7 @@ pub(super) fn resolve_type(
 }
 
 /// Resolves the type of an `extern fn` parameter, which can also be a
-/// `ptr<T>` or a `cstr`.
+/// `ptr[T]` or a `cstr`.
 pub(super) fn resolve_extern_param(g: &Globals, t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
   match t {
     TypeExpr::Name(id, args) if id.name == "cstr" && args.is_empty() => Ty::CStr,

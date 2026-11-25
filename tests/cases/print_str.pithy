@@ -1,17 +1,17 @@
 // `print` on a type that is not a number, a `bool` or a `String` prints
 // what its `str` gives.
 struct Point { x: i64, y: i64 }
-struct Labelled<T> { label: String, item: T }
+struct Labelled[T] { label: String, item: T }
 
 fn str(p: Point): String {
     return "(" + p.x.str() + ", " + p.y.str() + ")"
 }
 
-fn str<T: Str>(l: Labelled<T>): String {
+fn str[T: Str](l: Labelled[T]): String {
     return l.label + ": " + l.item.str()
 }
 
-fn print_all<T: Str>(xs: Vec<T>) {
+fn print_all[T: Str](xs: Vec[T]) {
     for x of xs {
         print(x)
     }

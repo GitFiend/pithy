@@ -33,7 +33,7 @@ fn main() {
     let x = 6
     print(x & 1 == 0)                   // expect: true
     print(1 + 2 << 1)                   // expect: 5
-    var v: Vec<Vec<u8>> = [[1, 2]]
+    var v: Vec[Vec[u8]] = [[1, 2]]
     print(v[0][1] >> 1)                 // expect: 1
 
     // Compound assignment.
@@ -59,7 +59,7 @@ fn main() {
     print(shifted << 1)                 // expect: -128
 
     let a = Word { text: "a", uses: 1 }
-    var seen: Map<Word, i64> = []
+    var seen: Map[Word, i64] = []
     seen[a] = 1
     print(seen[Word { text: "a", uses: 1 }])    // expect: 1
     print(hash(a) == hash(Word { text: "a", uses: 2 }))     // expect: false

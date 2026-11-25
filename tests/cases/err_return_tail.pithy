@@ -4,7 +4,7 @@ fn double(x: i64): i64 {
     x * 2       // error: function `double` must return a value of type `i64` on every path; its last line is not its value, so write `return` in front of it
 }
 
-fn sorted(v: Vec<i64>): Vec<i64> {
+fn sorted(v: Vec[i64]): Vec[i64] {
     var w = v
     w.sort_by(fn(a, b) { a.compare(b) })    // error: this closure must return a value of type `Order` on every path; its last line is not its value
     return w

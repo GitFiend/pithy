@@ -1,32 +1,32 @@
 // Maps are values: copies share a table until one is changed, and every key
 // and value is released exactly once. The test run fails on a leak, a double
 // free or a use of freed memory.
-struct Shelf { label: String, books: Map<String, Vec<String>> }
+struct Shelf { label: String, books: Map[String, Vec[String]] }
 
 enum Slot {
-    Full(Vec<i64>)
+    Full(Vec[i64])
     Free
 }
 
-fn make(n: i64): Map<String, Vec<i64>> {
+fn make(n: i64): Map[String, Vec[i64]] {
     return ["a": [n], "b": [n, n]]
 }
 
-fn keep(m: Map<String, Vec<i64>>): Map<String, Vec<i64>> {
+fn keep(m: Map[String, Vec[i64]]): Map[String, Vec[i64]] {
     return m
 }
 
-fn add(mut m: Map<String, Vec<i64>>, key: String, x: i64) {
+fn add(mut m: Map[String, Vec[i64]], key: String, x: i64) {
     m[key else []].push(x)
 }
 
-fn first(m: Map<String, Vec<i64>>, key: String): Option<i64> {
+fn first(m: Map[String, Vec[i64]], key: String): Option[i64] {
     let Option.Some(list) = m.get(key) else { return Option.None }
     if list.len == 0 { return Option.None }
     return Option.Some(list[0])
 }
 
-fn drain(mut m: Map<i64, String>): i64 {
+fn drain(mut m: Map[i64, String]): i64 {
     var bytes: i64 = 0
     for i of 0..100 {
         let Option.Some(text) = m.remove(i) else { continue }
@@ -35,7 +35,7 @@ fn drain(mut m: Map<i64, String>): i64 {
     return bytes
 }
 
-fn sides(m: Map<i64, Slot>, key: i64): i64 {
+fn sides(m: Map[i64, Slot], key: i64): i64 {
     match m[key else Slot.Free] {
         Slot.Full(points) => { return points.len }
         Slot.Free => { return 0 }
@@ -87,7 +87,7 @@ fn main() {
 
 fn more() {
     // Replacing a value releases the old one; an equal key is dropped.
-    var names: Map<String, String> = []
+    var names: Map[String, String] = []
     for i of 0..20 {
         names["key"] = "value " + "x"
         names["other" + ""] = "y"
@@ -99,7 +99,7 @@ fn more() {
     print(names["new"])                 // expect: started
 
     // Removing from a shared map leaves the other side whole.
-    var texts: Map<i64, String> = []
+    var texts: Map[i64, String] = []
     for i of 0..40 {
         texts[i] = "text"
     }
@@ -123,17 +123,17 @@ fn more() {
     print(copy.books["sf"][1])          // expect: Solaris
     print(copy.books.len)               // expect: 1
     print(shelf.books.has("sf"))        // expect: false
-    var shelves: Vec<Shelf> = [shelf, copy]
+    var shelves: Vec[Shelf] = [shelf, copy]
     shelves[0].books["sf"] = []
     print(shelves[1].books["sf"].len)   // expect: 2
-    var slots: Map<i64, Slot> = [1: Slot.Full([1, 2, 3])]
+    var slots: Map[i64, Slot] = [1: Slot.Full([1, 2, 3])]
     print(sides(slots, 1))              // expect: 3
     print(sides(slots, 2))              // expect: 0
     slots[1] = Slot.Free
     print(sides(slots, 1))              // expect: 0
 
     // Loops: copies of the entries, or the values themselves.
-    var lists: Map<String, Vec<i64>> = ["a": [1], "b": [2, 3]]
+    var lists: Map[String, Vec[i64]] = ["a": [1], "b": [2, 3]]
     let saved = lists
     var total = 0
     for key, value of lists {
@@ -162,5 +162,5 @@ fn more() {
     for key, value of saved {
         if value.len > 0 { break }
     }
-    let unused: Map<String, Vec<i64>> = ["k": []]
+    let unused: Map[String, Vec[i64]] = ["k": []]
 }

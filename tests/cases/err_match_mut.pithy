@@ -33,7 +33,7 @@ fn main() {
             _ => {}
         }
     }
-    var shapes: Vec<Shape> = [s]
+    var shapes: Vec[Shape] = [s]
     for x of shapes {
         match mut shapes[0] {               // error: `shapes` is borrowed by the enclosing `for`
             _ => {}

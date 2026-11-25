@@ -245,7 +245,7 @@ impl Infer {
 
   /// The type an argument must have, as far as it is known at this point.
   /// Parts that depend on a still unknown type parameter are `Ty::Error`,
-  /// so `Vec<T>` still tells a `[...]` literal to build a `Vec`.
+  /// so `Vec[T]` still tells a `[...]` literal to build a `Vec`.
   pub(super) fn hint(&self, pattern: &Ty) -> Ty {
     fill(pattern, &self.bindings, true)
   }
@@ -565,7 +565,7 @@ impl<'a> FnCx<'a> {
   }
 
   /// Reports an error unless a value of type `ty` can be lent to an
-  /// `extern fn` parameter of type `param`, a `ptr<T>` or a `cstr`.
+  /// `extern fn` parameter of type `param`, a `ptr[T]` or a `cstr`.
   pub(super) fn check_lend(&mut self, ty: &Ty, param: &Ty, is_mut: bool, span: Span) {
     if *ty == Ty::Error {
       return;
@@ -589,7 +589,7 @@ impl<'a> FnCx<'a> {
           Ty::Str => **elem == Ty::Int(IntTy::U8),
           _ => ty == &**elem,
         };
-        // `ptr<u8>` is also C's `void *`, which points at any data.
+        // `ptr[u8]` is also C's `void *`, which points at any data.
         let bytes = **elem == Ty::Int(IntTy::U8)
           && match ty {
             Ty::Vec(e) => is_plain(tt, e),
@@ -605,7 +605,7 @@ impl<'a> FnCx<'a> {
           ""
         };
         format!(
-          "a `ptr<{elem}>` parameter takes a `{elem}`, a `Vec<{elem}>` or a `[{elem}; n]`{also}, not a `{}`",
+          "a `ptr[{elem}]` parameter takes a `{elem}`, a `Vec[{elem}]` or a `[{elem}; n]`{also}, not a `{}`",
           self.name(ty)
         )
       }

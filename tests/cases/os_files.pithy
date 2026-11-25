@@ -26,7 +26,7 @@ fn main() {
     }
 
     // Bytes that are not UTF-8 read as bytes, but not as text.
-    let bad: Vec<u8> = [104, 255, 105]
+    let bad: Vec[u8] = [104, 255, 105]
     print(os.write_bytes(path, bad) == Result.Ok(()))            // expect: true
     match os.read_bytes(path) {
         Result.Ok(bytes) => print(bytes[1])     // expect: 255
@@ -59,7 +59,7 @@ fn main() {
     print(os.exists(path))                      // expect: false
 }
 
-fn copy(from: String, to: String): Result<(), os.Error> {
+fn copy(from: String, to: String): Result[(), os.Error] {
     let text = try os.read_file(from)
     try os.write_file(to, text)
     return Result.Ok(())

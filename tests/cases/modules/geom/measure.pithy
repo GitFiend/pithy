@@ -4,7 +4,7 @@ pub trait Measure {
     fn measure(x: Self): i64
 }
 
-pub fn heaviest<T: Measure>(xs: Vec<T>): i64 {
+pub fn heaviest[T: Measure](xs: Vec[T]): i64 {
     var best = 0
     for x of xs {
         if measure(x) > best { best = measure(x) }
@@ -14,7 +14,7 @@ pub fn heaviest<T: Measure>(xs: Vec<T>): i64 {
 
 pub struct Handle { id: i64 }
 
-pub fn open(id: i64): Shared<Handle> {
+pub fn open(id: i64): Shared[Handle] {
     return shared(Handle { id: id })
 }
 

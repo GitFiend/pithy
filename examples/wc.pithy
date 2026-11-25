@@ -11,7 +11,7 @@ struct Count {
     n: i64
 }
 
-fn main(args: Vec<String>): i32 {
+fn main(args: Vec[String]): i32 {
     match run(args) {
         Result.Ok(_) => { return 0 }
         Result.Err(e) => {
@@ -21,15 +21,15 @@ fn main(args: Vec<String>): i32 {
     }
 }
 
-fn run(args: Vec<String>): Result<(), os.Error> {
+fn run(args: Vec[String]): Result[(), os.Error] {
     let text = try input(args)
-    var counts: Map<String, i64> = []
+    var counts: Map[String, i64] = []
     for word of text.words() {
         counts[word.trim_punctuation().lower() else 0] += 1
     }
 
     // A `Map` has no order, so the counts go into a `Vec` to be sorted.
-    var sorted: Vec<Count> = []
+    var sorted: Vec[Count] = []
     for word, n of counts {
         if word.len > 0 {
             sorted.push(Count { word: word, n: n })
@@ -45,7 +45,7 @@ fn run(args: Vec<String>): Result<(), os.Error> {
 }
 
 // The file named on the command line, or else all of standard input.
-fn input(args: Vec<String>): Result<String, os.Error> {
+fn input(args: Vec[String]): Result[String, os.Error] {
     if args.len > 1 {
         return os.read_file(args[1])
     }
@@ -72,7 +72,7 @@ fn trim_punctuation(word: String): String {
 
 // The word with ASCII capitals made small, so "The" counts as "the".
 fn lower(word: String): String {
-    var bytes = word as Vec<u8>
+    var bytes = word as Vec[u8]
     for mut b of bytes {
         if b >= 'A' && b <= 'Z' {
             b += 'a' - 'A'

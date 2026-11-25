@@ -13,7 +13,7 @@ import "route/heap"
 struct Grid {
     width: i64
     height: i64
-    cells: Vec<u8>
+    cells: Vec[u8]
 }
 
 struct Pos {
@@ -23,7 +23,7 @@ struct Pos {
 
 // The cells of a route from start to end, both included, and its cost.
 struct Route {
-    cells: Vec<i64>
+    cells: Vec[i64]
     cost: i64
 }
 
@@ -37,7 +37,7 @@ fn compare(a: Step, b: Step): Order {
     return a.cost.compare(b.cost).then(a.at.compare(b.at))
 }
 
-fn main(args: Vec<String>): i32 {
+fn main(args: Vec[String]): i32 {
     let text = match input(args) {
         Result.Ok(text) => text
         Result.Err(e) => {
@@ -78,7 +78,7 @@ fn main(args: Vec<String>): i32 {
 }
 
 // The file named on the command line, or else all of standard input.
-fn input(args: Vec<String>): Result<String, os.Error> {
+fn input(args: Vec[String]): Result[String, os.Error] {
     if args.len > 1 {
         return os.read_file(args[1])
     }
@@ -90,7 +90,7 @@ fn input(args: Vec<String>): Result<String, os.Error> {
     return Result.Ok(text)
 }
 
-fn parse(text: String): Result<Grid, String> {
+fn parse(text: String): Result[Grid, String] {
     var grid = Grid { width: 0, height: 0, cells: [] }
     for line of text.split("\n") {
         if line.len == 0 {
@@ -127,9 +127,9 @@ fn pos(g: Grid, i: i64): Pos {
 }
 
 // The cells next to `i` that are not walls.
-fn neighbours(g: Grid, i: i64): Vec<i64> {
+fn neighbours(g: Grid, i: i64): Vec[i64] {
     let p = g.pos(i)
-    var out: Vec<i64> = []
+    var out: Vec[i64] = []
     let moves: [Pos; 4] = [Pos { x: 1, y: 0 }, Pos { x: -1, y: 0 }, Pos { x: 0, y: 1 }, Pos { x: 0, y: -1 }]
     for m of moves {
         let x = p.x + m.x
@@ -146,10 +146,10 @@ fn neighbours(g: Grid, i: i64): Vec<i64> {
 
 // Dijkstra's algorithm: the cheapest route from `start` to `end`, or `None`
 // when walls cut them off.
-fn cheapest(g: Grid, start: i64, end: i64): Option<Route> {
+fn cheapest(g: Grid, start: i64, end: i64): Option[Route] {
     var best = [-1; g.cells.len] // the least known cost of each cell, or -1
     var from = [-1; g.cells.len] // the cell before it on that route
-    var open: heap.Heap<Step> = heap.new()
+    var open: heap.Heap[Step] = heap.new()
     best[start] = 0
     open.push(Step { cost: 0, at: start })
 
@@ -186,7 +186,7 @@ fn cheapest(g: Grid, start: i64, end: i64): Option<Route> {
 
 // The rows of the map, one to a line. `print` uses this.
 fn str(g: Grid): String {
-    var rows: Vec<String> = []
+    var rows: Vec[String] = []
     for y of 0..g.height {
         rows.push(g.cells.slice(y * g.width, (y + 1) * g.width) as String)
     }

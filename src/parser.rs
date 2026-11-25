@@ -7,6 +7,11 @@ use crate::types::Ty;
 
 type PResult<T> = Result<T, Diag>;
 
+const USE_SQUARE_BRACKETS: &str =
+  "type parameters and arguments go in square brackets, as in `Vec[i64]`";
+const INDEX_AFTER_AS: &str =
+  "to index the result of an `as`, put it in parentheses, as in `(x as T)[0]`";
+
 /// Parses a whole file. On a syntax error the parser skips to the next
 /// top-level declaration, so one run can report an error per declaration.
 pub fn parse(toks: Vec<Token>) -> (Module, Vec<Diag>) {
@@ -442,7 +447,7 @@ impl Parser {
         if matches!(self.peek(), Tok::Ident(word) if word == "type") {
           self.bump();
           let name = self.ident("a type name")?;
-          if *self.peek() == Tok::Lt {
+          if matches!(self.peek(), Tok::LBracket | Tok::Lt) {
             return Err(Diag::new(
               self.span(),
               "an `extern type` cannot have type parameters",
@@ -458,7 +463,7 @@ impl Parser {
         }
         self.bump();
         let name = self.ident("a function name")?;
-        if *self.peek() == Tok::Lt {
+        if matches!(self.peek(), Tok::LBracket | Tok::Lt) {
           return Err(Diag::new(
             self.span(),
             "an `extern fn` cannot have type parameters: C has one function per symbol",
@@ -666,11 +671,12 @@ impl Parser {
     Ok((params, ret))
   }
 
-  /// The `<A, B: Eq + Hash>` after a declared name, if present.
+  /// The `[A, B: Eq + Hash]` after a declared name, if present.
   fn type_params(&mut self) -> PResult<Vec<TypeParam>> {
     let mut params = Vec::new();
-    if self.eat(&Tok::Lt) {
-      while !self.eat(&Tok::Gt) {
+    self.no_angle_bracket()?;
+    if self.eat(&Tok::LBracket) {
+      while !self.eat(&Tok::RBracket) {
         let name = self.ident("a type parameter name")?;
         let bounds = if self.eat(&Tok::Colon) {
           self.bounds()?
@@ -678,7 +684,7 @@ impl Parser {
           Vec::new()
         };
         params.push(TypeParam { name, bounds });
-        if *self.peek() != Tok::Gt {
+        if *self.peek() != Tok::RBracket {
           self.expect(Tok::Comma)?;
         }
       }
@@ -712,7 +718,23 @@ impl Parser {
     Ok(traits)
   }
 
+  /// Reports a `<` where only type parameters or arguments could follow.
+  fn no_angle_bracket(&self) -> PResult<()> {
+    if *self.peek() == Tok::Lt {
+      return Err(Diag::new(self.span(), USE_SQUARE_BRACKETS));
+    }
+    Ok(())
+  }
+
   fn type_expr(&mut self) -> PResult<TypeExpr> {
+    let ty = self.type_before_expr(false)?;
+    self.no_angle_bracket()?;
+    Ok(ty)
+  }
+
+  /// A type. With `after_as` the rest of an expression can follow it, so in
+  /// `x as i32 < y` the `<` is a comparison.
+  fn type_before_expr(&mut self, after_as: bool) -> PResult<TypeExpr> {
     if *self.peek() == Tok::LBracket {
       let start = self.bump().span;
       let elem = self.type_expr()?;
@@ -759,31 +781,20 @@ impl Parser {
       let name = self.ident("a type")?;
       let name = self.qualified(name);
       let mut args = Vec::new();
-      // These take no arguments, so in `x as i32 < y` the `<` is a comparison.
-      let plain = Ty::primitive(&name.name).is_some() || name.name == "String";
-      if !plain && self.eat(&Tok::Lt) {
-        while !self.eat(&Tok::Gt) {
+      if self.eat(&Tok::LBracket) {
+        while !self.eat(&Tok::RBracket) {
+          if matches!(self.peek(), Tok::Int(_)) {
+            let msg = if after_as {
+              INDEX_AFTER_AS
+            } else {
+              "expected a type, found a number; a fixed array is written `[T; n]`"
+            };
+            return Err(Diag::new(self.span(), msg));
+          }
           args.push(self.type_expr()?);
-          if *self.peek() != Tok::Gt {
+          if *self.peek() != Tok::RBracket {
             self.expect(Tok::Comma)?;
           }
-        }
-        // The lexer does not end a statement after `>`; a type does.
-        let next = &mut self.toks[self.pos];
-        if next.after_break {
-          next.after_break = false;
-          let span = Span {
-            start: next.span.start,
-            end: next.span.start,
-          };
-          self.toks.insert(
-            self.pos,
-            Token {
-              tok: Tok::Newline,
-              span,
-              after_break: false,
-            },
-          );
         }
       }
       Ok(TypeExpr::Name(name, args))
@@ -927,9 +938,7 @@ impl Parser {
       }
       _ => {
         let target = self.expr()?;
-        let shr_eq = *self.peek() == Tok::Gt && self.joined(Tok::Ge);
         let op = match self.peek() {
-          _ if shr_eq => Some(Some(BinOp::Shr)),
           Tok::Eq => Some(None),
           Tok::PlusEq => Some(Some(BinOp::Add)),
           Tok::MinusEq => Some(Some(BinOp::Sub)),
@@ -943,14 +952,12 @@ impl Parser {
           Tok::PipeEq => Some(Some(BinOp::BitOr)),
           Tok::CaretEq => Some(Some(BinOp::BitXor)),
           Tok::ShlEq => Some(Some(BinOp::Shl)),
+          Tok::ShrEq => Some(Some(BinOp::Shr)),
           _ => None,
         };
         match op {
           Some(op) => {
             self.bump();
-            if shr_eq {
-              self.bump();
-            }
             let value = self.expr()?;
             StmtKind::Assign { target, op, value }
           }
@@ -1208,29 +1215,13 @@ impl Parser {
     self.binary(1)
   }
 
-  /// Whether the token after the current one starts where it ends, so
-  /// that the two were written as one: `>` and `>` are `>>`.
-  fn joined(&self, next: Tok) -> bool {
-    let (a, b) = (
-      &self.toks[self.pos],
-      &self.toks[(self.pos + 1).min(self.toks.len() - 1)],
-    );
-    b.tok == next && b.span.start == a.span.end
-  }
-
   /// Operators bind as in Go: the bitwise ones that act like `*` with the
   /// multiplications, those that act like `+` with the additions, and all
   /// of them tighter than comparisons, so `a & mask == 0` needs no parentheses.
   fn binary(&mut self, min_prec: u8) -> PResult<Expr> {
     let mut lhs = self.cast()?;
     loop {
-      // `>>=` ends the expression: it is an assignment.
-      if *self.peek() == Tok::Gt && self.joined(Tok::Ge) {
-        break;
-      }
-      let shr = *self.peek() == Tok::Gt && self.joined(Tok::Gt);
       let (op, prec) = match self.peek() {
-        _ if shr => (BinOp::Shr, 5),
         Tok::OrOr => (BinOp::Or, 1),
         Tok::AndAnd => (BinOp::And, 2),
         Tok::EqEq => (BinOp::Eq, 3),
@@ -1251,17 +1242,22 @@ impl Parser {
         Tok::StarPercent => (BinOp::WrapMul, 5),
         Tok::Amp => (BinOp::BitAnd, 5),
         Tok::Shl => (BinOp::Shl, 5),
+        Tok::Shr => (BinOp::Shr, 5),
         _ => break,
       };
       if prec < min_prec {
         break;
       }
-      let mut op_span = self.bump().span;
-      if shr {
-        op_span = op_span.to(self.bump().span);
-      }
+      let op_span = self.bump().span;
       let rhs = self.binary(prec + 1)?;
       let span = lhs.span.to(rhs.span);
+      // `x as Vec<u8>` reads as a chain of comparisons.
+      let angle_bracket = match &lhs.kind {
+        ExprKind::Cast(_, TypeExpr::Name(name, _)) => {
+          op == BinOp::Lt && Ty::primitive(&name.name).is_none()
+        }
+        _ => false,
+      };
       lhs = Expr {
         kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
         span,
@@ -1272,6 +1268,9 @@ impl Parser {
           Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge
         )
       {
+        if angle_bracket {
+          return Err(Diag::new(op_span, USE_SQUARE_BRACKETS));
+        }
         return Err(Diag::new(
           op_span.to(self.span()),
           "comparison operators cannot be chained; use `&&`",
@@ -1286,7 +1285,10 @@ impl Parser {
   fn cast(&mut self) -> PResult<Expr> {
     let mut e = self.unary()?;
     while self.eat(&Tok::As) {
-      let ty = self.type_expr()?;
+      let ty = self.type_before_expr(true)?;
+      if *self.peek() == Tok::LBracket {
+        return Err(Diag::new(self.span(), INDEX_AFTER_AS));
+      }
       let span = self.span_from(e.span);
       e = Expr {
         kind: ExprKind::Cast(Box::new(e), ty),

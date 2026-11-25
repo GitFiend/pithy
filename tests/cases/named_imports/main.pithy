@@ -8,7 +8,7 @@ import "app/gui" {
 }
 
 // `size` is listed and is also what `Draw` requires: on a `T`, the bound's.
-fn count<T: Draw>(x: T): i64 { return size(x) }
+fn count[T: Draw](x: T): i64 { return size(x) }
 
 fn main() {
     let body = column([text("Volume"), button("Save"), button("Cancel")])

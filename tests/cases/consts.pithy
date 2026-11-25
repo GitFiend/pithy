@@ -60,7 +60,7 @@ fn main() {
     print(grid.cells.len)           // expect: 28
     print(grid.cells[27])           // expect: 255
     print(grid.name.len)            // expect: 4
-    let v: Vec<f64> = [SCALE; LEN]
+    let v: Vec[f64] = [SCALE; LEN]
     print(v.len)                    // expect: 3
     print(v[2])                     // expect: 2.5
 
