@@ -3,14 +3,8 @@
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::{Tok, Token};
-use crate::types::Ty;
 
 type PResult<T> = Result<T, Diag>;
-
-const USE_SQUARE_BRACKETS: &str =
-  "type parameters and arguments go in square brackets, as in `Vec[i64]`";
-const INDEX_AFTER_AS: &str =
-  "to index the result of an `as`, put it in parentheses, as in `(x as T)[0]`";
 
 /// Parses a whole file. On a syntax error the parser skips to the next
 /// top-level declaration, so one run can report an error per declaration.
@@ -447,7 +441,7 @@ impl Parser {
         if matches!(self.peek(), Tok::Ident(word) if word == "type") {
           self.bump();
           let name = self.ident("a type name")?;
-          if matches!(self.peek(), Tok::LBracket | Tok::Lt) {
+          if *self.peek() == Tok::LBracket {
             return Err(Diag::new(
               self.span(),
               "an `extern type` cannot have type parameters",
@@ -463,7 +457,7 @@ impl Parser {
         }
         self.bump();
         let name = self.ident("a function name")?;
-        if matches!(self.peek(), Tok::LBracket | Tok::Lt) {
+        if *self.peek() == Tok::LBracket {
           return Err(Diag::new(
             self.span(),
             "an `extern fn` cannot have type parameters: C has one function per symbol",
@@ -674,7 +668,6 @@ impl Parser {
   /// The `[A, B: Eq + Hash]` after a declared name, if present.
   fn type_params(&mut self) -> PResult<Vec<TypeParam>> {
     let mut params = Vec::new();
-    self.no_angle_bracket()?;
     if self.eat(&Tok::LBracket) {
       while !self.eat(&Tok::RBracket) {
         let name = self.ident("a type parameter name")?;
@@ -718,23 +711,7 @@ impl Parser {
     Ok(traits)
   }
 
-  /// Reports a `<` where only type parameters or arguments could follow.
-  fn no_angle_bracket(&self) -> PResult<()> {
-    if *self.peek() == Tok::Lt {
-      return Err(Diag::new(self.span(), USE_SQUARE_BRACKETS));
-    }
-    Ok(())
-  }
-
   fn type_expr(&mut self) -> PResult<TypeExpr> {
-    let ty = self.type_before_expr(false)?;
-    self.no_angle_bracket()?;
-    Ok(ty)
-  }
-
-  /// A type. With `after_as` the rest of an expression can follow it, so in
-  /// `x as i32 < y` the `<` is a comparison.
-  fn type_before_expr(&mut self, after_as: bool) -> PResult<TypeExpr> {
     if *self.peek() == Tok::LBracket {
       let start = self.bump().span;
       let elem = self.type_expr()?;
@@ -783,14 +760,6 @@ impl Parser {
       let mut args = Vec::new();
       if self.eat(&Tok::LBracket) {
         while !self.eat(&Tok::RBracket) {
-          if matches!(self.peek(), Tok::Int(_)) {
-            let msg = if after_as {
-              INDEX_AFTER_AS
-            } else {
-              "expected a type, found a number; a fixed array is written `[T; n]`"
-            };
-            return Err(Diag::new(self.span(), msg));
-          }
           args.push(self.type_expr()?);
           if *self.peek() != Tok::RBracket {
             self.expect(Tok::Comma)?;
@@ -1251,13 +1220,6 @@ impl Parser {
       let op_span = self.bump().span;
       let rhs = self.binary(prec + 1)?;
       let span = lhs.span.to(rhs.span);
-      // `x as Vec<u8>` reads as a chain of comparisons.
-      let angle_bracket = match &lhs.kind {
-        ExprKind::Cast(_, TypeExpr::Name(name, _)) => {
-          op == BinOp::Lt && Ty::primitive(&name.name).is_none()
-        }
-        _ => false,
-      };
       lhs = Expr {
         kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
         span,
@@ -1268,9 +1230,6 @@ impl Parser {
           Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge
         )
       {
-        if angle_bracket {
-          return Err(Diag::new(op_span, USE_SQUARE_BRACKETS));
-        }
         return Err(Diag::new(
           op_span.to(self.span()),
           "comparison operators cannot be chained; use `&&`",
@@ -1285,10 +1244,7 @@ impl Parser {
   fn cast(&mut self) -> PResult<Expr> {
     let mut e = self.unary()?;
     while self.eat(&Tok::As) {
-      let ty = self.type_before_expr(true)?;
-      if *self.peek() == Tok::LBracket {
-        return Err(Diag::new(self.span(), INDEX_AFTER_AS));
-      }
+      let ty = self.type_expr()?;
       let span = self.span_from(e.span);
       e = Expr {
         kind: ExprKind::Cast(Box::new(e), ty),
