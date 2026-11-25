@@ -846,6 +846,25 @@ pub fn check<'a>(
       .as_ref()
       .map_or(Ty::Unit, |t| resolve_type(&g, &type_params, t, &mut diags));
 
+    // Type arguments are never written at a call, so each type parameter
+    // must be in a type that the call has.
+    let sig_types = || params.iter().map(|p| &p.ty).chain([&ret]);
+    if !sig_types().any(Ty::has_error) {
+      for (i, p) in f.type_params.iter().enumerate() {
+        // A duplicate has been reported already.
+        let first = type_params.iter().position(|n| *n == p.name.name) == Some(i);
+        if first && !sig_types().any(|t| t.has_param(i)) {
+          diags.push(Diag::new(
+            p.name.span,
+            format!(
+              "no call of `{}` could say what the type parameter `{}` is; use it in the type of a parameter or in the return type",
+              f.name.name, p.name.name
+            ),
+          ));
+        }
+      }
+    }
+
     // Functions may share a name when the first parameter tells them apart.
     let name = &f.name.name;
     // A `drop` is called by the compiler, for every value of its type.

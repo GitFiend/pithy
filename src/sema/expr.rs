@@ -112,11 +112,8 @@ impl<'a> FnCx<'a> {
       }
       // `!` negates a `bool`, or flips the bits of an integer.
       ExprKind::Unary(UnOp::Not, inner) => {
-        let hint = match hint {
-          Some(t @ Ty::Int(_)) => t,
-          _ => &Ty::Bool,
-        };
-        let (op, ty) = self.expr(inner, Some(hint), out);
+        let hint = hint.filter(|t| matches!(t, Ty::Bool | Ty::Int(_)));
+        let (op, ty) = self.expr(inner, hint, out);
         match ty {
           Ty::Bool | Ty::Int(_) => (self.temp(out, ty.clone(), Rvalue::Not(op), e.span), ty),
           Ty::Error => bad(),
@@ -168,8 +165,8 @@ impl<'a> FnCx<'a> {
         let usize_ty = Ty::Int(IntTy::Usize);
         let hint = match &to {
           Ty::Str => Some(&bytes),
-          // An address is a `usize`.
-          Ty::Ptr(_) => Some(&usize_ty),
+          // An address is a `usize`. A `try` may give a pointer instead.
+          Ty::Ptr(_) if !matches!(inner.kind, ExprKind::Try(_)) => Some(&usize_ty),
           _ => None,
         };
         let (op, from) = self.expr(inner, hint, out);
@@ -230,7 +227,7 @@ impl<'a> FnCx<'a> {
         }
       }
       ExprKind::If { cond, then, els } => self.if_value(cond, then, els, hint, e.span, out),
-      ExprKind::Try(inner) => self.try_expr(inner, e.span, out),
+      ExprKind::Try(inner) => self.try_expr(inner, hint, e.span, out),
       ExprKind::Unsafe(b) => {
         let mut target = ValueTarget {
           hint: hint.cloned(),
@@ -921,17 +918,33 @@ impl<'a> FnCx<'a> {
   /// else a return of the `Err`, or of `None`, from the function. The
   /// function returns the same kind of enum, and for a `Result` the same
   /// error type: there is no conversion.
-  fn try_expr(&mut self, inner: &Expr, span: Span, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
+  fn try_expr(
+    &mut self,
+    inner: &Expr,
+    hint: Option<&Ty>,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
     let g = self.g;
-    let (op, ty) = self.expr(inner, None, out);
-    if ty == Ty::Error {
-      return bad();
-    }
     let enum_named = |name: &str| match g.types.get(name) {
       Some(TypeDef::Enum(id)) => *id,
       _ => panic!("the prelude must declare `{name}`"),
     };
     let (option, result) = (enum_named("Option"), enum_named("Result"));
+    // The operand has the type the function returns, but holding the value
+    // wanted here, which is unknown without a hint.
+    let want = match &self.ret {
+      Ty::Enum(id, rargs) if !self.infer_ret && (*id == option || *id == result) => {
+        let mut wargs = rargs.clone();
+        wargs[0] = hint.cloned().unwrap_or(Ty::Error);
+        Some(Ty::Enum(*id, wargs))
+      }
+      _ => None,
+    };
+    let (op, ty) = self.expr(inner, want.as_ref(), out);
+    if ty == Ty::Error {
+      return bad();
+    }
     let (eid, args) = match &ty {
       Ty::Enum(eid, args) if *eid == option || *eid == result => (*eid, args.clone()),
       _ => {

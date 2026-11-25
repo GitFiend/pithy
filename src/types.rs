@@ -228,17 +228,29 @@ impl Ty {
   /// Whether the type is, or contains, an unknown type. Only the hint passed
   /// down to an expression can contain one.
   pub fn has_error(&self) -> bool {
+    self.contains(&|t| *t == Ty::Error)
+  }
+
+  /// Whether the type mentions type parameter `i`.
+  pub fn has_param(&self, i: usize) -> bool {
+    self.contains(&|t| matches!(t, Ty::Param(p, _) if *p == i))
+  }
+
+  /// Whether `test` holds for the type or for any type it is written with.
+  fn contains(&self, test: &dyn Fn(&Ty) -> bool) -> bool {
+    if test(self) {
+      return true;
+    }
     match self {
-      Ty::Error => true,
-      Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(Ty::has_error),
+      Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(|t| t.contains(test)),
       Ty::Array(elem, _)
       | Ty::Vec(elem)
       | Ty::Rc(elem)
       | Ty::Shared(elem)
       | Ty::Weak(elem)
-      | Ty::Ptr(elem) => elem.has_error(),
-      Ty::Map(key, value) => key.has_error() || value.has_error(),
-      Ty::Fn(f) => f.parts().any(Ty::has_error),
+      | Ty::Ptr(elem) => elem.contains(test),
+      Ty::Map(key, value) => key.contains(test) || value.contains(test),
+      Ty::Fn(f) => f.parts().any(|t| t.contains(test)),
       _ => false,
     }
   }

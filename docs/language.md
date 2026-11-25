@@ -477,7 +477,7 @@ print(unwrap_or(nothing, 7))
 ```
 
 - Structs, enums and functions can take type parameters. Each use is compiled as its own copy.
-- Type arguments are never written at a call or constructor. They come from the arguments, read left to right, or from the type the context requires.
+- Type arguments are never written at a call or constructor. They come from the arguments, read left to right, or from the type the context requires. So a function's type parameter must be in the type of a parameter or in the return type.
 - Without a bound, a function can only copy, pass and return a value of type `T`. A bound lets it call functions on one; see [Traits and bounds](#traits-and-bounds).
 - `Option<T>`, with variants `Some(T)` and `None`, is declared for every program.
 
@@ -500,6 +500,7 @@ fn last_word(text: String): Option<String> {
 - A function that can fail returns a `Result<T, E>`, the prelude's enum with variants `Ok(T)` and `Err(E)`. One with nothing to give back returns a `Result<(), E>`.
 - `try e` takes apart a `Result`. For `Ok(x)` its value is `x`. For `Err(e)` it returns `Result.Err(e)` from the function, which must return a `Result` with the same error type. Nothing converts one error type into another.
 - On an `Option`, `try` gives the value of a `Some` and returns `Option.None` from a function that returns an `Option`.
+- The operand takes its type from what the context requires of the `try` and from the function's return type. In a function that returns a `Result<(), E>`, `let n: i64 = try f()` requires a `Result<i64, E>` from `f`.
 - `try f(x)` can stand alone as a statement, which checks the call and drops what it gave back.
 - In a closure, `try` returns from the closure, whose return type must then be written.
 - To handle an error rather than pass it on, use `match` or `let ... else`.

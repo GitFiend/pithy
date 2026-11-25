@@ -45,6 +45,15 @@ fn first<T>(p: ptr<T>): T {
     return unsafe { p.value }
 }
 
+// A pointer out of an `Option` is passed, or converted, as it is.
+fn last(ptrs: Vec<ptr<Counter>>): Option<i64> {
+    var v = ptrs
+    let address = (try v.pop()) as usize
+    let p = unsafe { (try v.pop()) as ptr<Counter> }
+    let n = counter_get(try v.pop())
+    return Option.Some(if address > 0 && !is_null(p) { n } else { 0 })
+}
+
 fn main() {
     let ctr = counter_new(10)
     counter_add(ctr, 5)
@@ -62,6 +71,7 @@ fn main() {
 
     // Pointers in structs, `Vec`s and globals.
     print(weighted_total(Weighted { counter: ctr, weight: 3 }))   // expect: 45
+    print(last([ctr, opened, ctr]) == Option.Some(15))          // expect: true
     let w1 = Weighted { counter: ctr, weight: 1 }
     print(w1 == Weighted { counter: same, weight: 1 })          // expect: true
     let all: Vec<ptr<Counter>> = [ctr, opened]
