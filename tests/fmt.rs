@@ -80,7 +80,7 @@ fn spaces() {
   );
   check(
     "fn f() {\nfor i of 0 .. -n {g( mut x,! y,Point{x:1,y:2})}\nlet m=[ \"a\" :1,\"b\":- 2 ]\nlet c=fn( x ) { }\nlet d=try( e() )as[u8;2]\nlet u=( )\nx<<=1;y=m[k else[ ]]\n}\n",
-    "fn f() {\n    for i of 0..-n { g(mut x, !y, Point { x: 1, y: 2 }) }\n    let m = [\"a\": 1, \"b\": -2]\n    let c = fn(x) {}\n    let d = try (e()) as [u8; 2]\n    let u = ()\n    x <<= 1; y = m[k else []]\n}\n",
+    "fn f() {\n  for i of 0..-n { g(mut x, !y, Point { x: 1, y: 2 }) }\n  let m = [\"a\": 1, \"b\": -2]\n  let c = fn(x) {}\n  let d = try (e()) as [u8; 2]\n  let u = ()\n  x <<= 1; y = m[k else []]\n}\n",
   );
   check(
     "@ name( \"x\" )pub extern fn f( )\ncheck[i32;4]:Eq\ncheck( ):Eq+Hash\n",
@@ -99,7 +99,7 @@ fn a_minus_at_the_start_of_a_line() {
   // parentheses.
   check(
     "fn f() {\nmatch x {\n1 => {}\n- 1 => {}\n}\nlet y = (a\n-b)\n}\n",
-    "fn f() {\n    match x {\n        1 => {}\n        -1 => {}\n    }\n    let y = (a\n        - b)\n}\n",
+    "fn f() {\n  match x {\n    1 => {}\n    -1 => {}\n  }\n  let y = (a\n    - b)\n}\n",
   );
 }
 
@@ -108,20 +108,20 @@ fn indentation() {
   check(
     "fn f(\na: i64,\n): i64 {\n  if a {\n\tg(fn(x) {\nh(x)\n})\n}\nelse {\nlet v = [\n[\n1,\n],\n]\n}\n}\n",
     "fn f(
-    a: i64,
+  a: i64,
 ): i64 {
-    if a {
-        g(fn(x) {
-            h(x)
-        })
-    }
-    else {
-        let v = [
-            [
-                1,
-            ],
-        ]
-    }
+  if a {
+    g(fn(x) {
+      h(x)
+    })
+  }
+  else {
+    let v = [
+      [
+        1,
+      ],
+    ]
+  }
 }
 ",
   );
@@ -132,27 +132,27 @@ fn lines_that_go_on() {
   check(
     "fn f() {\nlet x = a +\nb +\n// why\nc\nlet y =\nmatch x {\n1 => 2\n_ => 3\n}\nif a &&\nb.any(fn(x) {\nreturn x\n}) {\ng()\n}\nmatch x {\n1 |\n2 => {\ng()\n}\n}\n}\n",
     "fn f() {
-    let x = a +
-        b +
-        // why
-        c
-    let y =
-        match x {
-            1 => 2
-            _ => 3
-        }
-    if a &&
-        b.any(fn(x) {
-            return x
-        }) {
-        g()
-    }
+  let x = a +
+    b +
+    // why
+    c
+  let y =
     match x {
-        1 |
-            2 => {
-            g()
-        }
+      1 => 2
+      _ => 3
     }
+  if a &&
+    b.any(fn(x) {
+      return x
+    }) {
+    g()
+  }
+  match x {
+    1 |
+      2 => {
+      g()
+    }
+  }
 }
 ",
   );
@@ -162,7 +162,7 @@ fn lines_that_go_on() {
 fn empty_lines() {
   check(
     "\n\nimport \"os\"\n\n\n\nfn f() {\n\n    g()\n\n\n    g()\n\n}\n\n\n",
-    "import \"os\"\n\nfn f() {\n    g()\n\n    g()\n}\n",
+    "import \"os\"\n\nfn f() {\n  g()\n\n  g()\n}\n",
   );
   check("", "");
   check(" \n\n", "");
@@ -170,7 +170,7 @@ fn empty_lines() {
   check("fn f() {}", "fn f() {}\n");
   check(
     "fn f() {\r\n    g() // a\r\n}\r\n",
-    "fn f() {\n    g() // a\n}\n",
+    "fn f() {\n  g() // a\n}\n",
   );
 }
 
@@ -179,18 +179,18 @@ fn comments() {
   check(
     "fn f() {\n  // above  \n  g()// one\n  let long = 1     // two\n           // three\n  h()\n\n  g()  // four\n  // below\n  if a { // five\n      // inside\n    b() // six\n  }\n}\n",
     "fn f() {
-    // above
-    g()          // one
-    let long = 1 // two
-                 // three
-    h()
+  // above
+  g()          // one
+  let long = 1 // two
+               // three
+  h()
 
-    g() // four
-    // below
-    if a { // five
-        // inside
-        b() // six
-    }
+  g()  // four
+  // below
+  if a { // five
+    // inside
+    b() // six
+  }
 }
 ",
   );
@@ -202,7 +202,45 @@ fn comments() {
   // The comment does not line up with the one above, which opens a block.
   check(
     "fn f() {\n  unsafe { // a\n           // b\n  } // c\n}\n",
-    "fn f() {\n    unsafe { // a\n        // b\n    } // c\n}\n",
+    "fn f() {\n  unsafe { // a\n    // b\n  } // c\n}\n",
+  );
+}
+
+#[test]
+fn comments_that_are_lined_up() {
+  // They stay as far from the start of the code as they were, and a
+  // comment below them stays with them.
+  check(
+    "fn f() {
+    a()           // a
+    let b = 1     // b
+                  // more
+
+    g()     // c
+}
+",
+    "fn f() {
+  a()           // a
+  let b = 1     // b
+                // more
+
+  g()     // c
+}
+",
+  );
+  // Not lined up, or not with room for the code, or not with the code in
+  // one column: one space after the longest line.
+  check(
+    "fn f() {\n  a()   // a\n  b()    // b\n}\n",
+    "fn f() {\n  a() // a\n  b() // b\n}\n",
+  );
+  check(
+    "fn f() {\n  a() // a\n  long() // b\n}\n",
+    "fn f() {\n  a()    // a\n  long() // b\n}\n",
+  );
+  check(
+    "fn f() {\n  a()      // a\n   b()     // b\n}\n",
+    "fn f() {\n  a() // a\n  b() // b\n}\n",
   );
 }
 

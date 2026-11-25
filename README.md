@@ -98,10 +98,10 @@ The language is described in [the language guide](docs/language.md), which `pith
 
 `pithy fmt` keeps your line breaks, since they end statements, and sets the rest:
 
-- Four spaces for each level of indentation, and one more level for a line that carries on from the one above.
+- Two spaces for each level of indentation, and one more level for a line that carries on from the one above.
 - The spaces within a line.
 - At most one empty line in a row, and none at the start or end of a block.
-- One column for the comments that end consecutive lines at the same indentation, a space after the longest of them. A comment on a line of its own below one, further in than the code, stays in the column.
+- One column for the comments that end consecutive lines at the same indentation. Comments that already share a column, on lines whose code starts in one column, stay as far from the start of the code as they were, so only a change of indentation moves them. Otherwise, or where the code would reach them, they go one space after the longest line. A comment on a line of its own below one, further in than the code, stays in the column.
 
 Files in hidden directories and symbolic links are left out of a directory. A file with a syntax error is reported and left as it is.
 
