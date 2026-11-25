@@ -6,14 +6,14 @@ The compiler is written in Rust. It covers the value core of that document, the 
 
 ```
 fn scale(mut p: Point, k: f32) {
-    p.x *= k
-    p.y *= k
+  p.x *= k
+  p.y *= k
 }
 
 fn main() {
-    var corner = Point { x: 2, y: 3 }
-    scale(mut corner, 2)
-    print(corner.x)
+  var corner = Point { x: 2, y: 3 }
+  scale(mut corner, 2)
+  print(corner.x)
 }
 ```
 

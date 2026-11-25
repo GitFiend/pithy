@@ -1,93 +1,93 @@
 // `if` and `match` give a value: the last line of each branch.
 enum Shape {
-    Circle(f64)
-    Rect(f64, f64)
-    Empty
+  Circle(f64)
+  Rect(f64, f64)
+  Empty
 }
 
 fn area(s: Shape): f64 {
-    return match s {
-        Shape.Circle(r) => 3.0 * r * r
-        Shape.Rect(w, h) => w * h
-        Shape.Empty => 0.0
-    }
+  return match s {
+    Shape.Circle(r) => 3.0 * r * r
+    Shape.Rect(w, h) => w * h
+    Shape.Empty => 0.0
+  }
 }
 
 fn name(n: i64): String {
-    let small = n < 10
-    return if small { "small" } else if n < 100 { "medium" } else { "large" }
+  let small = n < 10
+  return if small { "small" } else if n < 100 { "medium" } else { "large" }
 }
 
 fn first_word(words: Vec[String]): String {
-    // A branch can run statements first, and can leave instead of giving a value.
-    let w = if words.len > 0 {
-        let first = words[0]
-        first + "!"
-    } else {
-        return "none"
-    }
-    return w
+  // A branch can run statements first, and can leave instead of giving a value.
+  let w = if words.len > 0 {
+    let first = words[0]
+    first + "!"
+  } else {
+    return "none"
+  }
+  return w
 }
 
 fn sizes(shapes: Vec[Shape]): Vec[String] {
-    var out: Vec[String] = []
-    for s of shapes {
-        let label = match s {
-            Shape.Circle(_) => "circle"
-            Shape.Rect(w, h) => {
-                let kind = if w == h { "square" } else { "rect" }
-                kind + " " + name(w as i64)
-            }
-            _ => { continue }
-        }
-        out.push(label)
+  var out: Vec[String] = []
+  for s of shapes {
+    let label = match s {
+      Shape.Circle(_) => "circle"
+      Shape.Rect(w, h) => {
+        let kind = if w == h { "square" } else { "rect" }
+        kind + " " + name(w as i64)
+      }
+      _ => { continue }
     }
-    return out
+    out.push(label)
+  }
+  return out
 }
 
 fn main() {
-    print(area(Shape.Rect(2.0, 3.0)))       // expect: 6
-    print(area(Shape.Empty))                // expect: 0
-    print(name(5))                          // expect: small
-    print(name(50))                         // expect: medium
-    print(name(500))                        // expect: large
-    print(first_word(["hi", "there"]))      // expect: hi!
-    print(first_word([]))                   // expect: none
+  print(area(Shape.Rect(2.0, 3.0)))       // expect: 6
+  print(area(Shape.Empty))                // expect: 0
+  print(name(5))                          // expect: small
+  print(name(50))                         // expect: medium
+  print(name(500))                        // expect: large
+  print(first_word(["hi", "there"]))      // expect: hi!
+  print(first_word([]))                   // expect: none
 
-    let labels = sizes([Shape.Circle(1.0), Shape.Empty, Shape.Rect(2.0, 2.0), Shape.Rect(200.0, 1.0)])
-    print(labels.len)                       // expect: 3
-    print(labels[1])                        // expect: square small
-    print(labels[2])                        // expect: rect large
+  let labels = sizes([Shape.Circle(1.0), Shape.Empty, Shape.Rect(2.0, 2.0), Shape.Rect(200.0, 1.0)])
+  print(labels.len)                       // expect: 3
+  print(labels[1])                        // expect: square small
+  print(labels[2])                        // expect: rect large
 
-    // The context gives the type, as for any expression.
-    let b: u8 = if labels.len > 2 { 200 } else { 1 }
-    print(b)                                // expect: 200
+  // The context gives the type, as for any expression.
+  let b: u8 = if labels.len > 2 { 200 } else { 1 }
+  print(b)                                // expect: 200
 
-    // A copy of a variable, so changing the result leaves the variable as it was.
-    var v: Vec[i64] = [1, 2]
-    var w = if true { v } else { [] }
-    w.push(3)
-    print(v.len)                            // expect: 2
-    print(w.len)                            // expect: 3
+  // A copy of a variable, so changing the result leaves the variable as it was.
+  var v: Vec[i64] = [1, 2]
+  var w = if true { v } else { [] }
+  w.push(3)
+  print(v.len)                            // expect: 2
+  print(w.len)                            // expect: 3
 
-    // Nested, and inside a loop that leaves through a branch.
-    var total = 0
-    for i of 0..10 {
-        total += match Option.Some(i) {
-            Option.Some(n) => if n % 2 == 0 { n } else { 0 }
-            Option.None => { break }
-        }
+  // Nested, and inside a loop that leaves through a branch.
+  var total = 0
+  for i of 0..10 {
+    total += match Option.Some(i) {
+      Option.Some(n) => if n % 2 == 0 { n } else { 0 }
+      Option.None => { break }
     }
-    print(total)                            // expect: 20
+  }
+  print(total)                            // expect: 20
 
-    // `match mut` as a value can change what it matches.
-    var shape = Shape.Circle(1.0)
-    let old = match mut shape {
-        Shape.Circle(r) => {
-            r = 2.0
-            r
-        }
-        _ => 0.0
+  // `match mut` as a value can change what it matches.
+  var shape = Shape.Circle(1.0)
+  let old = match mut shape {
+    Shape.Circle(r) => {
+      r = 2.0
+      r
     }
-    print(old + area(shape))                // expect: 14
+    _ => 0.0
+  }
+  print(old + area(shape))                // expect: 14
 }

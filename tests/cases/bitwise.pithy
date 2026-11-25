@@ -8,59 +8,59 @@ struct Word { text: String, uses: i64 }
 
 // A hash made from several: wrapping arithmetic cannot trap.
 fn hash(w: Word): u64 {
-    var h: u64 = 17
-    h = h *% 31 +% hash(w.text)
-    h = h *% 31 +% hash(w.uses)
-    return h
+  var h: u64 = 17
+  h = h *% 31 +% hash(w.text)
+  h = h *% 31 +% hash(w.uses)
+  return h
 }
 
 fn eq(a: Word, b: Word): bool { return a.text == b.text && a.uses == b.uses }
 
 fn main() {
-    print(MASK)                         // expect: 9
-    print(0xF0 & 0x3C)                  // expect: 48
-    print(0xF0 | 0x0F)                  // expect: 255
-    print(0xFF ^ 0x0F)                  // expect: 240
-    print(1 << 40)                      // expect: 1099511627776
-    print(-16 >> 2)                     // expect: -4
-    let b: u8 = 0b1010_0001
-    print(b)                            // expect: 161
-    print(!(0 as u8))                   // expect: 255
-    print(!5)                           // expect: -6
-    print(!true)                        // expect: false
+  print(MASK)                         // expect: 9
+  print(0xF0 & 0x3C)                  // expect: 48
+  print(0xF0 | 0x0F)                  // expect: 255
+  print(0xFF ^ 0x0F)                  // expect: 240
+  print(1 << 40)                      // expect: 1099511627776
+  print(-16 >> 2)                     // expect: -4
+  let b: u8 = 0b1010_0001
+  print(b)                            // expect: 161
+  print(!(0 as u8))                   // expect: 255
+  print(!5)                           // expect: -6
+  print(!true)                        // expect: false
 
-    // Go-style precedence: `&` binds like `*`, `|` like `+`, both tighter than `==`.
-    let x = 6
-    print(x & 1 == 0)                   // expect: true
-    print(1 + 2 << 1)                   // expect: 5
-    var v: Vec[Vec[u8]] = [[1, 2]]
-    print(v[0][1] >> 1)                 // expect: 1
+  // Go-style precedence: `&` binds like `*`, `|` like `+`, both tighter than `==`.
+  let x = 6
+  print(x & 1 == 0)                   // expect: true
+  print(1 + 2 << 1)                   // expect: 5
+  var v: Vec[Vec[u8]] = [[1, 2]]
+  print(v[0][1] >> 1)                 // expect: 1
 
-    // Compound assignment.
-    var bits: u16 = 0
-    bits |= 0x0100
-    bits <<= 2
-    bits >>= 1
-    bits ^= 0x0001
-    bits &= 0x0201
-    print(bits)                         // expect: 513
+  // Compound assignment.
+  var bits: u16 = 0
+  bits |= 0x0100
+  bits <<= 2
+  bits >>= 1
+  bits ^= 0x0001
+  bits &= 0x0201
+  print(bits)                         // expect: 513
 
-    // Wrapping.
-    let big: u8 = 250
-    print(big +% 10)                    // expect: 4
-    let small: i8 = -128
-    print(small -% 1)                   // expect: 127
-    let n: u32 = 0xFFFFFFFF
-    print(n *% n)                       // expect: 1
-    var w: i64 = 9223372036854775807
-    w +%= 1
-    print(w)                            // expect: -9223372036854775808
-    let shifted: i8 = 64
-    print(shifted << 1)                 // expect: -128
+  // Wrapping.
+  let big: u8 = 250
+  print(big +% 10)                    // expect: 4
+  let small: i8 = -128
+  print(small -% 1)                   // expect: 127
+  let n: u32 = 0xFFFFFFFF
+  print(n *% n)                       // expect: 1
+  var w: i64 = 9223372036854775807
+  w +%= 1
+  print(w)                            // expect: -9223372036854775808
+  let shifted: i8 = 64
+  print(shifted << 1)                 // expect: -128
 
-    let a = Word { text: "a", uses: 1 }
-    var seen: Map[Word, i64] = []
-    seen[a] = 1
-    print(seen[Word { text: "a", uses: 1 }])    // expect: 1
-    print(hash(a) == hash(Word { text: "a", uses: 2 }))     // expect: false
+  let a = Word { text: "a", uses: 1 }
+  var seen: Map[Word, i64] = []
+  seen[a] = 1
+  print(seen[Word { text: "a", uses: 1 }])            // expect: 1
+  print(hash(a) == hash(Word { text: "a", uses: 2 })) // expect: false
 }

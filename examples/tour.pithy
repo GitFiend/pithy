@@ -4,8 +4,8 @@
 struct Point { x: f32, y: f32 }
 
 enum Shape {
-    Circle(Point, f32)
-    Rect(Point, Point)
+  Circle(Point, f32)
+  Rect(Point, Point)
 }
 
 // A `const` is worked out when the program is compiled.
@@ -17,153 +17,153 @@ var areas: i64 = 0
 // Parameters are read-only borrows unless marked `mut`. A `match` or an
 // `if` gives a value: the last line of the branch that runs.
 fn area(s: Shape): f32 {
-    areas += 1
-    return match s {
-        Shape.Circle(_, r) => PI * r * r
-        Shape.Rect(a, b) => (b.x - a.x) * (b.y - a.y)
-    }
+  areas += 1
+  return match s {
+    Shape.Circle(_, r) => PI * r * r
+    Shape.Rect(a, b) => (b.x - a.x) * (b.y - a.y)
+  }
 }
 
 // A `mut` parameter changes the caller's value in place.
 fn scale(mut p: Point, k: f32) {
-    p.x *= k
-    p.y *= k
+  p.x *= k
+  p.y *= k
 }
 
 // `Vec[T]` is a growable array. Like everything else it is a value.
 fn largest(shapes: Vec[Shape]): Option[i64] {
-    var best: Option[i64] = Option.None
-    var best_area: f32 = 0
-    for i of 0..shapes.len {
-        let a = area(shapes[i])
-        if a > best_area {
-            best = Option.Some(i)
-            best_area = a
-        }
+  var best: Option[i64] = Option.None
+  var best_area: f32 = 0
+  for i of 0..shapes.len {
+    let a = area(shapes[i])
+    if a > best_area {
+      best = Option.Some(i)
+      best_area = a
     }
-    return best
+  }
+  return best
 }
 
 fn total_area(shapes: Vec[Shape]): f32 {
-    var total: f32 = 0
-    for s of shapes {
-        total += area(s)
-    }
-    return total
+  var total: f32 = 0
+  for s of shapes {
+    total += area(s)
+  }
+  return total
 }
 
 // `for mut` gives the elements themselves, so they can be changed in place.
 fn shift(mut points: Vec[Point], dx: f32) {
-    for mut p of points {
-        p.x += dx
-    }
+  for mut p of points {
+    p.x += dx
+  }
 }
 
 // A `String` is UTF-8 text. `+` joins two strings into a new one.
 fn describe(s: Shape): String {
-    return match s {
-        Shape.Circle(_, _) => "a circle"
-        Shape.Rect(_, _) => "a rectangle"
-    }
+  return match s {
+    Shape.Circle(_, _) => "a circle"
+    Shape.Rect(_, _) => "a rectangle"
+  }
 }
 
 // A `Map` finds a value by its key. After `else` comes the value to use for
 // a key that is missing, which is stored when the entry is changed in place.
 fn count_kinds(shapes: Vec[Shape]): Map[String, i64] {
-    var counts: Map[String, i64] = []
-    for s of shapes {
-        counts[describe(s) else 0] += 1
-    }
-    return counts
+  var counts: Map[String, i64] = []
+  for s of shapes {
+    counts[describe(s) else 0] += 1
+  }
+  return counts
 }
 
 fn unwrap_or[T](o: Option[T], fallback: T): T {
-    // A pattern that might not match needs an `else` that leaves the block.
-    let Option.Some(value) = o else { return fallback }
-    return value
+  // A pattern that might not match needs an `else` that leaves the block.
+  let Option.Some(value) = o else { return fallback }
+  return value
 }
 
 // The bound `T: Eq` lets the function compare values of type `T`. A type
 // satisfies `Eq` by having an `eq`, and nothing has to declare it. The
 // compiler writes `eq` for a struct such as `Point` from its fields.
 fn index_of[T: Eq](xs: Vec[T], wanted: T): Option[i64] {
-    for i of 0..xs.len {
-        if xs[i] == wanted { return Option.Some(i) }
-    }
-    return Option.None
+  for i of 0..xs.len {
+    if xs[i] == wanted { return Option.Some(i) }
+  }
+  return Option.None
 }
 
 fn main() {
-    let origin = Point { x: 0, y: 0 }
-    var corner = Point { x: 2, y: 3 }
+  let origin = Point { x: 0, y: 0 }
+  var corner = Point { x: 2, y: 3 }
 
-    // Values are copied on assignment: `saved` keeps the old corner.
-    let saved = corner
-    scale(mut corner, 2)
-    print(saved.x)                  // expect: 2
-    print(corner.x)                 // expect: 4
+  // Values are copied on assignment: `saved` keeps the old corner.
+  let saved = corner
+  scale(mut corner, 2)
+  print(saved.x)                  // expect: 2
+  print(corner.x)                 // expect: 4
 
-    // `x.f(y)` is another way to write `f(x, y)`.
-    corner.scale(0.5)
+  // `x.f(y)` is another way to write `f(x, y)`.
+  corner.scale(0.5)
 
-    // A `[...]` literal is a `Vec` when that is the type required.
-    var shapes: Vec[Shape] = [
-        Shape.Circle(origin, 1),
-        Shape.Rect(origin, corner),
-    ]
-    shapes.push(Shape.Circle(corner, 0.5))
-    print(shapes[1].area())         // expect: 6
-    print(largest(shapes).unwrap_or(99))    // expect: 1
+  // A `[...]` literal is a `Vec` when that is the type required.
+  var shapes: Vec[Shape] = [
+    Shape.Circle(origin, 1),
+    Shape.Rect(origin, corner),
+  ]
+  shapes.push(Shape.Circle(corner, 0.5))
+  print(shapes[1].area())              // expect: 6
+  print(largest(shapes).unwrap_or(99)) // expect: 1
 
-    print(total_area(shapes) > 9)   // expect: true
+  print(total_area(shapes) > 9)   // expect: true
 
-    // Copying a `Vec` is cheap: both share one buffer until one is changed.
-    var corners: Vec[Point] = [origin, corner]
-    let before = corners
-    corners.shift(10)
-    corners.pop()
-    print(before[1].x)              // expect: 2
-    print(corners[0].x)             // expect: 10
-    print(before.len)               // expect: 2
-    print(corners.len)              // expect: 1
+  // Copying a `Vec` is cheap: both share one buffer until one is changed.
+  var corners: Vec[Point] = [origin, corner]
+  let before = corners
+  corners.shift(10)
+  corners.pop()
+  print(before[1].x)              // expect: 2
+  print(corners[0].x)             // expect: 10
+  print(before.len)               // expect: 2
+  print(corners.len)              // expect: 1
 
-    // `index_of` works for any type with an `eq`, and so does `==`.
-    print(origin == corner)         // expect: false
-    print(before.index_of(corner).unwrap_or(99))    // expect: 1
-    print(index_of(["a", "b"], "c").unwrap_or(99))  // expect: 99
+  // `index_of` works for any type with an `eq`, and so does `==`.
+  print(origin == corner)                        // expect: false
+  print(before.index_of(corner).unwrap_or(99))   // expect: 1
+  print(index_of(["a", "b"], "c").unwrap_or(99)) // expect: 99
 
-    // A `String` behaves the same way, and `+=` appends to it in place.
-    var list = "shapes:"
-    let title = list
-    for s of shapes {
-        list += " " + describe(s) + ","
-    }
-    print(list)                     // expect: shapes: a circle, a rectangle, a circle,
-    print(title)                    // expect: shapes:
-    print(list.len)                 // expect: 40
+  // A `String` behaves the same way, and `+=` appends to it in place.
+  var list = "shapes:"
+  let title = list
+  for s of shapes {
+    list += " " + describe(s) + ","
+  }
+  print(list)                     // expect: shapes: a circle, a rectangle, a circle,
+  print(title)                    // expect: shapes:
+  print(list.len)                 // expect: 40
 
-    // A `Map` is a value as well. `m[key]` traps on a missing key, and `get`
-    // gives an `Option` instead.
-    var kinds = count_kinds(shapes)
-    let counted = kinds
-    kinds["a square"] = 1
-    print(kinds["a circle"])        // expect: 2
-    print(counted.get("a square").unwrap_or(0))     // expect: 0
-    var total = 0
-    for kind, n of kinds {
-        total += n
-    }
-    print(total)                    // expect: 4
+  // A `Map` is a value as well. `m[key]` traps on a missing key, and `get`
+  // gives an `Option` instead.
+  var kinds = count_kinds(shapes)
+  let counted = kinds
+  kinds["a square"] = 1
+  print(kinds["a circle"])                    // expect: 2
+  print(counted.get("a square").unwrap_or(0)) // expect: 0
+  var total = 0
+  for kind, n of kinds {
+    total += n
+  }
+  print(total)                    // expect: 4
 
-    // A `Shared` is the one type that is not a value: every copy of the
-    // handle reaches the same box, and `.value` is what is in it.
-    let seen = shared(0)
-    let also = seen
-    for s of shapes {
-        also.value += 1
-    }
-    print(seen.value)               // expect: 3
+  // A `Shared` is the one type that is not a value: every copy of the
+  // handle reaches the same box, and `.value` is what is in it.
+  let seen = shared(0)
+  let also = seen
+  for s of shapes {
+    also.value += 1
+  }
+  print(seen.value)               // expect: 3
 
-    // The global counted every call of `area`.
-    print(areas > 0)                // expect: true
+  // The global counted every call of `area`.
+  print(areas > 0)                // expect: true
 }

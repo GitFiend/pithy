@@ -1,13 +1,13 @@
 var total: i64 = 0
 
 fn add(mut n: i64, k: i64) {
-    n += k
-    print(total)                    // trap: borrow conflict at
+  n += k
+  print(total)                    // trap: borrow conflict at
 }
 
 fn main() {
-    var local = 1
-    add(mut local, 2)               // expect: 0
-    // The callee reads the global that its argument points at.
-    add(mut total, 2)
+  var local = 1
+  add(mut local, 2)               // expect: 0
+  // The callee reads the global that its argument points at.
+  add(mut total, 2)
 }

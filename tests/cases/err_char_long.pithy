@@ -1,3 +1,3 @@
 fn main() {
-    let c = 'ab'    // error: this character has no closing `'`, or holds more than one character
+  let c = 'ab'    // error: this character has no closing `'`, or holds more than one character
 }

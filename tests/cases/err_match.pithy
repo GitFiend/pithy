@@ -4,27 +4,27 @@ enum Other { A }
 fn reset(mut s: Shape) { s = Shape.Empty }
 
 fn main() {
-    var s = Shape.Circle(1)
-    match s {                       // error: 8:5: error: `match` does not cover `Shape.Rect(_, _)`, `Shape.Empty`
-        Shape.Circle(r) => {
-            s = Shape.Empty         // error: `s` is borrowed by the enclosing `match`
-            reset(mut s)            // error: 11:23: error: cannot mutably borrow this place: `s` is borrowed
-            r = 2                   // error: `r` is a copy bound by a `match` pattern
-        }
+  var s = Shape.Circle(1)
+  match s {                       // error: 8:3: error: `match` does not cover `Shape.Rect(_, _)`, `Shape.Empty`
+    Shape.Circle(r) => {
+      s = Shape.Empty         // error: `s` is borrowed by the enclosing `match`
+      reset(mut s)            // error: 11:17: error: cannot mutably borrow this place: `s` is borrowed
+      r = 2                   // error: `r` is a copy bound by a `match` pattern
     }
-    match s {
-        Shape.Circle(a, b) => {}    // error: `Shape.Circle` holds 1 value(s), but the pattern has 2
-        Shape.Square => {}          // error: enum `Shape` has no variant `Square`
-        Other.A => {}               // error: this pattern is for `Other`, but the value is a `Shape`
-        _ => {}
-        Shape.Empty => {}           // error: this arm is unreachable: it follows a `_` arm
-    }
-    let Shape.Circle(r) = s else {  // error: must end with `return`, `break` or `continue`
-        print(0)
-    }
-    print(r)
-    let Shape.Rect(w, h) = s else { return }
-    w = h                           // error: `w` is declared with `let`
+  }
+  match s {
+    Shape.Circle(a, b) => {}    // error: `Shape.Circle` holds 1 value(s), but the pattern has 2
+    Shape.Square => {}          // error: enum `Shape` has no variant `Square`
+    Other.A => {}               // error: this pattern is for `Other`, but the value is a `Shape`
+    _ => {}
+    Shape.Empty => {}           // error: this arm is unreachable: it follows a `_` arm
+  }
+  let Shape.Circle(r) = s else {  // error: must end with `return`, `break` or `continue`
+    print(0)
+  }
+  print(r)
+  let Shape.Rect(w, h) = s else { return }
+  w = h                           // error: `w` is declared with `let`
 }
 
 struct Holder { shape: Shape, n: i64 }
@@ -33,9 +33,9 @@ fn clear(mut h: Holder) { h.n = 0 }
 // An arm that binds a value borrows the scrutinee, and so everything that
 // contains it; one that binds nothing does not.
 fn arms(mut h: Holder) {
-    match h.shape {
-        Shape.Circle(r) => clear(mut h)     // error: cannot mutably borrow this place: `h` is borrowed by the enclosing `match`
-        Shape.Rect(_, _) => clear(mut h)
-        Shape.Empty => h.shape = Shape.Circle(1)
-    }
+  match h.shape {
+    Shape.Circle(r) => clear(mut h)     // error: cannot mutably borrow this place: `h` is borrowed by the enclosing `match`
+    Shape.Rect(_, _) => clear(mut h)
+    Shape.Empty => h.shape = Shape.Circle(1)
+  }
 }

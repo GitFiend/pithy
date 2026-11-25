@@ -101,8 +101,8 @@ struct Node { value: i32, next: Option[Node] }   // `next` is boxed
 var a = Node { value: 1, next: Option.Some(Node { value: 2, next: Option.None }) }
 var b = a          // shares the box of `next`
 match mut b.next {
-    Option.Some(n) => { n.value = 20 }   // b gets its own box first; a is unchanged
-    Option.None => {}
+  Option.Some(n) => { n.value = 20 }   // b gets its own box first; a is unchanged
+  Option.None => {}
 }
 ```
 
@@ -152,7 +152,7 @@ var frames: i32 = 0
 var log: Vec[String] = []
 
 fn tick() {
-    frames += 1
+  frames += 1
 }
 ```
 
@@ -177,8 +177,8 @@ References are created only by the compiler, in three places: call arguments, `f
 
 ```
 fn scale(mut p: Point, k: f32) {
-    p.x *= k
-    p.y *= k
+  p.x *= k
+  p.y *= k
 }
 
 var pt = Point { x: 1, y: 2 }
@@ -465,8 +465,8 @@ A C function pointer type is written `extern fn(A, B): R`, with plain parameter 
 struct App { clicks: i64 }
 
 fn on_click(user: ptr[u8], button: i32) {
-    let app = unsafe { user as Shared[App] }
-    app.value.clicks += 1
+  let app = unsafe { user as Shared[App] }
+  app.value.clicks += 1
 }
 
 extern fn set_click_handler(win: ptr[Window], f: extern fn(ptr[u8], i32), user: ptr[u8])
@@ -487,13 +487,13 @@ Mapped GPU buffers, registered callbacks and asynchronous readbacks keep a point
 struct File { handle: ptr[FILE] }
 
 fn drop(mut f: File) {
-    if !c.is_null(f.handle) { fclose(f.handle) }
+  if !c.is_null(f.handle) { fclose(f.handle) }
 }
 
 fn open(path: String): Option[Shared[File]] {
-    let h = fopen(path, "rb")
-    if c.is_null(h) { return Option.None }
-    return Option.Some(shared(File { handle: h }))
+  let h = fopen(path, "rb")
+  if c.is_null(h) { return Option.None }
+  return Option.Some(shared(File { handle: h }))
 }
 ```
 
@@ -569,13 +569,13 @@ import "game/geom"
 import "os"
 
 fn main(args: Vec[String]): i32 {
-    let a = geom.Point { x: 0, y: 0 }
-    let d = a.distance(geom.Point { x: 3, y: 4 })
-    match os.read_file(args[1]) {
-        Result.Ok(text) => print(text.len)
-        Result.Err(e) => os.eprint(e.message)
-    }
-    return 0
+  let a = geom.Point { x: 0, y: 0 }
+  let d = a.distance(geom.Point { x: 3, y: 4 })
+  match os.read_file(args[1]) {
+    Result.Ok(text) => print(text.len)
+    Result.Err(e) => os.eprint(e.message)
+  }
+  return 0
 }
 ```
 
@@ -592,8 +592,8 @@ import "gui" { Window, Widget, button, column, label }
 import "game/geom" { Point as P, distance }
 
 fn settings(): Window {
-    let body = column([label("Volume"), button("Save"), button("Cancel")])
-    return Window { title: "Settings", body: body }
+  let body = column([label("Volume"), button("Save"), button("Cancel")])
+  return Window { title: "Settings", body: body }
 }
 ```
 

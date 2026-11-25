@@ -1,7 +1,7 @@
 enum Shape {
-    Circle(f32)
-    Rect(f32, f32)
-    Empty
+  Circle(f32)
+  Rect(f32, f32)
+  Empty
 }
 
 enum Colour { Red, Green, Blue }
@@ -9,48 +9,48 @@ enum Colour { Red, Green, Blue }
 struct Tagged { shape: Shape, colour: Colour }
 
 fn area(s: Shape): f32 {
-    match s {
-        Shape.Circle(r) => { return 3 * r * r }
-        Shape.Rect(w, h) => { return w * h }
-        Shape.Empty => { return 0 }
-    }
+  match s {
+    Shape.Circle(r) => { return 3 * r * r }
+    Shape.Rect(w, h) => { return w * h }
+    Shape.Empty => { return 0 }
+  }
 }
 
 fn is_red(c: Colour): bool {
-    match c {
-        Colour.Red => { return true }
-        _ => { return false }
-    }
+  match c {
+    Colour.Red => { return true }
+    _ => { return false }
+  }
 }
 
 fn main() {
-    print(area(Shape.Circle(2)))                // expect: 12
-    print(area(Shape.Rect(2, 3.5)))             // expect: 7
-    print(Shape.Empty.area())                   // expect: 0
+  print(area(Shape.Circle(2)))                // expect: 12
+  print(area(Shape.Rect(2, 3.5)))             // expect: 7
+  print(Shape.Empty.area())                   // expect: 0
 
-    var t = Tagged { shape: Shape.Rect(1, 2), colour: Colour.Green }
-    print(is_red(t.colour))                     // expect: false
-    t.colour = Colour.Red
-    print(is_red(t.colour))                     // expect: true
+  var t = Tagged { shape: Shape.Rect(1, 2), colour: Colour.Green }
+  print(is_red(t.colour))                     // expect: false
+  t.colour = Colour.Red
+  print(is_red(t.colour))                     // expect: true
 
-    // Enums are values too.
-    let copy = t.shape
-    t.shape = Shape.Empty
-    print(area(copy))                           // expect: 2
-    print(area(t.shape))                        // expect: 0
+  // Enums are values too.
+  let copy = t.shape
+  t.shape = Shape.Empty
+  print(area(copy))                           // expect: 2
+  print(area(t.shape))                        // expect: 0
 
-    // `break` and `continue` inside an arm act on the enclosing loop.
-    let shapes = [Shape.Circle(1), Shape.Empty, Shape.Rect(2, 2), Shape.Circle(5)]
-    var total: f32 = 0
-    for i of 0..shapes.len {
-        match shapes[i] {
-            Shape.Empty => { continue }
-            Shape.Rect(w, _) => {
-                total += w
-                break
-            }
-            Shape.Circle(r) => { total += r }
-        }
+  // `break` and `continue` inside an arm act on the enclosing loop.
+  let shapes = [Shape.Circle(1), Shape.Empty, Shape.Rect(2, 2), Shape.Circle(5)]
+  var total: f32 = 0
+  for i of 0..shapes.len {
+    match shapes[i] {
+      Shape.Empty => { continue }
+      Shape.Rect(w, _) => {
+        total += w
+        break
+      }
+      Shape.Circle(r) => { total += r }
     }
-    print(total)                                // expect: 3
+  }
+  print(total)                                // expect: 3
 }

@@ -1,11 +1,11 @@
 fn main() {
-    let list: Shared[Vec[i32]] = shared([1, 2, 3])
-    let alias = list
-    for mut x of list.value {
-        x += 1
-    }
-    print(list.value[0])            // expect: 2
-    for mut x of list.value {
-        alias.value.push(x)         // trap: borrow conflict at
-    }
+  let list: Shared[Vec[i32]] = shared([1, 2, 3])
+  let alias = list
+  for mut x of list.value {
+    x += 1
+  }
+  print(list.value[0])            // expect: 2
+  for mut x of list.value {
+    alias.value.push(x)         // trap: borrow conflict at
+  }
 }

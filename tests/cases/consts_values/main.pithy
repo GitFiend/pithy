@@ -24,39 +24,39 @@ const QUIT = "quit"
 var background: Color = GREY
 
 fn command(word: String): String {
-    return match word {
-        QUIT => "bye"
-        _ => "?"
-    }
+  return match word {
+    QUIT => "bye"
+    _ => "?"
+  }
 }
 
 fn main() {
-    // A local of the same name as one the constant uses changes nothing.
-    let FULL = 1
-    print(WHITE.r)                  // expect: 255
-    print(DIM.r)                    // expect: 127
-    print(FILE)                     // expect: colors.txt
-    print(IS_COLORS)                // expect: true
-    print(TOP)                      // expect: 40
-    print(COUNT)                    // expect: 3
-    print(ZEROS[3])                 // expect: 0
-    print(PALETTE[1].name)          // expect: grey
-    print(command("quit"))          // expect: bye
-    print(command("stay"))          // expect: ?
+  // A local of the same name as one the constant uses changes nothing.
+  let FULL = 1
+  print(WHITE.r)                  // expect: 255
+  print(DIM.r)                    // expect: 127
+  print(FILE)                     // expect: colors.txt
+  print(IS_COLORS)                // expect: true
+  print(TOP)                      // expect: 40
+  print(COUNT)                    // expect: 3
+  print(ZEROS[3])                 // expect: 0
+  print(PALETTE[1].name)          // expect: grey
+  print(command("quit"))          // expect: bye
+  print(command("stay"))          // expect: ?
 
-    // Each use is a copy, as it would be of a literal.
-    var c = WHITE
-    c.r = 1
-    print(c.r)                      // expect: 1
-    print(WHITE.r)                  // expect: 255
-    background.b = 7
-    print(background.b)             // expect: 7
-    print(GREY.b)                   // expect: 128
+  // Each use is a copy, as it would be of a literal.
+  var c = WHITE
+  c.r = 1
+  print(c.r)                      // expect: 1
+  print(WHITE.r)                  // expect: 255
+  background.b = 7
+  print(background.b)             // expect: 7
+  print(GREY.b)                   // expect: 128
 
-    match UNIT {
-        Shape.Circle(r) => print(r) // expect: 1
-        _ => {}
-    }
-    let Option.None = NOTHING else { return }
-    print(FULL)                     // expect: 1
+  match UNIT {
+    Shape.Circle(r) => print(r) // expect: 1
+    _ => {}
+  }
+  let Option.None = NOTHING else { return }
+  print(FULL)                     // expect: 1
 }

@@ -17,11 +17,11 @@ extern fn fine(p: Point, mut q: Point): Point
 
 @packed
 struct Packed {
-    a: u8
-    b: f64
-    c: Point                                     // error: a field of a `@packed` struct may be misaligned
-    d: [u16; 2]                                  // error: a field of a `@packed` struct may be misaligned
-    e: [u8; 2]
+  a: u8
+  b: f64
+  c: Point                                     // error: a field of a `@packed` struct may be misaligned
+  d: [u16; 2]                                  // error: a field of a `@packed` struct may be misaligned
+  e: [u8; 2]
 }
 
 @packed                                          // error: a `@packed` struct cannot have type parameters
@@ -31,7 +31,7 @@ struct Generic[T] { x: T }
 struct Odd { x: i32 }
 
 struct Big {
-    @align(8192) x: i32                          // error: an alignment is a power of two from 1 to 4096
+  @align(8192) x: i32                          // error: an alignment is a power of two from 1 to 4096
 }
 
 fn bump(mut x: f64) { x += 1 }
@@ -40,10 +40,10 @@ fn bump(mut x: f64) { x += 1 }
 struct Fine { a: u8, b: f64, e: [u8; 2] }
 
 fn use_packed() {
-    var p = Fine { a: 1, b: 2, e: [0, 0] }
-    p.b += 1
-    bump(mut p.b)                                // error: cannot be a `mut` argument
-    var e = p.e
-    e[0] = 3
-    p.e = e
+  var p = Fine { a: 1, b: 2, e: [0, 0] }
+  p.b += 1
+  bump(mut p.b)                                // error: cannot be a `mut` argument
+  var e = p.e
+  e[0] = 3
+  p.e = e
 }

@@ -2,35 +2,35 @@
 // `parse_float` read one back.
 
 fn main() {
-    print(str(42) + " " + (-7).str() + " " + (255 as u8).str())    // expect: 42 -7 255
-    let min: i64 = -9223372036854775807 - 1
-    print(min.str())                            // expect: -9223372036854775808
-    let max: u64 = 18446744073709551615
-    print(max.str())                            // expect: 18446744073709551615
-    print(true.str() + " " + false.str())       // expect: true false
+  print(str(42) + " " + (-7).str() + " " + (255 as u8).str())    // expect: 42 -7 255
+  let min: i64 = -9223372036854775807 - 1
+  print(min.str())                            // expect: -9223372036854775808
+  let max: u64 = 18446744073709551615
+  print(max.str())                            // expect: 18446744073709551615
+  print(true.str() + " " + false.str())       // expect: true false
 
-    // A float is the shortest text that reads back as the same value.
-    print(str(0.1) + " " + str(1.0) + " " + str(30.0) + " " + str(100.5))    // expect: 0.1 1 30 100.5
-    print(str(1e20) + " " + str(2.5e-8) + " " + str(1.0 / 3.0))  // expect: 1e+20 2.5e-08 0.3333333333333333
-    let third: f32 = 1.0 / 3.0
-    print(third.str())                          // expect: 0.33333334
-    print(third)                                // expect: 0.33333334
+  // A float is the shortest text that reads back as the same value.
+  print(str(0.1) + " " + str(1.0) + " " + str(30.0) + " " + str(100.5)) // expect: 0.1 1 30 100.5
+  print(str(1e20) + " " + str(2.5e-8) + " " + str(1.0 / 3.0))           // expect: 1e+20 2.5e-08 0.3333333333333333
+  let third: f32 = 1.0 / 3.0
+  print(third.str())                          // expect: 0.33333334
+  print(third)                                // expect: 0.33333334
 
-    print("123".parse_int() == Option.Some(123))                 // expect: true
-    print("-9223372036854775808".parse_int() == Option.Some(min))    // expect: true
-    print("9223372036854775808".parse_int() == Option.None)      // expect: true
-    print("".parse_int() == Option.None)                         // expect: true
-    print("-".parse_int() == Option.None)                        // expect: true
-    print(" 1".parse_int() == Option.None)                       // expect: true
-    print("1a".parse_int() == Option.None)                       // expect: true
-    print("2.5".parse_float() == Option.Some(2.5))               // expect: true
-    print("-1e9".parse_float() == Option.Some(-1e9))             // expect: true
-    print(" 2".parse_float() == Option.None)                     // expect: true
-    print("2x".parse_float() == Option.None)                     // expect: true
-    print("".parse_float() == Option.None)                       // expect: true
+  print("123".parse_int() == Option.Some(123))                  // expect: true
+  print("-9223372036854775808".parse_int() == Option.Some(min)) // expect: true
+  print("9223372036854775808".parse_int() == Option.None)       // expect: true
+  print("".parse_int() == Option.None)                          // expect: true
+  print("-".parse_int() == Option.None)                         // expect: true
+  print(" 1".parse_int() == Option.None)                        // expect: true
+  print("1a".parse_int() == Option.None)                        // expect: true
+  print("2.5".parse_float() == Option.Some(2.5))                // expect: true
+  print("-1e9".parse_float() == Option.Some(-1e9))              // expect: true
+  print(" 2".parse_float() == Option.None)                      // expect: true
+  print("2x".parse_float() == Option.None)                      // expect: true
+  print("".parse_float() == Option.None)                        // expect: true
 
-    // A round trip gives the same float.
-    let x = 0.1 + 0.2
-    let Option.Some(back) = x.str().parse_float() else { return }
-    print(back == x)                            // expect: true
+  // A round trip gives the same float.
+  let x = 0.1 + 0.2
+  let Option.Some(back) = x.str().parse_float() else { return }
+  print(back == x)                            // expect: true
 }

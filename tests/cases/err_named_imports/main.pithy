@@ -1,19 +1,19 @@
 // What an import may list.
 
 import "bad/lib" {
-    Thing                   // error: `Thing` is declared in this package as well; import it under another name with `as`
-    Other, make, show
-    secret                  // error: `secret` is not `pub` in package `lib`
-    missing                 // error: package `lib` has no `missing`
-    counter                 // error: `counter` is a variable, and variables are not imported by name, so that a change to one shows where it is made; write `lib.counter`
-    Box2 as Option          // error: `Option` is a name in the prelude; import it under another name with `as`
-    make as lib             // error: `lib` is the name of an imported package; import it under another name with `as`
+  Thing                   // error: `Thing` is declared in this package as well; import it under another name with `as`
+  Other, make, show
+  secret                  // error: `secret` is not `pub` in package `lib`
+  missing                 // error: package `lib` has no `missing`
+  counter                 // error: `counter` is a variable, and variables are not imported by name, so that a change to one shows where it is made; write `lib.counter`
+  Box2 as Option          // error: `Option` is a name in the prelude; import it under another name with `as`
+  make as lib             // error: `lib` is the name of an imported package; import it under another name with `as`
 }
 
 struct Thing { n: i64 }
 
 fn main() {
-    // A named function brings only the `pub` ones of its name.
-    print(show(make()))
-    print(show(Other { n: 2 }))     // error: `show` is not `pub` in package `lib`
+  // A named function brings only the `pub` ones of its name.
+  print(show(make()))
+  print(show(Other { n: 2 }))     // error: `show` is not `pub` in package `lib`
 }

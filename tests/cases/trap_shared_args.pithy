@@ -1,16 +1,16 @@
 struct Pair { a: i32, b: i32 }
 
 fn swap(mut x: i32, mut y: i32) {
-    let t = x
-    x = y
-    y = t
+  let t = x
+  x = y
+  y = t
 }
 
 fn main() {
-    let p = shared(Pair { a: 1, b: 2 })
-    let q = shared(Pair { a: 3, b: 4 })
-    swap(mut p.value.a, mut q.value.b)
-    print(p.value.a)                // expect: 4
-    // Two borrows into one box, even of different fields.
-    swap(mut p.value.a, mut p.value.b)      // trap: borrow conflict at
+  let p = shared(Pair { a: 1, b: 2 })
+  let q = shared(Pair { a: 3, b: 4 })
+  swap(mut p.value.a, mut q.value.b)
+  print(p.value.a)                // expect: 4
+  // Two borrows into one box, even of different fields.
+  swap(mut p.value.a, mut p.value.b)      // trap: borrow conflict at
 }

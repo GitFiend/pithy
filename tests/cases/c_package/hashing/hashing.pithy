@@ -4,5 +4,5 @@
 extern fn fnv1a(data: ptr[u8], size: usize): u64
 
 pub fn fnv(text: String): u64 {
-    return fnv1a(text, text.len as usize)
+  return fnv1a(text, text.len as usize)
 }

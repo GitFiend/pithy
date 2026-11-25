@@ -3,15 +3,15 @@ struct Pair { a: i64, b: i64 }
 var pair: Pair = Pair { a: 1, b: 2 }
 
 fn swap(mut x: i64, mut y: i64) {
-    let t = x
-    x = y
-    y = t
+  let t = x
+  x = y
+  y = t
 }
 
 fn main() {
-    var other = 5
-    swap(mut pair.a, mut other)
-    print(pair.a)                   // expect: 5
-    // Two borrows of one global, even of different fields.
-    swap(mut pair.a, mut pair.b)    // trap: borrow conflict at
+  var other = 5
+  swap(mut pair.a, mut other)
+  print(pair.a)                   // expect: 5
+  // Two borrows of one global, even of different fields.
+  swap(mut pair.a, mut pair.b)    // trap: borrow conflict at
 }

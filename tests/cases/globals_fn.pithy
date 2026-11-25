@@ -6,46 +6,46 @@ var step: fn(i64): i64 = fn(x) { return x }
 var hooks: Hooks = Hooks { before: fn() {}, after: fn() { calls += 100 } }
 
 fn run(x: i64): i64 {
-    calls += 1
-    return step(x)
+  calls += 1
+  return step(x)
 }
 
 fn replace_itself(x: i64): i64 {
-    // The function that is running stays alive after the global lets go of it.
-    step = fn(x) { return x + 1 }
-    return x * 3
+  // The function that is running stays alive after the global lets go of it.
+  step = fn(x) { return x + 1 }
+  return x * 3
 }
 
 fn main() {
-    print(run(5))                   // expect: 5
-    step = fn(x) { return x * 2 }
-    print(run(5))                   // expect: 10
-    print(5.step())                 // expect: 10
-    let k = 7
-    step = fn(x) { return x + k }
-    print(run(5))                   // expect: 12
-    step = fn(x) { return replace_itself(x) }
-    print(run(5))                   // expect: 15
-    print(run(5))                   // expect: 6
-    hooks.before()
-    hooks.after()
-    print(calls)                    // expect: 105
-    print(tally(["a", "b"]))         // expect: 109
-    print(tally([1.5]))             // expect: 111
+  print(run(5))                   // expect: 5
+  step = fn(x) { return x * 2 }
+  print(run(5))                   // expect: 10
+  print(5.step())                 // expect: 10
+  let k = 7
+  step = fn(x) { return x + k }
+  print(run(5))                   // expect: 12
+  step = fn(x) { return replace_itself(x) }
+  print(run(5))                   // expect: 15
+  print(run(5))                   // expect: 6
+  hooks.before()
+  hooks.after()
+  print(calls)             // expect: 105
+  print(tally(["a", "b"])) // expect: 109
+  print(tally([1.5]))      // expect: 111
 }
 
 // A function may have the name of the one the compiler writes for globals,
 // and a generic function uses a global like any other.
 fn globals(): i64 {
-    return calls
+  return calls
 }
 
 fn tally[T](items: Vec[T]): i64 {
-    for _ of items { calls += 1 }
-    each_of(items, fn(x) { calls += 1 })
-    return globals()
+  for _ of items { calls += 1 }
+  each_of(items, fn(x) { calls += 1 })
+  return globals()
 }
 
 fn each_of[T](items: Vec[T], f: fn(T)) {
-    for x of items { f(x) }
+  for x of items { f(x) }
 }

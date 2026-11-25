@@ -4,38 +4,38 @@
 struct Err { code: i64, what: String }
 
 fn half(n: i64): Result[i64, Err] {
-    if n % 2 != 0 { return Result.Err(Err { code: n, what: "odd" }) }
-    return Result.Ok(n / 2)
+  if n % 2 != 0 { return Result.Err(Err { code: n, what: "odd" }) }
+  return Result.Ok(n / 2)
 }
 
 fn quarter(n: i64): Result[i64, Err] {
-    let h = try half(n)
-    return Result.Ok(try half(h))
+  let h = try half(n)
+  return Result.Ok(try half(h))
 }
 
 fn first_word(words: Vec[String]): Option[String] {
-    var v = words
-    let w = try v.pop()
-    return Option.Some(w + "!")
+  var v = words
+  let w = try v.pop()
+  return Option.Some(w + "!")
 }
 
 fn sum(xs: Vec[i64]): Result[i64, Err] {
-    var total = 0
-    for x of xs {
-        total += try half(x)
-    }
-    return Result.Ok(total)
+  var total = 0
+  for x of xs {
+    total += try half(x)
+  }
+  return Result.Ok(total)
 }
 
 fn each(xs: Vec[i64], f: fn(i64): Result[i64, Err]): Result[(), Err] {
-    for x of xs { try f(x) }
-    return Result.Ok(())
+  for x of xs { try f(x) }
+  return Result.Ok(())
 }
 
 // The operand has the type that the context and the function's return type
 // give it, which settles type parameters that only its result mentions.
 fn fail[T](code: i64): Result[T, Err] {
-    return Result.Err(Err { code: code, what: "failed" })
+  return Result.Err(Err { code: code, what: "failed" })
 }
 
 fn none[T](): Option[T] { return Option.None }
@@ -45,69 +45,69 @@ fn wrap[T, E](x: T): Result[T, E] { return Result.Ok(x) }
 fn add(a: i64, b: i64): i64 { return a + b }
 
 fn contexts(n: i64): Result[i64, Err] {
-    let a: i64 = if n == 0 { try fail(10) } else { 1 }
-    var b: String = "b"
-    if n == 1 { b = try fail(11) }
-    let small: u8 = try wrap(200)
-    if n == 2 { return Result.Ok(try fail(12)) }
-    if n == 3 { return Result.Ok(add(a, try fail(13))) }
-    if n == 4 { return try fail(14) }
-    if n == 5 {
-        let nested: i64 = try try fail(15)
-        return Result.Ok(nested)
-    }
-    try wrap(b)     // `E` comes from the return type
-    return Result.Ok(a + small as i64)
+  let a: i64 = if n == 0 { try fail(10) } else { 1 }
+  var b: String = "b"
+  if n == 1 { b = try fail(11) }
+  let small: u8 = try wrap(200)
+  if n == 2 { return Result.Ok(try fail(12)) }
+  if n == 3 { return Result.Ok(add(a, try fail(13))) }
+  if n == 4 { return try fail(14) }
+  if n == 5 {
+    let nested: i64 = try try fail(15)
+    return Result.Ok(nested)
+  }
+  try wrap(b)     // `E` comes from the return type
+  return Result.Ok(a + small as i64)
 }
 
 fn generic[T](x: T, stop: bool): Option[T] {
-    let y: T = if stop { try none() } else { x }
-    return Option.Some(y)
+  let y: T = if stop { try none() } else { x }
+  return Option.Some(y)
 }
 
 // Here the context does not give the type of the operand.
 fn loose(): Option[i64] {
-    var words = ["ab"]
-    let bytes = (try words.pop()) as Vec[u8]
-    var bits: Vec[u8] = [1]
-    let flipped = !(try bits.pop())
-    var indices: Vec[u8] = [1]
-    let x = [10, 20][try indices.pop()]
-    return Option.Some(bytes.len + flipped as i64 + x)
+  var words = ["ab"]
+  let bytes = (try words.pop()) as Vec[u8]
+  var bits: Vec[u8] = [1]
+  let flipped = !(try bits.pop())
+  var indices: Vec[u8] = [1]
+  let x = [10, 20][try indices.pop()]
+  return Option.Some(bytes.len + flipped as i64 + x)
 }
 
 fn code(n: i64): i64 {
-    match contexts(n) {
-        Result.Ok(x) => return x
-        Result.Err(e) => return e.code
-    }
+  match contexts(n) {
+    Result.Ok(x) => return x
+    Result.Err(e) => return e.code
+  }
 }
 
 fn main() {
-    print(quarter(8) == Result.Ok(2))    // expect: true
-    match quarter(6) {
-        Result.Ok(_) => print("no")
-        Result.Err(e) => print(e.what + " " + e.what)    // expect: odd odd
-    }
-    print(first_word(["a", "b"]) == Option.Some("b!"))    // expect: true
-    print(first_word([]) == Option.None)    // expect: true
-    print(sum([2, 4, 6]) == Result.Ok(6))    // expect: true
-    print(sum([2, 3, 6]) == Result.Ok(6))    // expect: false
-    print(each([2, 4], fn(x: i64): Result[i64, Err] { return Result.Ok(try half(x)) }) == Result.Ok(()))    // expect: true
-    for n of 0..7 { print(code(n)) }
-    // expect: 10
-    // expect: 11
-    // expect: 12
-    // expect: 13
-    // expect: 14
-    // expect: 15
-    // expect: 201
-    print(generic("x", false) == Option.Some("x"))    // expect: true
-    print(generic("x", true) == Option.None)    // expect: true
-    print(loose() == Option.Some(276))    // expect: true
-    let f = fn(): Result[i64, Err] {
-        let x: i64 = try fail(16)
-        return Result.Ok(x)
-    }
-    print(f() == Result.Ok(0))    // expect: false
+  print(quarter(8) == Result.Ok(2))    // expect: true
+  match quarter(6) {
+    Result.Ok(_) => print("no")
+    Result.Err(e) => print(e.what + " " + e.what)    // expect: odd odd
+  }
+  print(first_word(["a", "b"]) == Option.Some("b!"))                                                   // expect: true
+  print(first_word([]) == Option.None)                                                                 // expect: true
+  print(sum([2, 4, 6]) == Result.Ok(6))                                                                // expect: true
+  print(sum([2, 3, 6]) == Result.Ok(6))                                                                // expect: false
+  print(each([2, 4], fn(x: i64): Result[i64, Err] { return Result.Ok(try half(x)) }) == Result.Ok(())) // expect: true
+  for n of 0..7 { print(code(n)) }
+  // expect: 10
+  // expect: 11
+  // expect: 12
+  // expect: 13
+  // expect: 14
+  // expect: 15
+  // expect: 201
+  print(generic("x", false) == Option.Some("x")) // expect: true
+  print(generic("x", true) == Option.None)       // expect: true
+  print(loose() == Option.Some(276))             // expect: true
+  let f = fn(): Result[i64, Err] {
+    let x: i64 = try fail(16)
+    return Result.Ok(x)
+  }
+  print(f() == Result.Ok(0))    // expect: false
 }

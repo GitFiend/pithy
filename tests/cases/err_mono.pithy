@@ -2,11 +2,11 @@
 
 // Each call needs a new, larger instance, so this can never be compiled.
 fn forever[T](x: T, n: i32) {       // error: calls from `forever` to `forever` need an endless series of ever larger types
-    if n > 0 {
-        forever(Option.Some(x), n - 1)
-    }
+  if n > 0 {
+    forever(Option.Some(x), n - 1)
+  }
 }
 
 fn main() {
-    forever(1, 3)
+  forever(1, 3)
 }

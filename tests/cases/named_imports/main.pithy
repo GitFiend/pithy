@@ -3,31 +3,31 @@
 // import.
 
 import "app/gui" {
-    Window, Widget, button, column
-    label as text, describe, Draw, size, VERSION,
+  Window, Widget, button, column
+  label as text, describe, Draw, size, VERSION,
 }
 
 // `size` is listed and is also what `Draw` requires: on a `T`, the bound's.
 fn count[T: Draw](x: T): i64 { return size(x) }
 
 fn main() {
-    let body = column([text("Volume"), button("Save"), button("Cancel")])
-    let w = Window { title: "Settings", body: body }
-    print(w.title)                      // expect: Settings
-    print(describe(w))                  // expect: window Settings
-    print(describe(w.body))             // expect: column
-    print(describe(Widget.Label("x")))  // expect: label x
-    match w.body {
-        Widget.Column(items) => print(items[1].describe())  // expect: button Save
-        _ => print("not a column")
-    }
-    print(VERSION)                      // expect: 3
-    gui.frames += 1
-    print(gui.frames)                   // expect: 1
-    print(gui.rarely_used())            // expect: 7
-    print(count(w))                     // expect: 3
-    print(w.size())                     // expect: 3
-    print(size(text("one")))            // expect: 1
-    let label = "a local of the name"
-    print(label)                        // expect: a local of the name
+  let body = column([text("Volume"), button("Save"), button("Cancel")])
+  let w = Window { title: "Settings", body: body }
+  print(w.title)                      // expect: Settings
+  print(describe(w))                  // expect: window Settings
+  print(describe(w.body))             // expect: column
+  print(describe(Widget.Label("x")))  // expect: label x
+  match w.body {
+    Widget.Column(items) => print(items[1].describe())  // expect: button Save
+    _ => print("not a column")
+  }
+  print(VERSION)                      // expect: 3
+  gui.frames += 1
+  print(gui.frames)                   // expect: 1
+  print(gui.rarely_used())            // expect: 7
+  print(count(w))                     // expect: 3
+  print(w.size())                     // expect: 3
+  print(size(text("one")))            // expect: 1
+  let label = "a local of the name"
+  print(label)                        // expect: a local of the name
 }

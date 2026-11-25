@@ -8,171 +8,171 @@ import "math"
 import "os"
 
 enum Token {
-    Num(f64)
-    Name(String)
-    Op(u8)          // one of + - * / ^ ( ) , =
-    End
+  Num(f64)
+  Name(String)
+  Op(u8)          // one of + - * / ^ ( ) , =
+  End
 }
 
 // A token and the column it starts at, counting from 1.
 struct Tok {
-    token: Token
-    at: i64
+  token: Token
+  at: i64
 }
 
 enum Expr {
-    Num(f64)
-    Var(String, i64)
-    Neg(Expr)
-    Bin(u8, Expr, Expr)
-    Call(String, Vec[Expr], i64)
+  Num(f64)
+  Var(String, i64)
+  Neg(Expr)
+  Bin(u8, Expr, Expr)
+  Call(String, Vec[Expr], i64)
 }
 
 struct Error {
-    at: i64
-    message: String
+  at: i64
+  message: String
 }
 
 fn fail[T](at: i64, message: String): Result[T, Error] {
-    return Result.Err(Error { at: at, message: message })
+  return Result.Err(Error { at: at, message: message })
 }
 
 fn main(): i32 {
-    var vars: Map[String, f64] = ["pi": math.PI, "e": math.E]
-    var errors = 0
-    while true {
-        let Option.Some(line) = os.read_line() else { break }
-        if line.trim().len == 0 {
-            continue
-        }
-        match run(line, mut vars) {
-            Result.Ok(text) => print(text)
-            Result.Err(e) => {
-                print("error: " + e.message)
-                print("    " + line)
-                print("    " + " ".repeat(e.at - 1) + "^")
-                errors += 1
-            }
-        }
+  var vars: Map[String, f64] = ["pi": math.PI, "e": math.E]
+  var errors = 0
+  while true {
+    let Option.Some(line) = os.read_line() else { break }
+    if line.trim().len == 0 {
+      continue
     }
-    return if errors > 0 { 1 } else { 0 }
+    match run(line, mut vars) {
+      Result.Ok(text) => print(text)
+      Result.Err(e) => {
+        print("error: " + e.message)
+        print("    " + line)
+        print("    " + " ".repeat(e.at - 1) + "^")
+        errors += 1
+      }
+    }
+  }
+  return if errors > 0 { 1 } else { 0 }
 }
 
 // Runs one line, and gives the text to print for it.
 fn run(line: String, mut vars: Map[String, f64]): Result[String, Error] {
-    var p = Parser { toks: try tokenize(line), pos: 0 }
+  var p = Parser { toks: try tokenize(line), pos: 0 }
 
-    // `let name = ...` names the value. Anything else is an expression.
-    var name = ""
-    if p.peek() == Token.Name("let") {
-        p.next()
-        let Token.Name(n) = p.peek() else { return fail(p.at(), "expected a name") }
-        p.next()
-        try p.expect('=')
-        name = n
-    }
+  // `let name = ...` names the value. Anything else is an expression.
+  var name = ""
+  if p.peek() == Token.Name("let") {
+    p.next()
+    let Token.Name(n) = p.peek() else { return fail(p.at(), "expected a name") }
+    p.next()
+    try p.expect('=')
+    name = n
+  }
 
-    let e = try p.expr()
-    if p.peek() != Token.End {
-        return fail(p.at(), "unexpected " + describe(p.peek()))
-    }
-    let value = try eval(e, vars)
-    if name.len > 0 {
-        vars[name] = value
-        return Result.Ok(name + " = " + value.str())
-    }
-    return Result.Ok(value.str())
+  let e = try p.expr()
+  if p.peek() != Token.End {
+    return fail(p.at(), "unexpected " + describe(p.peek()))
+  }
+  let value = try eval(e, vars)
+  if name.len > 0 {
+    vars[name] = value
+    return Result.Ok(name + " = " + value.str())
+  }
+  return Result.Ok(value.str())
 }
 
 // Tokens
 
 fn tokenize(s: String): Result[Vec[Tok], Error] {
-    var toks: Vec[Tok] = []
-    var i = 0
-    while i < s.len {
-        let b = s[i]
-        let start = i
-        match b {
-            ' ' | '\t' => i += 1
-            '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | '=' => {
-                toks.push(Tok { token: Token.Op(b), at: start + 1 })
-                i += 1
-            }
-            _ => {
-                if digit(b) || b == '.' {
-                    while i < s.len && (digit(s[i]) || s[i] == '.') {
-                        i += 1
-                    }
-                    let text = s.slice(start, i)
-                    let Option.Some(n) = text.parse_float() else {
-                        return fail(start + 1, "bad number " + text)
-                    }
-                    toks.push(Tok { token: Token.Num(n), at: start + 1 })
-                } else if letter(b) {
-                    while i < s.len && (letter(s[i]) || digit(s[i])) {
-                        i += 1
-                    }
-                    toks.push(Tok { token: Token.Name(s.slice(start, i)), at: start + 1 })
-                } else {
-                    return fail(start + 1, "unexpected character")
-                }
-            }
+  var toks: Vec[Tok] = []
+  var i = 0
+  while i < s.len {
+    let b = s[i]
+    let start = i
+    match b {
+      ' ' | '\t' => i += 1
+      '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | '=' => {
+        toks.push(Tok { token: Token.Op(b), at: start + 1 })
+        i += 1
+      }
+      _ => {
+        if digit(b) || b == '.' {
+          while i < s.len && (digit(s[i]) || s[i] == '.') {
+            i += 1
+          }
+          let text = s.slice(start, i)
+          let Option.Some(n) = text.parse_float() else {
+            return fail(start + 1, "bad number " + text)
+          }
+          toks.push(Tok { token: Token.Num(n), at: start + 1 })
+        } else if letter(b) {
+          while i < s.len && (letter(s[i]) || digit(s[i])) {
+            i += 1
+          }
+          toks.push(Tok { token: Token.Name(s.slice(start, i)), at: start + 1 })
+        } else {
+          return fail(start + 1, "unexpected character")
         }
+      }
     }
-    toks.push(Tok { token: Token.End, at: s.len + 1 })
-    return Result.Ok(toks)
+  }
+  toks.push(Tok { token: Token.End, at: s.len + 1 })
+  return Result.Ok(toks)
 }
 
 fn digit(b: u8): bool {
-    return b >= '0' && b <= '9'
+  return b >= '0' && b <= '9'
 }
 
 fn letter(b: u8): bool {
-    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+  return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 }
 
 fn describe(t: Token): String {
-    return match t {
-        Token.Num(n) => "number " + n.str()
-        Token.Name(n) => "name " + n
-        Token.Op(c) => "'" + ([c] as String) + "'"
-        Token.End => "end of line"
-    }
+  return match t {
+    Token.Num(n) => "number " + n.str()
+    Token.Name(n) => "name " + n
+    Token.Op(c) => "'" + ([c] as String) + "'"
+    Token.End => "end of line"
+  }
 }
 
 // Parsing
 
 struct Parser {
-    toks: Vec[Tok]
-    pos: i64
+  toks: Vec[Tok]
+  pos: i64
 }
 
 fn peek(p: Parser): Token {
-    return p.toks[p.pos].token
+  return p.toks[p.pos].token
 }
 
 fn at(p: Parser): i64 {
-    return p.toks[p.pos].at
+  return p.toks[p.pos].at
 }
 
 fn next(mut p: Parser) {
-    p.pos += 1
+  p.pos += 1
 }
 
 // Moves past `op` if it is next.
 fn accept(mut p: Parser, op: u8): bool {
-    if p.peek() == Token.Op(op) {
-        p.next()
-        return true
-    }
-    return false
+  if p.peek() == Token.Op(op) {
+    p.next()
+    return true
+  }
+  return false
 }
 
 fn expect(mut p: Parser, op: u8): Result[(), Error] {
-    if !p.accept(op) {
-        return fail(p.at(), "expected '" + ([op] as String) + "'")
-    }
-    return Result.Ok(())
+  if !p.accept(op) {
+    return fail(p.at(), "expected '" + ([op] as String) + "'")
+  }
+  return Result.Ok(())
 }
 
 // expr   = term (('+' | '-') term)*
@@ -181,132 +181,132 @@ fn expect(mut p: Parser, op: u8): Result[(), Error] {
 // power  = atom ('^' unary)?
 // atom   = number | name | name '(' args ')' | '(' expr ')'
 fn expr(mut p: Parser): Result[Expr, Error] {
-    var left = try p.term()
-    while true {
-        let op = match p.peek() {
-            Token.Op(op) if op == '+' || op == '-' => op
-            _ => break
-        }
-        p.next()
-        left = Expr.Bin(op, left, try p.term())
+  var left = try p.term()
+  while true {
+    let op = match p.peek() {
+      Token.Op(op) if op == '+' || op == '-' => op
+      _ => break
     }
-    return Result.Ok(left)
+    p.next()
+    left = Expr.Bin(op, left, try p.term())
+  }
+  return Result.Ok(left)
 }
 
 fn term(mut p: Parser): Result[Expr, Error] {
-    var left = try p.unary()
-    while true {
-        let op = match p.peek() {
-            Token.Op(op) if op == '*' || op == '/' => op
-            _ => break
-        }
-        p.next()
-        left = Expr.Bin(op, left, try p.unary())
+  var left = try p.unary()
+  while true {
+    let op = match p.peek() {
+      Token.Op(op) if op == '*' || op == '/' => op
+      _ => break
     }
-    return Result.Ok(left)
+    p.next()
+    left = Expr.Bin(op, left, try p.unary())
+  }
+  return Result.Ok(left)
 }
 
 fn unary(mut p: Parser): Result[Expr, Error] {
-    if p.accept('-') {
-        return Result.Ok(Expr.Neg(try p.unary()))
-    }
-    return p.power()
+  if p.accept('-') {
+    return Result.Ok(Expr.Neg(try p.unary()))
+  }
+  return p.power()
 }
 
 fn power(mut p: Parser): Result[Expr, Error] {
-    let base = try p.atom()
-    if p.accept('^') {
-        return Result.Ok(Expr.Bin('^', base, try p.unary()))
-    }
-    return Result.Ok(base)
+  let base = try p.atom()
+  if p.accept('^') {
+    return Result.Ok(Expr.Bin('^', base, try p.unary()))
+  }
+  return Result.Ok(base)
 }
 
 fn atom(mut p: Parser): Result[Expr, Error] {
-    let at = p.at()
-    match p.peek() {
-        Token.Num(n) => {
-            p.next()
-            return Result.Ok(Expr.Num(n))
-        }
-        Token.Name(name) => {
-            p.next()
-            if !p.accept('(') {
-                return Result.Ok(Expr.Var(name, at))
-            }
-            var args: Vec[Expr] = []
-            if !p.accept(')') {
-                args.push(try p.expr())
-                while p.accept(',') {
-                    args.push(try p.expr())
-                }
-                try p.expect(')')
-            }
-            return Result.Ok(Expr.Call(name, args, at))
-        }
-        Token.Op('(') => {
-            p.next()
-            let e = try p.expr()
-            try p.expect(')')
-            return Result.Ok(e)
-        }
-        _ => {}
+  let at = p.at()
+  match p.peek() {
+    Token.Num(n) => {
+      p.next()
+      return Result.Ok(Expr.Num(n))
     }
-    return fail(at, "expected a value, found " + describe(p.peek()))
+    Token.Name(name) => {
+      p.next()
+      if !p.accept('(') {
+        return Result.Ok(Expr.Var(name, at))
+      }
+      var args: Vec[Expr] = []
+      if !p.accept(')') {
+        args.push(try p.expr())
+        while p.accept(',') {
+          args.push(try p.expr())
+        }
+        try p.expect(')')
+      }
+      return Result.Ok(Expr.Call(name, args, at))
+    }
+    Token.Op('(') => {
+      p.next()
+      let e = try p.expr()
+      try p.expect(')')
+      return Result.Ok(e)
+    }
+    _ => {}
+  }
+  return fail(at, "expected a value, found " + describe(p.peek()))
 }
 
 // Evaluation
 
 fn eval(e: Expr, vars: Map[String, f64]): Result[f64, Error] {
-    return match e {
-        Expr.Num(n) => Result.Ok(n)
-        Expr.Var(name, at) => {
-            let Option.Some(v) = vars.get(name) else { return fail(at, "unknown name " + name) }
-            Result.Ok(v)
-        }
-        Expr.Neg(x) => Result.Ok(-(try eval(x, vars)))
-        Expr.Bin(op, a, b) => {
-            let x = try eval(a, vars)
-            let y = try eval(b, vars)
-            Result.Ok(match op {
-                '+' => x + y
-                '-' => x - y
-                '*' => x * y
-                '/' => x / y
-                _ => math.pow(x, y)
-            })
-        }
-        Expr.Call(name, args, at) => {
-            var xs: Vec[f64] = []
-            for a of args {
-                xs.push(try eval(a, vars))
-            }
-            call(name, xs, at)
-        }
+  return match e {
+    Expr.Num(n) => Result.Ok(n)
+    Expr.Var(name, at) => {
+      let Option.Some(v) = vars.get(name) else { return fail(at, "unknown name " + name) }
+      Result.Ok(v)
     }
+    Expr.Neg(x) => Result.Ok(-(try eval(x, vars)))
+    Expr.Bin(op, a, b) => {
+      let x = try eval(a, vars)
+      let y = try eval(b, vars)
+      Result.Ok(match op {
+        '+' => x + y
+        '-' => x - y
+        '*' => x * y
+        '/' => x / y
+        _ => math.pow(x, y)
+      })
+    }
+    Expr.Call(name, args, at) => {
+      var xs: Vec[f64] = []
+      for a of args {
+        xs.push(try eval(a, vars))
+      }
+      call(name, xs, at)
+    }
+  }
 }
 
 fn call(name: String, xs: Vec[f64], at: i64): Result[f64, Error] {
-    if (name == "min" || name == "max") && xs.len > 0 {
-        var best = xs[0]
-        for x of xs {
-            best = if name == "min" { math.min(best, x) } else { math.max(best, x) }
-        }
-        return Result.Ok(best)
+  if (name == "min" || name == "max") && xs.len > 0 {
+    var best = xs[0]
+    for x of xs {
+      best = if name == "min" { math.min(best, x) } else { math.max(best, x) }
     }
-    if xs.len != 1 {
-        return fail(at, "no function " + name + " with " + xs.len.str() + " arguments")
-    }
-    let x = xs[0]
-    return Result.Ok(match name {
-        "sqrt" => math.sqrt(x)
-        "abs" => math.abs(x)
-        "floor" => math.floor(x)
-        "round" => math.round(x)
-        "sin" => math.sin(x)
-        "cos" => math.cos(x)
-        "ln" => math.log(x)
-        _ => return fail(at, "unknown function " + name)
-    })
+    return Result.Ok(best)
+  }
+  if xs.len != 1 {
+    return fail(at, "no function " + name + " with " + xs.len.str() + " arguments")
+  }
+  let x = xs[0]
+  return Result.Ok(match name {
+    "sqrt" => math.sqrt(x)
+    "abs" => math.abs(x)
+    "floor" => math.floor(x)
+    "round" => math.round(x)
+    "sin" => math.sin(x)
+    "cos" => math.cos(x)
+    "ln" => math.log(x)
+    _ => return fail(at, "unknown function " + name)
+  })
 }
 
 // stdin: 1 + 2 * 3

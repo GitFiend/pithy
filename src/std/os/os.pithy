@@ -7,8 +7,8 @@ import "c"
 // What a call to the operating system that failed reports: C's `errno` code,
 // and its description.
 pub struct Error {
-    pub code: i32
-    pub message: String
+  pub code: i32
+  pub message: String
 }
 
 // ---- the command line and the process ----
@@ -17,24 +17,24 @@ pub struct Error {
 // by. An argument that is not UTF-8 traps. `fn main(args: Vec[String])`
 // gets them from here.
 pub fn args(): Vec[String] {
-    var out: Vec[String] = []
-    let n = os_argc()
-    var i: i32 = 0
-    while i < n {
-        out.push(unsafe { c.from_cstr(os_argv(i)) })
-        i += 1
-    }
-    return out
+  var out: Vec[String] = []
+  let n = os_argc()
+  var i: i32 = 0
+  while i < n {
+    out.push(unsafe { c.from_cstr(os_argv(i)) })
+    i += 1
+  }
+  return out
 }
 
 // The value of an environment variable, or `None` when it is not set. A
 // value that is not UTF-8 traps.
 pub fn env(name: String): Option[String] {
-    let value = os_getenv(name)
-    if c.is_null(value) {
-        return Option.None
-    }
-    return Option.Some(unsafe { c.from_cstr(value) })
+  let value = os_getenv(name)
+  if c.is_null(value) {
+    return Option.None
+  }
+  return Option.Some(unsafe { c.from_cstr(value) })
 }
 
 // Ends the program at once with an exit status. Standard output is flushed,
@@ -45,48 +45,48 @@ pub extern fn exit(status: i32)
 
 // The contents of a file, which must be UTF-8 text.
 pub fn read_file(path: String): Result[String, Error] {
-    return match read_bytes(path) {
-        Result.Ok(bytes) => {
-            let code = os_check_utf8(bytes, bytes.len as usize)
-            if code == 0 { Result.Ok(bytes as String) } else { Result.Err(error(code)) }
-        }
-        Result.Err(e) => Result.Err(e)
+  return match read_bytes(path) {
+    Result.Ok(bytes) => {
+      let code = os_check_utf8(bytes, bytes.len as usize)
+      if code == 0 { Result.Ok(bytes as String) } else { Result.Err(error(code)) }
     }
+    Result.Err(e) => Result.Err(e)
+  }
 }
 
 // The contents of a file, as bytes.
 pub fn read_bytes(path: String): Result[Vec[u8], Error] {
-    var size: usize = 0
-    var code: i32 = 0
-    let data = os_read(path, mut size, mut code)
-    if c.is_null(data) {
-        return Result.Err(error(code))
-    }
-    let bytes = unsafe { c.copy_to_vec(data, size) }
-    os_free(data)
-    return Result.Ok(bytes)
+  var size: usize = 0
+  var code: i32 = 0
+  let data = os_read(path, mut size, mut code)
+  if c.is_null(data) {
+    return Result.Err(error(code))
+  }
+  let bytes = unsafe { c.copy_to_vec(data, size) }
+  os_free(data)
+  return Result.Ok(bytes)
 }
 
 // Replaces a file's contents, creating it if needed.
 pub fn write_file(path: String, text: String): Result[(), Error] {
-    return result(os_write(path, text, text.len as usize, false))
+  return result(os_write(path, text, text.len as usize, false))
 }
 
 pub fn write_bytes(path: String, data: Vec[u8]): Result[(), Error] {
-    return result(os_write(path, data, data.len as usize, false))
+  return result(os_write(path, data, data.len as usize, false))
 }
 
 // Adds to the end of a file, creating it if needed.
 pub fn append_file(path: String, text: String): Result[(), Error] {
-    return result(os_write(path, text, text.len as usize, true))
+  return result(os_write(path, text, text.len as usize, true))
 }
 
 pub fn remove(path: String): Result[(), Error] {
-    return result(os_remove(path))
+  return result(os_remove(path))
 }
 
 pub fn exists(path: String): bool {
-    return os_exists(path)
+  return os_exists(path)
 }
 
 // ---- standard input and output ----
@@ -94,43 +94,43 @@ pub fn exists(path: String): bool {
 // The next line of standard input, without its line ending, or `None` at
 // the end of the input. A line that is not UTF-8 traps.
 pub fn read_line(): Option[String] {
-    var size: usize = 0
-    let line = os_read_line(mut size)
-    if c.is_null(line) {
-        return Option.None
-    }
-    let bytes = unsafe { c.copy_to_vec(line, size) }
-    os_free(line)
-    return Option.Some(bytes as String)
+  var size: usize = 0
+  let line = os_read_line(mut size)
+  if c.is_null(line) {
+    return Option.None
+  }
+  let bytes = unsafe { c.copy_to_vec(line, size) }
+  os_free(line)
+  return Option.Some(bytes as String)
 }
 
 // Writes text to standard output, as `print` does but with no newline.
 pub fn write_stdout(text: String) {
-    os_write_stream(false, text, text.len as usize)
+  os_write_stream(false, text, text.len as usize)
 }
 
 // Writes text to standard error, after what has been written to standard
 // output.
 pub fn write_stderr(text: String) {
-    os_write_stream(true, text, text.len as usize)
+  os_write_stream(true, text, text.len as usize)
 }
 
 // Writes a line to standard error.
 pub fn eprint(text: String) {
-    write_stderr(text + "\n")
+  write_stderr(text + "\n")
 }
 
 // ---- the C side ----
 
 fn error(code: i32): Error {
-    return Error { code: code, message: unsafe { c.from_cstr(os_strerror(code)) } }
+  return Error { code: code, message: unsafe { c.from_cstr(os_strerror(code)) } }
 }
 
 fn result(code: i32): Result[(), Error] {
-    if code == 0 {
-        return Result.Ok(())
-    }
-    return Result.Err(error(code))
+  if code == 0 {
+    return Result.Ok(())
+  }
+  return Result.Err(error(code))
 }
 
 @name("pithy_os_argc")

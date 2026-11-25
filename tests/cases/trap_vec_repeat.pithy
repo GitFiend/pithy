@@ -1,6 +1,6 @@
 fn main() {
-    let xs = [1, 2]
-    let ok = [0; xs.len - 2]
-    print(ok.len)               // expect: 0
-    let bad = [0; xs.len - 3]   // trap: conversion out of range at
+  let xs = [1, 2]
+  let ok = [0; xs.len - 2]
+  print(ok.len)               // expect: 0
+  let bad = [0; xs.len - 3]   // trap: conversion out of range at
 }

@@ -5,12 +5,12 @@ fn click(b: Button, n: i32): i32 { return n }
 fn grow(mut b: Button) { b.size += 1 }
 
 fn main() {
-    var b = Button { label: "ok", click: fn(n) { return n + 1 }, size: 1 }
-    print(b.click(1))           // error: could call the function `click` or the function in field `click`
-    let f = b.click
-    print(f(1))
-    print(click(b, 1))
-    b.grow()                    // a field that is not a function does not clash
-    let size = fn(b: Button): i32 { return b.size }
-    print(b.size(1))            // error: `size` takes 1 argument(s), but 2 were given
+  var b = Button { label: "ok", click: fn(n) { return n + 1 }, size: 1 }
+  print(b.click(1))           // error: could call the function `click` or the function in field `click`
+  let f = b.click
+  print(f(1))
+  print(click(b, 1))
+  b.grow()                    // a field that is not a function does not clash
+  let size = fn(b: Button): i32 { return b.size }
+  print(b.size(1))            // error: `size` takes 1 argument(s), but 2 were given
 }

@@ -8,43 +8,43 @@ pub const ORIGIN_X: i64 = 0
 pub var made: i64 = 0
 
 pub enum Shape {
-    Circle(i64)
-    Empty
+  Circle(i64)
+  Empty
 }
 
 pub enum Tree {
-    Leaf(i64)
-    Node(units.Pair)
+  Leaf(i64)
+  Node(units.Pair)
 }
 
 pub fn distance(a: Point, b: Point): i64 {
-    return square(a.x - b.x) + square(a.y - b.y)
+  return square(a.x - b.x) + square(a.y - b.y)
 }
 
 pub fn length(p: Point): i64 {
-    return distance(p, Point { x: 0, y: 0 })
+  return distance(p, Point { x: 0, y: 0 })
 }
 
 pub fn scaled(p: Point, k: i64): Point {
-    return Point { x: p.x * k, y: p.y * k }
+  return Point { x: p.x * k, y: p.y * k }
 }
 
 pub fn area(s: Shape): i64 {
-    return match s {
-        Shape.Circle(r) => 3 * r * r
-        Shape.Empty => 0
-    }
+  return match s {
+    Shape.Circle(r) => 3 * r * r
+    Shape.Empty => 0
+  }
 }
 
 pub fn sum(t: Tree): i64 {
-    return match t {
-        Tree.Leaf(n) => n
-        Tree.Node(pair) => pair.left.sum() + pair.right.sum()
-    }
+  return match t {
+    Tree.Leaf(n) => n
+    Tree.Node(pair) => pair.left.sum() + pair.right.sum()
+  }
 }
 
 pub fn in_meters(p: Point): units.Meters {
-    return units.Meters { v: p.x * 2 }
+  return units.Meters { v: p.x * 2 }
 }
 
 // Points with the same `x` are equal.

@@ -15,8 +15,8 @@ fn eq(a: Name, b: Name): bool { return a.text == b.text }
 // `Option` and `Vec` have the `eq` the compiler writes from their members.
 
 trait Shape {
-    fn area(s: Self): f32
-    fn name(s: Self): String
+  fn area(s: Self): f32
+  fn name(s: Self): String
 }
 
 fn area(c: Circle): f32 { return 3 * c.r * c.r }
@@ -25,8 +25,8 @@ fn area(s: Square): f32 { return s.side * s.side }
 fn name(s: Square): String { return "square" }
 
 trait Steps {
-    fn step(mut c: Self, by: i64)
-    fn doubled(c: Self): Self
+  fn step(mut c: Self, by: i64)
+  fn doubled(c: Self): Self
 }
 
 fn step(mut c: Counter, by: i64) { c.n += by }
@@ -40,8 +40,8 @@ fn label(p: Point): String { return "point" }
 
 // The same requirements under another name are the same constraint.
 trait Key {
-    fn hash(k: Self): u64
-    fn eq(a: Self, b: Self): bool
+  fn hash(k: Self): u64
+  fn eq(a: Self, b: Self): bool
 }
 trait Anything {}
 
@@ -51,42 +51,42 @@ fn describe(x: bool): String { return "a bool" }
 fn describe(x: Point): String { return "a point" }
 
 fn index_of[T: Eq](xs: Vec[T], wanted: T): Option[i64] {
-    for i of 0..xs.len {
-        if xs[i] == wanted { return Option.Some(i) }
-    }
-    return Option.None
+  for i of 0..xs.len {
+    if xs[i] == wanted { return Option.Some(i) }
+  }
+  return Option.None
 }
 
 fn same_bucket[K: Eq + Hash](a: K, b: K, buckets: u64): bool {
-    return hash(a) % buckets == b.hash() % buckets
+  return hash(a) % buckets == b.hash() % buckets
 }
 
 fn count[K: Key](keys: Vec[K], wanted: K): i64 {
-    var n = 0
-    for k of keys {
-        // `K: Key` is enough for a function that wants `Eq`.
-        if differ(k, wanted) { continue }
-        n += 1
-    }
-    return n
+  var n = 0
+  for k of keys {
+    // `K: Key` is enough for a function that wants `Eq`.
+    if differ(k, wanted) { continue }
+    n += 1
+  }
+  return n
 }
 
 fn differ[T: Eq](a: T, b: T): bool { return !eq(a, b) }
 
 fn total[S: Shape](shapes: Vec[S]): f32 {
-    var sum: f32 = 0
-    for s of shapes {
-        sum += s.area()
-    }
-    return sum
+  var sum: f32 = 0
+  for s of shapes {
+    sum += s.area()
+  }
+  return sum
 }
 
 fn announce[S: Shape](s: S): String { return "a " + name(s) }
 
 fn advance[C: Steps](mut c: C): C {
-    c.step(1)
-    step(mut c, 2)
-    return doubled(c)
+  c.step(1)
+  step(mut c, 2)
+  return doubled(c)
 }
 
 fn tag[T: Labelled + Anything](x: T): String { return label(x) + "!" }
@@ -99,93 +99,93 @@ check f64: Eq + Anything
 check Counter: Steps
 
 fn main() {
-    // The compiler's own `eq` and `hash`.
-    print(eq(1, 1))                                 // expect: true
-    print(eq("a", "b"))                             // expect: false
-    print(eq(1.5, 1.5))                             // expect: true
-    print(true.eq(false))                           // expect: false
-    print(hash(7) == hash(7))                       // expect: true
-    print(hash(7) == hash(8))                       // expect: false
-    print(hash("key") == "key".hash())              // expect: true
-    print(hash("key") == hash("kez"))               // expect: false
-    print(hash("") == hash(""))                     // expect: true
-    let small: u8 = 7
-    print(hash(small) == hash(7))                   // expect: true
-    print(hash(-1) == hash(-1))                     // expect: true
-    print(hash(true) == hash(false))                // expect: false
+  // The compiler's own `eq` and `hash`.
+  print(eq(1, 1))                                 // expect: true
+  print(eq("a", "b"))                             // expect: false
+  print(eq(1.5, 1.5))                             // expect: true
+  print(true.eq(false))                           // expect: false
+  print(hash(7) == hash(7))                       // expect: true
+  print(hash(7) == hash(8))                       // expect: false
+  print(hash("key") == "key".hash())              // expect: true
+  print(hash("key") == hash("kez"))               // expect: false
+  print(hash("") == hash(""))                     // expect: true
+  let small: u8 = 7
+  print(hash(small) == hash(7))                   // expect: true
+  print(hash(-1) == hash(-1))                     // expect: true
+  print(hash(true) == hash(false))                // expect: false
 
-    // `==` on a struct calls its `eq`.
-    let p = Point { x: 1, y: 2 }
-    let q = Point { x: 1, y: 3 }
-    print(p == p)                                   // expect: true
-    print(p == q)                                   // expect: false
-    print(p != q)                                   // expect: true
-    print(Name { text: "a" } == Name { text: "a" }) // expect: true
+  // `==` on a struct calls its `eq`.
+  let p = Point { x: 1, y: 2 }
+  let q = Point { x: 1, y: 3 }
+  print(p == p)                                   // expect: true
+  print(p == q)                                   // expect: false
+  print(p != q)                                   // expect: true
+  print(Name { text: "a" } == Name { text: "a" }) // expect: true
 
-    // A generic `eq`, which needs the `eq` of what is inside.
-    let some = Option.Some(p)
-    print(some == Option.Some(p))                   // expect: true
-    print(some == Option.Some(q))                   // expect: false
-    print(some != Option.None)                      // expect: true
-    let nested = Option.Some(Option.Some(3))
-    print(nested == Option.Some(Option.Some(3)))    // expect: true
-    print(nested == Option.Some(Option.None))       // expect: false
-    let names: Vec[Name] = [Name { text: "a" }, Name { text: "b" }]
-    var others = names
-    print(names == others)                          // expect: true
-    others[1].text += "c"
-    print(names == others)                          // expect: false
-    print(Option.Some(names) == Option.Some(names)) // expect: true
+  // A generic `eq`, which needs the `eq` of what is inside.
+  let some = Option.Some(p)
+  print(some == Option.Some(p))                   // expect: true
+  print(some == Option.Some(q))                   // expect: false
+  print(some != Option.None)                      // expect: true
+  let nested = Option.Some(Option.Some(3))
+  print(nested == Option.Some(Option.Some(3)))    // expect: true
+  print(nested == Option.Some(Option.None))       // expect: false
+  let names: Vec[Name] = [Name { text: "a" }, Name { text: "b" }]
+  var others = names
+  print(names == others)                          // expect: true
+  others[1].text += "c"
+  print(names == others)                          // expect: false
+  print(Option.Some(names) == Option.Some(names)) // expect: true
 
-    // Bounded type parameters.
-    let words: Vec[String] = ["a", "b", "c"]
-    let Option.Some(at) = index_of(words, "c") else { return }
-    print(at)                                       // expect: 2
-    let points: Vec[Point] = [p, q, p]
-    let Option.Some(found) = points.index_of(q) else { return }
-    print(found)                                    // expect: 1
-    let Option.Some(deep) = index_of([Option.Some(p), Option.None], Option.None) else { return }
-    print(deep)                                     // expect: 1
-    let Option.Some(_) = index_of(words, "z") else {
-        print("missing")                            // expect: missing
-        main_two()
-        return
-    }
+  // Bounded type parameters.
+  let words: Vec[String] = ["a", "b", "c"]
+  let Option.Some(at) = index_of(words, "c") else { return }
+  print(at)                                       // expect: 2
+  let points: Vec[Point] = [p, q, p]
+  let Option.Some(found) = points.index_of(q) else { return }
+  print(found)                                    // expect: 1
+  let Option.Some(deep) = index_of([Option.Some(p), Option.None], Option.None) else { return }
+  print(deep)                                     // expect: 1
+  let Option.Some(_) = index_of(words, "z") else {
+    print("missing")                            // expect: missing
+    main_two()
+    return
+  }
 }
 
 fn main_two() {
-    let p = Point { x: 1, y: 2 }
-    print(same_bucket(p, p, 16))                    // expect: true
-    print(same_bucket("x", "x", 16))                // expect: true
-    print(count([p, Point { x: 5, y: 5 }, p], p))   // expect: 2
-    print(count([1, 2, 1, 1], 1))                   // expect: 3
+  let p = Point { x: 1, y: 2 }
+  print(same_bucket(p, p, 16))                    // expect: true
+  print(same_bucket("x", "x", 16))                // expect: true
+  print(count([p, Point { x: 5, y: 5 }, p], p))   // expect: 2
+  print(count([1, 2, 1, 1], 1))                   // expect: 3
 
-    // A trait of the program's own.
-    let circles: Vec[Circle] = [Circle { r: 1 }, Circle { r: 2 }]
-    print(total(circles))                           // expect: 15
-    print(total([Square { side: 2 }]))              // expect: 4
-    print(announce(Square { side: 1 }))             // expect: a square
-    print(Circle { r: 1 }.name())                   // expect: circle
+  // A trait of the program's own.
+  let circles: Vec[Circle] = [Circle { r: 1 }, Circle { r: 2 }]
+  print(total(circles))                           // expect: 15
+  print(total([Square { side: 2 }]))              // expect: 4
+  print(announce(Square { side: 1 }))             // expect: a square
+  print(Circle { r: 1 }.name())                   // expect: circle
 
-    // A `mut` parameter and `Self` as the result.
-    var c = Counter { n: 1 }
-    print(advance(mut c).n)                         // expect: 8
-    print(c.n)                                      // expect: 4
-    // A function for a built-in type is a method in its own package, but it
-    // meets no bound: the type's package is the prelude.
-    var big: i64 = 10
-    big.step(1)
-    print(big)                                      // expect: 11
+  // A `mut` parameter and `Self` as the result.
+  var c = Counter { n: 1 }
+  print(advance(mut c).n)                         // expect: 8
+  print(c.n)                                      // expect: 4
+  // A function for a built-in type is a method in its own package, but it
+  // meets no bound: the type's package is the prelude.
+  var big: i64 = 10
+  big.step(1)
+  print(big)                                      // expect: 11
 
-    print(tag(p))                                   // expect: point!
-    print(label(p))                                 // expect: point
+  print(tag(p))                                   // expect: point!
+  print(label(p))                                 // expect: point
 
-    // The first argument picks the function.
-    print(describe(1))                              // expect: an i64
-    print(describe(1 == 1))                         // expect: a bool
-    print(p.describe())                             // expect: a point
+  // The first argument picks the function.
+  print(describe(1))                              // expect: an i64
+  print(describe(1 == 1))                         // expect: a bool
+  print(p.describe())                             // expect: a point
 
-    // `check` is still an ordinary name inside a function.
-    let check = 3
-    print(check)                                    // expect: 3
+  // `check` is still an ordinary name inside a function.
+  let check = 3
+  print(check)                                    // expect: 3
 }

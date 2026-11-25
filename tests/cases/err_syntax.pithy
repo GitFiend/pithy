@@ -1,25 +1,25 @@
 fn first() {
-    let x = (1 + 2      // error: 3:5: error: expected `)`, found `let`
-    let y = 3
+  let x = (1 + 2      // error: 3:3: error: expected `)`, found `let`
+  let y = 3
 }
 
 fn second() {
-    let a = 1 < 2 < 3   // error: comparison operators cannot be chained
+  let a = 1 < 2 < 3   // error: comparison operators cannot be chained
 }
 
 struct Broken { x i32 } // error: expected `:`, found `i32`
 
 fn third() {
-    let Shape.Circle(r) = s     // error: a pattern in `let` or `var` needs an `else` block
+  let Shape.Circle(r) = s     // error: a pattern in `let` or `var` needs an `else` block
 }
 
 fn fourth() {
-    for mut i of 0..3 {}        // error: the variable of a range loop cannot be `mut`
+  for mut i of 0..3 {}        // error: the variable of a range loop cannot be `mut`
 }
 
 // Only the prelude declares functions without a body.
 fn fifth(x: i32): i32           // error: expected `{`, found end of line
 
 fn no_else(c: bool): i64 {
-    return if c { 1 }                   // error: an `if` that gives a value needs an `else`
+  return if c { 1 }                   // error: an `if` that gives a value needs an `else`
 }

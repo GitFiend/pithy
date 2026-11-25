@@ -3,35 +3,35 @@ fn push(mut v: Vec[i64], x: i64) {}     // error: function `push` for `Vec` is a
 fn two(mut a: Vec[i64], mut b: i64) {}
 
 fn main() {
-    var v: Vec[i64] = [1, 2, 3]
-    for x of v {
-        v.push(x)                       // error: cannot mutably borrow this place: `v` is borrowed by the enclosing `for`
-        v[0] = x                        // error: cannot assign to this place: `v` is borrowed by the enclosing `for`
-    }
-    for mut x of v {
-        print(v.len)                    // error: `v` cannot be used here: the enclosing `for mut` loop is changing it
-        x += 1
-    }
-    var fixed: [i64; 3] = [1, 2, 3]
-    fixed.push(4)                       // error: there is no function `push` for a first argument of type `[i64; 3]`
-    let grown = [1, 2]
-    let back: [i64; 2] = grown          // error: found `Vec[i64]`; a `[...]` is a `Vec` unless its type says otherwise
-    let e = []                          // error: cannot tell what type this empty `[]` is
-    let w: Vec[i64] = [1, true]         // error: expected `i64`, found `bool`
-    let frozen: Vec[i64] = [1]
-    frozen.push(2)                      // error: `frozen` is declared with `let`
-    for mut y of frozen {}              // error: cannot mutably borrow this place: `frozen` is declared with `let`
-    for z of 5 {}                       // error: `for` needs a `Vec`, a `String`, an array or a range, found `i64`
-    print(v)                            // error: `print` cannot be applied to `Vec[i64]`; it has no `str`
-    v.push(1.5)                         // error: expected `i64`, found `f64`
-    two(mut v, mut v[0])                // error: this `mut` argument overlaps another `mut` argument
-    let n: u32 = v.len                  // error: expected `u32`, found `i64`
-    let o: Option[bool] = v.pop()       // error: expected `Vec[bool]`, found `Vec[i64]`
-    let q: Vec = [1]                    // error: `Vec` takes 1 type argument(s), but 0 were given
-    let r = v.len()                     // error: `len` is a field, not a function
-    let half = 0.5
-    let s = [0; half]                   // error: a length must be an integer, found `f64`
-    let t: [i64; 2] = [0; v.len]        // error: this must be known when the program is compiled
-    v.reverse                           // error: type `Vec[i64]` has no field `reverse`; `reverse` is a function, called as `x.reverse(...)`
-    v.len                               // error: this expression is not used; only calls can be statements
+  var v: Vec[i64] = [1, 2, 3]
+  for x of v {
+    v.push(x)                       // error: cannot mutably borrow this place: `v` is borrowed by the enclosing `for`
+    v[0] = x                        // error: cannot assign to this place: `v` is borrowed by the enclosing `for`
+  }
+  for mut x of v {
+    print(v.len)                    // error: `v` cannot be used here: the enclosing `for mut` loop is changing it
+    x += 1
+  }
+  var fixed: [i64; 3] = [1, 2, 3]
+  fixed.push(4)                       // error: there is no function `push` for a first argument of type `[i64; 3]`
+  let grown = [1, 2]
+  let back: [i64; 2] = grown          // error: found `Vec[i64]`; a `[...]` is a `Vec` unless its type says otherwise
+  let e = []                          // error: cannot tell what type this empty `[]` is
+  let w: Vec[i64] = [1, true]         // error: expected `i64`, found `bool`
+  let frozen: Vec[i64] = [1]
+  frozen.push(2)                      // error: `frozen` is declared with `let`
+  for mut y of frozen {}              // error: cannot mutably borrow this place: `frozen` is declared with `let`
+  for z of 5 {}                       // error: `for` needs a `Vec`, a `String`, an array or a range, found `i64`
+  print(v)                            // error: `print` cannot be applied to `Vec[i64]`; it has no `str`
+  v.push(1.5)                         // error: expected `i64`, found `f64`
+  two(mut v, mut v[0])                // error: this `mut` argument overlaps another `mut` argument
+  let n: u32 = v.len                  // error: expected `u32`, found `i64`
+  let o: Option[bool] = v.pop()       // error: expected `Vec[bool]`, found `Vec[i64]`
+  let q: Vec = [1]                    // error: `Vec` takes 1 type argument(s), but 0 were given
+  let r = v.len()                     // error: `len` is a field, not a function
+  let half = 0.5
+  let s = [0; half]                   // error: a length must be an integer, found `f64`
+  let t: [i64; 2] = [0; v.len]        // error: this must be known when the program is compiled
+  v.reverse                           // error: type `Vec[i64]` has no field `reverse`; `reverse` is a function, called as `x.reverse(...)`
+  v.len                               // error: this expression is not used; only calls can be statements
 }

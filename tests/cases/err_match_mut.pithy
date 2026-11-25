@@ -1,6 +1,6 @@
 enum Shape {
-    Circle(i64)
-    Empty
+  Circle(i64)
+  Empty
 }
 
 fn make(): Shape { return Shape.Empty }
@@ -8,37 +8,37 @@ fn make(): Shape { return Shape.Empty }
 fn bump(mut n: i64) { n += 1 }
 
 fn main() {
-    let fixed = Shape.Circle(1)
-    match mut fixed {                       // error: `fixed` is declared with `let`
-        _ => {}
+  let fixed = Shape.Circle(1)
+  match mut fixed {                       // error: `fixed` is declared with `let`
+    _ => {}
+  }
+  match mut make() {                      // error: cannot mutably borrow a temporary value
+    _ => {}
+  }
+  var s = Shape.Circle(1)
+  match mut s {
+    Shape.Circle(r) => {
+      bump(mut r)
+      s = Shape.Empty                 // error: `s` cannot be used here: the enclosing `match mut` arm is changing it
+      let copy = s                    // error: `s` cannot be used here: the enclosing `match mut` arm is changing it
     }
-    match mut make() {                      // error: cannot mutably borrow a temporary value
-        _ => {}
-    }
-    var s = Shape.Circle(1)
+    Shape.Empty => { s = Shape.Circle(2) }
+  }
+  match s {
+    Shape.Circle(r) => { r = 2 }        // error: `r` is a copy bound by a `match` pattern; use `match mut`
+    _ => {}
+  }
+  for x of [s] {
     match mut s {
-        Shape.Circle(r) => {
-            bump(mut r)
-            s = Shape.Empty                 // error: `s` cannot be used here: the enclosing `match mut` arm is changing it
-            let copy = s                    // error: `s` cannot be used here: the enclosing `match mut` arm is changing it
-        }
-        Shape.Empty => { s = Shape.Circle(2) }
+      _ => {}
     }
-    match s {
-        Shape.Circle(r) => { r = 2 }        // error: `r` is a copy bound by a `match` pattern; use `match mut`
-        _ => {}
+  }
+  var shapes: Vec[Shape] = [s]
+  for x of shapes {
+    match mut shapes[0] {               // error: `shapes` is borrowed by the enclosing `for`
+      _ => {}
     }
-    for x of [s] {
-        match mut s {
-            _ => {}
-        }
-    }
-    var shapes: Vec[Shape] = [s]
-    for x of shapes {
-        match mut shapes[0] {               // error: `shapes` is borrowed by the enclosing `for`
-            _ => {}
-        }
-    }
-    var n = 1
-    match mut n { _ => {} }                 // error: `match mut` needs an enum value, found `i64`
+  }
+  var n = 1
+  match mut n { _ => {} }                 // error: `match mut` needs an enum value, found `i64`
 }

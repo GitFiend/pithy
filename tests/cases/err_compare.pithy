@@ -4,22 +4,22 @@ enum Shade { Light Dark }
 struct Odd { x: i64 }
 
 fn compare(a: Odd, b: Odd): bool { return true }
-fn compare(a: String, b: String): Order { return Order.Equal }  // error: `compare` for `String` is found in the package of its type, which is not this one; a built-in type has only the language's own
-unsafe fn compare(a: Color, b: Color): Order { return Order.Equal }  // error: `compare` is called by `<`, where no `unsafe` is written
+fn compare(a: String, b: String): Order { return Order.Equal }      // error: `compare` for `String` is found in the package of its type, which is not this one; a built-in type has only the language's own
+unsafe fn compare(a: Color, b: Color): Order { return Order.Equal } // error: `compare` is called by `<`, where no `unsafe` is written
 
 fn bad[T](a: T, b: T): bool {
-    return a < b                        // error: `<` cannot be applied to `T`; give `T` a bound that requires `compare`, such as `T: Ord`
+  return a < b                        // error: `<` cannot be applied to `T`; give `T` a bound that requires `compare`, such as `T: Ord`
 }
 
 fn main() {
-    let p = Point { x: 1 }
-    print(p < p)                        // error: `<` cannot be applied to `Point`; define `fn compare(a: Point, b: Point): Order` to allow it
-    print(Odd { x: 1 } < Odd { x: 2 })  // error: `<` needs `fn compare(a: Odd, b: Odd): Order`, but the `compare` for `Odd` has a different signature
-    let ps: [Point; 1] = [p]
-    print(ps < ps)                      // error: `<` cannot be applied to `[Point; 1]`: `Point` does not satisfy `Ord`
-    var fs = [1.5, 0.5]
-    fs.sort()                           // error: `f64` does not satisfy `Ord`
-    var m = ["a": 1]
-    print(m < m)                        // error: `<` cannot be applied to `Map[String, i64]`; it has no `compare`
-    print(Shade.Light < Shade.Dark)     // error: `<` cannot be applied to `Shade`; define `fn compare(a: Shade, b: Shade): Order` to allow it
+  let p = Point { x: 1 }
+  print(p < p)                        // error: `<` cannot be applied to `Point`; define `fn compare(a: Point, b: Point): Order` to allow it
+  print(Odd { x: 1 } < Odd { x: 2 })  // error: `<` needs `fn compare(a: Odd, b: Odd): Order`, but the `compare` for `Odd` has a different signature
+  let ps: [Point; 1] = [p]
+  print(ps < ps)                      // error: `<` cannot be applied to `[Point; 1]`: `Point` does not satisfy `Ord`
+  var fs = [1.5, 0.5]
+  fs.sort()                           // error: `f64` does not satisfy `Ord`
+  var m = ["a": 1]
+  print(m < m)                        // error: `<` cannot be applied to `Map[String, i64]`; it has no `compare`
+  print(Shade.Light < Shade.Dark)     // error: `<` cannot be applied to `Shade`; define `fn compare(a: Shade, b: Shade): Order` to allow it
 }

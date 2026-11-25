@@ -4,8 +4,8 @@ struct Point { x: f32, y: f32 }
 struct Config { name: String, size: i64, origin: Point }
 
 enum Mode {
-    Idle
-    Running(i64)
+  Idle
+  Running(i64)
 }
 
 struct Node { value: i64, next: Option[Node] }
@@ -26,143 +26,143 @@ var handle: Option[Shared[Point]] = Option.None
 var title: String = "pithy"
 
 fn bump(mut n: i64) {
-    n += 1
+  n += 1
 }
 
 fn next_id(): i64 {
-    count += 1
-    return count
+  count += 1
+  return count
 }
 
 fn total(v: Vec[i64]): i64 {
-    var sum = 0
-    for x of v { sum += x }
-    return sum
+  var sum = 0
+  for x of v { sum += x }
+  return sum
 }
 
 fn remember(name: String) {
-    names.push(name)
+  names.push(name)
 }
 
 fn grow(mut v: Vec[i64], from: Vec[i64]) {
-    for x of from { v.push(x * 10) }
+  for x of from { v.push(x * 10) }
 }
 
 fn each(v: Vec[i64], f: fn(i64)) {
-    for x of v { f(x) }
+  for x of v { f(x) }
 }
 
 fn reader(): fn(): i64 {
-    // A function that is stored reaches the global itself, not a copy.
-    return fn() { return count }
+  // A function that is stored reaches the global itself, not a copy.
+  return fn() { return count }
 }
 
 fn scale(mut p: Point, k: f32) {
-    p.x *= k
-    p.y *= k
+  p.x *= k
+  p.y *= k
 }
 
 fn main() {
-    print(count)                    // expect: 0
-    print(limit)                    // expect: 38
-    print(ratio)                    // expect: -1.5
-    print(next_id())                // expect: 1
-    print(next_id() + next_id())    // expect: 5
-    bump(mut count)
-    print(count)                    // expect: 4
+  print(count)                    // expect: 0
+  print(limit)                    // expect: 38
+  print(ratio)                    // expect: -1.5
+  print(next_id())                // expect: 1
+  print(next_id() + next_id())    // expect: 5
+  bump(mut count)
+  print(count)                    // expect: 4
 
-    // A local of the same name hides the global.
-    if count == 4 {
-        let count = 100
-        print(count)                // expect: 100
-    }
-    print(count)                    // expect: 4
+  // A local of the same name hides the global.
+  if count == 4 {
+    let count = 100
+    print(count)                // expect: 100
+  }
+  print(count)                    // expect: 4
 
-    remember("a")
-    remember("b")
-    names[0] += "!"
-    print(names.len)                // expect: 2
-    print(names[0])                 // expect: a!
+  remember("a")
+  remember("b")
+  names[0] += "!"
+  print(names.len)                // expect: 2
+  print(names[0])                 // expect: a!
 
-    // Reading a global copies it, like any value.
-    var copy = primes
-    copy.push(7)
-    print(primes.len)               // expect: 3
-    print(copy.len)                 // expect: 4
-    print(total(primes))            // expect: 10
+  // Reading a global copies it, like any value.
+  var copy = primes
+  copy.push(7)
+  print(primes.len)               // expect: 3
+  print(copy.len)                 // expect: 4
+  print(total(primes))            // expect: 10
 
-    // The value argument is read before the global is borrowed.
-    grow(mut primes, primes)
-    print(primes.len)               // expect: 6
-    print(primes[5])                // expect: 50
+  // The value argument is read before the global is borrowed.
+  grow(mut primes, primes)
+  print(primes.len)               // expect: 6
+  print(primes[5])                // expect: 50
 
-    // A loop over a global works on the value it had, so the body may change it.
-    for x of primes {
-        if x > 20 { primes.push(x + 1) }
-    }
-    print(primes.len)               // expect: 8
-    for mut x of primes { x += 1 }
-    print(primes[0])                // expect: 3
-    primes = []
-    print(primes.len)               // expect: 0
+  // A loop over a global works on the value it had, so the body may change it.
+  for x of primes {
+    if x > 20 { primes.push(x + 1) }
+  }
+  print(primes.len)               // expect: 8
+  for mut x of primes { x += 1 }
+  print(primes[0])                // expect: 3
+  primes = []
+  print(primes.len)               // expect: 0
 
-    grid[1] = 9
-    print(grid[0] + grid[1])        // expect: 16
+  grid[1] = 9
+  print(grid[0] + grid[1])        // expect: 16
 
-    stock["nails"] = 5
-    stock["nails" else 0] += 1
-    stock["screws" else 0] += 2
-    print(stock["nails"])           // expect: 6
-    print(stock.len)                // expect: 2
-    for _, mut n of stock { n *= 2 }
-    print(stock["screws"])          // expect: 4
+  stock["nails"] = 5
+  stock["nails" else 0] += 1
+  stock["screws" else 0] += 2
+  print(stock["nails"])           // expect: 6
+  print(stock.len)                // expect: 2
+  for _, mut n of stock { n *= 2 }
+  print(stock["screws"])          // expect: 4
 
-    print(config.name)              // expect: main
-    scale(mut config.origin, 3)
-    config.origin.scale(2)
-    print(config.origin.y)          // expect: 12
-    config.size += limit
-    print(config.size)              // expect: 41
+  print(config.name)              // expect: main
+  scale(mut config.origin, 3)
+  config.origin.scale(2)
+  print(config.origin.y)          // expect: 12
+  config.size += limit
+  print(config.size)              // expect: 41
 
-    match mode {
-        Mode.Idle => { print("idle") }  // expect: idle
-        Mode.Running(n) => { print(n) }
-    }
-    mode = Mode.Running(1)
-    match mut mode {
-        Mode.Idle => {}
-        Mode.Running(n) => { n += 1 }
-    }
-    let Mode.Running(n) = mode else { return }
-    print(n)                        // expect: 2
-    let Option.Some(b) = best else { return }
-    print(b)                        // expect: 9
+  match mode {
+    Mode.Idle => { print("idle") }  // expect: idle
+    Mode.Running(n) => { print(n) }
+  }
+  mode = Mode.Running(1)
+  match mut mode {
+    Mode.Idle => {}
+    Mode.Running(n) => { n += 1 }
+  }
+  let Mode.Running(n) = mode else { return }
+  print(n)                        // expect: 2
+  let Option.Some(b) = best else { return }
+  print(b)                        // expect: 9
 
-    list = Option.Some(Node { value: 1, next: list })
-    list = Option.Some(Node { value: 2, next: list })
-    let Option.Some(head) = list else { return }
-    print(head.value)               // expect: 2
+  list = Option.Some(Node { value: 1, next: list })
+  list = Option.Some(Node { value: 2, next: list })
+  let Option.Some(head) = list else { return }
+  print(head.value)               // expect: 2
 
-    // A closure uses a global without capturing it.
-    each([1, 2, 3], fn(x) { count += x })
-    print(count)                    // expect: 10
-    let read = reader()
-    count = 50
-    print(read())                   // expect: 50
-    on_tick = Option.Some(fn(x: i64): i64 {
-        count += x
-        return count
-    })
-    let Option.Some(tick) = on_tick else { return }
-    print(tick(5))                  // expect: 55
+  // A closure uses a global without capturing it.
+  each([1, 2, 3], fn(x) { count += x })
+  print(count)                    // expect: 10
+  let read = reader()
+  count = 50
+  print(read())                   // expect: 50
+  on_tick = Option.Some(fn(x: i64): i64 {
+    count += x
+    return count
+  })
+  let Option.Some(tick) = on_tick else { return }
+  print(tick(5))                  // expect: 55
 
-    let p = shared(Point { x: 1, y: 1 })
-    handle = Option.Some(p)
-    p.value.x = 8
-    let Option.Some(h) = handle else { return }
-    print(h.value.x)                // expect: 8
+  let p = shared(Point { x: 1, y: 1 })
+  handle = Option.Some(p)
+  p.value.x = 8
+  let Option.Some(h) = handle else { return }
+  print(h.value.x)                // expect: 8
 
-    title += " " + title
-    print(title)                    // expect: pithy pithy
-    print(title.len)                // expect: 11
+  title += " " + title
+  print(title)                    // expect: pithy pithy
+  print(title.len)                // expect: 11
 }

@@ -1,25 +1,25 @@
 // A second file of `geom`: it sees the first file's private `square`.
 
 pub trait Measure {
-    fn measure(x: Self): i64
+  fn measure(x: Self): i64
 }
 
 pub fn heaviest[T: Measure](xs: Vec[T]): i64 {
-    var best = 0
-    for x of xs {
-        if measure(x) > best { best = measure(x) }
-    }
-    return best + square(0)
+  var best = 0
+  for x of xs {
+    if measure(x) > best { best = measure(x) }
+  }
+  return best + square(0)
 }
 
 pub struct Handle { id: i64 }
 
 pub fn open(id: i64): Shared[Handle] {
-    return shared(Handle { id: id })
+  return shared(Handle { id: id })
 }
 
 pub fn id(h: Handle): i64 { return h.id }
 
 fn drop(mut h: Handle) {
-    print("closing " + "42")
+  print("closing " + "42")
 }

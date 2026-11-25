@@ -1,78 +1,78 @@
 // Operands are evaluated left to right, and a value is read when its operand
 // is evaluated, not when the operation runs.
 fn bump(mut n: i64): i64 {
-    n += 10
-    return n
+  n += 10
+  return n
 }
 
 fn sub(a: i64, b: i64): i64 {
-    return a - b
+  return a - b
 }
 
 fn set(mut slot: i64, value: i64) {
-    slot = value
+  slot = value
 }
 
 var log: String = "a"
 
 fn shout(mut s: String): String {
-    s += "!"
-    return "b"
+  s += "!"
+  return "b"
 }
 
 fn log_more(): String {
-    log += "!"
-    return "b"
+  log += "!"
+  return "b"
 }
 
 fn twice(f: fn()) {
-    f()
-    f()
+  f()
+  f()
 }
 
 fn main() {
-    var x = 1
-    print(x + bump(mut x))              // expect: 12
-    print(sub(x, bump(mut x)))          // expect: -10
-    print(sub(bump(mut x), x))          // expect: 0
+  var x = 1
+  print(x + bump(mut x))              // expect: 12
+  print(sub(x, bump(mut x)))          // expect: -10
+  print(sub(bump(mut x), x))          // expect: 0
 
-    // An immutable argument that overlaps a `mut` argument is copied first.
-    var a = [1, 2, 3]
-    set(mut a[0], a[2])
-    print(a[0])                         // expect: 3
+  // An immutable argument that overlaps a `mut` argument is copied first.
+  var a = [1, 2, 3]
+  set(mut a[0], a[2])
+  print(a[0])                         // expect: 3
 
-    // The index is fixed when the argument is evaluated.
-    var i = 0
-    var v = [0, 0, 0]
-    set(mut v[i], bump(mut i))
-    print(v[0])                         // expect: 10
-    print(i)                            // expect: 10
+  // The index is fixed when the argument is evaluated.
+  var i = 0
+  var v = [0, 0, 0]
+  set(mut v[i], bump(mut i))
+  print(v[0])                         // expect: 10
+  print(i)                            // expect: 10
 
-    var j = 0
-    var w = [5, 6, 7]
-    w[j] = sub(bump(mut j), 3)
-    print(w[0])                         // expect: 7
+  var j = 0
+  var w = [5, 6, 7]
+  w[j] = sub(bump(mut j), 3)
+  print(w[0])                         // expect: 7
 
-    // `&&` and `||` skip the right side when the left side decides.
-    var calls = 0
-    if false && bump(mut calls) > 0 {
-        print(0)
-    }
-    if true || bump(mut calls) > 0 {
-        print(calls)                    // expect: 0
-    }
+  // `&&` and `||` skip the right side when the left side decides.
+  var calls = 0
+  if false && bump(mut calls) > 0 {
+    print(0)
+  }
+  if true || bump(mut calls) > 0 {
+    print(calls)                    // expect: 0
+  }
 
-    // `s += t` reads `s` before `t`, even when `t` changes it: through a
-    // `mut` argument, a closure, a global or a `Shared`.
-    var s = "a"
-    s += shout(mut s)
-    print(s)                            // expect: ab
-    var u = "a"
-    u += sub(0, 0).str() + if true { twice(fn() { u += "!" }); "b" } else { "c" }
-    print(u)                            // expect: a0b
-    log += log_more()
-    print(log)                          // expect: ab
-    let boxed = shared("a")
-    boxed.value += shout(mut boxed.value)
-    print(boxed.value)                  // expect: ab
+  // `s += t` reads `s` before `t`, even when `t` changes it: through a
+  // `mut` argument, a closure, a global or a `Shared`.
+  var s = "a"
+  s += shout(mut s)
+  print(s)                            // expect: ab
+  var u = "a"
+  u += sub(0, 0).str() + if true { twice(fn() { u += "!" }); "b" } else { "c" }
+  print(u)                            // expect: a0b
+  log += log_more()
+  print(log)                          // expect: ab
+  let boxed = shared("a")
+  boxed.value += shout(mut boxed.value)
+  print(boxed.value)                  // expect: ab
 }

@@ -7,5 +7,5 @@ link "pthread"
 
 // Whether the program runs on a thread C's thread library knows.
 pub fn on_a_thread(): bool {
-    return self_handle() != 0
+  return self_handle() != 0
 }

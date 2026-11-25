@@ -12,16 +12,16 @@ fn read_file(path: String): String { return "mine: " + path }
 fn exists(n: i64): bool { return n > 0 }
 
 fn main() {
-    print(hashing.fnv(""))              // expect: 14695981039346656037
-    print(hashing.fnv("a"))             // expect: 12638187200555641996
-    print(twice(21))                    // expect: 42
-    print(read_file("x"))               // expect: mine: x
-    print(exists(1))                    // expect: true
-    print(os.exists("/surely/not/here")) // expect: false
-    // `Result` is the prelude's.
-    let r: Result[i64, os.Error] = Result.Ok(1)
-    match r {
-        Result.Ok(n) => print(n)        // expect: 1
-        Result.Err(e) => print(e.message)
-    }
+  print(hashing.fnv(""))               // expect: 14695981039346656037
+  print(hashing.fnv("a"))              // expect: 12638187200555641996
+  print(twice(21))                     // expect: 42
+  print(read_file("x"))                // expect: mine: x
+  print(exists(1))                     // expect: true
+  print(os.exists("/surely/not/here")) // expect: false
+  // `Result` is the prelude's.
+  let r: Result[i64, os.Error] = Result.Ok(1)
+  match r {
+    Result.Ok(n) => print(n)        // expect: 1
+    Result.Err(e) => print(e.message)
+  }
 }

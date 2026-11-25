@@ -7,22 +7,22 @@ struct Reading { value: f64 }
 struct Cell[T] { value: T }
 
 trait Shape {
-    fn area(s: Self): f32
-    fn area(s: Self): f64                           // error: trait `Shape` already requires a function `area`
-    fn unit(): Self                                 // error: the first parameter of a trait function must have the type `Self`
-    fn scale(k: f32, s: Self): Self                 // error: the first parameter of a trait function must have the type `Self`
+  fn area(s: Self): f32
+  fn area(s: Self): f64                           // error: trait `Shape` already requires a function `area`
+  fn unit(): Self                                 // error: the first parameter of a trait function must have the type `Self`
+  fn scale(k: f32, s: Self): Self                 // error: the first parameter of a trait function must have the type `Self`
 }
 trait Shape {}                                      // error: trait `Shape` is already defined
 trait Grow { fn grow(mut x: Self) }
 trait OddEq { fn eq(a: Self, b: i64): bool }
 
 fn eq(a: Point, b: Point): bool { return a.x == b.x }
-fn eq(a: Point, b: Point): bool { return true }     // error: function `eq` is already defined for `Point`
-fn eq(a: i64, b: i64): bool { return true }         // error: function `eq` is already defined for `i64`
-fn hash(s: String): u64 { return 0 }                // error: function `hash` is already defined for `String`
-fn eq[T](a: T, b: T): bool { return true }          // error: function `eq` is already defined; functions can share a name only when their first parameters have different types
-fn eq[T: Eq](a: Option[T], b: Option[T]): bool { return true }     // error: `eq` for `Option[T]` is found in the package of its type
-fn eq(a: Option[i64], b: Option[i64]): bool { return true }     // error: `eq` for `Option[i64]` is found in the package of its type
+fn eq(a: Point, b: Point): bool { return true }                // error: function `eq` is already defined for `Point`
+fn eq(a: i64, b: i64): bool { return true }                    // error: function `eq` is already defined for `i64`
+fn hash(s: String): u64 { return 0 }                           // error: function `hash` is already defined for `String`
+fn eq[T](a: T, b: T): bool { return true }                     // error: function `eq` is already defined; functions can share a name only when their first parameters have different types
+fn eq[T: Eq](a: Option[T], b: Option[T]): bool { return true } // error: `eq` for `Option[T]` is found in the package of its type
+fn eq(a: Option[i64], b: Option[i64]): bool { return true }    // error: `eq` for `Option[i64]` is found in the package of its type
 fn eq(a: Odd, b: i64): bool { return true }
 fn hash(mut o: Odd): u64 { return 0 }
 fn grow(x: Plain) {}
@@ -38,21 +38,21 @@ fn trait_as_type(x: Eq) {}                          // error: `Eq` is a trait, n
 fn self_outside(x: Self) {}                         // error: `Self` can only be used inside a trait
 
 fn unbounded[T](a: T, b: T): bool {
-    needs_eq(a)                                     // error: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
-    print(hash(a))                                  // error: no bound of `T` requires a function `hash`
-    return a == b                                   // error: `==` cannot be applied to `T`; give `T` a bound that requires `eq`, such as `T: Eq`
+  needs_eq(a)                                     // error: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
+  print(hash(a))                                  // error: no bound of `T` requires a function `hash`
+  return a == b                                   // error: `==` cannot be applied to `T`; give `T` a bound that requires `eq`, such as `T: Eq`
 }
 
 fn cells[T](a: Cell[T], b: Cell[T]): bool {
-    return a == b                                   // error: `==` cannot be applied to `Cell[T]`: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
+  return a == b                                   // error: `==` cannot be applied to `Cell[T]`: `T` does not satisfy `Eq`: none of its bounds requires `fn eq(a: T, b: T): bool`
 }
 
 fn only_eq[T: Eq](a: T, b: T): bool {
-    needs_both(a)                                   // error: `T` does not satisfy `Hash`: none of its bounds requires `fn hash(x: T): u64`
-    let n: i64 = eq(a, b)                           // error: expected `i64`, found `bool`
-    eq(a, 1)                                        // error: expected `T`, found `i64`
-    eq(a)                                           // error: `eq` takes 2 argument(s), but 1 were given
-    return a != b
+  needs_both(a)                                   // error: `T` does not satisfy `Hash`: none of its bounds requires `fn hash(x: T): u64`
+  let n: i64 = eq(a, b)                           // error: expected `i64`, found `bool`
+  eq(a, 1)                                        // error: expected `T`, found `i64`
+  eq(a)                                           // error: `eq` takes 2 argument(s), but 1 were given
+  return a != b
 }
 
 check Plain: Shape                                  // error: `Plain` does not satisfy `Shape`: there is no `fn area(s: Plain): f32`
@@ -69,30 +69,30 @@ check Point: Nothing                                // error: unknown trait `Not
 check Option: Eq                                    // error: `Option` takes 1 type argument(s), but 0 were given
 
 fn main() {
-    let plain = Plain { n: 1 }
-    let holder = Holder { odd: Odd { n: 1 }, n: 2 }
-    print(holder == holder)                         // error: `==` cannot be applied to `Holder`: `Odd` does not satisfy `Eq`
-    let reading = Reading { value: 1.5 }
-    print(hash(reading))                            // error: `Reading` has no `hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-    needs_both(reading)                             // error: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`
-    print(eq(plain))                                // error: 78:11: error: `eq` takes 2 argument(s), but 1 were given
-    print(area(plain))                              // error: there is no function `area` for a first argument of type `Plain`
-    let odd = Odd { n: 1 }
-    print(odd != odd)                               // error: `!=` needs `fn eq(a: Odd, b: Odd): bool`, but the `eq` for `Odd` has a different signature
-    needs_both(1.5)                                 // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-    print(area(1))                                  // error: there is no function `area` for a first argument of type `i64`
-    print(hash())                                   // error: `hash` is chosen by the type of its first argument, so it needs one
-    print(eq(1, true))                              // error: expected `i64`, found `bool`
-    print(Wordy { n: 1 })                           // error: `print` cannot be applied to `Wordy`; define `fn str(x: Wordy): String` to allow it
-    print(Mute { n: 1 })                            // error: `print` needs `fn str(x: Mute): String`, but the `str` for `Mute` has a different signature
-    print(nothing())                                // error: `print` needs a value, but this call returns none
+  let plain = Plain { n: 1 }
+  let holder = Holder { odd: Odd { n: 1 }, n: 2 }
+  print(holder == holder)                         // error: `==` cannot be applied to `Holder`: `Odd` does not satisfy `Eq`
+  let reading = Reading { value: 1.5 }
+  print(hash(reading))                            // error: `Reading` has no `hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
+  needs_both(reading)                             // error: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`
+  print(eq(plain))                                // error: 78:9: error: `eq` takes 2 argument(s), but 1 were given
+  print(area(plain))                              // error: there is no function `area` for a first argument of type `Plain`
+  let odd = Odd { n: 1 }
+  print(odd != odd)                               // error: `!=` needs `fn eq(a: Odd, b: Odd): bool`, but the `eq` for `Odd` has a different signature
+  needs_both(1.5)                                 // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
+  print(area(1))                                  // error: there is no function `area` for a first argument of type `i64`
+  print(hash())                                   // error: `hash` is chosen by the type of its first argument, so it needs one
+  print(eq(1, true))                              // error: expected `i64`, found `bool`
+  print(Wordy { n: 1 })                           // error: `print` cannot be applied to `Wordy`; define `fn str(x: Wordy): String` to allow it
+  print(Mute { n: 1 })                            // error: `print` needs `fn str(x: Mute): String`, but the `str` for `Mute` has a different signature
+  print(nothing())                                // error: `print` needs a value, but this call returns none
 }
 
 struct Wordy { n: i64 }
 struct Mute { n: i64 }
 
 fn str(m: Mute): i64 {
-    return m.n
+  return m.n
 }
 
 fn nothing() {}

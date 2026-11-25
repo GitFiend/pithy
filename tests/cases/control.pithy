@@ -1,73 +1,73 @@
 fn fib(n: i32): i32 {
-    if n < 2 {
-        return n
-    }
-    return fib(n - 1) + fib(n - 2)
+  if n < 2 {
+    return n
+  }
+  return fib(n - 1) + fib(n - 2)
 }
 
 fn classify(n: i32): i32 {
-    if n < 0 {
-        return -1
-    } else if n == 0 {
-        return 0
-    }
-    else {
-        return 1
-    }
+  if n < 0 {
+    return -1
+  } else if n == 0 {
+    return 0
+  }
+  else {
+    return 1
+  }
 }
 
 fn is_even(n: i32): bool {
-    if n == 0 { return true }
-    return is_odd(n - 1)
+  if n == 0 { return true }
+  return is_odd(n - 1)
 }
 
 fn is_odd(n: i32): bool {
-    if n == 0 { return false }
-    return is_even(n - 1)
+  if n == 0 { return false }
+  return is_even(n - 1)
 }
 
 fn main() {
-    print(fib(20))              // expect: 6765
-    print(classify(-5))         // expect: -1
-    print(classify(0))          // expect: 0
-    print(classify(9))          // expect: 1
-    print(is_even(10))          // expect: true
+  print(fib(20))              // expect: 6765
+  print(classify(-5))         // expect: -1
+  print(classify(0))          // expect: 0
+  print(classify(9))          // expect: 1
+  print(is_even(10))          // expect: true
 
-    var n = 0
-    var i = 0
-    while i < 10 {
-        i += 1
-        if i % 2 == 0 { continue }
-        if i > 7 { break }
-        n += i
-    }
-    print(n)                    // expect: 16
+  var n = 0
+  var i = 0
+  while i < 10 {
+    i += 1
+    if i % 2 == 0 { continue }
+    if i > 7 { break }
+    n += i
+  }
+  print(n)                    // expect: 16
 
-    var count = 0
-    for a of 0..3 {
-        for b of a..3 {
-            if b == 2 { continue }
-            count += 1
-        }
+  var count = 0
+  for a of 0..3 {
+    for b of a..3 {
+      if b == 2 { continue }
+      count += 1
     }
-    print(count)                // expect: 3
+  }
+  print(count)                // expect: 3
 
-    let x = 5
-    if x > 0 {
-        let x = x * 2
-        print(x)                // expect: 10
-    }
-    print(x); print(x + 1)      // expect: 5
-                                // expect: 6
-    for none of 3..3 { print(none) }
+  let x = 5
+  if x > 0 {
+    let x = x * 2
+    print(x)                // expect: 10
+  }
+  print(x); print(x + 1)      // expect: 5
+                              // expect: 6
+  for none of 3..3 { print(none) }
 
-    // The bounds of a range are evaluated once.
-    var limit = 3
-    var steps = 0
-    for k of 0..limit {
-        limit += k
-        steps += 1
-    }
-    print(steps)                // expect: 3
-    print(limit)                // expect: 6
+  // The bounds of a range are evaluated once.
+  var limit = 3
+  var steps = 0
+  for k of 0..limit {
+    limit += k
+    steps += 1
+  }
+  print(steps)                // expect: 3
+  print(limit)                // expect: 6
 }

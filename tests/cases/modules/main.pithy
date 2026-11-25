@@ -15,58 +15,58 @@ fn length(c: Crate): i64 { return 0 }
 
 // A bound may name another package's trait.
 fn lightest[T: geom.Measure](xs: Vec[T]): i64 {
-    var best = 1000
-    for x of xs {
-        if measure(x) < best { best = measure(x) }
-    }
-    return best
+  var best = 1000
+  for x of xs {
+    if measure(x) < best { best = measure(x) }
+  }
+  return best
 }
 
 fn main() {
-    let a = geom.Point { x: 3, y: 4 }
-    print(a.length())                           // expect: 25
-    print(geom.distance(a, geom.Point { x: 0, y: 0 }))     // expect: 25
-    print(a.scaled(geom.SCALE).x)               // expect: 30
-    print(geom.ORIGIN_X)                        // expect: 0
+  let a = geom.Point { x: 3, y: 4 }
+  print(a.length())                                  // expect: 25
+  print(geom.distance(a, geom.Point { x: 0, y: 0 })) // expect: 25
+  print(a.scaled(geom.SCALE).x)                      // expect: 30
+  print(geom.ORIGIN_X)                               // expect: 0
 
-    // A `pub var` is read and assigned through its package.
-    geom.made += 1
-    print(geom.made)                            // expect: 1
+  // A `pub var` is read and assigned through its package.
+  geom.made += 1
+  print(geom.made)                            // expect: 1
 
-    // Variants, in expressions and patterns.
-    let s = geom.Shape.Circle(2)
-    match s {
-        geom.Shape.Circle(r) => print(r)        // expect: 2
-        geom.Shape.Empty => print(0)
-    }
-    print(s.area())                             // expect: 12
+  // Variants, in expressions and patterns.
+  let s = geom.Shape.Circle(2)
+  match s {
+    geom.Shape.Circle(r) => print(r)        // expect: 2
+    geom.Shape.Empty => print(0)
+  }
+  print(s.area())                             // expect: 12
 
-    // A type from one package holding a type from another, which holds it.
-    let leaf = geom.Tree.Leaf(1)
-    let t = geom.Tree.Node(u.Pair { left: leaf, right: geom.Tree.Leaf(2) })
-    print(t.sum())                              // expect: 3
+  // A type from one package holding a type from another, which holds it.
+  let leaf = geom.Tree.Leaf(1)
+  let t = geom.Tree.Node(u.Pair { left: leaf, right: geom.Tree.Leaf(2) })
+  print(t.sum())                              // expect: 3
 
-    let m = u.Meters { v: 7 }
-    print(m.to_point().x)                       // expect: 7
-    print(geom.Point { x: 1, y: 1 }.in_meters().v)          // expect: 2
+  let m = u.Meters { v: 7 }
+  print(m.to_point().x)                          // expect: 7
+  print(geom.Point { x: 1, y: 1 }.in_meters().v) // expect: 2
 
-    // `geom` gives `Point` its own `eq` and `hash`, which every package uses.
-    var seen: Map[geom.Point, i64] = []
-    seen[geom.Point { x: 1, y: 99 }] = 5
-    print(seen[geom.Point { x: 1, y: 0 }])      // expect: 5
-    print(geom.Point { x: 2, y: 1 } == geom.Point { x: 2, y: 7 })     // expect: true
+  // `geom` gives `Point` its own `eq` and `hash`, which every package uses.
+  var seen: Map[geom.Point, i64] = []
+  seen[geom.Point { x: 1, y: 99 }] = 5
+  print(seen[geom.Point { x: 1, y: 0 }])                        // expect: 5
+  print(geom.Point { x: 2, y: 1 } == geom.Point { x: 2, y: 7 }) // expect: true
 
-    // A generic function in `geom`, with a bound met here.
-    let crates: Vec[Crate] = [Crate { weight: 3 }, Crate { weight: 9 }]
-    print(geom.heaviest(crates))                // expect: 9
-    print(lightest(crates))                     // expect: 3
-    print(length(crates[0]))                    // expect: 0
+  // A generic function in `geom`, with a bound met here.
+  let crates: Vec[Crate] = [Crate { weight: 3 }, Crate { weight: 9 }]
+  print(geom.heaviest(crates))                // expect: 9
+  print(lightest(crates))                     // expect: 3
+  print(length(crates[0]))                    // expect: 0
 
-    // `geom.scaled` is for a `geom.Point`, so a field of that name is reached.
-    let job = Job { scaled: fn(n: i64): i64 { return n * 3 } }
-    print(job.scaled(2))                        // expect: 6
+  // `geom.scaled` is for a `geom.Point`, so a field of that name is reached.
+  let job = Job { scaled: fn(n: i64): i64 { return n * 3 } }
+  print(job.scaled(2))                        // expect: 6
 
-    // Fields that are not `pub` stay inside `geom`, which frees the handle.
-    let h = geom.open(42)
-    print(h.value.id())                         // expect: 42
+  // Fields that are not `pub` stay inside `geom`, which frees the handle.
+  let h = geom.open(42)
+  print(h.value.id())                         // expect: 42
 }                                               // expect: closing 42

@@ -12,9 +12,9 @@ This is the guide to the language. `pithy doc language` prints it, followed by a
 struct Point { x: f32, y: f32 }
 
 enum Shape {
-    Circle(Point, f32)
-    Rect(Point, Point)
-    Empty
+  Circle(Point, f32)
+  Rect(Point, Point)
+  Empty
 }
 
 fn area(s: Shape): f32 { ... }
@@ -132,27 +132,27 @@ for mut x of xs { ... }
 for key, value of map { ... }
 
 match shape {
-    Shape.Circle(_, r) => { ... }
-    Shape.Rect(a, b) => { ... }
-    _ => { ... }
+  Shape.Circle(_, r) => { ... }
+  Shape.Rect(a, b) => { ... }
+  _ => { ... }
 }
 
 match mut shape {
-    Shape.Circle(_, r) => r *= 2
-    _ => shape = Shape.Empty
+  Shape.Circle(_, r) => r *= 2
+  _ => shape = Shape.Empty
 }
 
 match command {
-    "quit" | "exit" => return
-    "help" => print(usage())
-    _ => { ... }
+  "quit" | "exit" => return
+  "help" => print(usage())
+  _ => { ... }
 }
 
 match token {
-    Option.Some(Token.Op('+' | '-')) => { ... }
-    Option.Some(Token.Num(n)) if n < 0 => { ... }
-    Option.Some(_) => { ... }
-    Option.None => { ... }
+  Option.Some(Token.Op('+' | '-')) => { ... }
+  Option.Some(Token.Num(n)) if n < 0 => { ... }
+  Option.Some(_) => { ... }
+  Option.None => { ... }
 }
 
 let Shape.Circle(centre, r) = shape else { return 0 }
@@ -270,7 +270,7 @@ print(ages.len)                     // 2
 
 var counts: Map[String, i64] = []
 for word of words {
-    counts[word else 0] += 1        // a missing word starts at 0
+  counts[word else 0] += 1        // a missing word starts at 0
 }
 
 for name, age of ages { ... }
@@ -289,9 +289,9 @@ for name, mut age of ages { age += 1 }
 
 ```
 enum Expr {
-    Num(f64)
-    Add(Expr, Expr)
-    Neg(Expr)
+  Num(f64)
+  Add(Expr, Expr)
+  Neg(Expr)
 }
 
 struct Node { value: i64, next: Option[Node] }
@@ -349,11 +349,11 @@ A stored closure gets a copy of each variable it uses, and a copy of a handle re
 
 ```
 fn counter(): fn(): i64 {
-    let n = shared(0)
-    return fn() {
-        n.value += 1
-        return n.value
-    }
+  let n = shared(0)
+  return fn() {
+    n.value += 1
+    return n.value
+  }
 }
 ```
 
@@ -365,7 +365,7 @@ A type can have a `drop` function, which releases what the value stands for: a f
 struct File { fd: i64 }
 
 fn drop(mut f: File) {
-    close(f.fd)
+  close(f.fd)
 }
 
 let f = shared(File { fd: 3 })
@@ -385,15 +385,15 @@ let copy = f.value              // error: a `File` can only be kept in a `Shared
 
 ```
 fn each[T](v: Vec[T], f: fn(T)) {
-    for x of v {
-        f(x)
-    }
+  for x of v {
+    f(x)
+  }
 }
 
 fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] { ... }
 
 fn update[T](mut v: Vec[T], i: i64, f: fn(mut T)) {
-    f(mut v[i])
+  f(mut v[i])
 }
 
 var total = 0
@@ -416,11 +416,11 @@ A closure can also be stored and returned:
 struct Button { label: String, on_click: fn(i64): String }
 
 fn adder(n: i64): fn(i64): i64 {
-    return fn(x) { return x + n }
+  return fn(x) { return x + n }
 }
 
 fn compose(f: escaping fn(i64): i64, g: escaping fn(i64): i64): fn(i64): i64 {
-    return fn(x) { return g(f(x)) }
+  return fn(x) { return g(f(x)) }
 }
 
 var base = 10
@@ -450,8 +450,8 @@ var log: Vec[String] = []
 var on_error: fn(String) = fn(msg) { print(msg) }
 
 fn tick() {
-    frames += 1
-    if frames > 100 { log.push("late") }
+  frames += 1
+  if frames > 100 { log.push("late") }
 }
 ```
 
@@ -469,8 +469,8 @@ fn tick() {
 struct Pair[A, B] { first: A, second: B }
 
 fn unwrap_or[T](o: Option[T], fallback: T): T {
-    let Option.Some(value) = o else { return fallback }
-    return value
+  let Option.Some(value) = o else { return fallback }
+  return value
 }
 
 let found = Option.Some(5)                  // Option[i64]
@@ -487,15 +487,15 @@ print(unwrap_or(nothing, 7))
 
 ```
 fn backup(path: String): Result[i64, os.Error] {
-    let text = try os.read_file(path)       // returns the `Err` if there is one
-    try os.write_file(path + ".bak", text)  // a `Result[(), os.Error]`
-    return Result.Ok(text.len)
+  let text = try os.read_file(path)       // returns the `Err` if there is one
+  try os.write_file(path + ".bak", text)  // a `Result[(), os.Error]`
+  return Result.Ok(text.len)
 }
 
 fn last_word(text: String): Option[String] {
-    var words = text.words()
-    let word = try words.pop()              // returns `None` if there is none
-    return Option.Some(word)
+  var words = text.words()
+  let word = try words.pop()              // returns `None` if there is none
+  return Option.Some(word)
 }
 ```
 
@@ -511,7 +511,7 @@ fn last_word(text: String): Option[String] {
 
 ```
 trait Shape {
-    fn area(s: Self): f32
+  fn area(s: Self): f32
 }
 
 struct Circle { r: f32 }
@@ -522,11 +522,11 @@ fn area(c: Circle): f32 { return 3.14159 * c.r * c.r }
 fn area(s: Square): f32 { return s.side * s.side }
 
 fn total[S: Shape](shapes: Vec[S]): f32 {
-    var sum: f32 = 0
-    for s of shapes {
-        sum += s.area()
-    }
-    return sum
+  var sum: f32 = 0
+  for s of shapes {
+    sum += s.area()
+  }
+  return sum
 }
 
 check Circle: Shape
@@ -575,7 +575,7 @@ struct Version { major: i64, minor: i64 }
 
 // A struct is ordered only by a `compare` of its own.
 fn compare(a: Version, b: Version): Order {
-    return a.major.compare(b.major).then(a.minor.compare(b.minor))
+  return a.major.compare(b.major).then(a.minor.compare(b.minor))
 }
 
 print("apple" < "banana")                       // true
@@ -610,9 +610,9 @@ pub struct Handle { id: i64 }            // other packages see no `id`
 import "game/geom"
 
 fn main() {
-    let p = geom.Point { x: 3, y: 4 }
-    print(p.length())                    // `length` is found through the type of `p`
-    print(geom.length(p))
+  let p = geom.Point { x: 3, y: 4 }
+  print(p.length())                    // `length` is found through the type of `p`
+  print(geom.length(p))
 }
 ```
 
@@ -634,18 +634,18 @@ fn main() {
 import "os"
 
 fn main(args: Vec[String]): i32 {
-    if args.len < 2 {
-        os.eprint("usage: count <file>")
-        return 2
+  if args.len < 2 {
+    os.eprint("usage: count <file>")
+    return 2
+  }
+  match os.read_file(args[1]) {
+    Result.Ok(text) => print(text.len)
+    Result.Err(e) => {
+      os.eprint(args[1] + ": " + e.message)
+      return 1
     }
-    match os.read_file(args[1]) {
-        Result.Ok(text) => print(text.len)
-        Result.Err(e) => {
-            os.eprint(args[1] + ": " + e.message)
-            return 1
-        }
-    }
-    return 0
+  }
+  return 0
 }
 ```
 
@@ -788,14 +788,14 @@ A struct is laid out in declaration order with C's padding, so it matches a C st
 ```
 @packed
 struct Header {
-    kind: u8
-    size: u32
-    magic: [u8; 4]
+  kind: u8
+  size: u32
+  magic: [u8; 4]
 }
 
 @align(64)
 struct Block {
-    @align(16) v: [f32; 4]
+  @align(16) v: [f32; 4]
 }
 ```
 

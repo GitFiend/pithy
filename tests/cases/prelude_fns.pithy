@@ -5,45 +5,45 @@ struct Ring { slots: [i64; 4], next: i64, len: i64 }
 struct Flags { bits: Vec[bool] }
 
 fn push(mut r: Ring, value: i64) {
-    r.slots[r.next] = value
-    r.next = (r.next + 1) % 4
-    if r.len < 4 { r.len += 1 }
+  r.slots[r.next] = value
+  r.next = (r.next + 1) % 4
+  if r.len < 4 { r.len += 1 }
 }
 
 fn pop(mut r: Ring): Option[i64] {
-    if r.len == 0 { return Option.None }
-    r.next = (r.next + 3) % 4
-    r.len -= 1
-    return Option.Some(r.slots[r.next])
+  if r.len == 0 { return Option.None }
+  r.next = (r.next + 3) % 4
+  r.len -= 1
+  return Option.Some(r.slots[r.next])
 }
 
 fn has(f: Flags, key: i64): bool {
-    return key >= 0 && (key as i64) < f.bits.len && f.bits[key]
+  return key >= 0 && (key as i64) < f.bits.len && f.bits[key]
 }
 
 trait Stack {
-    fn push(mut s: Self, value: i64)
-    fn pop(mut s: Self): Option[i64]
+  fn push(mut s: Self, value: i64)
+  fn pop(mut s: Self): Option[i64]
 }
 
 trait Lookup {
-    fn has(c: Self, key: i64): bool
+  fn has(c: Self, key: i64): bool
 }
 
 // Moves the top two values to the other stack, if there are two.
 fn pour[A: Stack, B: Stack](mut from: A, mut to: B) {
-    for i of 0..2 {
-        let Option.Some(x) = from.pop() else { return }
-        to.push(x)
-    }
+  for i of 0..2 {
+    let Option.Some(x) = from.pop() else { return }
+    to.push(x)
+  }
 }
 
 fn count[L: Lookup](c: L, upto: i64): i64 {
-    var n = 0
-    for key of 0..upto {
-        if c.has(key) { n += 1 }
-    }
-    return n
+  var n = 0
+  for key of 0..upto {
+    if c.has(key) { n += 1 }
+  }
+  return n
 }
 
 check Vec[i64]: Stack
@@ -51,31 +51,31 @@ check Ring: Stack
 check Map[i64, String]: Lookup
 
 fn main() {
-    var ring = Ring { slots: [0; 4], next: 0, len: 0 }
-    var list: Vec[i64] = [1, 2, 3]
-    ring.push(10)
-    pour(mut list, mut ring)
-    print(list.len)                             // expect: 1
-    print(ring.len)                             // expect: 3
-    pour(mut ring, mut list)
-    let Option.Some(top) = list.pop() else { return }
-    print(top)                                  // expect: 3
-    print(ring.pop().or(0))                     // expect: 10
-    print(ring.pop().or(0))                     // expect: 0
+  var ring = Ring { slots: [0; 4], next: 0, len: 0 }
+  var list: Vec[i64] = [1, 2, 3]
+  ring.push(10)
+  pour(mut list, mut ring)
+  print(list.len)                             // expect: 1
+  print(ring.len)                             // expect: 3
+  pour(mut ring, mut list)
+  let Option.Some(top) = list.pop() else { return }
+  print(top)                                  // expect: 3
+  print(ring.pop().or(0))                     // expect: 10
+  print(ring.pop().or(0))                     // expect: 0
 
-    // The elements pushed and popped through a bound keep their owners.
-    var names: Vec[String] = []
-    names.push("a" + "b")
-    let kept = names
-    names.push(kept[0])
-    print(names.pop().or("") + names.pop().or("") + names.pop().or("-"))    // expect: abab-
-    print(kept.len)                             // expect: 1
+  // The elements pushed and popped through a bound keep their owners.
+  var names: Vec[String] = []
+  names.push("a" + "b")
+  let kept = names
+  names.push(kept[0])
+  print(names.pop().or("") + names.pop().or("") + names.pop().or("-")) // expect: abab-
+  print(kept.len)                                                      // expect: 1
 
-    print(count(Flags { bits: [true, false, true] }, 5))    // expect: 2
-    print(count([1: "a", 4: "b", 9: "c"], 5))   // expect: 2
+  print(count(Flags { bits: [true, false, true] }, 5)) // expect: 2
+  print(count([1: "a", 4: "b", 9: "c"], 5))            // expect: 2
 }
 
 fn or[T](o: Option[T], fallback: T): T {
-    let Option.Some(x) = o else { return fallback }
-    return x
+  let Option.Some(x) = o else { return fallback }
+  return x
 }

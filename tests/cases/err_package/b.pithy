@@ -1,7 +1,7 @@
 struct Point { x: i64 }
 
 fn helper(n: i64): i64 {                // error: function `helper` is already defined
-    return n
+  return n
 }
 
 struct Point { y: i64 }                 // error: type `Point` is already defined

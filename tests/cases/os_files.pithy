@@ -3,64 +3,64 @@
 import "os"
 
 fn main() {
-    let Option.Some(dir) = os.env("PITHY_TEST_DIR") else {
-        print("no PITHY_TEST_DIR")
-        return
-    }
-    print(os.env("PITHY_SURELY_NOT_SET") == Option.None)      // expect: true
-    let path = dir + "/os_files.txt"
+  let Option.Some(dir) = os.env("PITHY_TEST_DIR") else {
+    print("no PITHY_TEST_DIR")
+    return
+  }
+  print(os.env("PITHY_SURELY_NOT_SET") == Option.None)      // expect: true
+  let path = dir + "/os_files.txt"
 
-    if os.exists(path) {
-        os.remove(path)
-    }
-    print(os.exists(path))                    // expect: false
-    print(os.write_file(path, "hello\n") == Result.Ok(()))      // expect: true
-    print(os.exists(path))                    // expect: true
-    print(os.append_file(path, "world") == Result.Ok(()))       // expect: true
-    match os.read_file(path) {
-        Result.Ok(text) => {
-            print(text.len)                     // expect: 11
-            os.write_stdout(text + "\n")           // expect: hello
-        }                                       // expect: world
-        Result.Err(e) => print(e.message)
-    }
-
-    // Bytes that are not UTF-8 read as bytes, but not as text.
-    let bad: Vec[u8] = [104, 255, 105]
-    print(os.write_bytes(path, bad) == Result.Ok(()))            // expect: true
-    match os.read_bytes(path) {
-        Result.Ok(bytes) => print(bytes[1])     // expect: 255
-        Result.Err(e) => print(e.message)
-    }
-    match os.read_file(path) {
-        Result.Ok(text) => print(text)
-        Result.Err(e) => print(e.code != 0 && e.message.len > 0)   // expect: true
-    }
-
-    print(os.remove(path) == Result.Ok(()))   // expect: true
-    match os.read_file(path) {
-        Result.Ok(text) => print(text)
-        Result.Err(e) => print(e.code)          // expect: 2
-    }
-    let Result.Err(e) = os.remove(path) else { return }
-    print(e.message)                            // expect: No such file or directory
-
-    // An empty file reads as empty text.
-    os.write_file(path, "")
-    let Result.Ok(empty) = os.read_file(path) else { return }
-    print(empty.len)                            // expect: 0
+  if os.exists(path) {
     os.remove(path)
+  }
+  print(os.exists(path))                                 // expect: false
+  print(os.write_file(path, "hello\n") == Result.Ok(())) // expect: true
+  print(os.exists(path))                                 // expect: true
+  print(os.append_file(path, "world") == Result.Ok(()))  // expect: true
+  match os.read_file(path) {
+    Result.Ok(text) => {
+      print(text.len)              // expect: 11
+      os.write_stdout(text + "\n") // expect: hello
+    }                                       // expect: world
+    Result.Err(e) => print(e.message)
+  }
 
-    // `try` passes the first error on.
-    match copy(dir + "/missing.txt", path) {
-        Result.Ok(_) => print("copied")
-        Result.Err(e) => print(e.code)          // expect: 2
-    }
-    print(os.exists(path))                      // expect: false
+  // Bytes that are not UTF-8 read as bytes, but not as text.
+  let bad: Vec[u8] = [104, 255, 105]
+  print(os.write_bytes(path, bad) == Result.Ok(()))            // expect: true
+  match os.read_bytes(path) {
+    Result.Ok(bytes) => print(bytes[1])     // expect: 255
+    Result.Err(e) => print(e.message)
+  }
+  match os.read_file(path) {
+    Result.Ok(text) => print(text)
+    Result.Err(e) => print(e.code != 0 && e.message.len > 0)   // expect: true
+  }
+
+  print(os.remove(path) == Result.Ok(()))   // expect: true
+  match os.read_file(path) {
+    Result.Ok(text) => print(text)
+    Result.Err(e) => print(e.code)          // expect: 2
+  }
+  let Result.Err(e) = os.remove(path) else { return }
+  print(e.message)                            // expect: No such file or directory
+
+  // An empty file reads as empty text.
+  os.write_file(path, "")
+  let Result.Ok(empty) = os.read_file(path) else { return }
+  print(empty.len)                            // expect: 0
+  os.remove(path)
+
+  // `try` passes the first error on.
+  match copy(dir + "/missing.txt", path) {
+    Result.Ok(_) => print("copied")
+    Result.Err(e) => print(e.code)          // expect: 2
+  }
+  print(os.exists(path))                      // expect: false
 }
 
 fn copy(from: String, to: String): Result[(), os.Error] {
-    let text = try os.read_file(from)
-    try os.write_file(to, text)
-    return Result.Ok(())
+  let text = try os.read_file(from)
+  try os.write_file(to, text)
+  return Result.Ok(())
 }

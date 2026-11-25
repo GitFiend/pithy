@@ -1,29 +1,29 @@
 // A list long enough that freeing it one C call per node would run out of
 // stack. The boxes are freed in a loop instead.
 enum List {
-    Cons(i64, List)
-    Nil
+  Cons(i64, List)
+  Nil
 }
 
 struct Chain { value: i64, rest: Option[Chain] }
 
 fn main() {
-    var list = List.Nil
-    for i of 0..1000000 {
-        list = List.Cons(i, list)
-    }
-    var total: i64 = 0
-    var cur = list
-    while true {
-        let List.Cons(value, rest) = cur else { break }
-        total += value as i64
-        cur = rest
-    }
-    print(total)                    // expect: 499999500000
+  var list = List.Nil
+  for i of 0..1000000 {
+    list = List.Cons(i, list)
+  }
+  var total: i64 = 0
+  var cur = list
+  while true {
+    let List.Cons(value, rest) = cur else { break }
+    total += value as i64
+    cur = rest
+  }
+  print(total)                    // expect: 499999500000
 
-    var chain = Chain { value: 0, rest: Option.None }
-    for i of 0..200000 {
-        chain = Chain { value: i as i64, rest: Option.Some(chain) }
-    }
-    print(chain.value)              // expect: 199999
+  var chain = Chain { value: 0, rest: Option.None }
+  for i of 0..200000 {
+    chain = Chain { value: i as i64, rest: Option.Some(chain) }
+  }
+  print(chain.value)              // expect: 199999
 }

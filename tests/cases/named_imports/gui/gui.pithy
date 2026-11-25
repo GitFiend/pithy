@@ -1,16 +1,16 @@
 pub struct Window {
-    pub title: String
-    pub body: Widget
+  pub title: String
+  pub body: Widget
 }
 
 pub enum Widget {
-    Label(String)
-    Button(String)
-    Column(Vec[Widget])
+  Label(String)
+  Button(String)
+  Column(Vec[Widget])
 }
 
 pub trait Draw {
-    fn size(x: Self): i64
+  fn size(x: Self): i64
 }
 
 pub const VERSION: i64 = 3
@@ -23,11 +23,11 @@ pub fn column(items: Vec[Widget]): Widget { return Widget.Column(items) }
 
 // One name for two types: a named import brings both.
 pub fn describe(w: Widget): String {
-    return match w {
-        Widget.Label(t) => "label " + t
-        Widget.Button(t) => "button " + t
-        Widget.Column(items) => "column"
-    }
+  return match w {
+    Widget.Label(t) => "label " + t
+    Widget.Button(t) => "button " + t
+    Widget.Column(items) => "column"
+  }
 }
 
 pub fn describe(w: Window): String { return "window " + w.title }
@@ -35,14 +35,14 @@ pub fn describe(w: Window): String { return "window " + w.title }
 pub fn size(w: Window): i64 { return size(w.body) }
 
 pub fn size(w: Widget): i64 {
-    return match w {
-        Widget.Column(items) => {
-            var n = 0
-            for item of items { n += size(item) }
-            n
-        }
-        _ => 1
+  return match w {
+    Widget.Column(items) => {
+      var n = 0
+      for item of items { n += size(item) }
+      n
     }
+    _ => 1
+  }
 }
 
 pub fn rarely_used(): i64 { return 7 }

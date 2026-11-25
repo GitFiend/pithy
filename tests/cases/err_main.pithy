@@ -1,9 +1,9 @@
 // The forms `main` can take.
 
 fn main(args: Vec[String], n: i64): i64 {      // error: `main` is `fn main()` or `fn main(args: Vec[String])`
-    return 0
+  return 0
 }
 
 fn shared(name: String): i64 {                 // error: function `shared` is already defined by the prelude
-    return 0
+  return 0
 }

@@ -16,7 +16,7 @@ var h: bool = 1 == 1                // error: 15:15: error: a global starts as a
 var i: Shared[i32] = shared(1)      // error: 16:22: error: a global starts as a constant
 
 fn main() {
-    let a = 3
-    a = 4                           // error: `a` is declared with `let`
-    missing = 1                     // error: unknown variable `missing`
+  let a = 3
+  a = 4                           // error: `a` is declared with `let`
+  missing = 1                     // error: unknown variable `missing`
 }

@@ -1,67 +1,67 @@
 // Evaluation order around map keys, fallbacks and literals, and maps that
 // are read while they are being changed.
 fn bump(mut n: i64): i64 {
-    n += 1
-    return n
+  n += 1
+  return n
 }
 
 fn grow(mut m: Map[i64, i64], key: i64): i64 {
-    m[key] = 100
-    return 5
+  m[key] = 100
+  return 5
 }
 
 fn note(mut log: Vec[i64], n: i64): i64 {
-    log.push(n)
-    return n
+  log.push(n)
+  return n
 }
 
 fn main() {
-    // The key is read before the fallback's call changes it.
-    var m: Map[i64, i64] = []
-    var k = 1
-    print(m[k else bump(mut k)])        // expect: 2
-    m[k else bump(mut k)] += 1          // m[2] = 3 + 1
-    print(m[2])                         // expect: 4
-    print(k)                            // expect: 3
+  // The key is read before the fallback's call changes it.
+  var m: Map[i64, i64] = []
+  var k = 1
+  print(m[k else bump(mut k)])        // expect: 2
+  m[k else bump(mut k)] += 1          // m[2] = 3 + 1
+  print(m[2])                         // expect: 4
+  print(k)                            // expect: 3
 
-    // A value that changes the map before it is stored.
-    m[7] = grow(mut m, 8)
-    print(m[7] + m[8])                  // expect: 105
-    m[9 else 1] += grow(mut m, 9)       // 1 + 5: the read came first
-    print(m[9])                         // expect: 6
-    m[9] += grow(mut m, 10)             // 6 + 5
-    print(m[9])                         // expect: 11
-    m[7] += m[8]
-    print(m[7])                         // expect: 105
-    m[m[7] else 0] += m[7 else 0]
-    print(m[105])                       // expect: 105
+  // A value that changes the map before it is stored.
+  m[7] = grow(mut m, 8)
+  print(m[7] + m[8])                  // expect: 105
+  m[9 else 1] += grow(mut m, 9)       // 1 + 5: the read came first
+  print(m[9])                         // expect: 6
+  m[9] += grow(mut m, 10)             // 6 + 5
+  print(m[9])                         // expect: 11
+  m[7] += m[8]
+  print(m[7])                         // expect: 105
+  m[m[7] else 0] += m[7 else 0]
+  print(m[105])                       // expect: 105
 
-    // Entries of a literal run left to right.
-    var log: Vec[i64] = []
-    let lit = [note(mut log, 1): note(mut log, 2), note(mut log, 3): note(mut log, 4)]
-    print(log[0] * 1000 + log[1] * 100 + log[2] * 10 + log[3])     // expect: 1234
-    print(lit[3])                       // expect: 4
-    var kk = 1
-    let lit2 = [kk: bump(mut kk), kk: 0]
-    print(lit2[1])                      // expect: 2
-    print(lit2[2])                      // expect: 0
+  // Entries of a literal run left to right.
+  var log: Vec[i64] = []
+  let lit = [note(mut log, 1): note(mut log, 2), note(mut log, 3): note(mut log, 4)]
+  print(log[0] * 1000 + log[1] * 100 + log[2] * 10 + log[3]) // expect: 1234
+  print(lit[3])                                              // expect: 4
+  var kk = 1
+  let lit2 = [kk: bump(mut kk), kk: 0]
+  print(lit2[1])                      // expect: 2
+  print(lit2[2])                      // expect: 0
 
-    // A map that is read to work out what to store in it.
-    var lists: Map[i64, Vec[i64]] = [1: [1, 2]]
-    lists[2] = lists[1]
-    lists[1].push(lists[1].len as i64)
-    lists[2].push(lists[1][2])
-    print(lists[1].len + lists[2].len)  // expect: 6
-    lists[1] = lists[2]
-    print(lists[1][2])                  // expect: 2
-    var arr: [Map[i64, i64]; 2] = [[1: 1], []]
-    arr[1][5] = 5
-    arr[0] = arr[1]
-    arr[0][6] = 6
-    print(arr[0].len + arr[1].len)      // expect: 3
-    var opt: Option[Map[String, String]] = Option.Some(["a": "b"])
-    let Option.Some(inner) = opt else { return }
-    print(inner["a"])                   // expect: b
-    opt = Option.None
-    print(inner.len)                    // expect: 1
+  // A map that is read to work out what to store in it.
+  var lists: Map[i64, Vec[i64]] = [1: [1, 2]]
+  lists[2] = lists[1]
+  lists[1].push(lists[1].len as i64)
+  lists[2].push(lists[1][2])
+  print(lists[1].len + lists[2].len)  // expect: 6
+  lists[1] = lists[2]
+  print(lists[1][2])                  // expect: 2
+  var arr: [Map[i64, i64]; 2] = [[1: 1], []]
+  arr[1][5] = 5
+  arr[0] = arr[1]
+  arr[0][6] = 6
+  print(arr[0].len + arr[1].len)      // expect: 3
+  var opt: Option[Map[String, String]] = Option.Some(["a": "b"])
+  let Option.Some(inner) = opt else { return }
+  print(inner["a"])                   // expect: b
+  opt = Option.None
+  print(inner.len)                    // expect: 1
 }

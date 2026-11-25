@@ -23,57 +23,57 @@ var board: [i64; WIDTH] = [0; WIDTH]
 var limit: i64 = HEIGHT * 10
 
 fn sum(v: [i64; WIDTH]): i64 {
-    var total = 0
-    for x of v { total += x }
-    return total
+  var total = 0
+  for x of v { total += x }
+  return total
 }
 
 fn main() {
-    print(WIDTH)                    // expect: 4
-    print(HEIGHT)                   // expect: 7
-    print(CELLS)                    // expect: 28
-    print(HALF)                     // expect: 0.5
-    print(BIG)                      // expect: 18446744073709551615
-    print(BYTE)                     // expect: 255
-    print(DEBUG)                    // expect: false
-    print(VERBOSE)                  // expect: true
-    print(RATIO)                    // expect: 3.5
-    print(TRUNCATED)                // expect: 7
-    print(NEGATIVE)                 // expect: -4
-    print(REMAINDER)                // expect: -1
-    print(QUOTIENT)                 // expect: -3
-    let third: f32 = 1.0
-    print(SAME == (third / 3.0 * 3.0 == 1.0))   // expect: true
+  print(WIDTH)                    // expect: 4
+  print(HEIGHT)                   // expect: 7
+  print(CELLS)                    // expect: 28
+  print(HALF)                     // expect: 0.5
+  print(BIG)                      // expect: 18446744073709551615
+  print(BYTE)                     // expect: 255
+  print(DEBUG)                    // expect: false
+  print(VERBOSE)                  // expect: true
+  print(RATIO)                    // expect: 3.5
+  print(TRUNCATED)                // expect: 7
+  print(NEGATIVE)                 // expect: -4
+  print(REMAINDER)                // expect: -1
+  print(QUOTIENT)                 // expect: -3
+  let third: f32 = 1.0
+  print(SAME == (third / 3.0 * 3.0 == 1.0))   // expect: true
 
-    // A constant has its type, like a variable: `WIDTH` is an `i64`.
-    let w: i64 = WIDTH
-    let n: i64 = LEN + 1
-    print(w + n as i64)             // expect: 8
-    let h: f32 = HALF * 3.0
-    print(h)                        // expect: 1.5
+  // A constant has its type, like a variable: `WIDTH` is an `i64`.
+  let w: i64 = WIDTH
+  let n: i64 = LEN + 1
+  print(w + n as i64)             // expect: 8
+  let h: f32 = HALF * 3.0
+  print(h)                        // expect: 1.5
 
-    // As an array length, in a type and in a literal.
-    let row: [i64; WIDTH] = [1; WIDTH]
-    print(sum(row))                 // expect: 4
-    var grid = Grid { cells: [0; CELLS], name: [65; LEN + 1] }
-    grid.cells[CELLS - 1] = BYTE
-    print(grid.cells.len)           // expect: 28
-    print(grid.cells[27])           // expect: 255
-    print(grid.name.len)            // expect: 4
-    let v: Vec[f64] = [SCALE; LEN]
-    print(v.len)                    // expect: 3
-    print(v[2])                     // expect: 2.5
+  // As an array length, in a type and in a literal.
+  let row: [i64; WIDTH] = [1; WIDTH]
+  print(sum(row))                 // expect: 4
+  var grid = Grid { cells: [0; CELLS], name: [65; LEN + 1] }
+  grid.cells[CELLS - 1] = BYTE
+  print(grid.cells.len)           // expect: 28
+  print(grid.cells[27])           // expect: 255
+  print(grid.name.len)            // expect: 4
+  let v: Vec[f64] = [SCALE; LEN]
+  print(v.len)                    // expect: 3
+  print(v[2])                     // expect: 2.5
 
-    board[WIDTH - 1] = limit
-    print(sum(board))               // expect: 70
+  board[WIDTH - 1] = limit
+  print(sum(board))               // expect: 70
 
-    // A local of the same name hides the constant.
-    let WIDTH = 100
-    print(WIDTH)                    // expect: 100
-    for i of 0..LEN as i64 {
-        if i == LEN as i64 - 1 { print(i) }     // expect: 2
-    }
-    // A closure uses a constant without capturing anything.
-    let add = fn(x: i64): i64 { return x + HEIGHT }
-    print(add(1))                   // expect: 8
+  // A local of the same name hides the constant.
+  let WIDTH = 100
+  print(WIDTH)                    // expect: 100
+  for i of 0..LEN as i64 {
+    if i == LEN as i64 - 1 { print(i) }     // expect: 2
+  }
+  // A closure uses a constant without capturing anything.
+  let add = fn(x: i64): i64 { return x + HEIGHT }
+  print(add(1))                   // expect: 8
 }

@@ -1,41 +1,41 @@
 // An arm is a block, or one statement on its line.
 
 enum Shape {
-    Circle(i64)
-    Square(i64)
+  Circle(i64)
+  Square(i64)
 }
 
 fn tally(xs: Vec[i64], mut evens: i64): i64 {
-    var ones = 0
-    for x of xs {
-        match x {
-            0 => continue
-            1 => ones += 1
-            -1 => break
-            _ => if x % 2 == 0 { evens += 1 }
-        }
+  var ones = 0
+  for x of xs {
+    match x {
+      0 => continue
+      1 => ones += 1
+      -1 => break
+      _ => if x % 2 == 0 { evens += 1 }
     }
-    return ones
+  }
+  return ones
 }
 
 fn pick(x: i64): i64 {
-    match x {
-        1 => return 10, 2 => return 20
-        _ => {}
-    }
-    // In a `match` that gives a value, an arm can leave instead.
-    let doubled = match x {
-        3 => return 30
-        _ => x * 2
-    }
-    return doubled
+  match x {
+    1 => return 10, 2 => return 20
+    _ => {}
+  }
+  // In a `match` that gives a value, an arm can leave instead.
+  let doubled = match x {
+    3 => return 30
+    _ => x * 2
+  }
+  return doubled
 }
 
 fn grow(mut s: Shape) {
-    match mut s {
-        Shape.Circle(r) => r += 1
-        Shape.Square(side) => side *= 2
-    }
+  match mut s {
+    Shape.Circle(r) => r += 1
+    Shape.Square(side) => side *= 2
+  }
 }
 
 // An arm that binds nothing holds no borrow, so it can change the value
@@ -44,50 +44,50 @@ enum State { Idle, Running(i64), Done }
 struct Machine { state: State, steps: i64 }
 
 fn start(mut m: Machine) {
-    m.state = State.Running(3)
+  m.state = State.Running(3)
 }
 
 fn step(mut m: Machine) {
-    m.steps += 1
-    match m.state {
-        State.Idle => start(mut m)
-        State.Running(left) => {
-            print(left)
-            m.steps += 10           // a field apart from the scrutinee
-        }
-        State.Done => m = Machine { state: State.Idle, steps: 0 }
+  m.steps += 1
+  match m.state {
+    State.Idle => start(mut m)
+    State.Running(left) => {
+      print(left)
+      m.steps += 10           // a field apart from the scrutinee
     }
+    State.Done => m = Machine { state: State.Idle, steps: 0 }
+  }
 }
 
 fn main() {
-    var m = Machine { state: State.Idle, steps: 0 }
-    step(mut m)
-    step(mut m)                     // expect: 3
-    print(m.steps)                  // expect: 12
-    m.state = State.Done
-    step(mut m)
-    print(m.steps)                  // expect: 0
+  var m = Machine { state: State.Idle, steps: 0 }
+  step(mut m)
+  step(mut m)                     // expect: 3
+  print(m.steps)                  // expect: 12
+  m.state = State.Done
+  step(mut m)
+  print(m.steps)                  // expect: 0
 
-    var evens = 0
-    print(tally([1, 0, 2, 1, 4, -1, 1], mut evens))     // expect: 2
-    print(evens)                                        // expect: 2
+  var evens = 0
+  print(tally([1, 0, 2, 1, 4, -1, 1], mut evens))     // expect: 2
+  print(evens)                                        // expect: 2
 
-    print(pick(1))                  // expect: 10
-    print(pick(2))                  // expect: 20
-    print(pick(3))                  // expect: 30
-    print(pick(4))                  // expect: 8
+  print(pick(1))                  // expect: 10
+  print(pick(2))                  // expect: 20
+  print(pick(3))                  // expect: 30
+  print(pick(4))                  // expect: 8
 
-    var s = Shape.Square(3)
-    grow(mut s)
-    let Shape.Square(side) = s else { return }
-    print(side)                     // expect: 6
+  var s = Shape.Square(3)
+  grow(mut s)
+  let Shape.Square(side) = s else { return }
+  print(side)                     // expect: 6
 
-    var log: Vec[String] = []
-    for word of "go stop go".words() {
-        match word {
-            "go" => log.push("moving")
-            _ => log.push("stopped")
-        }
+  var log: Vec[String] = []
+  for word of "go stop go".words() {
+    match word {
+      "go" => log.push("moving")
+      _ => log.push("stopped")
     }
-    print(log.join(" "))            // expect: moving stopped moving
+  }
+  print(log.join(" "))            // expect: moving stopped moving
 }

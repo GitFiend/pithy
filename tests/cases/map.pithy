@@ -3,154 +3,154 @@ struct Point { x: i64, y: i64 }
 struct Stock { count: i64, tags: Vec[String] }
 
 fn total(m: Map[String, i64]): i64 {
-    var sum = 0
-    for _, n of m {
-        sum += n
-    }
-    return sum
+  var sum = 0
+  for _, n of m {
+    sum += n
+  }
+  return sum
 }
 
 fn count_words(words: Vec[String]): Map[String, i64] {
-    var counts: Map[String, i64] = []
-    for w of words {
-        counts[w else 0] += 1
-    }
-    return counts
+  var counts: Map[String, i64] = []
+  for w of words {
+    counts[w else 0] += 1
+  }
+  return counts
 }
 
 fn or_zero(m: Map[String, i64], key: String): i64 {
-    let Option.Some(n) = m.get(key) else { return 0 }
-    return n
+  let Option.Some(n) = m.get(key) else { return 0 }
+  return n
 }
 
 fn main() {
-    var ages = ["ann": 31, "bo": 27]
-    print(ages.len)                     // expect: 2
-    print(ages["ann"])                  // expect: 31
-    ages["cy"] = 40
-    ages["bo"] = 28
-    print(ages.len)                     // expect: 3
-    print(ages["bo"])                   // expect: 28
-    ages["ann"] += 1
-    print(ages["ann"])                  // expect: 32
+  var ages = ["ann": 31, "bo": 27]
+  print(ages.len)                     // expect: 2
+  print(ages["ann"])                  // expect: 31
+  ages["cy"] = 40
+  ages["bo"] = 28
+  print(ages.len)                     // expect: 3
+  print(ages["bo"])                   // expect: 28
+  ages["ann"] += 1
+  print(ages["ann"])                  // expect: 32
 
-    // `get` gives an `Option`; `has` only says whether the key is there.
-    print(or_zero(ages, "cy"))          // expect: 40
-    print(or_zero(ages, "dee"))         // expect: 0
-    print(ages.has("bo"))               // expect: true
-    print(ages.has("dee"))              // expect: false
+  // `get` gives an `Option`; `has` only says whether the key is there.
+  print(or_zero(ages, "cy"))          // expect: 40
+  print(or_zero(ages, "dee"))         // expect: 0
+  print(ages.has("bo"))               // expect: true
+  print(ages.has("dee"))              // expect: false
 
-    // `remove` hands back the value.
-    let Option.Some(gone) = ages.remove("bo") else { return }
-    print(gone)                         // expect: 28
-    print(ages.has("bo"))               // expect: false
-    print(ages.len)                     // expect: 2
-    match ages.remove("bo") {
-        Option.Some(_) => { print(1) }
-        Option.None => { print(0) }     // expect: 0
-    }
+  // `remove` hands back the value.
+  let Option.Some(gone) = ages.remove("bo") else { return }
+  print(gone)                         // expect: 28
+  print(ages.has("bo"))               // expect: false
+  print(ages.len)                     // expect: 2
+  match ages.remove("bo") {
+    Option.Some(_) => { print(1) }
+    Option.None => { print(0) }     // expect: 0
+  }
 
-    // A fallback after `else`: read, it leaves the map alone.
-    print(ages["zed" else -1])          // expect: -1
-    print(ages["ann" else -1])          // expect: 32
-    print(ages.len)                     // expect: 2
-    // Changed in place, the fallback is stored first.
-    ages["zed" else 100] -= 1
-    print(ages["zed"])                  // expect: 99
-    ages["zed" else 100] -= 1
-    print(ages["zed"])                  // expect: 98
-    print(ages.len)                     // expect: 3
-    print(total(ages))                  // expect: 170
+  // A fallback after `else`: read, it leaves the map alone.
+  print(ages["zed" else -1])          // expect: -1
+  print(ages["ann" else -1])          // expect: 32
+  print(ages.len)                     // expect: 2
+  // Changed in place, the fallback is stored first.
+  ages["zed" else 100] -= 1
+  print(ages["zed"])                  // expect: 99
+  ages["zed" else 100] -= 1
+  print(ages["zed"])                  // expect: 98
+  print(ages.len)                     // expect: 3
+  print(total(ages))                  // expect: 170
 
-    // The literal's types come from the required type, or the first entry.
-    let wide: Map[i64, f32] = [1: 2, 3: 4]
-    print(wide[3])                      // expect: 4
-    let empty: Map[i64, i64] = []
-    print(empty.len)                    // expect: 0
-    print(empty.has(1))                 // expect: false
-    print(empty[1 else 7])              // expect: 7
-    let dup = [1: 10, 2: 20, 1: 30]
-    print(dup.len)                      // expect: 2
-    print(dup[1])                       // expect: 30
+  // The literal's types come from the required type, or the first entry.
+  let wide: Map[i64, f32] = [1: 2, 3: 4]
+  print(wide[3])                      // expect: 4
+  let empty: Map[i64, i64] = []
+  print(empty.len)                    // expect: 0
+  print(empty.has(1))                 // expect: false
+  print(empty[1 else 7])              // expect: 7
+  let dup = [1: 10, 2: 20, 1: 30]
+  print(dup.len)                      // expect: 2
+  print(dup[1])                       // expect: 30
 
-    // Keys can be any type with `eq` and `hash`.
-    var grid: Map[Point, String] = []
-    grid[Point { x: 1, y: 2 }] = "a"
-    grid[Point { x: 2, y: 1 }] = "b"
-    print(grid[Point { x: 2, y: 1 }])   // expect: b
-    var by_list = [[1, 2]: true]
-    by_list[[2, 1]] = false
-    print(by_list[[1, 2]])              // expect: true
-    print(by_list.len)                  // expect: 2
+  // Keys can be any type with `eq` and `hash`.
+  var grid: Map[Point, String] = []
+  grid[Point { x: 1, y: 2 }] = "a"
+  grid[Point { x: 2, y: 1 }] = "b"
+  print(grid[Point { x: 2, y: 1 }])   // expect: b
+  var by_list = [[1, 2]: true]
+  by_list[[2, 1]] = false
+  print(by_list[[1, 2]])              // expect: true
+  print(by_list.len)                  // expect: 2
 
-    // A value is changed where it is, through any path.
-    var shop: Map[String, Stock] = []
-    shop["nails"] = Stock { count: 10, tags: [] }
-    shop["nails"].count -= 3
-    shop["nails"].tags.push("steel")
-    shop["glue" else Stock { count: 0, tags: [] }].tags.push("sticky")
-    print(shop["nails"].count)          // expect: 7
-    print(shop["nails"].tags[0])        // expect: steel
-    print(shop["glue"].tags.len)        // expect: 1
-    var groups: Map[i64, Vec[String]] = []
-    for w of ["a", "bb", "cc", "d", "eee"] {
-        groups[w.len as i64 else []].push(w)
-    }
-    print(groups[2].len)                // expect: 2
-    print(groups[2][1])                 // expect: cc
-    var nested: Map[String, Map[i64, i64]] = []
-    nested["x" else []][5] = 50
-    nested["x"][6] = 60
-    nested["x"][5] += 1
-    print(nested["x"][5])               // expect: 51
-    print(nested["x"].len)              // expect: 2
+  // A value is changed where it is, through any path.
+  var shop: Map[String, Stock] = []
+  shop["nails"] = Stock { count: 10, tags: [] }
+  shop["nails"].count -= 3
+  shop["nails"].tags.push("steel")
+  shop["glue" else Stock { count: 0, tags: [] }].tags.push("sticky")
+  print(shop["nails"].count)          // expect: 7
+  print(shop["nails"].tags[0])        // expect: steel
+  print(shop["glue"].tags.len)        // expect: 1
+  var groups: Map[i64, Vec[String]] = []
+  for w of ["a", "bb", "cc", "d", "eee"] {
+    groups[w.len as i64 else []].push(w)
+  }
+  print(groups[2].len)                // expect: 2
+  print(groups[2][1])                 // expect: cc
+  var nested: Map[String, Map[i64, i64]] = []
+  nested["x" else []][5] = 50
+  nested["x"][6] = 60
+  nested["x"][5] += 1
+  print(nested["x"][5])               // expect: 51
+  print(nested["x"].len)              // expect: 2
 
-    // Loops see every entry once, in no particular order.
-    let counts = count_words(["b", "a", "b", "c", "b", "a"])
-    print(counts["b"])                  // expect: 3
-    var keys = 0
-    var sum = 0
-    for word, n of counts {
-        keys += word.len as i64
-        sum += n
-    }
-    print(keys)                         // expect: 3
-    print(sum)                          // expect: 6
-    for _, mut stock of shop {
-        stock.count *= 2
-        stock.tags.push("sale")
-    }
-    print(shop["nails"].count)          // expect: 14
-    print(shop["glue"].tags[1])         // expect: sale
-    var names = 0
-    for name, _ of shop {
-        names += name.len as i64
-    }
-    print(names)                        // expect: 9
-    for tag of shop["nails"].tags {
-        print(tag)                      // expect: steel
-                                        // expect: sale
-    }
+  // Loops see every entry once, in no particular order.
+  let counts = count_words(["b", "a", "b", "c", "b", "a"])
+  print(counts["b"])                  // expect: 3
+  var keys = 0
+  var sum = 0
+  for word, n of counts {
+    keys += word.len as i64
+    sum += n
+  }
+  print(keys)                         // expect: 3
+  print(sum)                          // expect: 6
+  for _, mut stock of shop {
+    stock.count *= 2
+    stock.tags.push("sale")
+  }
+  print(shop["nails"].count)          // expect: 14
+  print(shop["glue"].tags[1])         // expect: sale
+  var names = 0
+  for name, _ of shop {
+    names += name.len as i64
+  }
+  print(names)                        // expect: 9
+  for tag of shop["nails"].tags {
+    print(tag)                      // expect: steel
+                                    // expect: sale
+  }
 
-    // Many entries, so the table grows and removals close their gaps.
-    var squares: Map[i64, i64] = []
-    for i of 0..1000 {
-        squares[i] = i * i
+  // Many entries, so the table grows and removals close their gaps.
+  var squares: Map[i64, i64] = []
+  for i of 0..1000 {
+    squares[i] = i * i
+  }
+  print(squares.len)                  // expect: 1000
+  print(squares[999])                 // expect: 998001
+  for i of 0..1000 {
+    if i % 3 != 0 {
+      squares.remove(i)
     }
-    print(squares.len)                  // expect: 1000
-    print(squares[999])                 // expect: 998001
-    for i of 0..1000 {
-        if i % 3 != 0 {
-            squares.remove(i)
-        }
-    }
-    print(squares.len)                  // expect: 334
-    var ok = true
-    for i of 0..1000 {
-        if squares.has(i) != (i % 3 == 0) { ok = false }
-    }
-    for k, v of squares {
-        if v != k * k { ok = false }
-    }
-    print(ok)                           // expect: true
+  }
+  print(squares.len)                  // expect: 334
+  var ok = true
+  for i of 0..1000 {
+    if squares.has(i) != (i % 3 == 0) { ok = false }
+  }
+  for k, v of squares {
+    if v != k * k { ok = false }
+  }
+  print(ok)                           // expect: true
 }

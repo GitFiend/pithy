@@ -7,15 +7,15 @@ struct Tagged { tag: [u8; 4], n: i32 }
 
 @packed
 struct Header {
-    kind: u8
-    size: u32
-    flags: u16
-    magic: [u8; 3]
+  kind: u8
+  size: u32
+  flags: u16
+  magic: [u8; 3]
 }
 
 @align(64)
 struct Block {
-    @align(16) v: [f32; 4]
+  @align(16) v: [f32; 4]
 }
 
 extern fn ext_add(a: i64, b: i64): i64
@@ -44,51 +44,51 @@ extern fn no_such_function(x: i32): i32
 @name("llabs") extern fn abs(x: i64): i64
 
 fn main() {
-    print(ext_add(40, 2))                          // expect: 42
-    print(ext_scale(1.5, 2, true))                 // expect: -3
-    print(square_root(2.25))                       // expect: 1.5
-    print(llabs(-7))                               // expect: 7
-    print(abs(-2.5))                               // expect: 2.5
-    print(abs(-9))                                 // expect: 9
-    ext_noop()
+  print(ext_add(40, 2))                          // expect: 42
+  print(ext_scale(1.5, 2, true))                 // expect: -3
+  print(square_root(2.25))                       // expect: 1.5
+  print(llabs(-7))                               // expect: 7
+  print(abs(-2.5))                               // expect: 2.5
+  print(abs(-9))                                 // expect: 9
+  ext_noop()
 
-    var r = Rect { min: Vec2 { x: 0, y: 0 }, max: Vec2 { x: 4, y: 2 } }
-    let c = ext_center(r)
-    print(c.x)                                     // expect: 2
-    print(c.y)                                     // expect: 1
-    ext_grow(mut r, 1)
-    print(r.min.x)                                 // expect: -1
-    print(r.max.y)                                 // expect: 3
+  var r = Rect { min: Vec2 { x: 0, y: 0 }, max: Vec2 { x: 4, y: 2 } }
+  let c = ext_center(r)
+  print(c.x)                                     // expect: 2
+  print(c.y)                                     // expect: 1
+  ext_grow(mut r, 1)
+  print(r.min.x)                                 // expect: -1
+  print(r.max.y)                                 // expect: 3
 
-    var rects: Vec[Rect] = [r, r]
-    ext_grow(mut rects[1], 0.5)
-    print(rects[0].max.x)                          // expect: 5
-    print(rects[1].max.x)                          // expect: 5.5
+  var rects: Vec[Rect] = [r, r]
+  ext_grow(mut rects[1], 0.5)
+  print(rects[0].max.x)                          // expect: 5
+  print(rects[1].max.x)                          // expect: 5.5
 
-    print(ext_tag_sum(Tagged { tag: [1, 2, 3, 4], n: 100 }))    // expect: 110
+  print(ext_tag_sum(Tagged { tag: [1, 2, 3, 4], n: 100 }))    // expect: 110
 
-    // A packed struct has C's packed layout.
-    print(ext_header_size())                       // expect: 10
-    print(ext_header_flags_at())                   // expect: 5
-    var h = Header { kind: 7, size: 1234, flags: 0xBEEF, magic: [88, 89, 90] }
-    h.size += 1
-    print(ext_header_check(h))                     // expect: 1235
-    print(h.magic[1])                              // expect: 89
+  // A packed struct has C's packed layout.
+  print(ext_header_size())                       // expect: 10
+  print(ext_header_flags_at())                   // expect: 5
+  var h = Header { kind: 7, size: 1234, flags: 0xBEEF, magic: [88, 89, 90] }
+  h.size += 1
+  print(ext_header_check(h))                     // expect: 1235
+  print(h.magic[1])                              // expect: 89
 
-    // An aligned struct is aligned wherever it lives, including in a `Vec`.
-    print(ext_block_align())                       // expect: 64
-    var b = Block { v: [1, 2, 3, 4] }
-    print(ext_aligned(mut b))                      // expect: true
-    var blocks: Vec[Block] = []
-    var i = 0
-    while i < 20 {
-        blocks.push(b)
-        i += 1
-    }
-    var ok = true
-    for mut blk of blocks {
-        ok = ok && ext_aligned(mut blk)
-    }
-    print(ok)                                      // expect: true
-    print(blocks[19].v[3])                         // expect: 4
+  // An aligned struct is aligned wherever it lives, including in a `Vec`.
+  print(ext_block_align())                       // expect: 64
+  var b = Block { v: [1, 2, 3, 4] }
+  print(ext_aligned(mut b))                      // expect: true
+  var blocks: Vec[Block] = []
+  var i = 0
+  while i < 20 {
+    blocks.push(b)
+    i += 1
+  }
+  var ok = true
+  for mut blk of blocks {
+    ok = ok && ext_aligned(mut blk)
+  }
+  print(ok)                                      // expect: true
+  print(blocks[19].v[3])                         // expect: 4
 }

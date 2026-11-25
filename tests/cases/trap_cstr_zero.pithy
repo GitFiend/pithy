@@ -1,6 +1,6 @@
 extern fn strlen(s: cstr): usize
 
 fn main() {
-    let s = "a" + "\0b"
-    print(strlen(s))                               // trap: zero byte in C string at
+  let s = "a" + "\0b"
+  print(strlen(s))                               // trap: zero byte in C string at
 }

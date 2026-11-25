@@ -7,23 +7,23 @@ fn area(p: Point): i64 { return p.x * p.y }
 fn keep(f: escaping fn()) {}
 
 fn main() {
-    let p = shared(Point { x: 1, y: 2 })
-    print(p.x)                              // error: a `Shared` has no field `x`; its value is `.value`
-    p.x = 3                                 // error: a `Shared` has no field `x`
-    print(area(p))                          // error: expected `Point`, found `Shared[Point]`
-    print(area(p.value))
-    p = shared(Point { x: 0, y: 0 })        // error: `p` is declared with `let`
-    let w = weak(p)
-    print(w.value.x)                        // error: a `Weak` has no field `value`; `upgrade` gives its `Shared`
-    let q: Shared[i64] = shared(true)       // error: expected `i64`, found `bool`
-    let u: Shared[Point] = upgrade(w)       // error: expected `Shared[Point]`, found `Option[Shared[Point]]`
-    let v = weak(1)                         // error: expected `Shared[T]`, found `i64`
-    print(hash(p))                          // error: there is no function `hash` for a first argument of type `Shared[Point]`
-    var seen: Map[Shared[Point], i64] = []
-    seen[p] = 1                             // error: `Shared[Point]` does not satisfy `Hash`
-    print(w == w)                           // error: `==` cannot be applied to `Weak[Point]`
-    for x of p {}                           // error: found `Shared[Point]`
-    var n = 0
-    keep(fn() { n += 1 })                   // error: Keep the value in a `Shared` to change it from both
-    print(p)                                // error: `print` cannot be applied to `Shared[Point]`; it has no `str`
+  let p = shared(Point { x: 1, y: 2 })
+  print(p.x)                              // error: a `Shared` has no field `x`; its value is `.value`
+  p.x = 3                                 // error: a `Shared` has no field `x`
+  print(area(p))                          // error: expected `Point`, found `Shared[Point]`
+  print(area(p.value))
+  p = shared(Point { x: 0, y: 0 })        // error: `p` is declared with `let`
+  let w = weak(p)
+  print(w.value.x)                        // error: a `Weak` has no field `value`; `upgrade` gives its `Shared`
+  let q: Shared[i64] = shared(true)       // error: expected `i64`, found `bool`
+  let u: Shared[Point] = upgrade(w)       // error: expected `Shared[Point]`, found `Option[Shared[Point]]`
+  let v = weak(1)                         // error: expected `Shared[T]`, found `i64`
+  print(hash(p))                          // error: there is no function `hash` for a first argument of type `Shared[Point]`
+  var seen: Map[Shared[Point], i64] = []
+  seen[p] = 1                             // error: `Shared[Point]` does not satisfy `Hash`
+  print(w == w)                           // error: `==` cannot be applied to `Weak[Point]`
+  for x of p {}                           // error: found `Shared[Point]`
+  var n = 0
+  keep(fn() { n += 1 })                   // error: Keep the value in a `Shared` to change it from both
+  print(p)                                // error: `print` cannot be applied to `Shared[Point]`; it has no `str`
 }

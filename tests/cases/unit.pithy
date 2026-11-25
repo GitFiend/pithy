@@ -1,27 +1,27 @@
 // `()` is the unit type, whose one value is also written `()`.
 
 fn check(n: i64): Result[(), String] {
-    if n < 0 {
-        return Result.Err("negative")
-    }
-    return Result.Ok(())
+  if n < 0 {
+    return Result.Err("negative")
+  }
+  return Result.Ok(())
 }
 
 fn nothing(): () {
-    return ()
+  return ()
 }
 
 fn main() {
-    let u = ()
-    print(u == ())                              // expect: true
-    print(check(1) == Result.Ok(()))            // expect: true
-    match check(-1) {
-        Result.Ok(_) => print("fine")
-        Result.Err(e) => print(e)               // expect: negative
-    }
-    let m: Map[(), i64] = [(): 3]
-    print(m[()])                                // expect: 3
-    let v: Vec[()] = [(), nothing()]
-    print(v.len)                                // expect: 2
-    print(hash(()) == hash(nothing()))          // expect: true
+  let u = ()
+  print(u == ())                              // expect: true
+  print(check(1) == Result.Ok(()))            // expect: true
+  match check(-1) {
+    Result.Ok(_) => print("fine")
+    Result.Err(e) => print(e)               // expect: negative
+  }
+  let m: Map[(), i64] = [(): 3]
+  print(m[()])                                // expect: 3
+  let v: Vec[()] = [(), nothing()]
+  print(v.len)                                // expect: 2
+  print(hash(()) == hash(nothing()))          // expect: true
 }

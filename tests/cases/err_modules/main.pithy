@@ -9,17 +9,17 @@ fn eq(a: lib.Thing, b: lib.Thing): bool { return true }    // error: `eq` for `l
 fn measure(t: lib.Thing): i64 { return 1 }
 
 fn main() {
-    let t = lib.make()
-    print(t.name)
-    print(t.size)                               // error: field `size` of `lib.Thing` is not `pub`, so only package `lib` can use it
-    let u = lib.Thing { size: 1, name: "x" }    // error: `lib.Thing` has fields that are not `pub`, so only package `lib` can write one as a literal
-    print(lib.secret())                         // error: `secret` is not `pub` in package `lib`
-    print(lib.LIMIT)                            // error: `LIMIT` is not `pub` in package `lib`
-    lib.counter += 1                            // error: `counter` is not `pub` in package `lib`
-    let h: lib.Hidden = lib.make_hidden()       // error: `Hidden` is not `pub` in package `lib`
-    t.tidy()                                    // error: `tidy` is not `pub` in package `lib`
-    print(lib.total([t]))                       // error: a bound is met only by functions in the package of the type, `lib`, so a `measure` in another package does not count
-    print(lib.nothing())                        // error: unknown function `lib.nothing`
-    let x = lib                                 // error: `lib` is a package, not a value
-    let lib = 3                                 // error: `lib` is the name of an imported package
+  let t = lib.make()
+  print(t.name)
+  print(t.size)                               // error: field `size` of `lib.Thing` is not `pub`, so only package `lib` can use it
+  let u = lib.Thing { size: 1, name: "x" }    // error: `lib.Thing` has fields that are not `pub`, so only package `lib` can write one as a literal
+  print(lib.secret())                         // error: `secret` is not `pub` in package `lib`
+  print(lib.LIMIT)                            // error: `LIMIT` is not `pub` in package `lib`
+  lib.counter += 1                            // error: `counter` is not `pub` in package `lib`
+  let h: lib.Hidden = lib.make_hidden()       // error: `Hidden` is not `pub` in package `lib`
+  t.tidy()                                    // error: `tidy` is not `pub` in package `lib`
+  print(lib.total([t]))                       // error: a bound is met only by functions in the package of the type, `lib`, so a `measure` in another package does not count
+  print(lib.nothing())                        // error: unknown function `lib.nothing`
+  let x = lib                                 // error: `lib` is a package, not a value
+  let lib = 3                                 // error: `lib` is the name of an imported package
 }

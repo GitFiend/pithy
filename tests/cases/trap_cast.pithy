@@ -1,6 +1,6 @@
 fn main() {
-    let big = 300
-    print(big as u16)   // expect: 300
-    print(1e10 as i64)  // expect: 10000000000
-    print(big as u8)    // trap: conversion out of range at
+  let big = 300
+  print(big as u16)   // expect: 300
+  print(1e10 as i64)  // expect: 10000000000
+  print(big as u8)    // trap: conversion out of range at
 }

@@ -4,30 +4,30 @@ struct Point { x: i64, y: i64 }
 struct Labelled[T] { label: String, item: T }
 
 fn str(p: Point): String {
-    return "(" + p.x.str() + ", " + p.y.str() + ")"
+  return "(" + p.x.str() + ", " + p.y.str() + ")"
 }
 
 fn str[T: Str](l: Labelled[T]): String {
-    return l.label + ": " + l.item.str()
+  return l.label + ": " + l.item.str()
 }
 
 fn print_all[T: Str](xs: Vec[T]) {
-    for x of xs {
-        print(x)
-    }
+  for x of xs {
+    print(x)
+  }
 }
 
 fn main() {
-    let p = Point { x: 1, y: 2 }
-    print(p)                                            // expect: (1, 2)
-    print(Labelled { label: "corner", item: p })        // expect: corner: (1, 2)
-    print(Labelled { label: "n", item: 7 })             // expect: n: 7
-    print(Labelled { label: "s", item: "text" })        // expect: s: text
+  let p = Point { x: 1, y: 2 }
+  print(p)                                            // expect: (1, 2)
+  print(Labelled { label: "corner", item: p })        // expect: corner: (1, 2)
+  print(Labelled { label: "n", item: 7 })             // expect: n: 7
+  print(Labelled { label: "s", item: "text" })        // expect: s: text
 
-    // `Str` is met by the numbers, `bool` and `String` too.
-    print_all([p, Point { x: 3, y: 4 }])                // expect: (1, 2)
-                                                        // expect: (3, 4)
-    print_all([true])                                   // expect: true
-    print_all(["a"])                                    // expect: a
-    print_all([0.5])                                    // expect: 0.5
+  // `Str` is met by the numbers, `bool` and `String` too.
+  print_all([p, Point { x: 3, y: 4 }])                // expect: (1, 2)
+                                                      // expect: (3, 4)
+  print_all([true])                                   // expect: true
+  print_all(["a"])                                    // expect: a
+  print_all([0.5])                                    // expect: 0.5
 }

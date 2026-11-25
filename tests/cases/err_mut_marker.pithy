@@ -3,21 +3,21 @@ fn show(n: i64) { print(n) }
 fn five(): i64 { return 5 }
 
 fn frozen(n: i64) {
-    inc(mut n)          // error: `n` is an immutable parameter
-    n = 2               // error: cannot assign to this place: `n` is an immutable parameter
+  inc(mut n)          // error: `n` is an immutable parameter
+  n = 2               // error: cannot assign to this place: `n` is an immutable parameter
 }
 
 fn main() {
-    var a = 1
-    let b = 2
-    inc(a)              // error: argument 1 of `inc` is a `mut` parameter; mark the argument with `mut`
-    show(mut a)         // error: argument 1 of `show` is not a `mut` parameter
-    inc(mut b)          // error: `b` is declared with `let`; declare it with `var` to change it
-    b = 3               // error: 16:5: error: cannot assign to this place: `b` is declared with `let`
-    inc(mut five())     // error: cannot mutably borrow a temporary value
-    inc(mut 5)          // error: 18:13: error: cannot mutably borrow a temporary value
-    for i of 0..3 {
-        i += 1          // error: `i` is a loop variable
-    }
-    frozen(a)
+  var a = 1
+  let b = 2
+  inc(a)              // error: argument 1 of `inc` is a `mut` parameter; mark the argument with `mut`
+  show(mut a)         // error: argument 1 of `show` is not a `mut` parameter
+  inc(mut b)          // error: `b` is declared with `let`; declare it with `var` to change it
+  b = 3               // error: 16:3: error: cannot assign to this place: `b` is declared with `let`
+  inc(mut five())     // error: cannot mutably borrow a temporary value
+  inc(mut 5)          // error: 18:11: error: cannot mutably borrow a temporary value
+  for i of 0..3 {
+    i += 1          // error: `i` is a loop variable
+  }
+  frozen(a)
 }

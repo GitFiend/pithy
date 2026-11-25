@@ -4,58 +4,58 @@ import "math"
 import "drift/rl" { Vector2 }
 
 fn v2(x: f32, y: f32): Vector2 {
-    return Vector2 { x: x, y: y }
+  return Vector2 { x: x, y: y }
 }
 
 fn plus(a: Vector2, b: Vector2): Vector2 {
-    return v2(a.x + b.x, a.y + b.y)
+  return v2(a.x + b.x, a.y + b.y)
 }
 
 fn minus(a: Vector2, b: Vector2): Vector2 {
-    return v2(a.x - b.x, a.y - b.y)
+  return v2(a.x - b.x, a.y - b.y)
 }
 
 fn times(a: Vector2, k: f32): Vector2 {
-    return v2(a.x * k, a.y * k)
+  return v2(a.x * k, a.y * k)
 }
 
 fn length(a: Vector2): f32 {
-    return math.hypot(a.x, a.y)
+  return math.hypot(a.x, a.y)
 }
 
 // The unit vector at `angle` radians clockwise from the x axis, since y
 // grows down the screen.
 fn heading(angle: f32): Vector2 {
-    return v2(math.cos(angle), math.sin(angle))
+  return v2(math.cos(angle), math.sin(angle))
 }
 
 // `p` brought back onto the screen when it has gone off one edge by more
 // than `margin`, at the opposite edge.
 fn wrap(p: Vector2, margin: f32): Vector2 {
-    var q = p
-    if q.x < -margin { q.x += WIDTH + 2 * margin }
-    if q.x > WIDTH + margin { q.x -= WIDTH + 2 * margin }
-    if q.y < -margin { q.y += HEIGHT + 2 * margin }
-    if q.y > HEIGHT + margin { q.y -= HEIGHT + 2 * margin }
-    return q
+  var q = p
+  if q.x < -margin { q.x += WIDTH + 2 * margin }
+  if q.x > WIDTH + margin { q.x -= WIDTH + 2 * margin }
+  if q.y < -margin { q.y += HEIGHT + 2 * margin }
+  if q.y > HEIGHT + margin { q.y -= HEIGHT + 2 * margin }
+  return q
 }
 
 // xorshift64*, which is plenty for a game.
 var rng: u64 = 0x9E3779B97F4A7C15
 
 fn seed(s: u64) {
-    rng = s
+  rng = s
 }
 
 fn next_u64(): u64 {
-    rng ^= rng >> 12
-    rng ^= rng << 25
-    rng ^= rng >> 27
-    return rng *% 0x2545F4914F6CDD1D
+  rng ^= rng >> 12
+  rng ^= rng << 25
+  rng ^= rng >> 27
+  return rng *% 0x2545F4914F6CDD1D
 }
 
 // A number from `lo` up to but not including `hi`.
 fn random(lo: f32, hi: f32): f32 {
-    let unit = (next_u64() >> 40) as f32 / 16777216
-    return lo + (hi - lo) * unit
+  let unit = (next_u64() >> 40) as f32 / 16777216
+  return lo + (hi - lo) * unit
 }

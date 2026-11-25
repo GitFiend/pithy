@@ -27,103 +27,103 @@ struct Pair { a: i32, b: i32 }
 struct Handle { c: ptr[Counter] }
 
 fn drop(mut h: Handle) {
-    counter_free(h.c)
+  counter_free(h.c)
 }
 
 var current: ptr[Counter] = null()
 
 // Going through a pointer is up to the caller of an `unsafe fn`.
 unsafe fn sum_n(p: ptr[i32], n: i64): i64 {
-    var total: i64 = 0
-    for i of 0..n {
-        total += p[i] as i64
-    }
-    return total
+  var total: i64 = 0
+  for i of 0..n {
+    total += p[i] as i64
+  }
+  return total
 }
 
 fn first[T](p: ptr[T]): T {
-    return unsafe { p.value }
+  return unsafe { p.value }
 }
 
 // A pointer out of an `Option` is passed, or converted, as it is.
 fn last(ptrs: Vec[ptr[Counter]]): Option[i64] {
-    var v = ptrs
-    let address = (try v.pop()) as usize
-    let p = unsafe { (try v.pop()) as ptr[Counter] }
-    let n = counter_get(try v.pop())
-    return Option.Some(if address > 0 && !is_null(p) { n } else { 0 })
+  var v = ptrs
+  let address = (try v.pop()) as usize
+  let p = unsafe { (try v.pop()) as ptr[Counter] }
+  let n = counter_get(try v.pop())
+  return Option.Some(if address > 0 && !is_null(p) { n } else { 0 })
 }
 
 fn main() {
-    let ctr = counter_new(10)
-    counter_add(ctr, 5)
-    print(counter_get(ctr))                          // expect: 15
-    print(is_null(ctr))                              // expect: false
+  let ctr = counter_new(10)
+  counter_add(ctr, 5)
+  print(counter_get(ctr))                          // expect: 15
+  print(is_null(ctr))                              // expect: false
 
-    // An out-parameter: C writes a pointer into a variable.
-    var opened: ptr[Counter] = null()
-    print(is_null(opened))                         // expect: true
-    print(counter_open(mut opened, 100))           // expect: 0
-    print(counter_get(opened))                     // expect: 100
-    print(opened == ctr)                             // expect: false
-    let same = ctr
-    print(same == ctr)                               // expect: true
+  // An out-parameter: C writes a pointer into a variable.
+  var opened: ptr[Counter] = null()
+  print(is_null(opened))               // expect: true
+  print(counter_open(mut opened, 100)) // expect: 0
+  print(counter_get(opened))           // expect: 100
+  print(opened == ctr)                 // expect: false
+  let same = ctr
+  print(same == ctr)                               // expect: true
 
-    // Pointers in structs, `Vec`s and globals.
-    print(weighted_total(Weighted { counter: ctr, weight: 3 }))   // expect: 45
-    print(last([ctr, opened, ctr]) == Option.Some(15))          // expect: true
-    let w1 = Weighted { counter: ctr, weight: 1 }
-    print(w1 == Weighted { counter: same, weight: 1 })          // expect: true
-    let all: Vec[ptr[Counter]] = [ctr, opened]
-    print(counter_get(all[1]))                     // expect: 100
-    current = opened
-    counter_add(current, 1)
-    print(counter_get(opened))                     // expect: 101
-    counter_free(opened)
-    current = null()
+  // Pointers in structs, `Vec`s and globals.
+  print(weighted_total(Weighted { counter: ctr, weight: 3 })) // expect: 45
+  print(last([ctr, opened, ctr]) == Option.Some(15))          // expect: true
+  let w1 = Weighted { counter: ctr, weight: 1 }
+  print(w1 == Weighted { counter: same, weight: 1 })          // expect: true
+  let all: Vec[ptr[Counter]] = [ctr, opened]
+  print(counter_get(all[1]))                     // expect: 100
+  current = opened
+  counter_add(current, 1)
+  print(counter_get(opened))                     // expect: 101
+  counter_free(opened)
+  current = null()
 
-    // Reading what C points at.
-    let primes = prime_table()
-    print(first(primes))                           // expect: 2
-    let rest = unsafe { offset(primes, 2) }
-    print(unsafe { rest.value })                   // expect: 5
-    print(unsafe { rest[-1] })                     // expect: 3
-    print(unsafe { sum_n(primes, 5) })             // expect: 28
-    let copied = unsafe { copy_to_vec(primes, 5) }
-    print(copied.len)                              // expect: 5
-    print(copied[4])                               // expect: 11
-    print(unsafe { from_cstr(greeting()) })        // expect: hello from C
+  // Reading what C points at.
+  let primes = prime_table()
+  print(first(primes))                           // expect: 2
+  let rest = unsafe { offset(primes, 2) }
+  print(unsafe { rest.value })                   // expect: 5
+  print(unsafe { rest[-1] })                     // expect: 3
+  print(unsafe { sum_n(primes, 5) })             // expect: 28
+  let copied = unsafe { copy_to_vec(primes, 5) }
+  print(copied.len)                              // expect: 5
+  print(copied[4])                               // expect: 11
+  print(unsafe { from_cstr(greeting()) })        // expect: hello from C
 
-    // Writing through a pointer to memory C allocated.
-    let raw = malloc(16)
-    let pairs = unsafe { raw as ptr[Pair] }
-    unsafe {
-        pairs.value = Pair { a: 1, b: 2 }
-        pairs[1] = Pair { a: 3, b: 4 }
-        pairs.value.a += 10
-    }
-    print(unsafe { pairs.value.a })                // expect: 11
-    print(unsafe { pairs[1].b })                   // expect: 4
-    fill_bytes(mut raw, 16)
-    print(sum_bytes(raw, 16))                      // expect: 16
-    print((raw as usize) % 8)                      // expect: 0
-    let back = unsafe { (raw as usize) as ptr[u8] }
-    print(back == raw)                             // expect: true
-    // A closure written inside `unsafe` is unsafe code too.
-    let doubled = unsafe { map_bytes(raw, fn(i) { return raw[i] as i64 * 2 }) }
-    print(doubled)                                 // expect: 2
-    free(raw)
+  // Writing through a pointer to memory C allocated.
+  let raw = malloc(16)
+  let pairs = unsafe { raw as ptr[Pair] }
+  unsafe {
+    pairs.value = Pair { a: 1, b: 2 }
+    pairs[1] = Pair { a: 3, b: 4 }
+    pairs.value.a += 10
+  }
+  print(unsafe { pairs.value.a })                // expect: 11
+  print(unsafe { pairs[1].b })                   // expect: 4
+  fill_bytes(mut raw, 16)
+  print(sum_bytes(raw, 16))                      // expect: 16
+  print((raw as usize) % 8)                      // expect: 0
+  let back = unsafe { (raw as usize) as ptr[u8] }
+  print(back == raw)                             // expect: true
+  // A closure written inside `unsafe` is unsafe code too.
+  let doubled = unsafe { map_bytes(raw, fn(i) { return raw[i] as i64 * 2 }) }
+  print(doubled)                                 // expect: 2
+  free(raw)
 
-    // The `drop` of a resource type frees the C object.
-    let before = counters_freed()
-    if true {
-        let h = shared(Handle { c: counter_new(1) })
-        print(counter_get(h.value.c))               // expect: 1
-    }
-    print(counters_freed() - before)               // expect: 1
-    counter_free(ctr)
+  // The `drop` of a resource type frees the C object.
+  let before = counters_freed()
+  if true {
+    let h = shared(Handle { c: counter_new(1) })
+    print(counter_get(h.value.c))               // expect: 1
+  }
+  print(counters_freed() - before)               // expect: 1
+  counter_free(ctr)
 }
 
 fn map_bytes(p: ptr[u8], f: fn(i64): i64): i64 {
-    return f(3)
+  return f(3)
 }

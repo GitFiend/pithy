@@ -10,7 +10,7 @@ struct Node { value: i64, link: i64 }
 fn link(n: Node): i64 { return n.link }
 
 fn main() {
-    print(threads.on_a_thread())                // expect: true
-    let link = Node { value: 1, link: 2 }
-    print(link.link())                          // expect: 2
+  print(threads.on_a_thread())                // expect: true
+  let link = Node { value: 1, link: 2 }
+  print(link.link())                          // expect: 2
 }

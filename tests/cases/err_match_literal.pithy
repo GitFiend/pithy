@@ -1,82 +1,82 @@
 struct Point { x: i64, y: i64 }
 
 enum Shape {
-    Circle(f64)
-    Square(f64)
+  Circle(f64)
+  Square(f64)
 }
 
 fn main() {
-    let b: u8 = 'a'
-    match b {   // error: `match` on a `u8` needs a `_` arm
-        'a' => print(1)
-        'b' => print(2)
-    }
-    match b {
-        'a' | 'b' => print(1)
-        'b' => print(2)     // error: this arm is unreachable: the arms before it match every value it does
-        _ => {}
-    }
-    match b {
-        300 => print(1)     // error: literal `300` does not fit in `u8`
-        _ => {}
-    }
-    let n = 5
-    var x: i64 = 3
-    match x {
-        n => print(1)       // error: `n` is a variable; a name alone in a pattern is a `const` to compare with
-        _ => {}
-    }
-    match x {
-        "five" => print(1)  // error: expected `i64`, found `String`
-        _ => {}
-    }
+  let b: u8 = 'a'
+  match b {   // error: `match` on a `u8` needs a `_` arm
+    'a' => print(1)
+    'b' => print(2)
+  }
+  match b {
+    'a' | 'b' => print(1)
+    'b' => print(2)     // error: this arm is unreachable: the arms before it match every value it does
+    _ => {}
+  }
+  match b {
+    300 => print(1)     // error: literal `300` does not fit in `u8`
+    _ => {}
+  }
+  let n = 5
+  var x: i64 = 3
+  match x {
+    n => print(1)       // error: `n` is a variable; a name alone in a pattern is a `const` to compare with
+    _ => {}
+  }
+  match x {
+    "five" => print(1)  // error: expected `i64`, found `String`
+    _ => {}
+  }
 }
 
 fn floats(f: f64) {
-    match f {
-        1.0 => print(1)     // error: a float cannot be matched against a literal
-        _ => {}
-    }
+  match f {
+    1.0 => print(1)     // error: a float cannot be matched against a literal
+    _ => {}
+  }
 }
 
 fn structs(p: Point) {
-    match p {
-        1 => print(1)       // error: a literal pattern needs an integer, a `bool` or a `String`, found `Point`
-        _ => {}
-    }
+  match p {
+    1 => print(1)       // error: a literal pattern needs an integer, a `bool` or a `String`, found `Point`
+    _ => {}
+  }
 }
 
 fn mixed(s: Shape, b: bool) {
-    match s {
-        Shape.Circle(r) => print(1)
-        2 => print(2)       // error: a literal pattern needs an integer, a `bool` or a `String`, found `Shape`
-        _ => {}
-    }
-    match b {
-        true => print(1)
-        Shape.Square(_) => print(2)     // error: this pattern is for an enum, but the value is a `bool`
-        _ => {}
-    }
-    match mut x_of(b) { // error: `match mut` needs an enum value
-        1 => print(1)
-        _ => {}
-    }
-    match b {   // error: `match` does not cover `false`
-        true => print(1)
-    }
-    match 1 {
-        _ => print(1)
-        2 => print(2)       // error: this arm is unreachable: it follows a `_` arm
-    }
+  match s {
+    Shape.Circle(r) => print(1)
+    2 => print(2)       // error: a literal pattern needs an integer, a `bool` or a `String`, found `Shape`
+    _ => {}
+  }
+  match b {
+    true => print(1)
+    Shape.Square(_) => print(2)     // error: this pattern is for an enum, but the value is a `bool`
+    _ => {}
+  }
+  match mut x_of(b) { // error: `match mut` needs an enum value
+    1 => print(1)
+    _ => {}
+  }
+  match b {   // error: `match` does not cover `false`
+    true => print(1)
+  }
+  match 1 {
+    _ => print(1)
+    2 => print(2)       // error: this arm is unreachable: it follows a `_` arm
+  }
 }
 
 fn rust_style(x: i64) {
-    match x {
-        1 => print(1)
-        other => print(other)   // error: `other` is not a constant; a name alone in a pattern is a `const` to compare with, and does not bind a new variable. To match any other value, write `_`
-    }
+  match x {
+    1 => print(1)
+    other => print(other)   // error: `other` is not a constant; a name alone in a pattern is a `const` to compare with, and does not bind a new variable. To match any other value, write `_`
+  }
 }
 
 fn x_of(b: bool): i64 {
-    return 1
+  return 1
 }

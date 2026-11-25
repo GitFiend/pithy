@@ -12,137 +12,137 @@ pub fn pop[T](mut v: Vec[T]): Option[T]
 // Puts `x` at index `i`, moving the elements from there on up by one. `i`
 // can be `v.len`, which appends.
 pub fn insert[T](mut v: Vec[T], i: i64, x: T) {
-    if i != v.len {
-        let check = v[i] // traps when `i` is out of bounds
-    }
-    v.push(x)
-    var j = v.len - 1
-    while j > i {
-        v[j] = v[j - 1]
-        j -= 1
-    }
-    v[i] = x
+  if i != v.len {
+    let check = v[i] // traps when `i` is out of bounds
+  }
+  v.push(x)
+  var j = v.len - 1
+  while j > i {
+    v[j] = v[j - 1]
+    j -= 1
+  }
+  v[i] = x
 }
 
 // Takes out the element at index `i` and returns it, moving the ones after
 // it down by one.
 pub fn remove[T](mut v: Vec[T], i: i64): T {
-    let x = v[i]
-    for j of i..v.len - 1 {
-        v[j] = v[j + 1]
-    }
-    v.pop()
-    return x
+  let x = v[i]
+  for j of i..v.len - 1 {
+    v[j] = v[j + 1]
+  }
+  v.pop()
+  return x
 }
 
 // The elements from `start` up to `end`, as a new `Vec`.
 pub fn slice[T](v: Vec[T], start: i64, end: i64): Vec[T] {
-    var out: Vec[T] = []
-    if start > end {
-        let check = v[v.len] // traps: index out of bounds
-    }
-    for i of start..end {
-        out.push(v[i])
-    }
-    return out
+  var out: Vec[T] = []
+  if start > end {
+    let check = v[v.len] // traps: index out of bounds
+  }
+  for i of start..end {
+    out.push(v[i])
+  }
+  return out
 }
 
 // Exchanges the elements at `i` and `j`, which may be the same.
 pub fn swap[T](mut v: Vec[T], i: i64, j: i64) {
-    let x = v[i]
-    v[i] = v[j]
-    v[j] = x
+  let x = v[i]
+  v[i] = v[j]
+  v[j] = x
 }
 
 pub fn reverse[T](mut v: Vec[T]) {
-    var i = 0
-    var j = v.len - 1
-    while i < j {
-        v.swap(i, j)
-        i += 1
-        j -= 1
-    }
+  var i = 0
+  var j = v.len - 1
+  while i < j {
+    v.swap(i, j)
+    i += 1
+    j -= 1
+  }
 }
 
 // Where `x` first appears in `v`, or `None`.
 pub fn find[T: Eq](v: Vec[T], x: T): Option[i64] {
-    for i of 0..v.len {
-        if v[i] == x {
-            return Option.Some(i)
-        }
+  for i of 0..v.len {
+    if v[i] == x {
+      return Option.Some(i)
     }
-    return Option.None
+  }
+  return Option.None
 }
 
 pub fn contains[T: Eq](v: Vec[T], x: T): bool {
-    return v.find(x) != Option.None
+  return v.find(x) != Option.None
 }
 
 // Element by element, with a `Vec` before every longer one that starts
 // with it. `a < b` calls this.
 pub fn compare[T: Ord](a: Vec[T], b: Vec[T]): Order {
-    var i = 0
-    while i < a.len && i < b.len {
-        let order = a[i].compare(b[i])
-        if order != Order.Equal {
-            return order
-        }
-        i += 1
+  var i = 0
+  while i < a.len && i < b.len {
+    let order = a[i].compare(b[i])
+    if order != Order.Equal {
+      return order
     }
-    return a.len.compare(b.len)
+    i += 1
+  }
+  return a.len.compare(b.len)
 }
 
 // Sorts `v` from least to greatest, by `compare`. Equal elements keep
 // their order.
 pub fn sort[T: Ord](mut v: Vec[T]) {
-    v.sort_by(fn(a, b) { return a.compare(b) })
+  v.sort_by(fn(a, b) { return a.compare(b) })
 }
 
 // Sorts `v` so that `order(a, b)` is `Greater` for no `a` before a `b`.
 // Equal elements keep their order. A merge sort: O(n log n) calls to
 // `order`.
 pub fn sort_by[T](mut v: Vec[T], order: fn(T, T): Order) {
-    var width = 1
-    while width < v.len {
-        var merged: Vec[T] = []
-        var lo = 0
-        while lo < v.len {
-            var mid = lo + width
-            if mid > v.len {
-                mid = v.len
-            }
-            var hi = mid + width
-            if hi > v.len {
-                hi = v.len
-            }
-            var i = lo
-            var j = mid
-            while i < mid || j < hi {
-                // The right side goes first only when it is less, which
-                // keeps equal elements in order.
-                if j < hi && (i == mid || order(v[j], v[i]) == Order.Less) {
-                    merged.push(v[j])
-                    j += 1
-                } else {
-                    merged.push(v[i])
-                    i += 1
-                }
-            }
-            lo = hi
+  var width = 1
+  while width < v.len {
+    var merged: Vec[T] = []
+    var lo = 0
+    while lo < v.len {
+      var mid = lo + width
+      if mid > v.len {
+        mid = v.len
+      }
+      var hi = mid + width
+      if hi > v.len {
+        hi = v.len
+      }
+      var i = lo
+      var j = mid
+      while i < mid || j < hi {
+        // The right side goes first only when it is less, which
+        // keeps equal elements in order.
+        if j < hi && (i == mid || order(v[j], v[i]) == Order.Less) {
+          merged.push(v[j])
+          j += 1
+        } else {
+          merged.push(v[i])
+          i += 1
         }
-        v = merged
-        width *= 2
+      }
+      lo = hi
     }
+    v = merged
+    width *= 2
+  }
 }
 
 // The parts with `sep` between each two.
 pub fn join(parts: Vec[String], sep: String): String {
-    var out = ""
-    for i of 0..parts.len {
-        if i > 0 {
-            out += sep
-        }
-        out += parts[i]
+  var out = ""
+  for i of 0..parts.len {
+    if i > 0 {
+      out += sep
     }
-    return out
+    out += parts[i]
+  }
+  return out
 }

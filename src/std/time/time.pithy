@@ -3,13 +3,13 @@
 // Nanoseconds since 1970 began, in UTC, by the system's clock, which can be
 // set back or forward.
 pub fn now_ns(): i64 {
-    return clock(false)
+  return clock(false)
 }
 
 // Nanoseconds since some fixed point, on a clock that never goes back: for
 // measuring how long something takes.
 pub fn monotonic_ns(): i64 {
-    return clock(true)
+  return clock(true)
 }
 
 // Waits at least `ms` milliseconds.

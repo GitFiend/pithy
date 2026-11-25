@@ -1,7 +1,7 @@
 fn main() {
-    var bytes = "ok" as Vec[u8]
-    print(bytes as String)              // expect: ok
-    bytes.push(0xFF)
-    let s = bytes as String             // trap: invalid UTF-8 at
-    print(s)
+  var bytes = "ok" as Vec[u8]
+  print(bytes as String)              // expect: ok
+  bytes.push(0xFF)
+  let s = bytes as String             // trap: invalid UTF-8 at
+  print(s)
 }

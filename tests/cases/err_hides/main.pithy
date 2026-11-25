@@ -8,6 +8,6 @@ fn area(s: shapes.Square): i64 { return 0 }     // error: function `area` for `s
 fn private_name(s: shapes.Square): i64 { return 1 }
 
 fn main() {
-    let s = shapes.Square { side: 2 }
-    print(s.private_name())
+  let s = shapes.Square { side: 2 }
+  print(s.private_name())
 }
