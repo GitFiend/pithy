@@ -120,6 +120,146 @@ pub fn eprint(text: String) {
   write_stderr(text + "\n")
 }
 
+// ---- processes ----
+
+// A program started by `spawn`. Its standard output and error are pipes,
+// read with `read` and waited on with `poll`.
+pub struct Process {
+  pub pid: i32
+  pub stdout: i32
+  pub stderr: i32
+}
+
+// Starts a program with arguments, `args[0]` naming it. A name without a
+// `/` is looked for on `PATH`. It runs in the directory `dir`, or in this
+// one when `dir` is empty, and reads nothing: its standard input is
+// /dev/null. A program that cannot be started is an error here.
+pub fn spawn(args: Vec[String], dir: String): Result[Process, Error] {
+  if args.len == 0 {
+    return Result.Err(error(22))      // EINVAL
+  }
+  var packed: Vec[u8] = []
+  for a of args {
+    for b of a {
+      if b == 0 {
+        return Result.Err(error(22))
+      }
+      packed.push(b)
+    }
+    packed.push(0)
+  }
+  var pid: i32 = 0
+  var out: i32 = 0
+  var err: i32 = 0
+  let code = os_spawn(packed, packed.len as usize, args.len as i32, dir, mut pid, mut out, mut err)
+  if code != 0 {
+    return Result.Err(error(code))
+  }
+  return Result.Ok(Process { pid: pid, stdout: out, stderr: err })
+}
+
+// Waits for the process to end, closing its pipes first, so output not yet
+// read is lost. Gives its exit status, or 128 plus the number of the signal
+// that ended it.
+pub fn wait(p: Process): Result[i32, Error] {
+  close(p.stdout)
+  close(p.stderr)
+  let status = os_wait(p.pid)
+  if status < 0 {
+    return Result.Err(error(-status))
+  }
+  return Result.Ok(status)
+}
+
+// Asks the process to end, with SIGTERM. It still needs a `wait`.
+pub fn kill(p: Process) {
+  os_kill(p.pid)
+}
+
+// What a program that `run` ran gave back.
+pub struct Output {
+  pub status: i32
+  pub stdout: Vec[u8]
+  pub stderr: Vec[u8]
+}
+
+// Runs a program as `spawn` starts it, and waits for it to end.
+pub fn run(args: Vec[String], dir: String): Result[Output, Error] {
+  let p = try spawn(args, dir)
+  var out = Output { status: 0, stdout: [], stderr: [] }
+  var open = [true, true]
+  while open[0] || open[1] {
+    var fds: Vec[i32] = []
+    if open[0] {
+      fds.push(p.stdout)
+    }
+    if open[1] {
+      fds.push(p.stderr)
+    }
+    poll(fds, -1)
+    for i of 0..2 {
+      if !open[i] {
+        continue
+      }
+      let fd = if i == 0 { p.stdout } else { p.stderr }
+      match read(fd, 65536) {
+        Result.Ok(Option.Some(bytes)) => {
+          for b of bytes {
+            if i == 0 {
+              out.stdout.push(b)
+            } else {
+              out.stderr.push(b)
+            }
+          }
+        }
+        Result.Ok(Option.None) => open[i] = false
+        Result.Err(_) => open[i] = false
+      }
+    }
+  }
+  out.status = try wait(p)
+  return Result.Ok(out)
+}
+
+// ---- file descriptors ----
+
+// Reads what is waiting on a file descriptor, at most `max` bytes. Gives
+// `None` at the end, and an empty `Vec` when nothing is waiting on one that
+// does not block, such as a pipe from `spawn`.
+pub fn read(fd: i32, max: i64): Result[Option[Vec[u8]], Error] {
+  var buf: Vec[u8] = [0; max]
+  let n = os_read_fd(fd, mut buf, max)
+  if n == -11 {     // EAGAIN
+    return Result.Ok(Option.Some([]))
+  }
+  if n < 0 {
+    return Result.Err(error(-n as i32))
+  }
+  if n == 0 {
+    return Result.Ok(Option.None)
+  }
+  return Result.Ok(Option.Some(buf.slice(0, n)))
+}
+
+// Writes all the bytes to a file descriptor.
+pub fn write(fd: i32, data: Vec[u8]): Result[(), Error] {
+  return result(os_write_fd(fd, data, data.len))
+}
+
+pub fn close(fd: i32) {
+  os_close(fd)
+}
+
+// Waits until one of the file descriptors can be read, or has reached its
+// end, or until `timeout_ms` passes; a negative timeout waits for ever.
+// Gives whether each is ready, all `false` after a timeout.
+pub fn poll(fds: Vec[i32], timeout_ms: i64): Vec[bool] {
+  var ready = [false; fds.len]
+  let ms = if timeout_ms > 2147483647 { 2147483647 as i32 } else if timeout_ms < 0 { -1 as i32 } else { timeout_ms as i32 }
+  os_poll(fds, fds.len as i32, mut ready, ms)
+  return ready
+}
+
 // ---- the C side ----
 
 fn error(code: i32): Error {
@@ -157,3 +297,17 @@ extern fn os_check_utf8(data: ptr[u8], size: usize): i32
 extern fn os_read_line(mut size: ptr[usize]): ptr[u8]
 @name("pithy_os_write_stream")
 extern fn os_write_stream(to_stderr: bool, data: ptr[u8], size: usize)
+@name("pithy_os_spawn")
+extern fn os_spawn(args: ptr[u8], len: usize, argc: i32, dir: cstr, mut pid: i32, mut out: i32, mut err: i32): i32
+@name("pithy_os_wait")
+extern fn os_wait(pid: i32): i32
+@name("pithy_os_kill")
+extern fn os_kill(pid: i32): i32
+@name("pithy_os_read_fd")
+extern fn os_read_fd(fd: i32, mut buf: ptr[u8], cap: i64): i64
+@name("pithy_os_write_fd")
+extern fn os_write_fd(fd: i32, data: ptr[u8], n: i64): i32
+@name("pithy_os_close")
+extern fn os_close(fd: i32): i32
+@name("pithy_os_poll")
+extern fn os_poll(fds: ptr[i32], n: i32, mut ready: ptr[bool], timeout_ms: i32): i32

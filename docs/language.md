@@ -251,6 +251,8 @@ print("width is " + width.str())    // width is 40
   | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
   | `s.replace(old, new)` | `s` with each `old` replaced. |
   | `s.repeat(n)` | `s` written `n` times in a row. |
+  | `string.from_utf8(bytes)` | The bytes as a `String`, or `None` when they are not UTF-8, where `as String` traps. |
+  | `string.from_utf8_lossy(bytes)` | The bytes as a `String`, with `�` (U+FFFD) for each byte that is not part of valid UTF-8, for text from outside such as another program's output. |
   | `parts.join(sep)` | The `String`s of a `Vec` with `sep` between them. This one takes a `Vec`, so it is `vec`'s. |
 
   A range out of bounds traps as indexing does, and so does a `slice` that cuts a character in two. Such a trap names the line in `<std>/string.pithy`, not the caller's.
@@ -666,6 +668,14 @@ fn main(args: Vec[String]): i32 {
 | `os.read_line(): Option[String]` | The next line of standard input, without its line ending, or `None` at the end |
 | `os.write_stdout(text)` | Writes to standard output with no newline |
 | `os.write_stderr(text)`, `os.eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
+| `os.run(args, dir): Result[os.Output, os.Error]` | Runs a program and waits for it. `args[0]` names it, looked for on `PATH` unless it has a `/`; `dir` is where it runs, or here when empty. `os.Output` has `status: i32` and the bytes of `stdout` and `stderr` |
+| `os.spawn(args, dir): Result[os.Process, os.Error]` | Starts a program as `run` does, without waiting. Its standard input is /dev/null, and `os.Process` has its `pid` and the file descriptors of pipes from its `stdout` and `stderr`, which do not block. A program that cannot be started is an error here |
+| `os.wait(p): Result[i32, os.Error]` | Closes the process's pipes, waits for it to end, and gives its exit status, or 128 plus the signal that ended it |
+| `os.kill(p)` | Asks a process to end, with SIGTERM. It still needs a `wait` |
+| `os.read(fd, max): Result[Option[Vec[u8]], os.Error]` | Up to `max` bytes from a file descriptor: `None` at its end, and an empty `Vec` when nothing is waiting on one that does not block |
+| `os.write(fd, data): Result[(), os.Error]` | Writes all of a `Vec[u8]` to a file descriptor |
+| `os.close(fd)` | Closes a file descriptor |
+| `os.poll(fds, timeout_ms): Vec[bool]` | Waits until one of the file descriptors can be read or has ended, or the time passes (for ever when negative), and says which are ready. A program that waits on several processes, or on input as well, does it with this |
 
 | `import "math"` | Does |
 | --- | --- |

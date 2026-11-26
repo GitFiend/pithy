@@ -1,0 +1,50 @@
+// Starting programs and reading what they write, with `os.spawn`, `os.run`,
+// `os.read` and `os.poll`.
+
+import "os"
+import "string"
+
+fn text(b: Vec[u8]): String {
+  return string.from_utf8_lossy(b).trim()
+}
+
+fn main() {
+  let Result.Ok(out) = os.run(["sh", "-c", "echo hello; echo oops >&2; exit 3"], "") else { return }
+  print(out.status)                         // expect: 3
+  print(text(out.stdout))                   // expect: hello
+  print(text(out.stderr))                   // expect: oops
+
+  let Result.Ok(here) = os.run(["pwd"], "/") else { return }
+  print(text(here.stdout))                  // expect: /
+
+  match os.spawn(["no-such-program-for-pithy"], "") {
+    Result.Ok(_) => print("started")
+    Result.Err(e) => print(e.message)       // expect: No such file or directory
+  }
+  match os.spawn(["pwd"], "/no/such/dir") {
+    Result.Ok(_) => print("started")
+    Result.Err(e) => print(e.message)       // expect: No such file or directory
+  }
+
+  // Reading a pipe as it fills.
+  let Result.Ok(p) = os.spawn(["sh", "-c", "printf a; sleep 0.1; printf b"], "") else { return }
+  var got = ""
+  while true {
+    let ready = os.poll([p.stdout], 1000)
+    if !ready[0] {
+      print("timed out")
+      break
+    }
+    let Result.Ok(Option.Some(bytes)) = os.read(p.stdout, 100) else { break }
+    got += text(bytes)
+  }
+  print(got)                                // expect: ab
+  let Result.Ok(status) = os.wait(p) else { return }
+  print(status)                             // expect: 0
+
+  // A process asked to end.
+  let Result.Ok(slow) = os.spawn(["sleep", "10"], "") else { return }
+  os.kill(slow)
+  let Result.Ok(killed) = os.wait(slow) else { return }
+  print(killed)                             // expect: 143
+}

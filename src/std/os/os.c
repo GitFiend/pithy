@@ -4,6 +4,10 @@
 // returns plain data, and reports a failure as an `errno` code.
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 int32_t pithy_os_argc(void) {
@@ -99,4 +103,170 @@ void pithy_os_write_stream(bool to_stderr, const uint8_t *data, size_t size) {
     } else {
         fwrite(data, 1, size, stdout);
     }
+}
+
+// ---- processes and file descriptors ----
+
+static int pithy_os_cloexec(int fd, bool nonblocking) {
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return errno;
+    if (nonblocking) {
+        int flags = fcntl(fd, F_GETFL);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return errno;
+    }
+    return 0;
+}
+
+// Starts a program. `args` holds `argc` arguments, each ending in a zero
+// byte, the first naming the program, which is looked for on `PATH`. It
+// runs in `dir`, or here when `dir` is empty, with standard input from
+// /dev/null and its standard output and error going to pipes. The read ends
+// of those, which do not block, go to `*out` and `*err`. Returns 0, or an
+// `errno` code, including that of a program that could not be started.
+int32_t pithy_os_spawn(const uint8_t *args, size_t len, int32_t argc, const char *dir,
+                       int32_t *pid, int32_t *out, int32_t *err) {
+    char **argv = malloc(((size_t)argc + 1) * sizeof *argv);
+    if (!argv) pithy_out_of_memory();
+    size_t at = 0;
+    for (int32_t i = 0; i < argc; i++) {
+        argv[i] = (char *)args + at;
+        at += strlen(argv[i]) + 1;
+    }
+    (void)len;
+    argv[argc] = NULL;
+    // The child reports a failed `exec` through `report`, which closes
+    // when the `exec` succeeds.
+    int o[2] = {-1, -1}, e[2] = {-1, -1}, report[2] = {-1, -1};
+    int code = 0;
+    if (pipe(o) != 0 || pipe(e) != 0 || pipe(report) != 0) {
+        code = errno;
+        goto fail;
+    }
+    if ((code = pithy_os_cloexec(report[1], false)) != 0) goto fail;
+    fflush(stdout);
+    fflush(stderr);
+    pid_t child = fork();
+    if (child < 0) {
+        code = errno;
+        goto fail;
+    }
+    if (child == 0) {
+        int null = open("/dev/null", O_RDONLY);
+        if (null < 0 || dup2(null, STDIN_FILENO) < 0 || dup2(o[1], STDOUT_FILENO) < 0 ||
+            dup2(e[1], STDERR_FILENO) < 0 || (dir[0] && chdir(dir) != 0)) {
+            int c = errno;
+            (void)!write(report[1], &c, sizeof c);
+            _exit(127);
+        }
+        execvp(argv[0], argv);
+        int c = errno;
+        (void)!write(report[1], &c, sizeof c);
+        _exit(127);
+    }
+    close(o[1]);
+    close(e[1]);
+    close(report[1]);
+    o[1] = e[1] = report[1] = -1;
+    int c = 0;
+    ssize_t r;
+    while ((r = read(report[0], &c, sizeof c)) < 0 && errno == EINTR) {
+    }
+    close(report[0]);
+    report[0] = -1;
+    if (r == (ssize_t)sizeof c) {
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
+        }
+        code = c;
+        goto fail;
+    }
+    if ((code = pithy_os_cloexec(o[0], true)) != 0 || (code = pithy_os_cloexec(e[0], true)) != 0) {
+        kill(child, SIGKILL);
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
+        }
+        goto fail;
+    }
+    free(argv);
+    *pid = child;
+    *out = o[0];
+    *err = e[0];
+    return 0;
+fail:
+    free(argv);
+    for (int i = 0; i < 2; i++) {
+        if (o[i] >= 0) close(o[i]);
+        if (e[i] >= 0) close(e[i]);
+        if (report[i] >= 0) close(report[i]);
+    }
+    return code ? code : EIO;
+}
+
+// Reads up to `cap` bytes. Returns how many, 0 at the end, or minus an
+// `errno` code: -EAGAIN when nothing is waiting.
+int64_t pithy_os_read_fd(int32_t fd, uint8_t *buf, int64_t cap) {
+    for (;;) {
+        ssize_t r = read(fd, buf, (size_t)cap);
+        if (r >= 0) return r;
+        if (errno == EWOULDBLOCK) return -EAGAIN;
+        if (errno != EINTR) return -errno;
+    }
+}
+
+// Writes all `n` bytes, waiting while the descriptor is full. Returns 0, or
+// an `errno` code.
+int32_t pithy_os_write_fd(int32_t fd, const uint8_t *buf, int64_t n) {
+    while (n > 0) {
+        ssize_t r = write(fd, buf, (size_t)n);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                struct pollfd p = {.fd = fd, .events = POLLOUT};
+                poll(&p, 1, -1);
+                continue;
+            }
+            return errno;
+        }
+        buf += r;
+        n -= r;
+    }
+    return 0;
+}
+
+int32_t pithy_os_close(int32_t fd) {
+    return close(fd) == 0 ? 0 : errno;
+}
+
+// Waits for a process to end. Returns its exit status, 128 plus the signal
+// that ended it, or minus an `errno` code.
+int32_t pithy_os_wait(int32_t pid) {
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -errno;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return -EIO;
+}
+
+int32_t pithy_os_kill(int32_t pid) {
+    return kill(pid, SIGTERM) == 0 ? 0 : errno;
+}
+
+// Waits until one of the `n` descriptors in `fds` can be read or has hung
+// up, or until `timeout_ms` passes, or for ever when it is negative. Sets
+// `ready[i]` to whether each is ready. Returns how many are, 0 on a timeout
+// or a signal, or minus an `errno` code.
+int32_t pithy_os_poll(const int32_t *fds, int32_t n, bool *ready, int32_t timeout_ms) {
+    struct pollfd small[16];
+    struct pollfd *p = n <= 16 ? small : malloc((size_t)n * sizeof *p);
+    if (!p) pithy_out_of_memory();
+    for (int32_t i = 0; i < n; i++) {
+        p[i].fd = fds[i];
+        p[i].events = POLLIN;
+        p[i].revents = 0;
+    }
+    int r = poll(p, (nfds_t)n, timeout_ms);
+    int e = errno;
+    for (int32_t i = 0; i < n; i++) ready[i] = r > 0 && (p[i].revents & (POLLIN | POLLHUP | POLLERR)) != 0;
+    if (p != small) free(p);
+    if (r < 0) return e == EINTR ? 0 : -e;
+    return r;
 }
