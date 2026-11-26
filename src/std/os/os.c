@@ -107,6 +107,8 @@ void pithy_os_write_stream(bool to_stderr, const uint8_t *data, size_t size) {
 
 // ---- processes and file descriptors ----
 
+int32_t pithy_os_wait(int32_t pid);
+
 static int pithy_os_cloexec(int fd, bool nonblocking) {
     if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return errno;
     if (nonblocking) {
@@ -197,6 +199,81 @@ fail:
         if (report[i] >= 0) close(report[i]);
     }
     return code ? code : EIO;
+}
+
+// Runs a program as `pithy_os_spawn` starts it, but on this process's
+// standard input, output and error, such as a terminal, and waits for it.
+// Meanwhile this process ignores SIGINT and SIGQUIT, as `system` does, so
+// that Ctrl+C reaches only the program. Sets `*status` to its exit status,
+// or 128 plus the signal that ended it. Returns 0, or an `errno` code.
+int32_t pithy_os_run_attached(const uint8_t *args, size_t len, int32_t argc, const char *dir, int32_t *status) {
+    (void)len;
+    char **argv = malloc(((size_t)argc + 1) * sizeof *argv);
+    if (!argv) pithy_out_of_memory();
+    size_t at = 0;
+    for (int32_t i = 0; i < argc; i++) {
+        argv[i] = (char *)args + at;
+        at += strlen(argv[i]) + 1;
+    }
+    argv[argc] = NULL;
+    int report[2];
+    if (pipe(report) != 0) {
+        int e = errno;
+        free(argv);
+        return e;
+    }
+    int code = pithy_os_cloexec(report[1], false);
+    if (code != 0) {
+        close(report[0]);
+        close(report[1]);
+        free(argv);
+        return code;
+    }
+    struct sigaction ignore = {0}, old_int, old_quit;
+    ignore.sa_handler = SIG_IGN;
+    sigemptyset(&ignore.sa_mask);
+    sigaction(SIGINT, &ignore, &old_int);
+    sigaction(SIGQUIT, &ignore, &old_quit);
+    fflush(stdout);
+    fflush(stderr);
+    pid_t child = fork();
+    if (child == 0) {
+        sigaction(SIGINT, &old_int, NULL);
+        sigaction(SIGQUIT, &old_quit, NULL);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGQUIT, SIG_DFL);
+        if (dir[0] && chdir(dir) != 0) {
+            int c = errno;
+            (void)!write(report[1], &c, sizeof c);
+            _exit(127);
+        }
+        execvp(argv[0], argv);
+        int c = errno;
+        (void)!write(report[1], &c, sizeof c);
+        _exit(127);
+    }
+    close(report[1]);
+    if (child < 0) {
+        code = errno;
+    } else {
+        int c = 0;
+        ssize_t r;
+        while ((r = read(report[0], &c, sizeof c)) < 0 && errno == EINTR) {
+        }
+        int st = pithy_os_wait(child);
+        if (r == (ssize_t)sizeof c) {
+            code = c;
+        } else if (st < 0) {
+            code = -st;
+        } else {
+            *status = st;
+        }
+    }
+    close(report[0]);
+    sigaction(SIGINT, &old_int, NULL);
+    sigaction(SIGQUIT, &old_quit, NULL);
+    free(argv);
+    return code;
 }
 
 // Reads up to `cap` bytes. Returns how many, 0 at the end, or minus an

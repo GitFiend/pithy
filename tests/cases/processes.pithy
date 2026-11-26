@@ -47,4 +47,14 @@ fn main() {
   os.kill(slow)
   let Result.Ok(killed) = os.wait(slow) else { return }
   print(killed)                             // expect: 143
+
+  // A program on this one's standard output, in order with its own.
+  print("before")                           // expect: before
+  let Result.Ok(code) = os.run_attached(["sh", "-c", "echo attached; exit 4"], "") else { return }
+                                            // expect: attached
+  print(code)                               // expect: 4
+  match os.run_attached(["no-such-program-for-pithy"], "") {
+    Result.Ok(_) => print("started")
+    Result.Err(e) => print(e.message)       // expect: No such file or directory
+  }
 }

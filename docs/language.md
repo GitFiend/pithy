@@ -670,6 +670,7 @@ fn main(args: Vec[String]): i32 {
 | `os.write_stderr(text)`, `os.eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
 | `os.run(args, dir): Result[os.Output, os.Error]` | Runs a program and waits for it. `args[0]` names it, looked for on `PATH` unless it has a `/`; `dir` is where it runs, or here when empty. `os.Output` has `status: i32` and the bytes of `stdout` and `stderr` |
 | `os.spawn(args, dir): Result[os.Process, os.Error]` | Starts a program as `run` does, without waiting. Its standard input is /dev/null, and `os.Process` has its `pid` and the file descriptors of pipes from its `stdout` and `stderr`, which do not block. A program that cannot be started is an error here |
+| `os.run_attached(args, dir): Result[i32, os.Error]` | Runs a program as `run` does, but on this program's standard input, output and error, for one that needs the terminal, such as an editor, and gives its exit status. Until it ends, Ctrl+C reaches only that program |
 | `os.wait(p): Result[i32, os.Error]` | Closes the process's pipes, waits for it to end, and gives its exit status, or 128 plus the signal that ended it |
 | `os.kill(p)` | Asks a process to end, with SIGTERM. It still needs a `wait` |
 | `os.read(fd, max): Result[Option[Vec[u8]], os.Error]` | Up to `max` bytes from a file descriptor: `None` at its end, and an empty `Vec` when nothing is waiting on one that does not block |
