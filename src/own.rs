@@ -375,7 +375,7 @@ fn gives(stmts: &[Stmt], id: LocalId) -> bool {
 fn leaves(stmt: &Stmt) -> bool {
   let block = |stmts: &Vec<Stmt>| stmts.last().is_some_and(leaves);
   match &stmt.kind {
-    StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
+    StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue | StmtKind::Unreachable => true,
     StmtKind::If(_, then, els) => block(then) && block(els),
     StmtKind::Block(body) => block(body),
     // Without a default the arms cover every variant.
@@ -563,6 +563,10 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
       *c.entry(*id).or_insert(0) += 1;
       count_operand(op, c);
     }
-    StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::StackCheck => {}
+    StmtKind::Return(None)
+    | StmtKind::Break
+    | StmtKind::Continue
+    | StmtKind::StackCheck
+    | StmtKind::Unreachable => {}
   }
 }

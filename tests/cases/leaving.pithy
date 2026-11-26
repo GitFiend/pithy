@@ -1,0 +1,74 @@
+// A block can leave without `return`, `break` or `continue`: through a call
+// of a function that returns `never`, `assert(false)`, or `while true` with
+// no `break`.
+
+import "os"
+
+// A closure inside a `never` function may still return.
+fn fail(msg: String): never {
+  let quote = fn(s: String): String { return "'" + s + "'" }
+  print("failing: " + quote(msg))
+  os.exit(3)
+}
+
+// Its last line leaves, so it needs no `return`.
+fn name(n: i64): String {
+  if n == 1 {
+    return "one"
+  }
+  assert(false)
+}
+
+fn first(v: Vec[i64]): i64 {
+  let Option.Some(x) = at(v, 0) else { fail("empty") }
+  return x
+}
+
+fn at(v: Vec[i64], i: i64): Option[i64] {
+  if i < v.len {
+    return Option.Some(v[i])
+  }
+  return Option.None
+}
+
+// A branch that never returns gives no value, and needs none.
+fn sign(n: i64): String {
+  let s = if n > 0 {
+    "positive"
+  } else if n < 0 {
+    "negative"
+  } else {
+    fail("zero")
+  }
+  return s
+}
+
+fn parity(n: i64): String {
+  return match n % 2 {
+    0 => "even"
+    1 | -1 => "odd"
+    _ => assert(false)
+  }
+}
+
+// The loop only ends with `return`.
+fn first_square_over(n: i64): i64 {
+  var i: i64 = 0
+  while true {
+    if i * i > n {
+      return i
+    }
+    i += 1
+  }
+}
+
+fn main() {
+  print(name(1))                  // expect: one
+  print(first([7, 8]))            // expect: 7
+  print(sign(-2))                 // expect: negative
+  print(parity(5))                // expect: odd
+  print(first_square_over(10))    // expect: 4
+  sign(0)                         // expect: failing: 'zero'
+  print("not reached")
+}
+// status: 3

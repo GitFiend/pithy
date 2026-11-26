@@ -3,25 +3,6 @@
 
 use super::*;
 
-/// Whether control never reaches the end of the block. With `loop_exits`,
-/// `break` and `continue` count as leaving it.
-pub(super) fn exits(b: &Block, loop_exits: bool) -> bool {
-  match b.stmts.last().map(|s| &s.kind) {
-    Some(StmtKind::Return(_)) => true,
-    Some(StmtKind::Break | StmtKind::Continue) => loop_exits,
-    Some(StmtKind::If {
-      then,
-      els: Some(els),
-      ..
-    }) => exits(then, loop_exits) && exits(els, loop_exits),
-    Some(StmtKind::Match { arms, .. }) => {
-      !arms.is_empty() && arms.iter().all(|a| exits(&a.body, loop_exits))
-    }
-    Some(StmtKind::Unsafe(body)) => exits(body, loop_exits),
-    _ => false,
-  }
-}
-
 /// The last line of a body, when it is an expression: what someone used to
 /// Rust would expect to be its value.
 pub(super) fn tail_expr(b: &Block) -> Option<&Expr> {
@@ -358,6 +339,15 @@ pub(super) struct FnCx<'a> {
   /// value, when it is an expression. A missing `return` is reported
   /// there, instead of the expression as unused.
   pub(super) value_tails: Vec<Span>,
+  /// Whether the function returns `never`. A closure inside it may return.
+  pub(super) never: bool,
+  /// The statements, and expressions that are statements, that leave
+  /// although they are not `return`, `break` or `continue`: calls of
+  /// `never` functions, `assert(false)`, and loops with no way out.
+  pub(super) leaving: HashSet<Span>,
+  /// For each loop around the code being checked, whether a `break` has
+  /// been seen in it.
+  pub(super) breaks: Vec<bool>,
 }
 
 pub(super) fn bad() -> (Operand, Ty) {
@@ -399,6 +389,37 @@ impl<'a> FnCx<'a> {
       into_shared: false,
       unsafe_depth: 0,
       value_tails: Vec::new(),
+      never: false,
+      leaving: HashSet::new(),
+      breaks: Vec::new(),
+    }
+  }
+
+  /// Whether control never reaches the end of the block. With `loop_exits`,
+  /// `break` and `continue` count as leaving it. The block has been checked.
+  /// Any line that leaves counts, not just the last: lines after it are
+  /// reported as never running, and not again as a missing `return`.
+  pub(super) fn exits(&self, b: &Block, loop_exits: bool) -> bool {
+    b.stmts.iter().any(|s| self.stmt_exits(s, loop_exits))
+  }
+
+  /// Whether control never reaches the statement after this checked one.
+  pub(super) fn stmt_exits(&self, s: &Stmt, loop_exits: bool) -> bool {
+    match &s.kind {
+      StmtKind::Return(_) => true,
+      StmtKind::Break | StmtKind::Continue => loop_exits,
+      StmtKind::If {
+        then,
+        els: Some(els),
+        ..
+      } => self.exits(then, loop_exits) && self.exits(els, loop_exits),
+      StmtKind::Match { arms, .. } => {
+        !arms.is_empty() && arms.iter().all(|a| self.exits(&a.body, loop_exits))
+      }
+      StmtKind::Unsafe(body) => self.exits(body, loop_exits),
+      StmtKind::Expr(e) => self.leaving.contains(&e.span),
+      StmtKind::While { .. } => self.leaving.contains(&s.span),
+      _ => false,
     }
   }
 

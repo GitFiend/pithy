@@ -169,8 +169,8 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 - The arms are tried in order, and the first that matches is taken. Together they must cover every value, which the compiler checks, naming a value they miss, such as `` `Option.Some(false)` ``. An arm with a guard counts as covering nothing. An arm, or one side of a `|`, that can match nothing the arms before it do not is an error.
 - The names a `match` binds are read-only copies, and an arm that binds one cannot change the matched value, or anything it is part of. An arm that binds none can: `match g.phase { Phase.Title => start(mut g) ... }` is allowed.
 - `match mut` makes each name the value itself, so assigning to it changes the matched value, which must be reachable from a `var` or a `mut` parameter. An arm that names a value cannot use the matched value in any other way. An arm that names none can, for example to assign a different variant.
-- `let Pattern = value else { ... }` binds the names in the pattern when the value matches it, such as `let Option.Some(Token.Name(name)) = t else { return }`. Otherwise it runs the `else` block, which must end with `return`, `break` or `continue`. With `var` the bindings are mutable. There is no `if let` or `while let`: `let ... else`, or a `match` with a `_ => {}` arm, does the same.
-- An `if` with an `else`, and a `match`, can be used as a value. The last line of the branch that runs is the value, and a branch can instead leave with `return`, `break` or `continue`:
+- `let Pattern = value else { ... }` binds the names in the pattern when the value matches it, such as `let Option.Some(Token.Name(name)) = t else { return }`. Otherwise it runs the `else` block, which must [leave](#leaving). With `var` the bindings are mutable. There is no `if let` or `while let`: `let ... else`, or a `match` with a `_ => {}` arm, does the same.
+- An `if` with an `else`, and a `match`, can be used as a value. The last line of the branch that runs is the value, and a branch can instead [leave](#leaving):
 
   ```
   let label = if n < 10 { "small" } else { "large" }
@@ -186,6 +186,42 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
 - `for key, value of map` goes through a `Map`; see [Map](#map).
 - `break` and `continue` work in `while` and `for`.
+
+### Leaving
+
+A line *leaves* when control never goes on to the line after it:
+
+- `return`, and `break` or `continue` inside a loop;
+- a call of a function whose return type is `never`, such as `os.exit`;
+- `assert(false)`, which always traps;
+- `while true` with no `break` in its body;
+- an `if` with an `else`, or a `match`, whose every branch leaves.
+
+A function that returns a value needs no `return` after a line that leaves, and a branch that leaves gives no value:
+
+```
+fn fail(msg: String): never {
+  os.eprint(msg)
+  os.exit(1)
+}
+
+fn first(v: Vec[i64]): i64 {
+  let Option.Some(x) = at(v, 0) else { fail("empty") }
+  return x
+}
+
+fn parity(n: i64): String {
+  return match n % 2 {
+    0 => "even"
+    1 | -1 => "odd"
+    _ => assert(false)
+  }
+}
+```
+
+- A line after one that leaves can never run, and is an error.
+- `never` is written only as the return type of a named function. Such a function cannot `return`, and its body must leave before its end, by calling another `never` function or with a loop that has no way out. A closure in it may return. A value cannot have the type `never`, and neither can a function type, a parameter or a field.
+- Only `assert(false)` itself leaves, written with the literal `false`: a condition that is false whenever it runs does not count.
 
 ## Vec
 
@@ -657,7 +693,7 @@ fn main(args: Vec[String]): i32 {
 | --- | --- |
 | `os.args(): Vec[String]` | The command-line arguments, as `main` gets them |
 | `os.env(name): Option[String]` | An environment variable, or `None` when it is not set |
-| `os.exit(status: i32)` | Ends the program at once. Standard output is flushed, but no value is released and no `drop` runs |
+| `os.exit(status: i32): never` | Ends the program at once. Standard output is flushed, but no value is released and no `drop` runs |
 | `os.read_file(path): Result[String, os.Error]` | A file's contents as text. Bytes that are not UTF-8 are an error |
 | `os.read_bytes(path): Result[Vec[u8], os.Error]` | A file's contents as bytes |
 | `os.write_file(path, text): Result[(), os.Error]` | Replaces a file's contents, creating it if needed |

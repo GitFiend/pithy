@@ -17,6 +17,7 @@ pub(super) struct Enclosing {
   pub(super) captures: Vec<(LocalId, LocalId)>,
   pub(super) infer_ret: bool,
   pub(super) boxed: bool,
+  pub(super) never: bool,
 }
 
 impl<'a> FnCx<'a> {
@@ -35,6 +36,7 @@ impl<'a> FnCx<'a> {
     swap(&mut self.captures, &mut f.captures);
     swap(&mut self.infer_ret, &mut f.infer_ret);
     swap(&mut self.boxed, &mut f.boxed);
+    swap(&mut self.never, &mut f.never);
   }
 
   /// The local of the current function that stands for local `outer` of the
@@ -177,6 +179,7 @@ impl<'a> FnCx<'a> {
       captures: take(&mut self.captures),
       infer_ret: replace(&mut self.infer_ret, known.is_none()),
       boxed: replace(&mut self.boxed, boxed),
+      never: replace(&mut self.never, false),
     };
     self.enclosing.push(outer);
     for (p, (ty, is_mut)) in params.iter().zip(&sig) {
@@ -215,7 +218,7 @@ impl<'a> FnCx<'a> {
         );
       }
     }
-    if self.ret != Ty::Unit && self.ret != Ty::Error && !exits(body, false) {
+    if self.ret != Ty::Unit && self.ret != Ty::Error && !self.exits(body, false) {
       let msg = format!(
         "this closure must return a value of type `{}` on every path",
         self.name(&self.ret)

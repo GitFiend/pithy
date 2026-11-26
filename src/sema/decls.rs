@@ -368,6 +368,12 @@ pub(super) fn resolve_type(
           "`cstr` can only be the type of an `extern fn` parameter; elsewhere, text is a `String`",
         ));
         return Ty::Error;
+      } else if id.name == "never" {
+        diags.push(Diag::new(
+          id.span,
+          "`never` can only be the return type of a named function, one that does not return",
+        ));
+        return Ty::Error;
       } else if id.name == "Map" {
         let ty = match &args[..] {
           [key, value] => Ty::Map(Rc::new(key.clone()), Rc::new(value.clone())),

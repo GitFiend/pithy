@@ -1977,6 +1977,7 @@ static {n} {cstr}({n} s, int line) {{
       StmtKind::StackCheck => {
         self.line(indent, &format!("PITHY_STACK_CHECK({});", s.line));
       }
+      StmtKind::Unreachable => self.line(indent, "__builtin_unreachable();"),
       StmtKind::GlobalInit(id, value) => {
         let text = format!("{}.value = {};", self.global_names[*id], operand(f, value));
         self.line(indent, &text);

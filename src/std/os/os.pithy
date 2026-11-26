@@ -39,7 +39,7 @@ pub fn env(name: String): Option[String] {
 
 // Ends the program at once with an exit status. Standard output is flushed,
 // but values are not released, so no `drop` runs.
-pub extern fn exit(status: i32)
+pub extern fn exit(status: i32): never
 
 // ---- files ----
 

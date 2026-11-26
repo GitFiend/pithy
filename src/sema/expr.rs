@@ -659,6 +659,11 @@ impl<'a> FnCx<'a> {
     let (op, ty) = self.expr(&arg.expr, Some(&Ty::Bool), out);
     self.expect(&ty, &Ty::Bool, arg.expr.span);
     self.fail_unless(op, Vec::new(), false, None, span, out);
+    // `assert(false)` always traps, so it leaves like `return`.
+    if matches!(arg.expr.kind, ExprKind::Bool(false)) {
+      self.leaving.insert(span);
+      self.push(out, span, ir::StmtKind::Unreachable);
+    }
     (Operand::Bool(false), Ty::Unit)
   }
 

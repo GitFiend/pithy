@@ -203,6 +203,8 @@ struct Globals<'a> {
   boxing_fns: HashSet<ir::FuncId>,
   /// The functions declared `unsafe fn`, which only `unsafe` code calls.
   unsafe_fns: HashSet<ir::FuncId>,
+  /// The functions whose return type is `never`: a call of one leaves.
+  never_fns: HashSet<ir::FuncId>,
   /// `offset` and `copy_to_vec`, which count in elements, so the size of
   /// the element must be known.
   sized_ptr_fns: HashSet<ir::FuncId>,
@@ -474,6 +476,7 @@ pub fn check<'a>(
     consts: RefCell::new(Vec::new()),
     boxing_fns: HashSet::new(),
     unsafe_fns: HashSet::new(),
+    never_fns: HashSet::new(),
     sized_ptr_fns: HashSet::new(),
     ptr_builtins: HashSet::new(),
     extern_fns: HashSet::new(),
@@ -844,10 +847,14 @@ pub fn check<'a>(
         is_mut: p.is_mut,
       })
       .collect();
-    let ret = f
-      .ret
-      .as_ref()
-      .map_or(Ty::Unit, |t| resolve_type(&g, &type_params, t, &mut diags));
+    // `never` is a return type only: the function does not return.
+    let never =
+      matches!(&f.ret, Some(TypeExpr::Name(id, args)) if id.name == "never" && args.is_empty());
+    let ret = match &f.ret {
+      _ if never => Ty::Unit,
+      None => Ty::Unit,
+      Some(t) => resolve_type(&g, &type_params, t, &mut diags),
+    };
 
     // Type arguments are never written at a call, so each type parameter
     // must be in a type that the call has.
@@ -997,6 +1004,9 @@ pub fn check<'a>(
     if f.is_unsafe {
       g.unsafe_fns.insert(g.sigs.len());
     }
+    if never {
+      g.never_fns.insert(g.sigs.len());
+    }
     if f.extern_sym.is_some() {
       g.extern_fns.insert(g.sigs.len());
     }
@@ -1043,6 +1053,7 @@ pub fn check<'a>(
       }
     }
     if let Some(texpr) = &f.ret
+      && !g.never_fns.contains(&(first_user + i))
       && let Some(why) = not_plain(&g.tt, &sig.ret, "returned from")
     {
       diags.push(Diag::new(texpr.span(), why));
@@ -1368,8 +1379,16 @@ fn check_func(
   if let Some(t) = tail {
     cx.value_tails.push(t.span);
   }
+  cx.never = g.never_fns.contains(&id);
   cx.block(block, &mut body);
-  if gives && !exits(block, false) {
+  if cx.never && !cx.exits(block, false) {
+    let msg = format!(
+      "function `{}` returns `never`, so it must not reach the end of its body; end it with a call of another `never` function, such as `os.exit`, or a loop with no way out",
+      f.name.name
+    );
+    cx.err(f.name.span, msg);
+  }
+  if gives && !cx.exits(block, false) {
     let msg = format!(
       "function `{}` must return a value of type `{}` on every path",
       f.name.name,

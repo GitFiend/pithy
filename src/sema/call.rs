@@ -496,6 +496,7 @@ impl<'a> FnCx<'a> {
       self.locals[handle].guard = true;
       self.push(out, arg_span, ir::StmtKind::Lock(handle));
     }
+    let never = matches!(target, Callee::User(fid) if g.never_fns.contains(&fid));
     let rv = match target {
       Callee::User(fid) => {
         if g.unsafe_fns.contains(&fid) {
@@ -544,6 +545,10 @@ impl<'a> FnCx<'a> {
     };
     if ret == Ty::Unit {
       self.push(out, span, ir::StmtKind::Eval(rv));
+      if never {
+        self.leaving.insert(span);
+        self.push(out, span, ir::StmtKind::Unreachable);
+      }
       (Operand::Bool(false), Ty::Unit)
     } else {
       (self.temp(out, ret.clone(), rv, span), ret)

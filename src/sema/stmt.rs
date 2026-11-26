@@ -14,10 +14,27 @@ pub(super) struct ValueTarget {
 impl<'a> FnCx<'a> {
   pub(super) fn block(&mut self, b: &Block, out: &mut Vec<ir::Stmt>) {
     self.scopes.push(HashMap::new());
-    for s in &b.stmts {
-      self.stmt(s, out);
-    }
+    self.stmts(&b.stmts, out);
     self.scopes.pop();
+  }
+
+  /// Checks statements in order. A statement after one that always leaves
+  /// can never run, which is an error, since it is surely a mistake.
+  pub(super) fn stmts(&mut self, stmts: &[Stmt], out: &mut Vec<ir::Stmt>) {
+    let mut reported = false;
+    for (i, s) in stmts.iter().enumerate() {
+      self.stmt(s, out);
+      if !reported
+        && let Some(next) = stmts.get(i + 1)
+        && self.stmt_exits(s, self.loop_depth > 0)
+      {
+        self.err(
+          next.span,
+          "this line can never run, because the one before it always leaves",
+        );
+        reported = true;
+      }
+    }
   }
 
   pub(super) fn stmt(&mut self, s: &Stmt, out: &mut Vec<ir::Stmt>) {
@@ -104,9 +121,16 @@ impl<'a> FnCx<'a> {
           ir::StmtKind::If(c, Vec::new(), stop),
         );
         self.loop_depth += 1;
+        self.breaks.push(false);
         self.block(body, &mut body_ir);
+        let broke = self.breaks.pop() == Some(true);
         self.loop_depth -= 1;
         self.push(out, s.span, ir::StmtKind::Loop(body_ir));
+        // `while true` with no `break` only ends by leaving the function.
+        if matches!(cond.kind, ExprKind::Bool(true)) && !broke {
+          self.leaving.insert(s.span);
+          self.push(out, s.span, ir::StmtKind::Unreachable);
+        }
       }
       StmtKind::For {
         var,
@@ -132,7 +156,9 @@ impl<'a> FnCx<'a> {
         let id = self.declare(var, ty, VarKind::LoopVar);
         let mut body_ir = Vec::new();
         self.loop_depth += 1;
+        self.breaks.push(false);
         self.block(body, &mut body_ir);
+        self.breaks.pop();
         self.loop_depth -= 1;
         self.scopes.pop();
         let kind = ir::StmtKind::ForRange {
@@ -162,6 +188,13 @@ impl<'a> FnCx<'a> {
         arms,
       } => self.match_stmt(scrutinee, *is_mut, arms, None, s.span, out),
       StmtKind::Return(value) => {
+        if self.never && self.enclosing.is_empty() {
+          let msg = format!(
+            "function `{}` returns `never`, so it cannot `return`",
+            self.fn_name
+          );
+          self.err(s.span, msg);
+        }
         let ret = self.ret.clone();
         let op = match value {
           // The first `return` of a closure with no stated return
@@ -211,6 +244,8 @@ impl<'a> FnCx<'a> {
         if self.loop_depth == 0 {
           let word = if is_break { "break" } else { "continue" };
           self.err(s.span, format!("`{word}` outside of a loop"));
+        } else if is_break && let Some(b) = self.breaks.last_mut() {
+          *b = true;
         }
         let kind = if is_break {
           ir::StmtKind::Break
@@ -298,7 +333,9 @@ impl<'a> FnCx<'a> {
       );
     }
     self.loop_depth += 1;
+    self.breaks.push(false);
     self.block(body, &mut body_ir);
+    self.breaks.pop();
     self.loop_depth -= 1;
     self.scopes.pop();
 
@@ -403,7 +440,9 @@ impl<'a> FnCx<'a> {
       );
     }
     self.loop_depth += 1;
+    self.breaks.push(false);
     self.block(body, &mut body_ir);
+    self.breaks.pop();
     self.loop_depth -= 1;
     self.scopes.pop();
 
@@ -541,10 +580,10 @@ impl<'a> FnCx<'a> {
     let (op, ty) = self.expr(init, None, out);
     let mut else_ir = Vec::new();
     self.block(else_block, &mut else_ir);
-    if !exits(else_block, true) {
+    if !self.exits(else_block, true) {
       self.err(
         else_block.span,
-        "the `else` block of a pattern binding must end with `return`, `break` or `continue`",
+        "the `else` block of a pattern binding must leave: end it with `return`, `break`, `continue`, or a call of a `never` function",
       );
     }
     let kind = if mutable { VarKind::Var } else { VarKind::Let };
@@ -642,8 +681,14 @@ impl<'a> FnCx<'a> {
       self.scopes.pop();
       return;
     };
-    for s in rest {
-      self.stmt(s, out);
+    self.stmts(rest, out);
+    if let Some(prev) = rest.last()
+      && self.stmt_exits(prev, self.loop_depth > 0)
+    {
+      self.err(
+        last.span,
+        "this line can never run, because the one before it always leaves",
+      );
     }
     let hint = target
       .result
@@ -651,7 +696,11 @@ impl<'a> FnCx<'a> {
       .map(|(_, ty)| ty.clone())
       .or_else(|| target.hint.clone());
     let given = match &last.kind {
-      StmtKind::Expr(e) => Some(self.expr(e, hint.as_ref(), out)),
+      StmtKind::Expr(e) => {
+        let given = self.expr(e, hint.as_ref(), out);
+        // A call that never returns gives no value, and needs none.
+        (!self.leaving.contains(&e.span)).then_some(given)
+      }
       StmtKind::If {
         cond,
         then,
@@ -680,7 +729,7 @@ impl<'a> FnCx<'a> {
         self.stmt(last, out);
         self.err(
                     last.span,
-                    "the last line of a branch that gives a value must be the value, or leave with `return`, `break` or `continue`",
+                    "the last line of a branch that gives a value must be the value, or leave with `return`, `break`, `continue`, or a call of a `never` function",
                 );
         None
       }

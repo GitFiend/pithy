@@ -172,6 +172,9 @@ pub enum StmtKind {
   /// Traps if the stack is close to running out. Each function starts with
   /// one, so recursion that goes too deep traps instead of crashing.
   StackCheck,
+  /// Control never gets here: it follows a call of a `never` function,
+  /// `assert(false)`, or a loop with no way out.
+  Unreachable,
   /// Gives a global its first value. Nothing is released: it had none.
   GlobalInit(GlobalId, Operand),
   /// Added by the ownership pass: one more owner of the local's heap data.

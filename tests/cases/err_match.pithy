@@ -19,7 +19,7 @@ fn main() {
     _ => {}
     Shape.Empty => {}           // error: this arm is unreachable: it follows a `_` arm
   }
-  let Shape.Circle(r) = s else {  // error: must end with `return`, `break` or `continue`
+  let Shape.Circle(r) = s else {  // error: the `else` block of a pattern binding must leave
     print(0)
   }
   print(r)
