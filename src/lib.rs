@@ -98,8 +98,9 @@ pub struct Package {
 }
 
 impl Package {
-  fn read(path: String, dir: &Path) -> Result<Package, String> {
-    let files = read_dir_or_file(dir)?;
+  /// Reads the package in `dir`, with its test files when `tests` is set.
+  fn read(path: String, dir: &Path, tests: bool) -> Result<Package, String> {
+    let files = read_dir_or_file(dir, tests)?;
     let links = files.iter().flat_map(|f| header_of(f).1).collect();
     Ok(Package {
       path,
@@ -116,6 +117,28 @@ impl Package {
 /// names the program in a trap that has no line. On failure, returns the
 /// rendered diagnostics.
 pub fn compile(program: &str, packages: &[Package]) -> Result<String, String> {
+  compile_with(program, packages, false)
+}
+
+/// Compiles a program for `pithy test`: it runs the `@test` functions of
+/// `packages[0]`, which `load_tests` read with its test files, instead of
+/// `main`.
+pub fn compile_tests(program: &str, packages: &[Package]) -> Result<String, String> {
+  compile_with(program, packages, true)
+}
+
+/// Whether a file is a test file, which only `pithy test` compiles.
+pub fn is_test_file(path: &Path) -> bool {
+  path
+    .file_name()
+    .and_then(|n| n.to_str())
+    .is_some_and(|n| n.ends_with(TEST_SUFFIX))
+}
+
+/// The end of the name of a test file.
+pub const TEST_SUFFIX: &str = "_test.pithy";
+
+fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<String, String> {
   let mut sm = diag::SourceMap::new();
   let render = |sm: &diag::SourceMap, diags: Vec<diag::Diag>| {
     diags.iter().map(|d| sm.render(d)).collect::<String>()
@@ -128,6 +151,7 @@ pub fn compile(program: &str, packages: &[Package]) -> Result<String, String> {
     paths: vec![String::new()],
     std_base,
     files: Vec::new(),
+    test_mode,
   };
   for path in packages
     .iter()
@@ -192,6 +216,19 @@ pub fn compile(program: &str, packages: &[Package]) -> Result<String, String> {
     };
     assert!(!is_std || file_diags.is_empty(), "{name} parses");
     diags.extend(file_diags);
+    // Tests are kept apart from the code they test, which is built without them.
+    if !is_std && !name.ends_with(TEST_SUFFIX) {
+      for item in &module.items {
+        if let ast::Item::Func(f) = item
+          && let Some(at) = f.test
+        {
+          diags.push(diag::Diag::new(
+            at,
+            format!("a `@test` function goes in a file whose name ends in `{TEST_SUFFIX}`, which only `pithy test` compiles"),
+          ));
+        }
+      }
+    }
     for item in &module.items {
       let ast::Item::Import(import) = item else {
         continue;
@@ -254,6 +291,16 @@ pub const MOD_FILE: &str = "pithy.mod";
 /// line makes `game/geom` the directory `geom` next to it. Packages may
 /// import each other in a cycle.
 pub fn load(input: &Path) -> Result<Vec<Package>, String> {
+  load_with(input, false)
+}
+
+/// Reads a program as `load` does, for `pithy test`: the package `input`
+/// names also gets its test files. The packages it imports do not.
+pub fn load_tests(input: &Path) -> Result<Vec<Package>, String> {
+  load_with(input, true)
+}
+
+fn load_with(input: &Path, tests: bool) -> Result<Vec<Package>, String> {
   let dir = dir_of(input);
   let root = find_module(&dir)?;
   if let Some((_, module)) = &root
@@ -263,7 +310,7 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
       "the module `{module}` has the name of a package of the standard library; choose another in {MOD_FILE}"
     ));
   }
-  let mut packages = vec![Package::read(import_path(&root, input), input)?];
+  let mut packages = vec![Package::read(import_path(&root, input), input, tests)?];
   let mut next = 0;
   while next < packages.len() {
     let imports: Vec<(String, String)> = packages[next]
@@ -304,7 +351,7 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
           pkg_dir.display()
         ));
       }
-      packages.push(Package::read(path.clone(), &pkg_dir)?);
+      packages.push(Package::read(path.clone(), &pkg_dir, false)?);
     }
     next += 1;
   }
@@ -315,7 +362,7 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
 /// the packages it imports.
 fn load_one(input: &Path) -> Result<Package, String> {
   let root = find_module(&dir_of(input))?;
-  Package::read(import_path(&root, input), input)
+  Package::read(import_path(&root, input), input, false)
 }
 
 /// The directory of a program given as a file or a directory.
@@ -446,8 +493,10 @@ fn c_files_of(input: &Path) -> Result<Vec<PathBuf>, String> {
   Ok(paths)
 }
 
-/// One file, or every `.pithy` file of a directory in name order.
-fn read_dir_or_file(input: &Path) -> Result<Vec<Source>, String> {
+/// One file, or every `.pithy` file of a directory in name order, leaving
+/// out its test files unless `tests` is set. A file named alone is read
+/// whatever its name.
+fn read_dir_or_file(input: &Path, tests: bool) -> Result<Vec<Source>, String> {
   let read = |path: &Path| {
     fs::read_to_string(path)
       .map(|text| Source {
@@ -463,6 +512,7 @@ fn read_dir_or_file(input: &Path) -> Result<Vec<Source>, String> {
   let mut paths: Vec<PathBuf> = entries
     .filter_map(|e| e.ok().map(|e| e.path()))
     .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "pithy"))
+    .filter(|p| tests || !is_test_file(p))
     .collect();
   if paths.is_empty() {
     return Err(format!("{} has no .pithy files", input.display()));

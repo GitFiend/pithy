@@ -1,0 +1,14 @@
+// A type with `str` is shown as its `str` gives it.
+
+struct Point { x: i64, y: i64 }
+
+fn str(p: Point): String {
+  return "(" + p.x.str() + ", " + p.y.str() + ")"
+}
+
+fn main() {
+  assert_eq(Point { x: 1, y: 2 }, Point { x: 1, y: 3 })   // trap: assertion failed: the values differ at
+}
+
+// stderr:   left:  (1, 2)
+// stderr:   right: (1, 3)

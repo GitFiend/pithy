@@ -1,0 +1,3 @@
+fn main() {
+  let s = "caf\xe9"      // error: `\xe9` is not ASCII; `\x` goes up to `\x7f`, so that text stays UTF-8
+}

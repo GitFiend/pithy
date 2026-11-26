@@ -338,6 +338,13 @@ fn lex_string(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
           Some((_, '0')) => '\0',
           Some((_, '\\')) => '\\',
           Some((_, '"')) => '"',
+          Some((_, 'x')) => {
+            let hex = src.get(at + 2..at + 4).unwrap_or("");
+            let byte = hex_escape(hex).map_err(|msg| (at, 2 + hex.len(), msg))?;
+            chars.next();
+            chars.next();
+            byte as char
+          }
           Some((_, '\n')) | None => break,
           Some((_, other)) => {
             let msg = format!("unknown escape `\\{other}` in a string");
@@ -368,6 +375,11 @@ fn lex_char(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
         Some('0') => b'\0',
         Some('\\') => b'\\',
         Some('\'') => b'\'',
+        Some('x') => {
+          let hex = rest.get(2..4).unwrap_or("");
+          let byte = hex_escape(hex).map_err(|msg| (start + 1, 2 + hex.len(), msg))?;
+          return close_char(rest, start, i, byte, 4);
+        }
         Some(other) if other != '\n' => {
           let msg = format!("unknown escape `\\{other}` in a character");
           return Err((start + 1, 1 + other.len_utf8(), msg));
@@ -392,6 +404,17 @@ fn lex_char(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
     }
     _ => return Err((start, 1, "this character has no closing `'`".to_string())),
   };
+  close_char(rest, start, i, value, len)
+}
+
+/// Ends a character literal whose value took `len` bytes after the quote.
+fn close_char(
+  rest: &str,
+  start: usize,
+  i: &mut usize,
+  value: u8,
+  len: usize,
+) -> Result<Tok, (usize, usize, String)> {
   if rest[len..].starts_with('\'') {
     *i = start + 1 + len + 1;
     Ok(Tok::Char(value))
@@ -402,6 +425,21 @@ fn lex_char(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
       "this character has no closing `'`, or holds more than one character".to_string(),
     ))
   }
+}
+
+/// The byte a `\x` escape gives from its two hex digits. Only ASCII is
+/// allowed, so that a string stays UTF-8.
+fn hex_escape(hex: &str) -> Result<u8, String> {
+  if hex.len() != 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    return Err("`\\x` takes two hex digits, as in `\\x1b`".to_string());
+  }
+  let byte = u8::from_str_radix(hex, 16).unwrap();
+  if byte > 0x7F {
+    return Err(format!(
+      "`\\x{hex}` is not ASCII; `\\x` goes up to `\\x7f`, so that text stays UTF-8"
+    ));
+  }
+  Ok(byte)
 }
 
 fn lex_number(src: &str, i: &mut usize) -> Result<Tok, String> {

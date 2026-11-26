@@ -1,0 +1,11 @@
+// A project for tests/test_cmd.rs, which runs `pithy test` on it.
+
+import "testing/calc"
+
+fn main() {
+  print(calc.triple(2))
+}
+
+fn twice(n: i64): i64 {
+  return n * 2
+}

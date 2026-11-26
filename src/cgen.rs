@@ -185,24 +185,52 @@ pub fn emit(
     g.block(f, &f.body, 1);
     g.out.push_str("}\n");
   }
-  let main = &g.fn_names[program.main];
   let mut text = "\nint main(int argc, char **argv) {\n    pithy_argc = argc;\n    pithy_argv = argv;\n    pithy_stack_init();\n".to_string();
   if let Some(init) = program.init {
     writeln!(text, "    {}();", g.fn_names[init]).unwrap();
   }
-  let returns = program.funcs[program.main].ret != Ty::Unit;
-  let status = if returns { "int32_t status = " } else { "" };
-  match program.args_fn {
-    Some(args_fn) => {
-      let ty = &program.funcs[args_fn].ret;
-      let c_ty = g.c_type(ty);
-      let args = &g.fn_names[args_fn];
-      writeln!(text, "    {c_ty} args = {args}();").unwrap();
-      writeln!(text, "    {status}{main}(args);").unwrap();
-      writeln!(text, "    {}", g.count_call("release", ty, "args")).unwrap();
+  let returns = match (&program.tests, program.main) {
+    (Some(tests), _) => {
+      // Each table ends in a NULL, so that neither is empty.
+      g.out.push_str(TEST_RUNNER);
+      g.out
+        .push_str("\nstatic const char *const pithy_test_names[] = {");
+      for (name, _) in tests {
+        write!(g.out, "\"{name}\", ").unwrap();
+      }
+      g.out
+        .push_str("NULL};\nstatic void (*const pithy_tests[])(void) = {");
+      for (_, id) in tests {
+        write!(g.out, "{}, ", g.fn_names[*id]).unwrap();
+      }
+      g.out.push_str("NULL};\n");
+      writeln!(
+        text,
+        "    int32_t status = pithy_run_tests({}, pithy_test_names, pithy_tests, argc > 1 ? argv[1] : NULL);",
+        tests.len()
+      )
+      .unwrap();
+      true
     }
-    None => writeln!(text, "    {status}{main}();").unwrap(),
-  }
+    (None, Some(main_id)) => {
+      let main = &g.fn_names[main_id];
+      let returns = program.funcs[main_id].ret != Ty::Unit;
+      let status = if returns { "int32_t status = " } else { "" };
+      match program.args_fn {
+        Some(args_fn) => {
+          let ty = &program.funcs[args_fn].ret;
+          let c_ty = g.c_type(ty);
+          let args = &g.fn_names[args_fn];
+          writeln!(text, "    {c_ty} args = {args}();").unwrap();
+          writeln!(text, "    {status}{main}(args);").unwrap();
+          writeln!(text, "    {}", g.count_call("release", ty, "args")).unwrap();
+        }
+        None => writeln!(text, "    {status}{main}();").unwrap(),
+      }
+      returns
+    }
+    (None, None) => unreachable!("only a program for `pithy test` has no `main`"),
+  };
   // Globals give up their values in the reverse of the order they got them.
   for (global, name) in program.globals.iter().zip(&g.global_names).rev() {
     let release = g.count_call("release", &global.ty, &format!("{name}.value"));
@@ -218,6 +246,87 @@ pub fn emit(
   g.out.push_str(&text);
   g.out
 }
+
+/// The C that runs the tests of a program built for `pithy test`. Each test
+/// runs in a process of its own, so that a trap, an assertion that fails
+/// included, ends only that test. Its output is shown only if it fails.
+const TEST_RUNNER: &str = r#"
+#include <errno.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int32_t pithy_run_tests(int n, const char *const *names, void (*const *tests)(void), const char *filter) {
+    int passed = 0, failed = 0, skipped = 0;
+    for (int i = 0; i < n; i++) {
+        if (filter && !strstr(names[i], filter)) {
+            skipped++;
+            continue;
+        }
+        fflush(stdout);
+        fflush(stderr);
+        int fds[2];
+        if (pipe(fds) != 0) {
+            perror("pithy test: pipe");
+            return 2;
+        }
+        pid_t pid = fork();
+        if (pid < 0) {
+            perror("pithy test: fork");
+            return 2;
+        }
+        if (pid == 0) {
+            close(fds[0]);
+            dup2(fds[1], STDOUT_FILENO);
+            dup2(fds[1], STDERR_FILENO);
+            close(fds[1]);
+            tests[i]();
+            fflush(stdout);
+            _Exit(0);
+        }
+        close(fds[1]);
+        size_t len = 0, cap = 4096;
+        char *buf = malloc(cap);
+        if (!buf) pithy_out_of_memory();
+        for (;;) {
+            if (len == cap) {
+                cap *= 2;
+                char *bigger = realloc(buf, cap);
+                if (!bigger) pithy_out_of_memory();
+                buf = bigger;
+            }
+            ssize_t r = read(fds[0], buf + len, cap - len);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) break;
+            len += (size_t)r;
+        }
+        close(fds[0]);
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+            passed++;
+            printf("ok    %s\n", names[i]);
+        } else {
+            failed++;
+            printf("FAIL  %s\n", names[i]);
+            // The output, indented, with a line break at its end.
+            bool line_start = true;
+            for (size_t k = 0; k < len; k++) {
+                if (line_start) fputs("      ", stdout);
+                putchar(buf[k]);
+                line_start = buf[k] == '\n';
+            }
+            if (!line_start) putchar('\n');
+            if (WIFSIGNALED(status)) printf("      killed by signal %d\n", WTERMSIG(status));
+        }
+        free(buf);
+    }
+    printf("%d passed, %d failed", passed, failed);
+    if (skipped) printf(", %d left out by the filter", skipped);
+    printf("\n");
+    return failed ? 1 : 0;
+}
+"#;
 
 struct Gen<'a> {
   p: &'a Program,
@@ -1970,6 +2079,28 @@ static {n} {cstr}({n} s, int line) {{
       StmtKind::Return(None) => self.line(indent, "return;"),
       StmtKind::Return(Some(value)) => {
         let text = format!("return {};", operand(f, value));
+        self.line(indent, &text);
+      }
+      StmtKind::AssertFail {
+        differ,
+        shown: None,
+      } => {
+        let what = if *differ {
+          "assertion failed: the values differ"
+        } else {
+          "assertion failed"
+        };
+        self.line(indent, &format!("pithy_trap(\"{what}\", {});", s.line));
+      }
+      StmtKind::AssertFail {
+        shown: Some((l, r, quote)),
+        ..
+      } => {
+        let (l, r) = (operand(f, l), operand(f, r));
+        let text = format!(
+          "pithy_assert_eq_fail({l} ? {l}->data : NULL, {l} ? {l}->len : 0, {r} ? {r}->data : NULL, {r} ? {r}->len : 0, {quote}, {});",
+          s.line
+        );
         self.line(indent, &text);
       }
       StmtKind::Print(value, ty) => {

@@ -4,7 +4,7 @@ Pithy is a small systems language that compiles to C. Every type is a value, par
 
 This is the guide to the language. `pithy doc language` prints it, followed by a tour of the language in one program. The declarations of the standard library are printed by `pithy doc prelude`, `pithy doc vec` and so on; `pithy doc` lists them. Where they differ from this guide, they are right.
 
-`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, and `pithy fmt` formats the source; `pithy --help` lists the options.
+`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, `pithy test` runs [tests](#tests), and `pithy fmt` formats the source; `pithy --help` lists the options.
 
 ## Declarations
 
@@ -119,7 +119,7 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 - Precedence is as in Go, from tightest: `*` `/` `%` `*%` `&` `<<` `>>`, then `+` `-` `+%` `-%` `\|` `^`, then comparisons, then `&&`, then `\|\|`. So `flags & MASK == 0` needs no parentheses.
 - Each has an assignment form, such as `+=`, `+%=`, `\|=` and `>>=`.
 - Integers can be written in decimal, hexadecimal (`0xFF`) or binary (`0b1010`), with `_` between digits.
-- A character literal such as `'a'` is one ASCII byte, written as an integer literal: it takes the integer type its context requires, and is a `u8` otherwise, so `b == ' '` works on the bytes of a `String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\` and `\'`.
+- A character literal such as `'a'` is one ASCII byte, written as an integer literal: it takes the integer type its context requires, and is a `u8` otherwise, so `b == ' '` works on the bytes of a `String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\'`, and `\x` with two hex digits up to `\x7f`, such as `'\x1b'` for ESC.
 
 ## Control flow
 
@@ -232,7 +232,7 @@ print("width is " + width.str())    // width is 40
 ```
 
 - A `String` is UTF-8 text held in the same kind of buffer as a `Vec[u8]`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
-- A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
+- A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, and `\x` with two hex digits up to `\x7f`, such as `"\x1b[0m"`. Only ASCII can be written that way, so that a string stays UTF-8.
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s as Vec[u8]` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
@@ -379,7 +379,7 @@ let copy = f.value              // error: a `File` can only be kept in a `Shared
 - Only a box runs it, so a value of a type with a `drop` is kept only in a `Shared`. It is made as the argument of `shared(...)`, written out there as a struct literal or a variant, and nothing can hold a copy of it outside a box: no variable, field, element, global or return value, and no closure that can be stored. Assigning a whole new value to `f.value` is an error too, because the old one's `drop` would not run. A parameter can take one, because it only borrows, so `f.value` can be passed to a function, and its fields can be read and changed like any others.
 - While it runs, no handle to the box is left: an `upgrade` of a `Weak` for it gives `Option.None`.
 - It can run in the middle of other code, wherever the last handle goes. If that is inside a `mut` borrow of a `Shared` or a global, such as a call that has it as a `mut` argument, then `drop` cannot use that value: doing so traps with `borrow conflict`, as it would for any other code.
-- Nothing runs when the program traps.
+- No `drop` runs when the program traps. Only C code registered with `pithy_on_trap` does; see [Calling C](#calling-c).
 
 ## Closures
 
@@ -691,6 +691,42 @@ Each function in `math` takes and returns an `f64`, or an `f32` when its first a
 - A program may declare these names for itself, since they are in their packages. The packages' C bindings are private to them.
 - A package of the standard library that has a C side, `os.c`, `time.c` or `math.c`, has it included in the generated C when a program reaches one of its functions.
 
+## Tests
+
+```
+// game/geom/geom_test.pithy
+@test fn length_of_a_3_4_triangle() {
+  assert_eq(length(Point { x: 3, y: 4 }), 5.0)
+}
+
+@test fn origin_is_inside() {
+  assert(contains(unit_box(), Point { x: 0, y: 0 }))
+}
+```
+
+```
+$ pithy test game/geom
+ok    length_of_a_3_4_triangle
+FAIL  origin_is_inside
+      trap: assertion failed at geom/geom_test.pithy:7
+1 passed, 1 failed
+```
+
+- **A test is a function marked `@test`** that takes nothing and returns nothing. It passes if it returns, and fails if it traps.
+- **Tests go in files whose names end in `_test.pithy`.** Such a file is part of its directory's package, so its tests can call the package's private functions, but only `pithy test` compiles it: `build`, `run` and the packages that import it leave it out. `@test` anywhere else is an error.
+- **`pithy test <dir>`** runs the tests of the package in the directory and of every package below it, leaving out hidden directories. A package's `main`, if it has one, does not run. `pithy test <file>` runs the tests of one file. A word after the path, as in `pithy test game length`, runs only the tests whose names contain it.
+- **Each test runs in a process of its own,** so one that traps fails alone and leaves nothing behind for the next: each starts with every global at its first value. What a test prints is shown only if it fails.
+- `pithy test` exits with 1 if any test fails or a package does not build.
+- **`assert(cond)`** traps with `assertion failed` unless the condition holds. **`assert_eq(a, b)`** traps unless `a == b`, so the type needs `eq`; when the type has `str`, the trap is followed by both values, `String`s in quotes:
+
+  ```
+  trap: assertion failed: the values differ at geom/geom_test.pithy:3
+    left:  4.999999
+    right: 5
+  ```
+
+  Both are built in, like `print`, so the trap names the line of the call. They work in any code, not only in tests.
+
 ## Calling C
 
 ```
@@ -723,6 +759,7 @@ link "SDL2"
 - It takes and returns only plain data: numbers, `bool`, `ptr`s, and structs whose fields are plain data or fixed arrays of it. A fixed array is not passed alone, because C passes arrays by pointer; put it in a struct.
 - A parameter without `mut` is passed by value. A `mut` parameter is a pointer to one value, `T *` in C, and the argument is marked `mut` at the call like any other.
 - No C header is needed. The compiler writes the declaration itself and binds it to the symbol. Macros, variadic functions such as `printf`, and variables such as `errno` have no such symbol; wrap them in a C file in the package.
+- **Traps.** A trap ends the program at once, with no exit handlers. A package's C file can register a function to run first with `int pithy_on_trap(void (*hook)(void))`, declared in that file, which returns -1 once 16 are registered. The functions run the newest first, once each, before the trap's message is printed, so a package that takes over something outside the process, such as the terminal, can give it back and the message is seen.
 - An `extern fn` that is never called is left out, so a binding to a function the platform lacks does no harm.
 - Pithy's types map to C's by width: `i32` for `int`, `i64` for `long` on the 64-bit Unix targets the compiler supports, `u8` for `unsigned char`, `bool` for `bool`, `f32` for `float`.
 
@@ -826,6 +863,7 @@ Inference flows from the context into an expression and never from later code:
   ```
 
   The `str` is found as `==` finds `eq`: in the package of the type, or through a bound. The prelude's trait `Str` requires `fn str(x: Self): String`, which the numbers, `bool` and `String` meet, so `T: Str` allows `print` on a `T`. A built-in type such as `Vec` or `Option` has no `str`, so it cannot be printed.
+- `assert(cond)` and `assert_eq(a, b)` trap when the condition is false or the values differ; see [Tests](#tests). Like `print`, they are built in, and no program can declare a function with their names.
 - `str(x)` gives the text of a number or a `bool`; see [String](#string). It is in the prelude, with `shared`, `weak` and `upgrade`.
 - The functions of `Vec`, `String` and `Map` are in the packages `vec`, `string` and `map`; see [Vec](#vec), [String](#string) and [Map](#map). Most are written in Pithy. A function declared with no body, such as `push`, `pop`, `get`, `has`, `remove` and `parse_int`, is one the compiler implements. A program can define functions with these names for its own types, and a trait can require them.
 - `eq` and `hash` exist for most types, and `compare` for many; see [Equality and hashing](#equality-and-hashing) and [Ordering](#ordering).
@@ -845,6 +883,7 @@ Inference flows from the context into an expression and never from later code:
 | `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |
 | `zero byte in C string` | A `String` that contains a zero byte, passed as a `cstr` |
 | `out of memory` | An allocation failed |
+| `assertion failed` | An `assert` whose condition is false, or an `assert_eq` whose values differ |
 
 ## Not implemented yet
 

@@ -1,0 +1,3 @@
+@test @test fn twice() {}         // error: `@test` is given twice
+
+fn main() {}

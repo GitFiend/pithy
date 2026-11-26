@@ -543,6 +543,14 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
         count_block(body, c);
       }
     }
+    StmtKind::AssertFail {
+      shown: Some((l, r, _)),
+      ..
+    } => {
+      count_operand(l, c);
+      count_operand(r, c);
+    }
+    StmtKind::AssertFail { shown: None, .. } => {}
     StmtKind::Return(Some(op))
     | StmtKind::Print(op, _)
     | StmtKind::CheckUtf8(op)

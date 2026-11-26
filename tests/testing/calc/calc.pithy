@@ -1,0 +1,11 @@
+// A package with a C side, which its tests are linked with.
+
+extern fn c_triple(n: i64): i64
+
+pub fn triple(n: i64): i64 {
+  return c_triple(n)
+}
+
+fn half(n: i64): i64 {
+  return n / 2
+}

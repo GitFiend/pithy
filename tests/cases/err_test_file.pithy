@@ -1,0 +1,5 @@
+@test fn adds() {                 // error: a `@test` function goes in a file whose name ends in `_test.pithy`, which only `pithy test` compiles
+  assert(true)
+}
+
+fn main() {}

@@ -1,0 +1,3 @@
+fn main() {
+  let c = '\x4'          // error: `\x` takes two hex digits, as in `\x1b`
+}

@@ -5,6 +5,7 @@
 //! - `// expect: <text>` — one line of standard output, in order. Spaces
 //!   after the first one are part of the line.
 //! - `// trap: <text>` — the program must trap with a message containing the text.
+//! - `// stderr: <text>` — one line of standard error after the trap's message, in order.
 //! - `// error: <text>` — compilation must fail with a diagnostic containing the text.
 //! - `// link: <inputs>` — C files, next to the case, and flags such as `-lz`
 //!   to compile and link with it.
@@ -234,6 +235,9 @@ fn run_case(path: &Path) -> Result<(), String> {
           .unwrap();
         format!("trap: {trap} {file}:{line}\n")
       };
+      let wanted = lines(&src, "// stderr:")
+        .iter()
+        .fold(wanted, |text, line| text + line + "\n");
       if run.status.code() == Some(101) && stderr == wanted {
         Ok(())
       } else {

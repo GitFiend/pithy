@@ -1,0 +1,5 @@
+// A package may be all tests.
+
+@test fn joins() {
+  assert_eq("a" + "b", "ab")
+}

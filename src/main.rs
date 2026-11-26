@@ -15,11 +15,14 @@ and so are the C libraries their `link \"name\"` lines name.
 commands:
   build     compile to an executable
   run       compile, then run the program
+  test      run the tests of a package, or of every package in a directory
+            and below it: the `@test` functions in its `*_test.pithy` files.
+            A word after the path runs only the tests whose names contain it.
   emit-c    print the generated C
   fmt       format a file, or every .pithy file in a directory and below it
   doc       print documentation: `pithy doc` says of what
 
-C inputs, for `build` and `run`: C sources, objects and libraries
+C inputs, for `build`, `run` and `test`: C sources, objects and libraries
 (.c, .o, .a, .so, .dylib) to compile and link with the program.
 
 options:
@@ -54,6 +57,7 @@ fn run() -> Result<ExitCode, String> {
   // Passed on to the C compiler after the generated C, in order.
   let mut link: Vec<String> = Vec::new();
   let mut program_args: Vec<String> = Vec::new();
+  let mut filter = None;
   let mut args = env::args().skip(1);
   while let Some(arg) = args.next() {
     match arg.as_str() {
@@ -74,6 +78,7 @@ fn run() -> Result<ExitCode, String> {
       _ if command.is_none() => command = Some(arg),
       _ if input.is_none() => input = Some(PathBuf::from(arg)),
       _ if is_c_input(&arg) => link.push(arg),
+      _ if command.as_deref() == Some("test") && filter.is_none() => filter = Some(arg),
       _ => return Err(format!("unexpected argument `{arg}`\n\n{USAGE}")),
     }
   }
@@ -111,6 +116,15 @@ fn run() -> Result<ExitCode, String> {
     }
     let ok = report.errors.is_empty() && !(check && !report.changed.is_empty());
     return Ok(ExitCode::from(u8::from(!ok)));
+  }
+
+  if command == "test" {
+    if output.is_some() || !program_args.is_empty() {
+      return Err(format!(
+        "`test` takes a path, a filter, C inputs and `--sanitize`\n\n{USAGE}"
+      ));
+    }
+    return test(&input, filter.as_deref(), &link, sanitize);
   }
 
   let packages = pithy::load(&input)?;
@@ -175,4 +189,105 @@ fn is_c_input(arg: &str) -> bool {
   Path::new(arg)
     .extension()
     .is_some_and(|e| matches!(e.to_str(), Some("c" | "o" | "a" | "so" | "dylib")))
+}
+
+/// `pithy test`: builds and runs the tests of each package with test files,
+/// and fails if any test fails or any package does not build.
+fn test(
+  input: &Path,
+  filter: Option<&str>,
+  link: &[String],
+  sanitize: bool,
+) -> Result<ExitCode, String> {
+  let mut dirs = Vec::new();
+  if input.is_dir() {
+    test_dirs(input, &mut dirs)?;
+  } else {
+    dirs.push(input.to_path_buf());
+  }
+  if dirs.is_empty() {
+    return Err(format!(
+      "there are no test files, named `*{}`, in {} or below it",
+      pithy::TEST_SUFFIX,
+      input.display()
+    ));
+  }
+  let mut ok = true;
+  for (i, dir) in dirs.iter().enumerate() {
+    if dirs.len() > 1 {
+      if i > 0 {
+        println!();
+      }
+      // `./calc` from `pithy test .` reads better as `calc`.
+      let shown = dir
+        .strip_prefix(".")
+        .ok()
+        .filter(|d| !d.as_os_str().is_empty());
+      println!("{}", shown.unwrap_or(dir).display());
+    }
+    let _ = std::io::stdout().flush();
+    match test_package(dir, filter, link, sanitize) {
+      Ok(passed) => ok &= passed,
+      Err(msg) => {
+        eprint!("{msg}");
+        if !msg.ends_with('\n') {
+          eprintln!();
+        }
+        ok = false;
+      }
+    }
+  }
+  Ok(ExitCode::from(u8::from(!ok)))
+}
+
+/// Builds the tests of one package and runs them. Returns whether they all
+/// passed.
+fn test_package(
+  input: &Path,
+  filter: Option<&str>,
+  link: &[String],
+  sanitize: bool,
+) -> Result<bool, String> {
+  let packages = pithy::load_tests(input)?;
+  let c_source = pithy::compile_tests(&input.to_string_lossy(), &packages)?;
+  let mut inputs: Vec<String> = packages
+    .iter()
+    .flat_map(|p| &p.c_files)
+    .map(|f| f.to_string_lossy().into_owned())
+    .collect();
+  inputs.extend(link.iter().cloned());
+  let compiler = cc::compiler();
+  let all: Vec<pithy::link::Library> = packages
+    .iter()
+    .flat_map(|p| p.links.iter().cloned())
+    .collect();
+  let libraries = pithy::link::resolve(&all, &compiler)?;
+  let exe = env::temp_dir().join(format!("pithy-test-{}", std::process::id()));
+  cc::build(&c_source, &exe, sanitize, &inputs, &libraries)?;
+  let status = Command::new(&exe).args(filter).status();
+  let _ = fs::remove_file(&exe);
+  let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
+  Ok(status.success())
+}
+
+/// The directories at and below `dir` that hold test files, in name order,
+/// leaving out hidden directories and symbolic links.
+fn test_dirs(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+  let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+  let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+  paths.sort();
+  if paths.iter().any(|p| p.is_file() && pithy::is_test_file(p)) {
+    out.push(dir.to_path_buf());
+  }
+  for path in paths {
+    let hidden = path
+      .file_name()
+      .and_then(|n| n.to_str())
+      .is_some_and(|n| n.starts_with('.'));
+    let link = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+    if path.is_dir() && !hidden && !link {
+      test_dirs(&path, out)?;
+    }
+  }
+  Ok(())
 }

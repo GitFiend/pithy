@@ -1,0 +1,8 @@
+// A file whose name ends in `_test.pithy` may hold tests, which take
+// nothing and return nothing.
+
+@test fn takes(n: i64) {}          // error: a `@test` function takes no parameters and returns nothing
+@test fn gives(): i64 { return 1 } // error: a `@test` function takes no parameters and returns nothing
+@test unsafe fn risky() {}         // error: a test is called by `pithy test`, where no `unsafe` is written
+
+fn main() {}

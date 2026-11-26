@@ -77,16 +77,23 @@ pithy fmt game
 pithy fmt --check game    # change nothing, and list the files that would change
 ```
 
+Run the tests of a package, or of every package in a directory and below it. A word after the path runs only the tests whose names contain it; see [Tests](docs/language.md#tests):
+
+```sh
+pithy test game
+pithy test game/geom length
+```
+
 | Option | Applies to | Effect |
 | --- | --- | --- |
 | `-o <path>` | `build` | Output path. The default is the source path without its extension. |
 | `--check` | `fmt` | Changes nothing, lists the files that are not formatted, and exits with code 1 if there are any. |
-| `--sanitize` | `build`, `run` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
-| `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
-| `-l<name>`, `-L<dir>` | `build`, `run` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
+| `--sanitize` | `build`, `run`, `test` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
+| `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run`, `test` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
+| `-l<name>`, `-L<dir>` | `build`, `run`, `test` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
 | `-- <args>` | `run` | Passes the rest of the arguments to the program. |
 
-A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the standard library is a file such as `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1. `pithy run` exits with the program's status.
+A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the standard library is a file such as `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1. `pithy run` exits with the program's status, and `pithy test` with 1 if any test fails or a package does not build.
 
 ## The language
 

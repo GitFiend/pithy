@@ -1,0 +1,5 @@
+// The main package's tests run instead of its `main`.
+
+@test fn twice_works() {
+  assert_eq(twice(4), 8)
+}

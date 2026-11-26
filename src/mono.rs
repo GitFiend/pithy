@@ -32,7 +32,13 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
       m.instance(id, Vec::new());
     }
   }
-  let main = m.instances[&(program.main, Vec::new())];
+  let main = program.main.map(|id| m.instances[&(id, Vec::new())]);
+  let tests = program.tests.as_ref().map(|tests| {
+    tests
+      .iter()
+      .map(|(name, id)| (name.clone(), m.instances[&(*id, Vec::new())]))
+      .collect()
+  });
   let init = program.init.map(|id| m.instances[&(id, Vec::new())]);
   let args_fn = program.args_fn.map(|id| m.instance(id, Vec::new()));
 
@@ -109,6 +115,7 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
     types: program.types,
     funcs,
     main,
+    tests,
     args_fn,
     globals: program.globals,
     init,

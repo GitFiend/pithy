@@ -20,11 +20,32 @@ _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 #define PITHY_STR(x) PITHY_STR2(x)
 #define PITHY_SYM(name) __asm__(PITHY_STR(__USER_LABEL_PREFIX__) name)
 
-// A trap ends the program at once, without running exit handlers. `loc`
-// holds the index of the file in `pithy_files`, plus one, above its low
-// PITHY_LINE_BITS bits, and the line in them.
-static _Noreturn void pithy_trap(const char *what, int loc) {
-    fflush(stdout);
+// Functions that a package's C side registers with `pithy_on_trap`, such as
+// one that gives the terminal back. A trap runs them once, the newest first,
+// before it prints its message.
+#define PITHY_TRAP_HOOKS 16
+static void (*pithy_trap_hooks[PITHY_TRAP_HOOKS])(void);
+static int pithy_trap_hook_count;
+
+// Registers a function for traps to run. Returns 0, or -1 when there are
+// too many already. Not `static`, so that a package's `.c` file can call it.
+int pithy_on_trap(void (*hook)(void)) {
+    if (pithy_trap_hook_count == PITHY_TRAP_HOOKS) return -1;
+    pithy_trap_hooks[pithy_trap_hook_count++] = hook;
+    return 0;
+}
+
+// A hook that traps itself must not run the hooks again.
+static void pithy_run_trap_hooks(void) {
+    static bool running = false;
+    if (running) return;
+    running = true;
+    for (int i = pithy_trap_hook_count - 1; i >= 0; i--) pithy_trap_hooks[i]();
+}
+
+// A trap's message. `loc` holds the index of the file in `pithy_files`, plus
+// one, above its low PITHY_LINE_BITS bits, and the line in them.
+static void pithy_trap_print(const char *what, int loc) {
     // Code the compiler wrote, such as a derived `eq`, has no line of its own.
     if (loc > 0) {
         const char *file = pithy_files[(loc >> PITHY_LINE_BITS) - 1];
@@ -33,6 +54,27 @@ static _Noreturn void pithy_trap(const char *what, int loc) {
     } else {
         fprintf(stderr, "trap: %s in %s\n", what, PITHY_PROGRAM);
     }
+}
+
+// A trap ends the program at once, without running exit handlers, but after
+// the hooks registered with `pithy_on_trap`.
+static _Noreturn void pithy_trap(const char *what, int loc) {
+    fflush(stdout);
+    pithy_run_trap_hooks();
+    pithy_trap_print(what, loc);
+    fflush(stderr);
+    _Exit(101);
+}
+
+// The trap of an `assert_eq` whose values differ: the message, then each
+// value as its `str` gives it, quoted when it was a `String`.
+static _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, const uint8_t *r, size_t rn, bool quote, int loc) {
+    fflush(stdout);
+    pithy_run_trap_hooks();
+    pithy_trap_print("assertion failed: the values differ", loc);
+    const char *q = quote ? "\"" : "";
+    fprintf(stderr, "  left:  %s%.*s%s\n", q, (int)ln, l ? (const char *)l : "", q);
+    fprintf(stderr, "  right: %s%.*s%s\n", q, (int)rn, r ? (const char *)r : "", q);
     fflush(stderr);
     _Exit(101);
 }
@@ -66,6 +108,7 @@ static void pithy_stack_init(void) {
 
 static _Noreturn void pithy_out_of_memory(void) {
     fflush(stdout);
+    pithy_run_trap_hooks();
     fprintf(stderr, "trap: out of memory\n");
     fflush(stderr);
     _Exit(101);

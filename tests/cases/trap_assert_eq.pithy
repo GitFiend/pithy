@@ -1,0 +1,9 @@
+// The values follow the trap's line, quoted when they are `String`s.
+
+fn main() {
+  let name = "al"
+  assert_eq("hi " + name, "hello al")   // trap: assertion failed: the values differ at
+}
+
+// stderr:   left:  "hi al"
+// stderr:   right: "hello al"

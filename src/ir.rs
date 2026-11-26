@@ -20,7 +20,11 @@ pub type GlobalId = usize;
 pub struct Program {
   pub types: TypeTable,
   pub funcs: Vec<Func>,
-  pub main: FuncId,
+  /// `main`, which a program for `pithy test` need not have.
+  pub main: Option<FuncId>,
+  /// For `pithy test`, the main package's `@test` functions by name. The
+  /// program then runs them instead of `main`.
+  pub tests: Option<Vec<(String, FuncId)>>,
   /// The library's `args`, when `main` takes the command-line arguments.
   pub args_fn: Option<FuncId>,
   pub globals: Vec<Global>,
@@ -136,6 +140,14 @@ pub enum StmtKind {
   Continue,
   Return(Option<Operand>),
   Print(Operand, Ty),
+  /// Traps with `assertion failed`: for `assert`, or for `assert_eq` when
+  /// `differ` is set. Then `shown` has the two values as `String`s when
+  /// their type has `str`, and whether to quote them, because they were
+  /// `String`s already.
+  AssertFail {
+    differ: bool,
+    shown: Option<(Operand, Operand, bool)>,
+  },
   /// Appends the value to the `Vec` at the place.
   Push(Place, Operand),
   /// Stores the value under the key in the `Map` at the place, replacing the

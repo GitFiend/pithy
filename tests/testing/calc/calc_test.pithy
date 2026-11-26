@@ -1,0 +1,26 @@
+// Tests see the package's private functions. Each runs in a process of its
+// own, so one that traps fails alone, and only a failing test's output is
+// shown.
+
+@test fn triples() {
+  print("not shown")
+  assert_eq(triple(3), 9)
+}
+
+@test fn halves() {
+  assert_eq(half(7), 3)
+}
+
+@test fn half_is_wrong() {
+  print("shown")
+  assert_eq(half(9), 5)
+}
+
+@test fn divides_by_zero() {
+  let zero = 0
+  print(half(1) / zero)
+}
+
+@test fn checks() {
+  assert(triple(1) > 2)
+}

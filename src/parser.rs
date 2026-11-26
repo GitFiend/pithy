@@ -492,6 +492,7 @@ impl Parser {
           extern_sym: Some(sym),
           is_unsafe,
           in_prelude: self.bodiless_fns,
+          test: None,
         }))
       }
       Tok::Enum => {
@@ -529,6 +530,7 @@ impl Parser {
       }
       Tok::Fn => {
         self.bump();
+        let test = take_flag(&mut attrs, "test")?;
         let name = self.ident("a function name")?;
         let type_params = self.type_params()?;
         let (params, ret) = self.params_and_return()?;
@@ -547,6 +549,7 @@ impl Parser {
           extern_sym: None,
           is_unsafe,
           in_prelude: self.bodiless_fns,
+          test,
         }))
       }
       Tok::Trait => {

@@ -7,6 +7,9 @@ fn main() {
   print('a')                                  // expect: 97
   print('\n' + '\t' + '\r' + '\0')            // expect: 32
   print('\'' == 39 && '\\' == 92)             // expect: true
+  print('\x1b' + '\x7F')                      // expect: 154
+  print("\x41b\x43".len)                      // expect: 3
+  print("\x41b\x43")                          // expect: AbC
 
   var spaces = 0
   var quotes = 0

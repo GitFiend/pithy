@@ -1,0 +1,9 @@
+struct Bag { n: f64 }
+
+fn assert(b: Bag) {}              // error: function `assert` is already defined by the prelude
+
+fn main() {
+  assert(1)                       // error: expected `bool`, found `i64`
+  assert_eq(1, "one")             // error: `==` needs operands of the same type, found `i64` and `String`
+  assert_eq(1)                    // error: `assert_eq` takes two arguments, which must be equal
+}

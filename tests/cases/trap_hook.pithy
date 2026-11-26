@@ -1,0 +1,15 @@
+// A package's C side can register a function with `pithy_on_trap`, which a
+// trap runs before it prints its message, so that a program can give back
+// what it took, such as the terminal.
+// link: trap_hook.c
+
+extern fn register_hooks()
+
+fn main() {
+  register_hooks()
+  let v = [1, 2, 3]
+  print(v.len)          // expect: 3
+                        // expect: second hook
+                        // expect: first hook
+  print(v[3])           // trap: index out of bounds at
+}

@@ -262,8 +262,11 @@ impl<'a> FnCx<'a> {
         self.finish_value(target, switch, e.span, out)
       }
       ExprKind::Call { callee, args } => {
-        if callee.name == "print" {
-          return self.print(args, e.span, out);
+        match callee.name.as_str() {
+          "print" => return self.print(args, e.span, out),
+          "assert" => return self.assert(args, e.span, out),
+          "assert_eq" => return self.assert_eq(args, e.span, out),
+          _ => {}
         }
         self.call(callee, None, args, hint, e.span, out)
       }
@@ -633,6 +636,105 @@ impl<'a> FnCx<'a> {
       }
     }
     (Operand::Bool(false), Ty::Unit)
+  }
+
+  /// `assert(cond)` traps with `assertion failed` unless the condition holds.
+  /// It is built in, like `print`, so that the trap names the caller's line.
+  pub(super) fn assert(
+    &mut self,
+    args: &[Arg],
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let [arg] = args else {
+      self.err(span, "`assert` takes one argument, a `bool`");
+      return bad();
+    };
+    if arg.is_mut {
+      self.err(
+        arg.expr.span,
+        "`assert` only reads its argument, so it takes no `mut`",
+      );
+    }
+    let (op, ty) = self.expr(&arg.expr, Some(&Ty::Bool), out);
+    self.expect(&ty, &Ty::Bool, arg.expr.span);
+    self.fail_unless(op, Vec::new(), false, None, span, out);
+    (Operand::Bool(false), Ty::Unit)
+  }
+
+  /// `assert_eq(a, b)` traps unless `a == b`, and the trap shows both values
+  /// when their type has `str`.
+  pub(super) fn assert_eq(
+    &mut self,
+    args: &[Arg],
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let [a, b] = args else {
+      self.err(span, "`assert_eq` takes two arguments, which must be equal");
+      return bad();
+    };
+    for arg in args {
+      if arg.is_mut {
+        self.err(
+          arg.expr.span,
+          "`assert_eq` only reads its arguments, so it takes no `mut`",
+        );
+      }
+    }
+    let ((l, lty), (r, rty)) = self.pair(&a.expr, &b.expr, None, out);
+    let (equal, ty) = self.bin_result(BinOp::Eq, l.clone(), &lty, r.clone(), &rty, span, out);
+    if ty == Ty::Error {
+      return (Operand::Bool(false), Ty::Unit);
+    }
+    // The values as text, made only when the assertion fails.
+    let mut fail = Vec::new();
+    let shown = match &lty {
+      Ty::Str => Some((l, r, true)),
+      _ if matches!(
+        find_fn(self.g, self.bounds, "str", &lty, Reach::Bound),
+        Some(Found::Func(_) | Found::Required(_))
+      ) =>
+      {
+        let lt = self.operator_call(
+          "`assert_eq`",
+          "str",
+          Ty::Str,
+          vec![l],
+          &lty,
+          span,
+          &mut fail,
+        );
+        let rt = self.operator_call(
+          "`assert_eq`",
+          "str",
+          Ty::Str,
+          vec![r],
+          &lty,
+          span,
+          &mut fail,
+        );
+        lt.zip(rt).map(|(lt, rt)| (lt, rt, false))
+      }
+      _ => None,
+    };
+    self.fail_unless(equal, fail, true, shown, span, out);
+    (Operand::Bool(false), Ty::Unit)
+  }
+
+  /// Runs `fail` and then traps unless `cond` holds.
+  fn fail_unless(
+    &mut self,
+    cond: Operand,
+    mut fail: Vec<ir::Stmt>,
+    differ: bool,
+    shown: Option<(Operand, Operand, bool)>,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) {
+    self.push(&mut fail, span, ir::StmtKind::AssertFail { differ, shown });
+    let failed = self.temp(out, Ty::Bool, Rvalue::Not(cond), span);
+    self.push(out, span, ir::StmtKind::If(failed, fail, Vec::new()));
   }
 
   /// The variable an expression is a place inside, if it is one.

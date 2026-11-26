@@ -131,6 +131,9 @@ pub struct Packages {
   /// The package of each source file and the packages it imports, by the
   /// file's index in the source map.
   pub files: Vec<FileScope>,
+  /// Compiling for `pithy test`: the main package's `@test` functions are
+  /// run, and it need not have a `main`.
+  pub test_mode: bool,
 }
 
 pub struct FileScope {
@@ -901,7 +904,7 @@ pub fn check<'a>(
     let first = params.first().map(|p| &p.ty);
     let head = first.and_then(Ty::head);
     let others = g.fns_named(f.name.span, name);
-    let clash = if name == "print" {
+    let clash = if matches!(name.as_str(), "print" | "assert" | "assert_eq") {
       Some(String::new())
     } else if head.is_some() && others.iter().any(|(h, _)| *h == head) {
       Some(format!(" for `{}`", head_name(&g.tt, head.unwrap())))
@@ -1217,14 +1220,40 @@ pub fn check<'a>(
                     "`main` is `fn main()` or `fn main(args: Vec[String])`, and may return an `i32` exit status",
                 )),
             }
-      *id
+      Some(*id)
     }
+    [] if pkgs.test_mode => None,
     [] => {
       let end = sm.end();
       diags.push(Diag::new(Span { start: end, end }, "no `main` function"));
-      0
+      None
     }
   };
+
+  // A test is run by `pithy test`, which calls it with nothing and expects
+  // nothing back.
+  let mut tests = Vec::new();
+  for (i, f) in func_decls.iter().enumerate() {
+    if f.test.is_none() {
+      continue;
+    }
+    let id = first_user + i;
+    let sig = &g.sigs[id];
+    if !sig.params.is_empty() || !sig.type_params.is_empty() || sig.ret != Ty::Unit {
+      diags.push(Diag::new(
+        f.name.span,
+        "a `@test` function takes no parameters and returns nothing: `@test fn name() { ... }`",
+      ));
+    } else if f.is_unsafe {
+      diags.push(Diag::new(
+        f.name.span,
+        "a test is called by `pithy test`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body",
+      ));
+    } else if f.name.name == "main" {
+      diags.push(Diag::new(f.name.span, "`main` cannot be a test"));
+    }
+    tests.push((f.name.name.clone(), id));
+  }
 
   diags.append(&mut g.private_uses.borrow_mut());
   if diags.is_empty() {
@@ -1232,6 +1261,7 @@ pub fn check<'a>(
       types: g.tt,
       funcs,
       main,
+      tests: pkgs.test_mode.then_some(tests),
       args_fn,
       globals: g.globals,
       init,
