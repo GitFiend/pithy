@@ -153,4 +153,20 @@ fn main() {
     if v != k * k { ok = false }
   }
   print(ok)                           // expect: true
+
+  // `keys` and `values` give the entries in the same order.
+  {
+    let scores: Map[String, i64] = ["bo": 3, "al": 1, "cy": 2]
+    var names = scores.keys()
+    let years = scores.values()
+    var paired = true
+    for i of 0..names.len {
+      if scores[names[i]] != years[i] { paired = false }
+    }
+    print(paired)                       // expect: true
+    names.sort()
+    print(names.join(", "))         // expect: al, bo, cy
+    let none: Map[i64, i64] = []
+    print(none.keys().len)             // expect: 0
+  }
 }

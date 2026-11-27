@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -67,6 +68,14 @@ int32_t pithy_os_write(const char *path, const uint8_t *data, size_t size, bool 
 
 int32_t pithy_os_remove(const char *path) {
     return remove(path) == 0 ? 0 : errno;
+}
+
+int32_t pithy_os_mkdir(const char *path) {
+    return mkdir(path, 0777) == 0 ? 0 : errno;
+}
+
+int32_t pithy_os_rename(const char *from, const char *to) {
+    return rename(from, to) == 0 ? 0 : errno;
 }
 
 bool pithy_os_exists(const char *path) {

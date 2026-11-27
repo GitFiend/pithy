@@ -150,6 +150,9 @@ pub enum StmtKind {
   },
   /// Appends the value to the `Vec` at the place.
   Push(Place, Operand),
+  /// Makes room in the `Vec` at the place for the operand's number of
+  /// further elements, without changing its length or elements.
+  Reserve(Place, Operand),
   /// Stores the value under the key in the `Map` at the place, replacing the
   /// value of an equal key.
   MapSet(Place, Operand, Operand),

@@ -246,7 +246,7 @@ let last = w.pop()          // Option[i64]
 - In a `[x; n]` that is a `Vec`, `n` can be any integer worked out when the program runs, as in `[-1; cells.len]`. A negative one traps, as `n as usize` would. A fixed array's length is a [constant](#constants).
 - A `Vec`'s functions are in the standard library's package `vec`, which `pithy doc vec` prints. A method call finds them through the type, with no import: `v.push(x)`. With `import "vec"`, a file can also write `vec.push(mut v, x)`. A plain `push(mut v, x)` does not reach them; see [Packages](#packages).
 - `v.push(x)` appends, and `v.pop()` removes the last element and returns it as an `Option`.
-- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one. `v.filter(keep)` gives a new `Vec` of the elements for which `keep` returns `true`, and `v.retain(keep)` removes the others from `v` in place; both keep the order.
+- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one. `v.filter(keep)` gives a new `Vec` of the elements for which `keep` returns `true`, and `v.retain(keep)` removes the others from `v` in place; both keep the order. `v.reserve(n)` makes room for `n` more elements in one allocation, so that as many `push`es allocate nothing, without changing `v`; `s.reserve(n)` does the same for the bytes of a `String`.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
@@ -326,7 +326,7 @@ for name, mut age of ages { age += 1 }
 - A `[key: value, ...]` literal is always a `Map`. The required type, or else the first entry, gives the types of the keys and values, and a later entry replaces an earlier one with an equal key. The empty map is `[]`, where the context gives its type.
 - `m[key]` is the value under a key, and traps if the key is missing. `m[key] = value` adds the key or replaces its value, and is the only form that adds one: `m[key] += 1` and `m[key].field = x` change the value in place and trap on a missing key.
 - `m[key else fallback]` uses the fallback for a missing key. Reading it leaves the map as it is, so it works on a read-only map. Changing it in place, as in `m[key else 0] += 1` or `m[key else []].push(x)`, first stores the fallback under the key. The fallback is evaluated whether or not the key is there.
-- A `Map`'s functions are in the standard library's package `map`: `m.get(key)` returns the value as an `Option`, `m.has(key)` says whether the key is there, and `m.remove(key)` takes the entry out and returns its value as an `Option`. As for a `Vec`, they need no import as methods, and `import "map"` allows `map.get(m, key)`. `m.len` is the number of entries.
+- A `Map`'s functions are in the standard library's package `map`: `m.get(key)` returns the value as an `Option`, `m.has(key)` says whether the key is there, `m.remove(key)` takes the entry out and returns its value as an `Option`, and `m.keys()` and `m.values()` give a `Vec` of each, in the order a `for` loop visits them. As for a `Vec`, they need no import as methods, and `import "map"` allows `map.get(m, key)`. `m.len` is the number of entries.
 - `for key, value of m` visits every entry once, with `key` and `value` read-only copies. The order is not specified and can change when the map does. With `mut value`, the value is the one in the map and can be changed; a key cannot. Either name can be `_`. The body cannot change `m`, as in a loop over a `Vec`.
 - A `Map` is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 
@@ -721,7 +721,9 @@ fn main(args: Vec[String]): i32 {
 | `os.write_file(path, text): Result[(), os.Error]` | Replaces a file's contents, creating it if needed |
 | `os.write_bytes(path, data): Result[(), os.Error]` | The same, for a `Vec[u8]` |
 | `os.append_file(path, text): Result[(), os.Error]` | Adds to the end of a file, creating it if needed |
-| `os.remove(path): Result[(), os.Error]` | Deletes a file |
+| `os.remove(path): Result[(), os.Error]` | Deletes a file, or an empty directory |
+| `os.mkdir(path): Result[(), os.Error]` | Makes a directory, whose parent must exist |
+| `os.rename(old_path, new_path): Result[(), os.Error]` | Moves a file or directory, replacing a file at `new_path` |
 | `os.exists(path): bool` | Whether something is at the path |
 | `os.read_line(): Option[String]` | The next line of standard input, without its line ending, or `None` at the end |
 | `os.write_stdout(text)` | Writes to standard output with no newline |

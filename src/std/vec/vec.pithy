@@ -6,6 +6,11 @@
 // Adds `value` at the end.
 pub fn push[T](mut v: Vec[T], value: T)
 
+// Makes room for `extra` more elements, so that as many `push`es allocate
+// nothing. The length and elements stay as they were, and a count of 0 or
+// less does nothing.
+pub fn reserve[T](mut v: Vec[T], extra: i64)
+
 // Takes the last element out and returns it, or `None` when `v` is empty.
 pub fn pop[T](mut v: Vec[T]): Option[T]
 
@@ -41,6 +46,7 @@ pub fn slice[T](v: Vec[T], start: i64, end: i64): Vec[T] {
   if start > end {
     let check = v[v.len] // traps: index out of bounds
   }
+  out.reserve(end - start)
   for i of start..end {
     out.push(v[i])
   }
@@ -162,6 +168,11 @@ pub fn sort_by[T](mut v: Vec[T], order: fn(T, T): Order) {
 // The parts with `sep` between each two.
 pub fn join(parts: Vec[String], sep: String): String {
   var out = ""
+  var size = 0
+  for part of parts {
+    size += part.len + sep.len
+  }
+  out.reserve(size - sep.len)
   for i of 0..parts.len {
     if i > 0 {
       out += sep

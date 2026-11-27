@@ -398,7 +398,7 @@ fn c_string(text: &str) -> String {
   s
 }
 
-const VEC_HELPERS: [&str; 11] = [
+const VEC_HELPERS: [&str; 12] = [
   "retain",
   "release",
   "vec_len",
@@ -407,6 +407,7 @@ const VEC_HELPERS: [&str; 11] = [
   "vec_alloc",
   "vec_unique",
   "vec_push",
+  "vec_reserve",
   "vec_pop",
   "vec_lend",
   "vec_from_ptr",
@@ -1158,6 +1159,7 @@ static {opt} {upgrade}({n} b) {{
       h("vec_unique"),
       h("vec_push"),
     );
+    let reserve = h("vec_reserve");
     let (retain, release) = (h("retain"), h("release"));
     let lend = h("vec_lend");
     let from_ptr = h("vec_from_ptr");
@@ -1234,6 +1236,24 @@ static void {push}({n} *h, {e} value) {{
     }}
     v->data[v->len++] = value;
     *h = v;
+}}
+
+// Makes room for `extra` more elements in one allocation, so that as many
+// `push`es grow nothing. A count of 0 or less does nothing.
+static void {reserve}({n} *h, int64_t extra) {{
+    if (extra <= 0) return;
+    {unique}(h);
+    {n} v = *h;
+    size_t len = v ? v->len : 0;
+    size_t need;
+    if (__builtin_add_overflow(len, (uint64_t)extra, &need)) pithy_out_of_memory();
+    if (!v) {{
+        *h = {alloc}(need);
+    }} else if (v->cap < need) {{
+        v = pithy_alloc(v, sizeof *v + v->cap * sizeof({e}), sizeof *v, need, sizeof({e}), __alignof__(*v));
+        v->cap = need;
+        *h = v;
+    }}
 }}
 
 static void {retain}(const {n} *h) {{
@@ -1929,6 +1949,15 @@ static {n} {cstr}({n} s, int line) {{
           "{}(&{vec}, {});",
           self.helper("vec_push", &ty),
           operand(f, value)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::Reserve(place, extra) => {
+        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!(
+          "{}(&{vec}, {});",
+          self.helper("vec_reserve", &ty),
+          operand(f, extra)
         );
         self.line(indent, &text);
       }

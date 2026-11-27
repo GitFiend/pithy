@@ -57,6 +57,25 @@ fn main() {
     Result.Err(e) => print(e.code)          // expect: 2
   }
   print(os.exists(path))                      // expect: false
+
+  // Directories, and moving a file.
+  let sub = dir + "/os_files_dir"
+  if os.exists(sub + "/b.txt") { os.remove(sub + "/b.txt") }
+  if os.exists(sub) { os.remove(sub) }
+  print(os.mkdir(sub) == Result.Ok(()))       // expect: true
+  let Result.Err(again) = os.mkdir(sub) else { return }
+  print(again.code)                           // expect: 17
+  let Result.Err(deep) = os.mkdir(dir + "/no/such/parent") else { return }
+  print(deep.code)                            // expect: 2
+  os.write_file(sub + "/a.txt", "moved")
+  print(os.rename(sub + "/a.txt", sub + "/b.txt") == Result.Ok(())) // expect: true
+  print(os.exists(sub + "/a.txt"))                                  // expect: false
+  let Result.Ok(moved) = os.read_file(sub + "/b.txt") else { return }
+  print(moved)                                // expect: moved
+  let Result.Err(gone) = os.rename(sub + "/a.txt", sub + "/c.txt") else { return }
+  print(gone.code)                            // expect: 2
+  os.remove(sub + "/b.txt")
+  print(os.remove(sub) == Result.Ok(()))      // expect: true
 }
 
 fn copy(from: String, to: String): Result[(), os.Error] {

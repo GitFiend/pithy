@@ -22,7 +22,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
 - **No package clause.** A file starts with its imports; its package is its directory.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
-- **Not in the language yet:** upper and lower case, string interpolation, formatting a float to a fixed number of decimals, tuples, and `map` on `Vec` (write the loop).
+- **Not in the language yet:** upper and lower case, string interpolation, formatting a float to a fixed number of decimals, tuples (use a struct), trait objects or lists of mixed types (use an `enum`, or a struct of closures), and `map` on `Vec` (write the loop).
 
 ## Declarations
 
@@ -138,6 +138,8 @@ fn demo_collections() {
   print(ages["ann"])     // traps if the key is missing
   let Option.Some(bo) = ages.get("bo") else { return }
   for name, age of ages { print(name + ": " + age.str()) } // in no set order
+  var names = ages.keys() // a Vec[String]; `values()` gives the values
+  names.sort()
   print(ages.has("cy") || bo > 0 || ages["cy" else 0] > 0) // `else` also reads a missing key
   // A part of a Vec or String; there is no `v[1..]`.
   let tail = v.slice(1, v.len)
@@ -168,7 +170,7 @@ fn demo_strings() {
 }
 ```
 
-`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, and `join` (on a `Vec[String]`); `string` has `find`, `contains`, `starts_with`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `parse_int` and `parse_float`; `map` has `get`, `has` and `remove`. `sort` and `sort_by` keep equal elements in order.
+`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `reserve` (room for more elements), and `join` (on a `Vec[String]`); `string` has `find`, `contains`, `starts_with`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `parse_int` and `parse_float`; `map` has `get`, `has`, `remove`, `keys` and `values`. `os` has `read_file`, `write_file`, `append_file`, `remove`, `exists`, `mkdir`, `rename`, `read_line` and `args`. `sort` and `sort_by` keep equal elements in order.
 
 ## Errors
 

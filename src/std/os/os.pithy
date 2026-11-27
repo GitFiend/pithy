@@ -19,6 +19,7 @@ pub struct Error {
 pub fn args(): Vec[String] {
   var out: Vec[String] = []
   let n = os_argc()
+  out.reserve(n as i64)
   var i: i32 = 0
   while i < n {
     out.push(unsafe { c.from_cstr(os_argv(i)) })
@@ -83,6 +84,18 @@ pub fn append_file(path: String, text: String): Result[(), Error] {
 
 pub fn remove(path: String): Result[(), Error] {
   return result(os_remove(path))
+}
+
+// Makes the directory `path`, whose parent must exist. A directory that is
+// already there is an error, `EEXIST`.
+pub fn mkdir(path: String): Result[(), Error] {
+  return result(os_mkdir(path))
+}
+
+// Moves a file or directory from `old_path` to `new_path`, replacing a file
+// already at `new_path`.
+pub fn rename(old_path: String, new_path: String): Result[(), Error] {
+  return result(os_rename(old_path, new_path))
 }
 
 pub fn exists(path: String): bool {
@@ -310,6 +323,10 @@ extern fn os_read(path: cstr, mut size: ptr[usize], mut err: ptr[i32]): ptr[u8]
 extern fn os_write(path: cstr, data: ptr[u8], size: usize, append: bool): i32
 @name("pithy_os_remove")
 extern fn os_remove(path: cstr): i32
+@name("pithy_os_mkdir")
+extern fn os_mkdir(path: cstr): i32
+@name("pithy_os_rename")
+extern fn os_rename(old_path: cstr, new_path: cstr): i32
 @name("pithy_os_exists")
 extern fn os_exists(path: cstr): bool
 @name("pithy_os_check_utf8")

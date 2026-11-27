@@ -512,7 +512,10 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
   };
   match &stmt.kind {
     StmtKind::Let(_, rv) | StmtKind::Eval(rv) => count_rvalue(rv, c),
-    StmtKind::Assign(place, op) | StmtKind::Push(place, op) | StmtKind::Append(place, op) => {
+    StmtKind::Assign(place, op)
+    | StmtKind::Push(place, op)
+    | StmtKind::Reserve(place, op)
+    | StmtKind::Append(place, op) => {
       count_place(place, c);
       count_operand(op, c);
     }

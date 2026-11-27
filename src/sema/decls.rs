@@ -100,11 +100,13 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
   };
   let second = Operand::Local(1);
   let mut map_keys = Vec::new();
-  let body = if f.name.name == "push" {
-    vec![
-      stmt(ir::StmtKind::Push(first, second)),
-      stmt(ir::StmtKind::Return(None)),
-    ]
+  let body = if let "push" | "reserve" = f.name.name.as_str() {
+    let kind = if f.name.name == "push" {
+      ir::StmtKind::Push(first, second)
+    } else {
+      ir::StmtKind::Reserve(first, second)
+    };
+    vec![stmt(kind), stmt(ir::StmtKind::Return(None))]
   } else {
     let rv = match f.name.name.as_str() {
       "shared" => Rvalue::SharedNew(Operand::Local(0)),

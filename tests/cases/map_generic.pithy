@@ -52,7 +52,7 @@ fn size[K, V](m: Map[K, V]): i64 {
   return m.len
 }
 
-fn values[K, V](m: Map[K, V]): Vec[V] {
+fn copy_values[K, V](m: Map[K, V]): Vec[V] {
   var out: Vec[V] = []
   for _, v of m {
     out.push(v)
@@ -108,9 +108,9 @@ fn main() {
 
   // A map with a key type that has no `hash` can exist, but not be searched.
   let waves: Map[Wave, i64] = []
-  print(size(waves))                              // expect: 0
-  print(values(waves).len)                        // expect: 0
-  print(values(ages).len)                         // expect: 2
+  print(size(waves))            // expect: 0
+  print(copy_values(waves).len) // expect: 0
+  print(copy_values(ages).len)  // expect: 2
 
   // `==` compares the entries, in whatever order they were added.
   var a = [1: "x", 2: "y"]
