@@ -7,22 +7,21 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 ## Where Pithy differs from what you may expect
 
 - **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`, and finds `f` in the current package or the package of `x`'s type.
-- **`_` discards.** `let _ = try check(x)` evaluates the value and releases it, and can be written any number of times; `_` is never a variable.
-- **`let` is read-only and `var` is mutable.** A parameter is a read-only borrow. To change the caller's value, write `mut` on the parameter and at the call, as in `fn grow(mut p: Point)` and `grow(mut p)`. Method syntax, `p.grow()`, needs no marker.
-- **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
-- **Nothing may follow a line that always leaves.** After `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, or a `while true` with no `break`, the rest of the block is an error, not dead code. So `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
 - **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. Type arguments are never written on a call or a struct literal: write `make(1)` and `Box { item: 1 }`. When the arguments do not settle them, give the type on the variable: `let b: Box[i64] = empty()`.
 - **A variant always has its enum's name,** as `Option.Some(x)`, `Option.None` or `Result.Err(e)`, in patterns too.
-- **Another package's names have its name in front:** `geom.Point`, `geom.area(p)`, and `geom.Shape.Circle(r)` in patterns too. The exception is a name listed in the import, as in `import "game/geom" { Point }`.
-- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. `Option` and `Result` have no helper functions such as `unwrap`.
+- **A package is a directory, with no package clause.** Another package's names have its name in front: `geom.Point`, `geom.area(p)`, and `geom.Shape.Circle(r)` in patterns too. The exception is a name listed in the import, as in `import "game/geom" { Point }`.
+- **`let` is read-only and `var` is mutable.** A parameter is a read-only borrow. To change the caller's value, write `mut` on the parameter and at the call, as in `fn grow(mut p: Point)` and `grow(mut p)`. Method syntax, `p.grow()`, needs no marker.
+- **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
 - **A function type on a parameter is lent for the call.** `f: fn(T)` can be called or passed on, not stored or returned. To keep it, declare the parameter `f: escaping fn(T)`; nothing is written at the call.
 - **A function's name is not a value yet.** Pass a closure that calls it: `v.sort_by(fn(a, b) { return rank(a, b) })`, not `v.sort_by(rank)`.
+- **`_` discards.** `let _ = try check(x)` evaluates the value and releases it, and can be written any number of times; `_` is never a variable.
+- **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
+- **Nothing may follow a line that always leaves.** After `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, or a `while true` with no `break`, the rest of the block is an error, not dead code. So `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
+- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. `Option` and `Result` have no helper functions such as `unwrap`.
+- **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` and `<` on any type with `eq` or `compare` (including `Option`, `Result`, `String` and `Vec`), and `& | ^ << >>` on integers.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
-- **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), and `\x41` up to `\x7f`.
-- **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
-- **No package clause.** A file starts with its imports; its package is its directory.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
 - **Not in the language yet:** string interpolation, formatting a float to a fixed number of decimals, tuples (use a struct), trait objects or lists of mixed types (use an `enum`, or a struct of closures), and `map` on `Vec` (write the loop).
 
@@ -143,8 +142,7 @@ fn demo_collections() {
   var names = ages.keys() // a Vec[String]; `values()` gives the values
   names.sort()
   print(ages.has("cy") || bo > 0 || ages["cy" else 0] > 0) // `else` also reads a missing key
-  // A part of a Vec or String; there is no `v[1..]`.
-  let tail = v.slice(1, v.len)
+  let tail = v.slice(1, v.len) // a part, as a new Vec
   print(tail.len)
   let big = v.filter(fn(x) { return x > 2 }) // a new Vec
   v.retain(fn(x) { return x != 2 })          // removes in place
@@ -173,7 +171,11 @@ fn demo_strings() {
 }
 ```
 
-`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `truncate`, `clear`, `reserve` (room for more elements), and `join` (on a `Vec[String]`); `string` has `find` (an `Option[i64]` of the byte index), `contains`, `starts_with`, `trim_start`, `trim_end`, `split`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `upper`, `lower`, `ascii_upper`, `ascii_lower`, `parse_int` and `parse_float`; `map` has `get`, `has`, `remove`, `keys` and `values`. `os` has `read_file`, `write_file`, `append_file`, `remove`, `remove_all`, `exists`, `mkdir`, `rename`, `list_dir` (sorted names), `read_line`, `write_stdout` (text with no newline added, where `print` adds one), `args` and `run` (another program). `sort` and `sort_by` keep equal elements in order.
+The other functions, which `pithy doc vec`, `pithy doc string` and `pithy doc map` describe:
+
+- `vec`: `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `truncate`, `clear`, `reserve` (room for more elements), and `join` on a `Vec[String]`. `sort` and `sort_by` keep equal elements in order.
+- `string`: `find` (an `Option[i64]` of the byte index), `contains`, `starts_with`, `ends_with`, `trim_start`, `trim_end`, `split`, `words`, `replace`, `repeat`, `chars`, `pad_start`, `pad_end`, `upper`, `lower`, `ascii_upper`, `ascii_lower`, `parse_int` and `parse_float`.
+- `map`: `get`, `has`, `remove`, `keys` and `values`.
 
 ## Errors
 
@@ -235,7 +237,7 @@ fn demo_errors() {
 }
 ```
 
-`try` on an `Option` gives back `None` from a function that returns an `Option`. On a `Result` whose error type differs from the function's, it calls `fn from(e: E): F`, found in the package of either type. It never converts an `Option` into a `Result`; use `let ... else` for that. A function that returns `never` ends a branch with no value needed, and so does `assert(false)`.
+`try` on an `Option` gives back `None` from a function that returns an `Option`. On a `Result` whose error type differs from the function's, it calls `fn from(e: E): F`, found in the package of either type. It never converts an `Option` into a `Result`; use `let ... else` for that, whose `else` can end in a call that returns `never`, as `fail` does.
 
 ## Generics, traits and closures
 
@@ -376,7 +378,10 @@ fn main(args: Vec[String]): i32 {
 }
 ```
 
-`main` takes nothing or `args: Vec[String]`, and returns nothing or an `i32` exit status. `os.read_line()` gives an `Option[String]`, `None` at the end of input, so a loop over input is `while true { let Option.Some(line) = os.read_line() else { break } ... }`. `os.read_file(path)` gives a `Result[String, os.Error]` and `os.eprint(text)` writes to standard error; `pithy doc os` lists the rest. The integer `min`, `max` and `abs` are `math.min(a, b)` and so on, with `import "math"`.
+- `main` takes nothing or `args: Vec[String]`, and returns nothing or an `i32` exit status.
+- `os.read_line()` gives an `Option[String]`, `None` at the end of input, so a loop over input is `while true { let Option.Some(line) = os.read_line() else { break } ... }`.
+- `os` also has `read_file`, which gives a `Result[String, os.Error]`, `write_file`, `append_file`, `exists`, `remove`, `remove_all`, `mkdir`, `rename`, `list_dir` (sorted names), `eprint` (to standard error), `write_stdout` (with no newline added, where `print` adds one), and `run` (another program). `pithy doc os` describes them.
+- The integer `min`, `max` and `abs` are `math.min(a, b)` and so on, with `import "math"`.
 
 ## Packages and tests
 
@@ -391,11 +396,12 @@ shop/inventory/inventory_test.pithy
                                    @test fn adds() { assert_eq(add(1, 2), 3) }
 ```
 
-- A package is a directory, and its name is the directory's. There is no package clause, and imports come before the other declarations of a file.
+- A package is a directory, and its name is the directory's. Imports come before the other declarations of a file.
 - `pithy.mod` at the project's root is one line, `module shop`. The package in `shop/inventory` is imported as `import "shop/inventory"` and used as `inventory.Name`.
 - **Each file has its own imports.** A package imported in `main.pithy` must be imported again in any other file that uses it. Inside a package, its own names are written alone: `Inventory`, not `inventory.Inventory`.
 - `pub` makes a declaration visible to other packages. A struct's fields are each `pub` on their own: `pub struct Sale { pub units: i64, price: i64 }` shows `units` and hides `price`.
 - A `*_test.pithy` file is part of its directory's package, so it needs no import of it and can call private functions.
 - `pithy run shop` runs the program. `pithy build .` inside `shop` writes the executable `./shop`, named after the directory; `-o path` names it. A directory with no `main` is a library package: it is built only as part of a program that imports it.
-- `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it. `pithy fmt shop` formats every `.pithy` file below it, so give sample inputs for a program you write another extension. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
+- `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
+- `pithy fmt shop` formats every `.pithy` file below `shop`, so give sample inputs for a program you write another extension.
 - The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` methods need no import.
