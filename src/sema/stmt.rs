@@ -104,6 +104,7 @@ impl<'a> FnCx<'a> {
         init,
       } => {
         let want = ty.as_ref().map(|t| self.resolve(t));
+        let typed = want.is_some();
         let (op, got) = self.expr(init, want.as_ref(), out);
         let ty = match want {
           Some(want) => {
@@ -119,7 +120,16 @@ impl<'a> FnCx<'a> {
           ty
         };
         let kind = if *mutable { VarKind::Var } else { VarKind::Let };
+        let literal = match &init.kind {
+          ExprKind::Unary(UnOp::Neg, inner) => &inner.kind,
+          other => other,
+        };
+        let from_literal = !typed && matches!(literal, ExprKind::Int(_) | ExprKind::Float(_));
         let id = self.declare(name, ty, kind);
+        if from_literal {
+          let word = if *mutable { "var" } else { "let" };
+          self.from_literal.insert(name.name.clone(), word);
+        }
         self.push(out, s.span, ir::StmtKind::Let(id, Rvalue::Use(op)));
       }
       StmtKind::LetElse {
@@ -254,8 +264,9 @@ impl<'a> FnCx<'a> {
             let (op, ty) = self.expr(e, if ret == Ty::Error { None } else { Some(&ret) }, out);
             self.infer_ret = false;
             if ty == Ty::Unit {
-              self.err(e.span, "this call returns no value");
-              self.ret = Ty::Error;
+              // `return f()` with an `f` that returns nothing returns
+              // nothing too, after the call.
+              self.ret = Ty::Unit;
               None
             } else {
               self.ret = ty;
@@ -268,11 +279,15 @@ impl<'a> FnCx<'a> {
             None
           }
           Some(e) if ret == Ty::Unit => {
-            self.err(
-              e.span,
-              "this function has no return type, so it cannot return a value",
-            );
-            self.expr(e, None, out);
+            // A call that returns nothing can be returned, as in Rust and
+            // Swift: it runs, and the function returns nothing.
+            let (_, ty) = self.expr(e, None, out);
+            if ty != Ty::Unit && ty != Ty::Error {
+              self.err(
+                e.span,
+                "this function has no return type, so it cannot return a value",
+              );
+            }
             None
           }
           Some(e) => {

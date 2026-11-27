@@ -1,0 +1,15 @@
+// Helper functions of `Option` and `Result` in other languages.
+
+fn parse(s: String): Result[i64, String] {
+  let Option.Some(n) = s.parse_int() else { return Result.Err(s) }
+  return Result.Ok(n)
+}
+
+fn main() {
+  let o = "7".parse_int()
+  if o.is_some() {     // error: unknown function `is_some`; `Option` has no helper functions; compare with `Option.None`, as in `v != Option.None`, or use a `match`
+    print(o.unwrap())  // error: unknown function `unwrap`; `Option` has no helper functions; take the value out with `let Option.Some(x) = v else { ... }` or a `match`
+  }
+  let r = parse("x")
+  print(r.is_err())    // error: unknown function `is_err`; `Result` has no helper functions; take it apart with a `match` or `let Result.Ok(x) = r else { ... }`, or pass the error on with `try r`
+}

@@ -348,6 +348,10 @@ pub(super) struct FnCx<'a> {
   /// For each loop around the code being checked, whether a `break` has
   /// been seen in it.
   pub(super) breaks: Vec<bool>,
+  /// The variables whose number type came from the literal they were
+  /// declared with, as `var status = 1` is an `i64`, by name, with the
+  /// word that declared them. For hints.
+  pub(super) from_literal: HashMap<String, &'static str>,
 }
 
 pub(super) fn bad() -> (Operand, Ty) {
@@ -392,6 +396,7 @@ impl<'a> FnCx<'a> {
       never: false,
       leaving: HashSet::new(),
       breaks: Vec::new(),
+      from_literal: HashMap::new(),
     }
   }
 
@@ -497,6 +502,7 @@ impl<'a> FnCx<'a> {
   }
 
   pub(super) fn declare(&mut self, name: &Ident, ty: Ty, kind: VarKind) -> LocalId {
+    self.from_literal.remove(&name.name);
     // `pkg.x` would mean the package's `x`, never this variable's field.
     if self.g.scope(name.span).imports.contains_key(&name.name) {
       self.err(
@@ -688,7 +694,21 @@ impl<'a> FnCx<'a> {
         w = self.name(want),
       )
     } else {
-      format!("expected `{}`, found `{}`", self.name(want), self.name(got))
+      let mut msg = format!("expected `{}`, found `{}`", self.name(want), self.name(got));
+      // A variable that took its type from a literal can be given one.
+      let text = self.g.sm.text(span);
+      if want.is_numeric()
+        && got.is_numeric()
+        && let Some(word) = self.from_literal.get(text)
+      {
+        msg += &format!(
+          "; `{text}` is {} `{}` because it was declared from a literal: write its type, as in `{word} {text}: {} = ...`",
+          super::pattern::article(&self.name(got)),
+          self.name(got),
+          self.name(want)
+        );
+      }
+      msg
     };
     self.err(span, msg);
   }

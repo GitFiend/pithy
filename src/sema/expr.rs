@@ -1147,18 +1147,24 @@ impl<'a> FnCx<'a> {
         && *rid == eid
         && is_result
       {
-        // A `from` can go only where one of the two types is declared.
+        // A `from` can go only where one of the two types is declared,
+        // and the program can add one only to its own packages.
         let mut homes: Vec<String> = [&rargs[1], &args[1]]
           .iter()
           .filter(|t| t.is_declared())
-          .map(|t| format!("`{}`", g.pkgs.names[g.tt.pkg_of(t)]))
+          .map(|t| g.tt.pkg_of(t))
+          .filter(|&p| p != PRELUDE_PKG && p < g.pkgs.std_base)
+          .map(|p| format!("`{}`", g.pkgs.names[p]))
           .collect();
         homes.dedup();
-        if !homes.is_empty() {
+        let (from, to) = (self.name(&args[1]), self.name(&rargs[1]));
+        if homes.is_empty() {
           msg += &format!(
-            "; to convert the error, define `fn from(e: {}): {}` in package {}",
-            self.name(&args[1]),
-            self.name(&rargs[1]),
+            "; neither `{from}` nor `{to}` is declared in this program, so no `from` can convert one to the other: take the error apart with a `match`, or give the function an error type of your own, with a `fn from(e: {from})`"
+          );
+        } else {
+          msg += &format!(
+            "; to convert the error, define `fn from(e: {from}): {to}` in package {}",
             homes.join(" or ")
           );
         }

@@ -26,6 +26,28 @@ impl<'a> FnCx<'a> {
     ))
   }
 
+  /// For a method such as `unwrap` called on an `Option` or a `Result`,
+  /// which have none: the Pithy way to do what it would.
+  fn helper_hint(&self, ty: &Ty, name: &str) -> Option<String> {
+    let Ty::Enum(eid, _) = ty else {
+      return None;
+    };
+    let is =
+      |enum_name: &str| matches!(self.g.types.get(enum_name), Some(TypeDef::Enum(id)) if id == eid);
+    if is("Option") {
+      return Some(match name {
+        "is_some" | "is_none" => "`Option` has no helper functions; compare with `Option.None`, as in `v != Option.None`, or use a `match`".to_string(),
+        _ => "`Option` has no helper functions; take the value out with `let Option.Some(x) = v else { ... }` or a `match`".to_string(),
+      });
+    }
+    if is("Result") {
+      return Some(
+        "`Result` has no helper functions; take it apart with a `match` or `let Result.Ok(x) = r else { ... }`, or pass the error on with `try r`".to_string(),
+      );
+    }
+    None
+  }
+
   /// Reports each type argument that does not satisfy a bound of its type parameter.
   pub(super) fn check_bounds(&mut self, sig: &Sig, type_args: &[Ty], span: Span) {
     for (arg, arg_bounds) in type_args.iter().zip(&sig.bounds) {
@@ -173,7 +195,10 @@ impl<'a> FnCx<'a> {
           Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Array(..) if name == "len" => {
             "`len` is a field, not a function: write it without `()`".to_string()
           }
-          _ => format!("unknown function `{name}`"),
+          _ => match self.helper_hint(ty, name) {
+            Some(hint) => format!("unknown function `{name}`; {hint}"),
+            None => format!("unknown function `{name}`"),
+          },
         };
         self.err(callee.span, msg);
         return bad();

@@ -1,0 +1,20 @@
+// A variable whose number type came from its literal, used where another
+// number type is wanted.
+
+fn code(): i32 {
+  var status = 1
+  status += 1
+  return status // error: expected `i32`, found `i64`; `status` is an `i64` because it was declared from a literal: write its type, as in `var status: i32 = ...`
+}
+
+fn half(x: f32): f32 {
+  return x / 2.0
+}
+
+fn main() {
+  let r = -0.5
+  print(half(r)) // error: expected `f32`, found `f64`; `r` is an `f64` because it was declared from a literal: write its type, as in `let r: f32 = ...`
+  let n: i64 = 3
+  let small: i32 = n // error: expected `i32`, found `i64`
+  print(code() + small)
+}

@@ -104,6 +104,14 @@ impl SourceMap {
   }
 
   /// The offset just past the last file.
+  /// The source text a span covers.
+  pub fn text(&self, span: Span) -> &str {
+    let (_, f) = self.file(span.start);
+    let start = (span.start - f.base) as usize;
+    let end = ((span.end - f.base) as usize).min(f.src.len());
+    &f.src[start..end.max(start)]
+  }
+
   /// Where the last file starts.
   pub fn last_start(&self) -> u32 {
     self.files.last().map_or(0, |f| f.base)

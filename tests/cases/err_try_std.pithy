@@ -1,0 +1,11 @@
+// `try` between two error types that the program did not declare, which
+// no `from` it can write converts.
+
+import "os"
+
+fn load(path: String): Result[String, String] {
+  let text = try os.read_file(path) // error: neither `os.Error` nor `String` is declared in this program, so no `from` can convert one to the other: take the error apart with a `match`, or give the function an error type of your own, with a `fn from(e: os.Error)`
+  return Result.Ok(text)
+}
+
+fn main() {}

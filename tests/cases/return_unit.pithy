@@ -1,0 +1,17 @@
+// `return f()` where `f` returns nothing runs the call and returns.
+
+fn show(n: i64) {
+  if n < 0 {
+    return print("negative")
+  }
+  print(n)
+}
+
+fn main() {
+  show(-1)            // expect: negative
+  show(2)             // expect: 2
+  let log = fn(s: String) {
+    return print("log: " + s)
+  }
+  log("x")            // expect: log: x
+}

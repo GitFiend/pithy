@@ -1,0 +1,5 @@
+// A type alias, which Pithy does not have.
+
+pub type Grid = Vec[Vec[u8]] // error: Pithy has no type aliases: write the type out where it is used, or wrap it in a struct of its own
+
+fn main() {}

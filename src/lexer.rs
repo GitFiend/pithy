@@ -345,6 +345,13 @@ fn lex_string(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
             chars.next();
             byte as char
           }
+          Some((_, 'u')) => {
+            let (c, len) = unicode_escape(&src[at..]).map_err(|(len, msg)| (at, len, msg))?;
+            for _ in 2..len {
+              chars.next();
+            }
+            c
+          }
           Some((_, '\n')) | None => break,
           Some((_, other)) => {
             let msg = format!("unknown escape `\\{other}` in a string");
@@ -357,6 +364,33 @@ fn lex_string(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
     }
   }
   Err((start, 1, "this string has no closing `\"`".to_string()))
+}
+
+/// The character of a `\u{1F600}` escape at the start of `text`, and the
+/// escape's length. An error gives the length of the text at fault.
+fn unicode_escape(text: &str) -> Result<(char, usize), (usize, String)> {
+  let usage = "`\\u` takes 1 to 6 hex digits in braces, as in `\\u{e9}` or `\\u{1F600}`";
+  let Some(rest) = text.strip_prefix("\\u{") else {
+    return Err((2, usage.to_string()));
+  };
+  let Some(close) = rest.find('}') else {
+    return Err((3, usage.to_string()));
+  };
+  let hex = &rest[..close];
+  let len = 4 + close;
+  if hex.is_empty() || hex.len() > 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    return Err((len, usage.to_string()));
+  }
+  let code = u32::from_str_radix(hex, 16).expect("hex digits");
+  match char::from_u32(code) {
+    Some(c) => Ok((c, len)),
+    None => Err((
+      len,
+      format!(
+        "`\\u{{{hex}}}` is not a Unicode character: surrogates and values above 10FFFF have none"
+      ),
+    )),
+  }
 }
 
 /// Lexes a character literal starting at its opening quote: one ASCII
@@ -379,6 +413,13 @@ fn lex_char(src: &str, i: &mut usize) -> Result<Tok, (usize, usize, String)> {
           let hex = rest.get(2..4).unwrap_or("");
           let byte = hex_escape(hex).map_err(|msg| (start + 1, 2 + hex.len(), msg))?;
           return close_char(rest, start, i, byte, 4);
+        }
+        Some('u') => {
+          return Err((
+            start + 1,
+            2,
+            "a character literal is one ASCII byte, so it has no `\\u` escape; write the character in a string, as in `\"\\u{e9}\"`".to_string(),
+          ));
         }
         Some(other) if other != '\n' => {
           let msg = format!("unknown escape `\\{other}` in a character");

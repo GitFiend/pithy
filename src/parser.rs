@@ -638,6 +638,11 @@ impl Parser {
           init,
         }))
       }
+      // `type` is a word only here, as a hint for an alias.
+      Tok::Ident(w) if w == "type" && matches!(self.peek2(), Tok::Ident(_)) => Err(Diag::new(
+        self.span(),
+        "Pithy has no type aliases: write the type out where it is used, or wrap it in a struct of its own",
+      )),
       _ => {
         self.unexpected("`fn`, `extern fn`, `struct`, `enum`, `trait`, `var`, `const` or `check`")
       }

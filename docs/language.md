@@ -24,7 +24,7 @@ var frames: i64 = 0
 ```
 
 - A program is a file or a directory of files; see [Packages](#packages). Declarations can appear in any order, and execution starts at `fn main()`.
-- Function parameters and return types are always written. A function with no return type returns nothing.
+- Function parameters and return types are always written. A function with no return type returns nothing; its `return` takes no value, or a call that returns nothing, as in `return print("done")`.
 - A function or closure gives its value with `return`. Its last line is not its value, as it is for a branch of an `if` or a `match`.
 - A `const` is a [constant](#constants), and a `var` outside any function is a [global](#globals).
 - Statements end at the end of the line; `;` also works.
@@ -273,7 +273,7 @@ print("width is " + width.str())    // width is 40
 ```
 
 - A `String` is UTF-8 text held in the same kind of buffer as a `Vec[u8]`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
-- A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, and `\x` with two hex digits up to `\x7f`, such as `"\x1b[0m"`. Only ASCII can be written that way, so that a string stays UTF-8.
+- A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\x` with two hex digits up to `\x7f`, such as `"\x1b[0m"`, and `\u` with 1 to 6 hex digits in braces for any character, such as `"caf\u{e9}"` or `"\u{1F600}"`, which is written as its UTF-8 bytes. `\x` stops at `7f` so that a string stays UTF-8.
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s as Vec[u8]` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.

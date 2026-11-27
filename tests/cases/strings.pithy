@@ -126,4 +126,9 @@ fn main() {
   let empty: Vec[u8] = []
   print((empty as String).len)        // expect: 0
   print([0xE2, 0x9C, 0x93] as String) // expect: ✓
+
+  // `\u{...}` writes any character by its code point.
+  print("caf\u{e9} \u{2713}")         // expect: café ✓
+  print("\u{1F600}".len)              // expect: 4
+  print("\u{41}\u{0042}" == "AB")     // expect: true
 }

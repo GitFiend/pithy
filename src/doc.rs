@@ -169,7 +169,10 @@ fn index() -> String {
     "<package>.<name>",
     "The declarations whose names start with this in one of these, as in `string.split`.",
   );
-  row("<name>", "The same in any of these, with close names when none matches.");
+  row(
+    "<name>",
+    "The same in any of these, with close names when none matches.",
+  );
   row(
     "<dir | file>",
     "The `pub` declarations of a package of your own, as in `./geom`.",

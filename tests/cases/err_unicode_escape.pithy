@@ -1,0 +1,5 @@
+// `\u` takes its digits in braces, as in Rust and Swift.
+
+fn main() {
+  let s = "\u0041" // error: `\u` takes 1 to 6 hex digits in braces, as in `\u{e9}` or `\u{1F600}`
+}
