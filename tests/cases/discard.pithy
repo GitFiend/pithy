@@ -1,0 +1,30 @@
+// `let _ = value` evaluates the value and releases it at once.
+
+struct Conn { id: i64 }
+
+fn drop(mut c: Conn) {
+  print("closing " + c.id.str())
+}
+
+fn check(n: i64): Result[i64, String] {
+  if n < 0 { return Result.Err("negative") }
+  return Result.Ok(n)
+}
+
+fn both(a: i64, b: i64): Result[(), String] {
+  let _ = try check(a)
+  let _ = try check(b)
+  return Result.Ok(())
+}
+
+fn nothing() {}
+
+fn main() {
+  let _ = shared(Conn { id: 1 }) // expect: closing 1
+  print("after")                 // expect: after
+  let _: i64 = 5
+  var _ = "x"
+  let _ = nothing()
+  let Result.Err(e) = both(1, -2) else { return }
+  print(e)                       // expect: negative
+}

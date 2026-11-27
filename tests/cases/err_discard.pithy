@@ -1,0 +1,5 @@
+fn main() {
+  let _ = 1
+  print(_)           // error: unknown variable `_`
+  let _: bool = 2    // error: expected `bool`, found `i64`
+}

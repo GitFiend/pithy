@@ -51,6 +51,15 @@ impl<'a> FnCx<'a> {
         self.block(b, &mut body);
         self.push(out, s.span, ir::StmtKind::Block(body));
       }
+      StmtKind::Let { name, ty, init, .. } if name.name == "_" => {
+        // `let _ = value` evaluates the value and releases it at once,
+        // binding nothing, so it can be written any number of times.
+        let want = ty.as_ref().map(|t| self.resolve(t));
+        let (_, got) = self.expr(init, want.as_ref(), out);
+        if let Some(want) = want {
+          self.expect(&got, &want, init.span);
+        }
+      }
       StmtKind::Let {
         name,
         mutable,

@@ -7,6 +7,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 ## Where Pithy differs from what you may expect
 
 - **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`, and finds `f` in the current package or the package of `x`'s type.
+- **`_` discards.** `let _ = try check(x)` evaluates the value and releases it, and can be written any number of times; `_` is never a variable.
 - **`let` is read-only and `var` is mutable.** A parameter is a read-only borrow. To change the caller's value, write `mut` on the parameter and at the call, as in `fn grow(mut p: Point)` and `grow(mut p)`. Method syntax, `p.grow()`, needs no marker.
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
 - **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. Type arguments are never written on a call or a struct literal: write `make(1)` and `Box { item: 1 }`. When the arguments do not settle them, give the type on the variable: `let b: Box[i64] = empty()`.
@@ -16,8 +17,8 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **A function type on a parameter is lent for the call.** `f: fn(T)` can be called or passed on, not stored or returned. To keep it, declare the parameter `f: escaping fn(T)`; nothing is written at the call.
 - **A function's name is not a value yet.** Pass a closure that calls it: `v.sort_by(fn(a, b) { return rank(a, b) })`, not `v.sort_by(rank)`.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
-- **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty.
-- **A `String` is UTF-8 bytes.** `s[i]` and `for b of s` give `u8`s, `'a'` is a `u8`, and there is no `char`. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`.
+- **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
+- **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), and `\x41` up to `\x7f`.
 - **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
 - **No package clause.** A file starts with its imports; its package is its directory.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
@@ -87,7 +88,13 @@ fn demo_control(n: i64) {
     i += 1
   }
   for j of 0..n {
+    if j == 2 { continue } // `break` and `continue` work in `for` and `while`
     if j == 5 { break }
+  }
+  var lines = 0
+  while true { // a loop that ends only by `break` or `return`
+    lines += 1
+    if lines == 3 { break }
   }
   let parity = if n % 2 == 0 { "even" } else { "odd" }
   print(parity)
@@ -131,7 +138,10 @@ fn demo_collections() {
   print(ages["ann"])     // traps if the key is missing
   let Option.Some(bo) = ages.get("bo") else { return }
   for name, age of ages { print(name + ": " + age.str()) } // in no set order
-  print(ages.has("cy") || bo > 0)
+  print(ages.has("cy") || bo > 0 || ages["cy" else 0] > 0) // `else` also reads a missing key
+  // A part of a Vec or String; there is no `v[1..]`.
+  let tail = v.slice(1, v.len)
+  print(tail.len)
 }
 
 fn demo_strings() {
@@ -149,10 +159,13 @@ fn demo_strings() {
   print(first + s.slice(3, 7)) // slice and s[i] trap when out of bounds
   print(s.contains("40") && s.trim().starts_with("w"))
   print("ann".pad_end(6) + 42.str().pad_start(4)) // "ann     42": widths in characters
+  // 5 characters and 6 bytes:
+  print("héllo".chars() + "héllo".len)
+  print("tab\there, quote \" and \x41")
 }
 ```
 
-`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest, such as `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `join`, `words`, `replace` and `parse_float`.
+`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest, such as `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `join`, `words`, `replace` and `parse_float`. `sort` and `sort_by` keep equal elements in order.
 
 ## Errors
 
@@ -328,7 +341,7 @@ fn demo_shared() {
 ```
 
 - `shared(value)` puts a value in a box, and every copy of the handle reaches that box. `s.value` reads and changes what is inside.
-- A `Weak[T]`, from `weak(s)`, does not keep the box alive. `upgrade(w)` gives `Option.Some` of a `Shared`, or `Option.None` once the last `Shared` is gone. Boxes that point at each other in a ring are never freed, so make one direction `Weak`.
+- A `Weak[T]`, from `weak(s)`, does not keep the box alive. `upgrade(w)` gives `Option.Some` of a `Shared`, or `Option.None` once the last `Shared` is gone. Boxes that point at each other in a ring are never freed, and no `drop` runs for anything in them, so make one direction `Weak`: in a graph of rooms, a child's link to its parent, or every link, with the boxes owned by one `Vec`.
 - `drop(mut x: T)` runs by itself, once, when the last handle to a box holding a `T` goes: at the end of a block, or when a variable or field gets another handle. A `{ ... }` block on its own ends its variables early. A value of a type with a `drop` can only be made inside `shared(...)` and kept in the box. The program never calls `drop`.
 - Using a box's value while a `mut` borrow of it is in progress traps with `borrow conflict`.
 
@@ -370,7 +383,8 @@ shop/inventory/inventory_test.pithy
                                    @test fn adds() { assert_eq(add(1, 2), 3) }
 ```
 
-- A package is a directory, and its name is the directory's. There is no package clause. `pub` makes a declaration, or a struct field, visible to other packages.
+- A package is a directory, and its name is the directory's. There is no package clause, and imports come before the other declarations of a file.
+- `pub` makes a declaration visible to other packages. A struct's fields are each `pub` on their own: `pub struct Sale { pub units: i64, price: i64 }` shows `units` and hides `price`.
 - A `*_test.pithy` file is part of its directory's package, so it needs no import of it and can call private functions.
 - `pithy run shop` runs the program, and `pithy test shop` runs the tests in its `*_test.pithy` files. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
 - The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` methods need no import.

@@ -3,8 +3,8 @@
 // `string.split(s, ",")`. A function with no body is one the compiler
 // implements.
 //
-// Like `s.len` and `s[i]`, these count in bytes, apart from the width of
-// `pad_start` and `pad_end`. A range that is out of bounds traps, as
+// Like `s.len` and `s[i]`, these count in bytes, apart from `chars` and the
+// width of `pad_start` and `pad_end`. A range that is out of bounds traps, as
 // indexing does, and so does one that cuts a character in two, since the
 // result would not be UTF-8.
 
@@ -188,8 +188,9 @@ pub fn pad_end(s: String, width: i64): String {
   return s + " ".repeat(width - chars(s))
 }
 
-// The number of characters in `s`: the bytes that start one.
-fn chars(s: String): i64 {
+// The number of characters in `s`, where `s.len` counts bytes: `"héllo"`
+// has 5 characters and 6 bytes. A character here is a Unicode code point.
+pub fn chars(s: String): i64 {
   var n = 0
   for b of s {
     if b & 0xC0 != 0x80 { n += 1 }

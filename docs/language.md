@@ -54,6 +54,7 @@ Conversions between numeric types are written with `as` and trap when the value 
 - `let x = value` declares a read-only variable.
 - `var x = value` declares one that can be assigned to and mutably borrowed.
 - An optional annotation gives the type: `let x: i64 = 5`.
+- `let _ = value` evaluates the value and releases it at once, binding nothing, as in `let _ = try check(x)`. It can be written any number of times in a scope, and `_` is never a variable.
 
 Assignment copies. After `var b = a`, changing `b` leaves `a` as it was.
 
@@ -279,7 +280,7 @@ print("width is " + width.str())    // width is 40
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
 - A `String`'s functions are in the standard library's package `string`, which `pithy doc string` prints. As for a `Vec`, a method call `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
 - `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
-- `string` has these functions on text, counting in bytes apart from the width of `pad_start` and `pad_end`:
+- `string` has these functions on text, counting in bytes apart from `chars` and the width of `pad_start` and `pad_end`:
 
   | Function | Gives |
   | --- | --- |
@@ -291,6 +292,7 @@ print("width is " + width.str())    // width is 40
   | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
   | `s.replace(old, new)` | `s` with each `old` replaced. |
   | `s.repeat(n)` | `s` written `n` times in a row. |
+  | `s.chars()` | The number of characters, as code points, where `s.len` counts bytes: `"héllo"` has 5 and 6. |
   | `s.pad_start(width)`, `s.pad_end(width)` | `s` with spaces in front or after, to make it `width` characters long, for lining text up on the right or the left: `"7".pad_start(3)` is `"  7"`. The width counts characters, not bytes. A longer `s` stays as it is. |
   | `string.from_utf8(bytes)` | The bytes as a `String`, or `None` when they are not UTF-8, where `as String` traps. |
   | `string.from_utf8_lossy(bytes)` | The bytes as a `String`, with `�` (U+FFFD) for each byte that is not part of valid UTF-8, for text from outside such as another program's output. |
@@ -371,7 +373,7 @@ let copy = state.value          // a `State` of its own
 - Reading `s.value`, or part of it, gives a copy, as reading a variable does. So `for x of s.value.items` and `match s.value.mode` work on the value as it was when they started, and their bodies can change it.
 - A `mut` borrow locks the box until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` for the whole `match`. Any other use of that box's value while it is locked, through any handle, traps with `borrow conflict`. This is the exclusivity rule that is checked at compile time for variables. Two `mut` arguments into the same box trap as well, even for different fields.
 - `==` on two handles says whether they are for the same box. A `Shared` has no `hash`.
-- The value is freed with its last handle. Boxes that hold handles to each other in a ring are never freed; make one direction a `Weak`.
+- The value is freed with its last handle. Boxes that hold handles to each other in a ring are never freed, and no `drop` runs for anything in them; make one direction a `Weak`.
 
 ```
 struct Node { name: String, parent: Option[Weak[Node]], kids: Vec[Shared[Node]] }

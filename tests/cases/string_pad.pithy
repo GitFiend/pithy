@@ -1,6 +1,7 @@
 // Padding to a width in characters.
 
 fn main() {
+  print("héllo".chars())                                      // expect: 5
   print("[" + "7".pad_start(3) + "]")                         // expect: [  7]
   print("[" + "ab".pad_end(4) + "]")                          // expect: [ab  ]
   print("[" + "héllo".pad_end(7) + "]")                       // expect: [héllo  ]
