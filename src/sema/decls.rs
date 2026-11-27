@@ -37,6 +37,7 @@ pub(super) fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
         ty: ty.clone(),
         by_ref: false,
         guard: false,
+        global: false,
       };
       let mut locals = vec![local(ty); arity];
       locals.push(local(&ret));
@@ -91,6 +92,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       ty: ps.ty.clone(),
       by_ref: ps.is_mut,
       guard: false,
+      global: false,
     })
     .collect();
   let stmt = |kind| ir::Stmt { kind, line: 0 };
@@ -138,6 +140,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       ty: sig.ret.clone(),
       by_ref: false,
       guard: false,
+      global: false,
     });
     vec![
       stmt(ir::StmtKind::Let(result, rv)),
@@ -175,6 +178,7 @@ pub(super) fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func
       // A `mut` pointer is the pointer, to more than one value.
       by_ref: ps.is_mut && !matches!(ps.ty, Ty::Ptr(_)),
       guard: false,
+      global: false,
     })
     .collect();
   ir::Func {

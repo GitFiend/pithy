@@ -2026,8 +2026,10 @@ static {n} {cstr}({n} s, int line) {{
           }
           "release"
         };
-        let text = self.count_call(kind, &f.locals[*id].ty, &local_name(f, *id));
-        self.line(indent, &text);
+        if !f.locals[*id].global {
+          let text = self.count_call(kind, &f.locals[*id].ty, &local_name(f, *id));
+          self.line(indent, &text);
+        }
       }
       StmtKind::Eval(rv) => {
         let text = match rv {

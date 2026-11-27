@@ -528,6 +528,7 @@ impl Derive {
       ty: ty.clone(),
       by_ref: false,
       guard: false,
+      global: false,
     });
     self.locals.len() - 1
   }

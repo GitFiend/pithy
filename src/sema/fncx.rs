@@ -490,6 +490,7 @@ impl<'a> FnCx<'a> {
       ty,
       by_ref: var.is_some_and(VarKind::by_ref),
       guard: false,
+      global: false,
     });
     self.vars.push(var);
     self.locals.len() - 1

@@ -102,6 +102,9 @@ pub struct Local {
   /// A `Shared` handle that a `Lock` statement locks. Places rooted in it
   /// need no check, and dropping it unlocks the box.
   pub guard: bool,
+  /// A handle to a global's box, which is static and lives as long as the
+  /// program: retaining and releasing it count nothing, and are left out.
+  pub global: bool,
 }
 
 #[derive(Clone)]

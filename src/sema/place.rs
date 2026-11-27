@@ -564,6 +564,7 @@ impl<'a> FnCx<'a> {
       return None;
     }
     let handle = self.new_local(None, Ty::Shared(Rc::new(def.ty.clone())), None);
+    self.locals[handle].global = true;
     self.push(out, span, ir::StmtKind::Let(handle, Rvalue::Global(id)));
     Some(PlaceInfo {
       place: Place {
