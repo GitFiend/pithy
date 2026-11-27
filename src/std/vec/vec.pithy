@@ -14,6 +14,22 @@ pub fn reserve[T](mut v: Vec[T], extra: i64)
 // Takes the last element out and returns it, or `None` when `v` is empty.
 pub fn pop[T](mut v: Vec[T]): Option[T]
 
+// Keeps the first `n` elements and drops the rest. An `n` of at least
+// `v.len` changes nothing, and a negative one traps.
+pub fn truncate[T](mut v: Vec[T], n: i64) {
+  if n < 0 {
+    let check = v[n] // traps: index out of bounds
+  }
+  while v.len > n {
+    let _ = v.pop()
+  }
+}
+
+// Drops every element, keeping the room they took for later `push`es.
+pub fn clear[T](mut v: Vec[T]) {
+  v.truncate(0)
+}
+
 // Puts `x` at index `i`, moving the elements from there on up by one. `i`
 // can be `v.len`, which appends.
 pub fn insert[T](mut v: Vec[T], i: i64, x: T) {

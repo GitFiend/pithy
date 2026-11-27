@@ -104,6 +104,11 @@ impl SourceMap {
   }
 
   /// The offset just past the last file.
+  /// Where the last file starts.
+  pub fn last_start(&self) -> u32 {
+    self.files.last().map_or(0, |f| f.base)
+  }
+
   pub fn end(&self) -> u32 {
     self.files.last().map_or(0, |f| f.base + f.src.len() as u32)
   }

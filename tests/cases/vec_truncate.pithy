@@ -1,0 +1,29 @@
+// `truncate` keeps the first elements, and `clear` drops them all.
+
+struct Res { name: String }
+
+fn drop(mut r: Res) {
+  print("dropped " + r.name)
+}
+
+fn main() {
+  var v = [1, 2, 3, 4, 5]
+  let copy = v
+  v.truncate(2)
+  print(v.len)                  // expect: 2
+  print(v[1])                   // expect: 2
+  print(copy.len)               // expect: 5
+  v.truncate(10)
+  print(v.len)                  // expect: 2
+  v.clear()
+  print(v.len)                  // expect: 0
+  v.push(9)
+  print(v[0])                   // expect: 9
+
+  // What is dropped is released at the call.
+  var held = [shared(Res { name: "a" }), shared(Res { name: "b" })]
+  held.truncate(1)              // expect: dropped b
+  print("after truncate")       // expect: after truncate
+  held.clear()                  // expect: dropped a
+  print(held.len)               // expect: 0
+}

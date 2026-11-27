@@ -90,4 +90,17 @@ fn main() {
     }
   }
   print(log.join(" "))            // expect: moving stopped moving
+
+  // Alternatives can go on to the next line, before or after the `|`.
+  for n of [1, 2, 3, 4] {
+    match n {
+      1
+      | 2 => print("low")         // expect: low
+                                  // expect: low
+      3 |
+        4 => print("high")        // expect: high
+                                  // expect: high
+      _ => {}
+    }
+  }
 }

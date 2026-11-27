@@ -166,7 +166,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
   - A variant with a pattern for each value it holds, such as `Shape.Circle(_, r)` or `Option.Some(Token.Num(0))`. Inside its parentheses, a name binds the value there. A name that a constant has is an error there, so that a pattern never means two things; compare with a constant in a guard instead.
   - A literal, `42`, `-1`, `'a'`, `"quit"`, `true` or `false`, for an integer, a `bool` or a `String`. Floats cannot be matched, since `NaN` equals nothing.
   - A constant's name, alone at the top of an arm: `LIMIT => ...`. It is never a new variable, as it would be in Rust, so `other => ...` is an error that points to `_`.
-  - Patterns with `|` between them, which match when any of them does: `'+' | '-'`, `Token.End | Token.Op(')')`. They cannot bind names; give each its own arm.
+  - Patterns with `|` between them, which match when any of them does: `'+' | '-'`, `Token.End | Token.Op(')')`. They cannot bind names; give each its own arm. A long list can go on to the next line, before or after a `|`.
 - An arm can have a guard, `pattern if condition =>`, and is taken only if the condition holds. The guard sees the names the pattern binds, and cannot change the matched value.
 - The arms are tried in order, and the first that matches is taken. Together they must cover every value, which the compiler checks, naming a value they miss, such as `` `Option.Some(false)` ``. An arm with a guard counts as covering nothing. An arm, or one side of a `|`, that can match nothing the arms before it do not is an error.
 - The names a `match` binds are read-only copies, and an arm that binds one cannot change the matched value, or anything it is part of. An arm that binds none can: `match g.phase { Phase.Title => start(mut g) ... }` is allowed.
@@ -246,7 +246,7 @@ let last = w.pop()          // Option[i64]
 - In a `[x; n]` that is a `Vec`, `n` can be any integer worked out when the program runs, as in `[-1; cells.len]`. A negative one traps, as `n as usize` would. A fixed array's length is a [constant](#constants).
 - A `Vec`'s functions are in the standard library's package `vec`, which `pithy doc vec` prints. A method call finds them through the type, with no import: `v.push(x)`. With `import "vec"`, a file can also write `vec.push(mut v, x)`. A plain `push(mut v, x)` does not reach them; see [Packages](#packages).
 - `v.push(x)` appends, and `v.pop()` removes the last element and returns it as an `Option`.
-- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one. `v.filter(keep)` gives a new `Vec` of the elements for which `keep` returns `true`, and `v.retain(keep)` removes the others from `v` in place; both keep the order. `v.reserve(n)` makes room for `n` more elements in one allocation, so that as many `push`es allocate nothing, without changing `v`; `s.reserve(n)` does the same for the bytes of a `String`.
+- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one. `v.filter(keep)` gives a new `Vec` of the elements for which `keep` returns `true`, and `v.retain(keep)` removes the others from `v` in place; both keep the order. `v.truncate(n)` keeps the first `n` elements, changing nothing when there are no more, and `v.clear()` drops them all; both keep the room for later `push`es. `v.reserve(n)` makes room for `n` more elements in one allocation, so that as many `push`es allocate nothing, without changing `v`; `s.reserve(n)` does the same for the bytes of a `String`.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
@@ -287,6 +287,7 @@ print("width is " + width.str())    // width is 40
   | `s.split(sep)` | The parts between each `sep`, as a `Vec[String]`. Two in a row give an empty part. |
   | `s.words()` | The runs of text between spaces, tabs and line endings, with no empty ones. |
   | `s.trim()` | `s` without spaces, tabs and line endings at either end. |
+  | `s.trim_start()`, `s.trim_end()` | The same at one end only. |
   | `s.find(sub)` | Where `sub` first starts, as an `Option[i64]`. |
   | `s.contains(sub)`, `s.starts_with(p)`, `s.ends_with(p)` | A `bool`. |
   | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
@@ -724,6 +725,8 @@ fn main(args: Vec[String]): i32 {
 | `os.write_bytes(path, data): Result[(), os.Error]` | The same, for a `Vec[u8]` |
 | `os.append_file(path, text): Result[(), os.Error]` | Adds to the end of a file, creating it if needed |
 | `os.remove(path): Result[(), os.Error]` | Deletes a file, or an empty directory |
+| `os.remove_all(path): Result[(), os.Error]` | Deletes a file, or a directory and everything in it, without following symbolic links |
+| `os.list_dir(path): Result[Vec[String], os.Error]` | The names in a directory, without `.` and `..`, sorted |
 | `os.mkdir(path): Result[(), os.Error]` | Makes a directory, whose parent must exist |
 | `os.rename(old_path, new_path): Result[(), os.Error]` | Moves a file or directory, replacing a file at `new_path` |
 | `os.exists(path): bool` | Whether something is at the path |

@@ -1288,8 +1288,11 @@ pub fn check<'a>(
     }
     [] if pkgs.test_mode => None,
     [] => {
-      let end = sm.end();
-      diags.push(Diag::new(Span { start: end, end }, "no `main` function"));
+      let start = sm.last_start();
+      diags.push(Diag::new(
+        Span { start, end: start },
+        "no `main` function: a program starts at `fn main()`. A directory without one is a library package: test it with `pithy test`, or build the program that imports it",
+      ));
       None
     }
   };

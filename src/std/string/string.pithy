@@ -97,15 +97,43 @@ pub fn ends_with(s: String, suffix: String): bool {
 
 // `s` without the spaces, tabs and line endings at either end.
 pub fn trim(s: String): String {
-  var start = 0
-  var end = s.len
-  while start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
-    start += 1
+  let start = space_end(s)
+  if start == s.len {
+    return ""
   }
-  while end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\n' || s[end - 1] == '\r') {
-    end -= 1
+  return s.slice(start, space_start(s))
+}
+
+// `s` without the spaces, tabs and line endings at its start.
+pub fn trim_start(s: String): String {
+  return s.slice(space_end(s), s.len)
+}
+
+// `s` without the spaces, tabs and line endings at its end.
+pub fn trim_end(s: String): String {
+  return s.slice(0, space_start(s))
+}
+
+fn space(b: u8): bool {
+  return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+// Where the spaces at the start of `s` end.
+fn space_end(s: String): i64 {
+  var i = 0
+  while i < s.len && space(s[i]) {
+    i += 1
   }
-  return s.slice(start, end)
+  return i
+}
+
+// Where the spaces at the end of `s` start, or 0 when `s` is all spaces.
+fn space_start(s: String): i64 {
+  var i = s.len
+  while i > 0 && space(s[i - 1]) {
+    i -= 1
+  }
+  return i
 }
 
 // The parts of `s` between each `sep`. Two `sep`s in a row give an empty

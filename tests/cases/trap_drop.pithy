@@ -10,7 +10,7 @@ fn drop(mut t: Texture) {
   print(textures.len)             // trap: borrow conflict at
 }
 
-fn clear(mut v: Vec[Shared[Texture]]) {
+fn empty_out(mut v: Vec[Shared[Texture]]) {
   v = []
 }
 
@@ -19,5 +19,5 @@ fn main() {
   textures = []                   // expect: 0
   print(count)                    // expect: 1
   textures.push(shared(Texture { id: 2 }))
-  clear(mut textures)
+  empty_out(mut textures)
 }

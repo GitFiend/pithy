@@ -3,6 +3,7 @@
 // includes it after `runtime.h` when a program reaches one of these. Each
 // returns plain data, and reports a failure as an `errno` code.
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -68,6 +69,76 @@ int32_t pithy_os_write(const char *path, const uint8_t *data, size_t size, bool 
 
 int32_t pithy_os_remove(const char *path) {
     return remove(path) == 0 ? 0 : errno;
+}
+
+// The names in a directory, but not `.` and `..`, each followed by a zero
+// byte, in a buffer from `malloc` that the caller frees. NULL with `*err`
+// set when the directory cannot be read.
+uint8_t *pithy_os_list_dir(const char *path, size_t *size, int32_t *err) {
+    DIR *d = opendir(path);
+    if (!d) {
+        *err = errno;
+        return NULL;
+    }
+    size_t cap = 256, len = 0;
+    uint8_t *buf = malloc(cap);
+    if (!buf) pithy_out_of_memory();
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (!e) break;
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        size_t n = strlen(e->d_name) + 1;
+        while (len + n > cap) {
+            cap = pithy_double(cap);
+            buf = realloc(buf, cap);
+            if (!buf) pithy_out_of_memory();
+        }
+        memcpy(buf + len, e->d_name, n);
+        len += n;
+    }
+    if (errno) {
+        *err = errno;
+        closedir(d);
+        free(buf);
+        return NULL;
+    }
+    closedir(d);
+    *size = len;
+    return buf;
+}
+
+// Deletes `path` and, for a directory, everything in it, without following
+// symbolic links. Stops at the first failure.
+int32_t pithy_os_remove_all(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return errno;
+    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0 ? 0 : errno;
+    DIR *d = opendir(path);
+    if (!d) return errno;
+    size_t base = strlen(path);
+    int32_t err = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (!e) {
+            err = errno;
+            break;
+        }
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        size_t n = strlen(e->d_name);
+        char *child = malloc(base + n + 2);
+        if (!child) pithy_out_of_memory();
+        memcpy(child, path, base);
+        child[base] = '/';
+        memcpy(child + base + 1, e->d_name, n + 1);
+        err = pithy_os_remove_all(child);
+        free(child);
+        if (err) break;
+    }
+    closedir(d);
+    if (err) return err;
+    return rmdir(path) == 0 ? 0 : errno;
 }
 
 int32_t pithy_os_mkdir(const char *path) {

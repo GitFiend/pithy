@@ -656,6 +656,15 @@ impl Parser {
       let is_mut = self.eat(&Tok::Mut);
       let name = self.ident("a parameter name")?;
       self.expect(Tok::Colon)?;
+      if *self.peek() == Tok::Mut {
+        return Err(Diag::new(
+          self.span(),
+          format!(
+            "`mut` goes before a parameter's name, not its type: write `mut {}: ` and then the type",
+            name.name
+          ),
+        ));
+      }
       let ty = self.type_expr()?;
       params.push(Param { name, ty, is_mut });
       if *self.peek() != Tok::RParen {
@@ -1141,17 +1150,37 @@ impl Parser {
   fn pattern_in(&mut self, nested: bool) -> PResult<Pattern> {
     let start = self.span();
     let first = self.single_pattern(nested)?;
-    if *self.peek() != Tok::Pipe {
+    if !self.at_pipe() {
       return Ok(first);
     }
     let mut alts = vec![first];
-    while self.eat(&Tok::Pipe) {
+    while self.at_pipe() {
+      // Alternatives can go on to the next line, before or after the `|`,
+      // since nothing else in a pattern's place starts or ends with one.
+      self.skip_newlines();
+      self.bump();
+      self.skip_newlines();
       alts.push(self.single_pattern(nested)?);
     }
     Ok(Pattern {
       kind: PatKind::Or(alts),
       span: self.span_from(start),
     })
+  }
+
+  /// Whether a `|` comes next, maybe on a later line.
+  fn at_pipe(&self) -> bool {
+    let mut i = self.pos;
+    while self.toks[i].tok == Tok::Newline && i + 1 < self.toks.len() {
+      i += 1;
+    }
+    self.toks[i].tok == Tok::Pipe
+  }
+
+  fn skip_newlines(&mut self) {
+    while *self.peek() == Tok::Newline {
+      self.bump();
+    }
   }
 
   fn single_pattern(&mut self, nested: bool) -> PResult<Pattern> {

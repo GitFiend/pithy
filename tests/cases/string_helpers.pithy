@@ -8,6 +8,10 @@ fn main() {
   let s = "  hello, wide world \n"
   print("<" + s.trim() + ">")                                        // expect: <hello, wide world>
   print("<" + "   ".trim() + ">")                                    // expect: <>
+  print("<" + " \t a b\n".trim_start() + ">")                        // expect: <a b
+                                                                     // expect: >
+  print("<" + " \t a b\n".trim_end() + ">")                          // expect: < 	 a b>
+  print("<" + "  ".trim_start() + "|" + "  ".trim_end() + ">")       // expect: <|>
   print(show("a,b,,c".split(",")))                                   // expect: [a|b||c]
   print(show("a--b--".split("--")))                                  // expect: [a|b|]
   print(show("abc".split("")))                                       // expect: [abc]

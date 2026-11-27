@@ -86,6 +86,36 @@ pub fn remove(path: String): Result[(), Error] {
   return result(os_remove(path))
 }
 
+// The names of the files and directories in the directory `path`, without
+// `.` and `..`, sorted. A name that is not UTF-8 traps.
+pub fn list_dir(path: String): Result[Vec[String], Error] {
+  var size: usize = 0
+  var code: i32 = 0
+  let data = os_list_dir(path, mut size, mut code)
+  if c.is_null(data) {
+    return Result.Err(error(code))
+  }
+  let bytes = unsafe { c.copy_to_vec(data, size) }
+  os_free(data)
+  var names: Vec[String] = []
+  var start = 0
+  for i of 0..bytes.len {
+    if bytes[i] == 0 {
+      names.push(bytes.slice(start, i) as String)
+      start = i + 1
+    }
+  }
+  names.sort()
+  return Result.Ok(names)
+}
+
+// Deletes `path`, and when it is a directory, everything in it. Symbolic
+// links are deleted, not followed. A missing `path` is an error, as for
+// `remove`.
+pub fn remove_all(path: String): Result[(), Error] {
+  return result(os_remove_all(path))
+}
+
 // Makes the directory `path`, whose parent must exist. A directory that is
 // already there is an error, `EEXIST`.
 pub fn mkdir(path: String): Result[(), Error] {
@@ -323,6 +353,10 @@ extern fn os_read(path: cstr, mut size: ptr[usize], mut err: ptr[i32]): ptr[u8]
 extern fn os_write(path: cstr, data: ptr[u8], size: usize, append: bool): i32
 @name("pithy_os_remove")
 extern fn os_remove(path: cstr): i32
+@name("pithy_os_list_dir")
+extern fn os_list_dir(path: cstr, mut size: ptr[usize], mut err: ptr[i32]): ptr[u8]
+@name("pithy_os_remove_all")
+extern fn os_remove_all(path: cstr): i32
 @name("pithy_os_mkdir")
 extern fn os_mkdir(path: cstr): i32
 @name("pithy_os_rename")

@@ -1,0 +1,7 @@
+// `mut` written on a parameter's type, as Rust writes `&mut`.
+
+fn add(xs: mut Vec[i64]) { // error: `mut` goes before a parameter's name, not its type: write `mut xs: ` and then the type
+  xs.push(1)
+}
+
+fn main() {}

@@ -4,6 +4,38 @@
 use super::*;
 
 impl<'a> FnCx<'a> {
+  /// For a method with no function in its type's package: another
+  /// package's public function of that name whose first parameter has the
+  /// type, which can be called by the package's name.
+  fn elsewhere_hint(&self, span: Span, name: &str, ty: &Ty) -> Option<String> {
+    let g = self.g;
+    let scope = g.scope(span);
+    let mut pkgs: Vec<usize> = g.fn_name_pkgs.get(name)?.iter().copied().collect();
+    pkgs.sort();
+    let p = pkgs.into_iter().find(|&p| {
+      g.overloads.named(&key(p, name)).iter().any(|(_, id)| {
+        g.pub_fns.contains(id) && g.sigs[*id].params.first().is_some_and(|q| q.ty == *ty)
+      })
+    })?;
+    let alias = scope
+      .imports
+      .iter()
+      .filter(|&(_, &q)| q == p)
+      .map(|(a, _)| a.clone())
+      .min();
+    let path = &g.pkgs.paths[p];
+    Some(match alias {
+      Some(alias) => format!(
+        "; a method is found only in the package of its type, but package `{}` has one: write `{alias}.{name}(...)` with the value first",
+        g.pkgs.names[p]
+      ),
+      None => format!(
+        "; a method is found only in the package of its type, but package `{}` has one: write `import \"{path}\"` and `{}.{name}(...)` with the value first",
+        g.pkgs.names[p], g.pkgs.names[p]
+      ),
+    })
+  }
+
   /// Reports each type argument that does not satisfy a bound of its type parameter.
   pub(super) fn check_bounds(&mut self, sig: &Sig, type_args: &[Ty], span: Span) {
     for (arg, arg_bounds) in type_args.iter().zip(&sig.bounds) {
@@ -276,10 +308,14 @@ impl<'a> FnCx<'a> {
             self.name(&pi.ty)
           )
         } else {
-          format!(
+          let mut msg = format!(
             "there is no function `{name}` for a first argument of type `{}`",
             self.name(&pi.ty)
-          )
+          );
+          if let Some(hint) = self.elsewhere_hint(callee.span, name, &pi.ty) {
+            msg += &hint;
+          }
+          msg
         };
         self.err(callee.span, msg);
         return bad();

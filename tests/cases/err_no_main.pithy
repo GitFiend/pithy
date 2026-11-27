@@ -1,0 +1,5 @@
+// error: no `main` function: a program starts at `fn main()`
+
+fn helper(): i64 {
+  return 1
+}

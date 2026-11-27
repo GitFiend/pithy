@@ -10,12 +10,14 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **`_` discards.** `let _ = try check(x)` evaluates the value and releases it, and can be written any number of times; `_` is never a variable.
 - **`let` is read-only and `var` is mutable.** A parameter is a read-only borrow. To change the caller's value, write `mut` on the parameter and at the call, as in `fn grow(mut p: Point)` and `grow(mut p)`. Method syntax, `p.grow()`, needs no marker.
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
+- **Nothing may follow a line that always leaves.** After `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, or a `while true` with no `break`, the rest of the block is an error, not dead code. So `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
 - **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. Type arguments are never written on a call or a struct literal: write `make(1)` and `Box { item: 1 }`. When the arguments do not settle them, give the type on the variable: `let b: Box[i64] = empty()`.
 - **A variant always has its enum's name,** as `Option.Some(x)`, `Option.None` or `Result.Err(e)`, in patterns too.
 - **Another package's names have its name in front:** `geom.Point`, `geom.area(p)`, and `geom.Shape.Circle(r)` in patterns too. The exception is a name listed in the import, as in `import "game/geom" { Point }`.
 - **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. `Option` and `Result` have no helper functions such as `unwrap`.
 - **A function type on a parameter is lent for the call.** `f: fn(T)` can be called or passed on, not stored or returned. To keep it, declare the parameter `f: escaping fn(T)`; nothing is written at the call.
 - **A function's name is not a value yet.** Pass a closure that calls it: `v.sort_by(fn(a, b) { return rank(a, b) })`, not `v.sort_by(rank)`.
+- **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` and `<` on any type with `eq` or `compare` (including `Option`, `Result`, `String` and `Vec`), and `& | ^ << >>` on integers.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
 - **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), and `\x41` up to `\x7f`.
@@ -116,7 +118,7 @@ fn demo_control(n: i64) {
 
 - The arms of a `match` must cover every value. An arm is a block or one statement, and can have a guard, `if condition`.
 - In a pattern, a name inside a variant's parentheses binds a value. A name alone is a constant, never a new variable: write `_` to match anything.
-- `|` alternatives cannot bind names.
+- `|` alternatives cannot bind names. A long list can go on to the next line, before or after a `|`.
 
 ## Vec, Map and String
 
@@ -171,7 +173,7 @@ fn demo_strings() {
 }
 ```
 
-`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `reserve` (room for more elements), and `join` (on a `Vec[String]`); `string` has `find`, `contains`, `starts_with`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `upper`, `lower`, `ascii_upper`, `ascii_lower`, `parse_int` and `parse_float`; `map` has `get`, `has`, `remove`, `keys` and `values`. `os` has `read_file`, `write_file`, `append_file`, `remove`, `exists`, `mkdir`, `rename`, `read_line` and `args`. `sort` and `sort_by` keep equal elements in order.
+`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `truncate`, `clear`, `reserve` (room for more elements), and `join` (on a `Vec[String]`); `string` has `find` (an `Option[i64]` of the byte index), `contains`, `starts_with`, `trim_start`, `trim_end`, `split`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `upper`, `lower`, `ascii_upper`, `ascii_lower`, `parse_int` and `parse_float`; `map` has `get`, `has`, `remove`, `keys` and `values`. `os` has `read_file`, `write_file`, `append_file`, `remove`, `remove_all`, `exists`, `mkdir`, `rename`, `list_dir` (sorted names), `read_line`, `write_stdout` (text with no newline added, where `print` adds one), `args` and `run` (another program). `sort` and `sort_by` keep equal elements in order.
 
 ## Errors
 
@@ -394,5 +396,6 @@ shop/inventory/inventory_test.pithy
 - **Each file has its own imports.** A package imported in `main.pithy` must be imported again in any other file that uses it. Inside a package, its own names are written alone: `Inventory`, not `inventory.Inventory`.
 - `pub` makes a declaration visible to other packages. A struct's fields are each `pub` on their own: `pub struct Sale { pub units: i64, price: i64 }` shows `units` and hides `price`.
 - A `*_test.pithy` file is part of its directory's package, so it needs no import of it and can call private functions.
-- `pithy run shop` runs the program, and `pithy test shop` runs the tests in its `*_test.pithy` files. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
+- `pithy run shop` runs the program. `pithy build .` inside `shop` writes the executable `./shop`, named after the directory; `-o path` names it. A directory with no `main` is a library package: it is built only as part of a program that imports it.
+- `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it. `pithy fmt shop` formats every `.pithy` file below it, so give sample inputs for a program you write another extension. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
 - The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` methods need no import.

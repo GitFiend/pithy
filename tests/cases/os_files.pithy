@@ -76,6 +76,23 @@ fn main() {
   print(gone.code)                            // expect: 2
   os.remove(sub + "/b.txt")
   print(os.remove(sub) == Result.Ok(()))      // expect: true
+
+  // Listing a directory, and deleting a tree.
+  let tree = dir + "/os_files_tree"
+  if os.exists(tree) { os.remove_all(tree) }
+  os.mkdir(tree)
+  os.mkdir(tree + "/sub")
+  os.write_file(tree + "/b.txt", "b")
+  os.write_file(tree + "/a.txt", "a")
+  os.write_file(tree + "/sub/c.txt", "c")
+  let Result.Ok(names) = os.list_dir(tree) else { return }
+  print(names.join(" "))                      // expect: a.txt b.txt sub
+  let Result.Err(not_dir) = os.list_dir(tree + "/a.txt") else { return }
+  print(not_dir.code)                         // expect: 20
+  print(os.remove_all(tree) == Result.Ok(())) // expect: true
+  print(os.exists(tree))                      // expect: false
+  let Result.Err(missing) = os.remove_all(tree) else { return }
+  print(missing.code)                         // expect: 2
 }
 
 fn copy(from: String, to: String): Result[(), os.Error] {
