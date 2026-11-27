@@ -1,0 +1,296 @@
+# Pithy quick reference
+
+Pithy is a small language that compiles to C. Every type is a value, parameters borrow, and changing a caller's value is marked `mut` at both ends. This page is the language in brief, for writing code straight away. `pithy doc language` is the full guide, and `pithy doc vec`, `pithy doc string`, `pithy doc os` and so on list each package's functions. The `pithy` blocks below are one program, which the compiler's tests build.
+
+`pithy run <file | dir> [-- args]` compiles and runs, `pithy build` writes an executable, `pithy test <dir>` runs `@test` functions, and `pithy fmt <file | dir>` formats files in place.
+
+## Where Pithy differs from what you may expect
+
+- **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`, and finds `f` in the current package or the package of `x`'s type.
+- **`let` is read-only and `var` is mutable.** A parameter is a read-only borrow. To change the caller's value, write `mut` on the parameter and at the call, as in `fn grow(mut p: Point)` and `grow(mut p)`. Method syntax, `p.grow()`, needs no marker.
+- **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
+- **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. They are never written at a call.
+- **A variant always has its enum's name,** as `Option.Some(x)`, `Option.None` or `Result.Err(e)`, in patterns too.
+- **Another package's names have its name in front:** `geom.Point`, `geom.area(p)`, and `geom.Shape.Circle(r)` in patterns too. The exception is a name listed in the import, as in `import "game/geom" { Point }`.
+- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`.
+- **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
+- **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty.
+- **A `String` is UTF-8 bytes.** `s[i]` and `for b of s` give `u8`s, `'a'` is a `u8`, and there is no `char`. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`.
+- **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value.
+- **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
+- **Not in the language yet:** upper and lower case, string interpolation, and `filter` and `map` on `Vec` (write the loop).
+
+## Declarations
+
+```pithy
+import "os"
+
+const LIMIT = 10 // an i64; a constant is worked out when compiling
+const NAME = "demo"
+
+struct Point { x: f64, y: f64 }
+
+enum Shape {
+  Circle(Point, f64)
+  Rect(Point, Point)
+  Empty
+}
+
+var calls: i64 = 0 // a global needs its type written
+```
+
+Declarations can come in any order. A statement ends at the end of its line.
+
+## Functions and borrowing
+
+```pithy
+fn grow(mut p: Point, by: f64) {
+  p.x += by
+  p.y += by
+}
+
+fn demo_borrowing() {
+  var p = Point { x: 1.0, y: 2.0 }
+  grow(mut p, 0.5) // `mut` at the call as well
+  p.grow(0.5)      // method syntax: no marker
+  var q = p        // a copy
+  q.x = 0.0        // p is unchanged
+  print(p.x)
+  calls += 1
+}
+```
+
+Two `mut` arguments of one call cannot overlap, so `swap(mut v[i], mut v[j])` is an error.
+
+## Control flow and patterns
+
+```pithy
+fn area(s: Shape): f64 {
+  return match s {
+    Shape.Circle(_, r) => 3.14159 * r * r
+    Shape.Rect(a, b) => (b.x - a.x) * (b.y - a.y)
+    Shape.Empty => 0.0
+  }
+}
+
+fn demo_control(n: i64) {
+  if n < 0 {
+    print("negative")
+  } else if n == 0 {
+    print("zero")
+  }
+  var i = 0
+  while i < 3 {
+    i += 1
+  }
+  for j of 0..n {
+    if j == 5 { break }
+  }
+  let parity = if n % 2 == 0 { "even" } else { "odd" }
+  print(parity)
+  match n {
+    0 | 1 => print("small")
+    LIMIT => print("the limit")
+    _ if n > LIMIT => print("big")
+    _ => {}
+  }
+  var s = Shape.Circle(Point { x: 0.0, y: 0.0 }, 1.0)
+  match mut s {
+    Shape.Circle(_, r) => r *= 2.0 // `match mut`: bindings are the values themselves
+    _ => s = Shape.Empty
+  }
+  let Shape.Circle(centre, r) = s else { return } // the else must leave
+  print(centre.x + r)
+}
+```
+
+- The arms of a `match` must cover every value. An arm is a block or one statement, and can have a guard, `if condition`.
+- In a pattern, a name inside a variant's parentheses binds a value. A name alone is a constant, never a new variable: write `_` to match anything.
+- `|` alternatives cannot bind names.
+
+## Vec, Map and String
+
+```pithy
+fn demo_collections() {
+  var v = [3, 1, 2] // a Vec[i64]
+  v.push(4)
+  v.sort()
+  let Option.Some(top) = v.pop() else { return }
+  for x of v { print(x) }
+  for mut x of v { x *= 2 }
+  print(v.len + top)          // `len` is a field, with no ()
+  let cells: [u8; 4] = [0; 4] // a fixed array only when its type says so
+  print(cells.len)
+
+  var ages: Map[String, i64] = []
+  ages["ann"] = 31       // adds or replaces
+  ages["bo" else 0] += 1 // a missing key starts at 0
+  print(ages["ann"])     // traps if the key is missing
+  let Option.Some(bo) = ages.get("bo") else { return }
+  for name, age of ages { print(name + ": " + age.str()) } // in no set order
+  print(ages.has("cy") || bo > 0)
+}
+
+fn demo_strings() {
+  var s = "  width = 40 "
+  s += "!"
+  let parts = s.split("=") // ["  width ", " 40 !"]
+  let Option.Some(w) = parts[1].trim().slice(0, 2).parse_int() else { return }
+  print("w is " + w.str())
+  var upper: Vec[u8] = []
+  for b of s {
+    if b >= 'a' && b <= 'z' { upper.push(b - 32) } else { upper.push(b) }
+  }
+  print(upper as String)
+  let first = [s[2]] as String // one byte as a String
+  print(first + s.slice(3, 7))
+  print(s.contains("40") && s.trim().starts_with("w"))
+}
+```
+
+`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest, such as `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `join`, `words`, `replace` and `parse_float`.
+
+## Errors
+
+```pithy
+enum ParseError {
+  Empty
+  Bad(String)
+}
+
+fn parse(text: String): Result[i64, ParseError] {
+  if text.len == 0 { return Result.Err(ParseError.Empty) }
+  let Option.Some(n) = text.parse_int() else { return Result.Err(ParseError.Bad(text)) }
+  return Result.Ok(n)
+}
+
+fn sum(a: String, b: String): Result[i64, ParseError] {
+  let x = try parse(a) // gives back the Err; the error types must be the same
+  let y = try parse(b)
+  return Result.Ok(x + y)
+}
+
+fn save(path: String, text: String): Result[(), os.Error] {
+  try os.write_file(path, text) // `()` is "nothing to give back"
+  return Result.Ok(())
+}
+
+fn fail(msg: String): never {
+  os.eprint(msg)
+  os.exit(1)
+}
+
+fn demo_errors() {
+  match sum("1", "x") {
+    Result.Ok(n) => print(n)
+    Result.Err(ParseError.Bad(t)) => print("bad: " + t)
+    Result.Err(ParseError.Empty) => print("empty")
+  }
+  let Result.Ok(n) = parse("7") else { fail("no number") }
+  print(n)
+}
+```
+
+`try` on an `Option` gives back `None` from a function that returns an `Option`. It never converts an `Option` into a `Result`, or one error type into another; use `let ... else` for that. A function that returns `never` ends a branch with no value needed, and so does `assert(false)`.
+
+## Generics, traits and closures
+
+```pithy
+fn count_if[T](v: Vec[T], pred: fn(T): bool): i64 {
+  var n = 0
+  for x of v {
+    if pred(x) { n += 1 }
+  }
+  return n
+}
+
+trait Area {
+  fn area(s: Self): f64
+}
+
+fn total[T: Area](items: Vec[T]): f64 {
+  var sum = 0.0
+  for item of items { sum += item.area() }
+  return sum
+}
+
+check Shape: Area // optional: a type meets a trait by having the functions
+
+fn str(p: Point): String {
+  return "(" + p.x.str() + ", " + p.y.str() + ")"
+}
+
+struct Version { major: i64, minor: i64 }
+
+fn compare(a: Version, b: Version): Order {
+  return a.major.compare(b.major).then(a.minor.compare(b.minor))
+}
+
+fn counter(): fn(): i64 {
+  let n = shared(0)
+  return fn() {
+    n.value += 1
+    return n.value
+  }
+}
+
+fn demo_generics() {
+  var seen = 0
+  let big = count_if([1, 5, 9], fn(x) {
+    seen += 1 // a closure passed to a call can change the variables around it
+    return x > 4
+  })
+  print(big + seen)
+  print(total([Shape.Empty, Shape.Circle(Point { x: 0.0, y: 0.0 }, 1.0)]))
+  print(Point { x: 1.0, y: 2.0 }) // uses `str`
+  // `<` uses `compare`
+  print(Version { major: 1, minor: 2 } < Version { major: 1, minor: 3 })
+  let next = counter()
+  next()
+  print(next())
+}
+```
+
+- A closure passed to a plain `fn(...)` parameter is lent for the call. A closure that is stored or returned copies what it captures. For state that it can change, capture a `Shared`, as `counter` does.
+- A struct or enum gets `==` and `hash` written by the compiler, and `<` only from a `compare` of its own. `eq`, `hash`, `compare`, `str` and `drop` for a type go in the type's package.
+
+## The program
+
+```pithy
+fn main(args: Vec[String]): i32 {
+  if args.len > 1 && args[1] == "--help" {
+    print("usage: " + args[0] + " [name]")
+    return 0
+  }
+  demo_borrowing()
+  demo_control(7)
+  demo_collections()
+  demo_strings()
+  demo_errors()
+  demo_generics()
+  print(area(Shape.Rect(Point { x: 0.0, y: 0.0 }, Point { x: 2.0, y: 3.0 })))
+  let Result.Ok(_) = save("/dev/null", NAME) else { return 1 }
+  let Option.Some(home) = os.env("HOME") else { return 1 }
+  print(home.len > 0)
+  return 0
+}
+```
+
+`main` takes nothing or `args: Vec[String]`, and returns nothing or an `i32` exit status. `os.read_line()`, `os.read_file(path)` and `os.eprint(text)` are the usual input and output; `pithy doc os` lists the rest.
+
+## Packages and tests
+
+```text
+shop/pithy.mod                     module shop
+shop/main.pithy                    import "shop/inventory"
+                                   let inv = inventory.new_inventory()
+                                   match err { inventory.StockError.Empty => ... }
+shop/inventory/inventory.pithy     pub struct Inventory { items: Map[String, Item] }
+                                   pub fn new_inventory(): Inventory { ... }
+shop/inventory/inventory_test.pithy
+                                   @test fn adds() { assert_eq(add(1, 2), 3) }
+```
+
+- A package is a directory, and its name is the directory's. `pub` makes a declaration, or a struct field, visible to other packages.
+- `pithy run shop` runs the program, and `pithy test shop` runs the tests in its `*_test.pithy` files. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
+- The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` methods need no import.

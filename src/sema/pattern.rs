@@ -184,6 +184,24 @@ impl<'a> FnCx<'a> {
         let g = self.g;
         let def = &g.tt.enums[eid];
         let named = g.find(&g.types, enum_name.span, &enum_name.name);
+        if named.is_none() {
+          let there = g.imported(&g.types, enum_name.span, &enum_name.name);
+          let msg = match &there[..] {
+            [] => format!(
+              "unknown type `{}`; the value is {} `{}`",
+              enum_name.name,
+              article(&def.name),
+              def.name
+            ),
+            _ => format!(
+              "unknown type `{}`; write {}",
+              enum_name.name,
+              there.join(" or ")
+            ),
+          };
+          self.err(enum_name.span, msg);
+          return Pat::Any(None);
+        }
         if !matches!(named, Some(TypeDef::Enum(id)) if id == eid) {
           let msg = format!(
             "this pattern is for `{}`, but the value is {} `{}`",

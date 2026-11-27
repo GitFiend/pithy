@@ -269,6 +269,24 @@ impl Globals<'_> {
     keys
   }
 
+  /// The ways to write a name alone that the file a span is in does not
+  /// have, through the packages it imports: `geom.Point` for `Point`, when
+  /// it imports `geom` and `geom` has a `pub` `Point` in `map`. For hints.
+  fn imported<T>(&self, map: &HashMap<String, T>, span: Span, name: &str) -> Vec<String> {
+    let mut found: Vec<String> = self
+      .scope(span)
+      .imports
+      .iter()
+      .filter(|&(_, &pkg)| {
+        let key = key(pkg, name);
+        map.contains_key(&key) && self.pub_keys.contains(&key)
+      })
+      .map(|(alias, _)| format!("`{alias}.{name}`"))
+      .collect();
+    found.sort();
+    found
+  }
+
   /// The name a file imports by name, when `name` is one.
   fn named(&self, span: Span, name: &str) -> Option<&NamedImport> {
     self.scope(span).named.get(name)

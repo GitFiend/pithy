@@ -1,0 +1,6 @@
+pub struct Item { pub name: String }
+pub enum Stock { Low Out }
+
+pub fn make(): Item { return Item { name: "widget" } }
+pub fn weigh(i: Item): i64 { return 1 }
+pub fn level(i: Item): Stock { return Stock.Low }

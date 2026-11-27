@@ -405,7 +405,11 @@ pub(super) fn resolve_type(
             } else if id.name == "Self" {
               "`Self` can only be used inside a trait".to_string()
             } else {
-              format!("unknown type `{}`", id.name)
+              let there = g.imported(&g.types, id.span, &id.name);
+              match &there[..] {
+                [] => format!("unknown type `{}`", id.name),
+                _ => format!("unknown type `{}`; write {}", id.name, there.join(" or ")),
+              }
             };
             diags.push(Diag::new(id.span, msg));
             return Ty::Error;

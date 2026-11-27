@@ -120,6 +120,7 @@ The formatter is a Pithy program, [`src/fmt/fmt.pithy`](src/fmt/fmt.pithy). It i
 
 ```sh
 pithy doc                 # what there is
+pithy doc quick           # a short reference, for writing code straight away
 pithy doc language        # the language guide and a tour
 pithy doc prelude         # what every program starts with
 pithy doc math            # a package of the standard library
@@ -141,7 +142,8 @@ cargo install --path .
 For a model to write Pithy there, put this in the project's `CLAUDE.md` or `AGENTS.md`:
 
 ```
-This project is written in Pithy. Run `pithy doc language` before writing any,
+This project is written in Pithy. Run `pithy doc quick` before writing any,
+`pithy doc language` for the full guide when something is not covered there,
 and `pithy doc <package>` for the standard library, which `pithy doc` lists.
 Do not guess function names; look them up there.
 ```
@@ -199,4 +201,5 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | `src/fmt.rs` | `pithy fmt`: finding the files, compiling and running the formatter, and checking its output. |
 | `src/fmt/fmt.pithy` | The formatter. Its tokens must match those of `src/lexer.rs`. |
 | `src/doc.rs` | `pithy doc`: declarations and their comments, from a package's source. |
+| `docs/language.md`, `docs/quick.md` | The language guide and the short reference, which `pithy doc` embeds. The `pithy` blocks of the reference are one program that `tests/doc.rs` compiles. |
 | `src/main.rs` | The command line. |

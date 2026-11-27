@@ -195,8 +195,34 @@ impl<'a> FnCx<'a> {
             .iter()
             .any(|(_, id)| g.pub_fns.contains(id))
       });
-      let msg = match there {
-        Some(&p) if !name.contains('.') => format!(
+      let alias = there.and_then(|&p| {
+        let imports = &g.scope(callee.span).imports;
+        let mut aliases: Vec<&String> = imports
+          .iter()
+          .filter(|&(_, &q)| q == p)
+          .map(|(a, _)| a)
+          .collect();
+        aliases.sort();
+        aliases.first().map(|a| a.to_string())
+      });
+      // A function with a parameter can also be reached as a method.
+      let method = there.is_some_and(|&p| {
+        g.overloads
+          .named(&key(p, name))
+          .iter()
+          .any(|(_, id)| g.pub_fns.contains(id) && !g.sigs[*id].params.is_empty())
+      });
+      let msg = match (there, alias) {
+        (Some(&p), Some(alias)) if !name.contains('.') => format!(
+          "unknown function `{name}`; package `{}` has one: write `{alias}.{name}(...)`{}",
+          g.pkgs.names[p],
+          if method {
+            format!(", or `x.{name}(...)` when `x` is of one of its types")
+          } else {
+            String::new()
+          },
+        ),
+        (Some(&p), None) if !name.contains('.') => format!(
           "unknown function `{name}`; package `{}` has one, which `x.{name}(...)` reaches through the type of `x`",
           g.pkgs.names[p],
         ),

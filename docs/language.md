@@ -2,9 +2,9 @@
 
 Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call.
 
-This is the guide to the language. `pithy doc language` prints it, followed by a tour of the language in one program. The declarations of the standard library are printed by `pithy doc prelude`, `pithy doc vec` and so on; `pithy doc` lists them. Where they differ from this guide, they are right.
+This is the guide to the language; `pithy doc quick` is a short reference to it. `pithy doc language` prints it, followed by a tour of the language in one program. The declarations of the standard library are printed by `pithy doc prelude`, `pithy doc vec` and so on; `pithy doc` lists them. Where they differ from this guide, they are right.
 
-`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, `pithy test` runs [tests](#tests), and `pithy fmt` formats the source; `pithy --help` lists the options.
+`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, `pithy test` runs [tests](#tests), and `pithy fmt` formats source files in place; `pithy --help` lists the options.
 
 ## Declarations
 
@@ -115,6 +115,7 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 | `==` `!=` `<` `<=` `>` `>=` | | `==` and `!=` work on any type with `eq`, and `<` `<=` `>` `>=` on numbers and any type with `compare`; see [Equality and hashing](#equality-and-hashing) and [Ordering](#ordering). Comparisons do not chain. |
 | `&&` `\|\|` | `bool` | The right side runs only if the left side does not decide. |
 
+- Integer `/` and `%` round toward zero, as in C: `-7 / 2` is `-3` and `-7 % 3` is `-1`.
 - Both operands have the same type, and so does the result, apart from a comparison's `bool`. Shifts are no exception: `x << n` needs `n` to have the type of `x`.
 - Precedence is as in Go, from tightest: `*` `/` `%` `*%` `&` `<<` `>>`, then `+` `-` `+%` `-%` `\|` `^`, then comparisons, then `&&`, then `\|\|`. So `flags & MASK == 0` needs no parentheses.
 - Each has an assignment form, such as `+=`, `+%=`, `\|=` and `>>=`.
@@ -182,6 +183,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
       }
   }
   ```
+- `for i of a..b` counts from `a` up to `b`, leaving `b` out, and runs no times when `b <= a`. There is no `..=`.
 - `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
 - `for key, value of map` goes through a `Map`; see [Map](#map).

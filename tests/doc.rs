@@ -46,6 +46,31 @@ fn index_lists_every_package() {
   }
 }
 
+/// The `pithy` blocks of the quick reference are one program, which must
+/// compile, so that the reference cannot drift from the language.
+#[test]
+fn quick_reference_compiles() {
+  let text = doc("quick");
+  assert!(text.starts_with("# Pithy quick reference\n"));
+  let mut program = String::new();
+  for block in text.split("```pithy\n").skip(1) {
+    program.push_str(block.split("```").next().unwrap());
+  }
+  assert!(program.contains("fn main("));
+  let package = pithy::Package {
+    path: String::new(),
+    files: vec![pithy::Source {
+      name: "quick.pithy".to_string(),
+      text: program,
+    }],
+    c_files: Vec::new(),
+    links: Vec::new(),
+  };
+  if let Err(e) = pithy::compile("quick", &[package]) {
+    panic!("the quick reference does not compile:\n{e}");
+  }
+}
+
 #[test]
 fn language_is_the_guide_and_the_tour() {
   let text = doc("language");

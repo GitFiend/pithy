@@ -9,6 +9,7 @@ use crate::diag::{Diag, SourceMap, Span};
 use crate::{PRELUDE, STD, lexer, parser};
 
 const LANGUAGE: &str = include_str!("../docs/language.md");
+const QUICK: &str = include_str!("../docs/quick.md");
 const TOUR: &str = include_str!("../examples/tour.pithy");
 
 /// The documentation of one package.
@@ -33,13 +34,16 @@ struct Entry {
   joined: bool,
 }
 
-/// What `pithy doc` prints for `target`: `language`, a package of the
+/// What `pithy doc` prints for `target`: `quick`, `language`, a package of the
 /// standard library, a declaration in one, or the file or directory of a
 /// package. With none, the list of what there is.
 pub fn doc(target: Option<&str>) -> Result<String, String> {
   let Some(target) = target else {
     return Ok(index());
   };
+  if target == "quick" {
+    return Ok(QUICK.to_string());
+  }
   if target == "language" {
     return Ok(format!(
       "{LANGUAGE}\n## A tour\n\n```\n{}```\n",
@@ -78,6 +82,10 @@ pub fn doc(target: Option<&str>) -> Result<String, String> {
 fn index() -> String {
   let mut out = String::from("usage: pithy doc <what>\n\n");
   let mut row = |what: &str, about: &str| out.push_str(&format!("  {what:<18} {about}\n"));
+  row(
+    "quick",
+    "A short reference: the language on one page, and where it differs from others. Start here.",
+  );
   row(
     "language",
     "The guide to the language, with what is built into the compiler, and a tour.",
