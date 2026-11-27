@@ -1,0 +1,28 @@
+// Upper and lower case, by Unicode's rules and for ASCII alone.
+
+fn main() {
+  print("Hello, World 42".upper()) // expect: HELLO, WORLD 42
+  print("Hello, World 42".lower()) // expect: hello, world 42
+  print("".upper().len)            // expect: 0
+
+  // Beyond ASCII, and mappings that change the length.
+  print("crème brûlée".upper())    // expect: CRÈME BRÛLÉE
+  print("ÀÉÎ ÕÜ".lower())          // expect: àéî õü
+  print("straße".upper())          // expect: STRASSE
+  print("ﬁne".upper())             // expect: FINE
+  print("İ".lower().len)           // expect: 3
+
+  // A sigma that ends a word lowers to "ς".
+  print("ΟΔΟΣ".lower())            // expect: οδος
+  print("ΣΑΣ ΣΑΣ.".lower())        // expect: σας σας.
+  print("Σ".lower())               // expect: σ
+
+  // Only `a` to `z` and `A` to `Z`.
+  print("héllo".ascii_upper())     // expect: HéLLO
+  print("ÉCOLE.TXT".ascii_lower()) // expect: École.txt
+
+  // The original is left as it was.
+  let s = "MiXeD"
+  let t = s.lower()
+  print(s + " " + t)               // expect: MiXeD mixed
+}

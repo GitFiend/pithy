@@ -294,6 +294,8 @@ print("width is " + width.str())    // width is 40
   | `s.repeat(n)` | `s` written `n` times in a row. |
   | `s.chars()` | The number of characters, as code points, where `s.len` counts bytes: `"héllo"` has 5 and 6. |
   | `s.pad_start(width)`, `s.pad_end(width)` | `s` with spaces in front or after, to make it `width` characters long, for lining text up on the right or the left: `"7".pad_start(3)` is `"  7"`. The width counts characters, not bytes. A longer `s` stays as it is. |
+  | `s.upper()`, `s.lower()` | `s` in upper or lower case by Unicode's rules, as Python and Rust do, and not by the locale. One character can become several, so the length can change: `"straße".upper()` is `"STRASSE"`. A `Σ` that ends a word lowers to `ς`. |
+  | `s.ascii_upper()`, `s.ascii_lower()` | `s` with only `a` to `z`, or `A` to `Z`, changed, for text such as keywords and file extensions. The length stays the same. |
   | `string.from_utf8(bytes)` | The bytes as a `String`, or `None` when they are not UTF-8, where `as String` traps. |
   | `string.from_utf8_lossy(bytes)` | The bytes as a `String`, with `�` (U+FFFD) for each byte that is not part of valid UTF-8, for text from outside such as another program's output. |
   | `parts.join(sep)` | The `String`s of a `Vec` with `sep` between them. This one takes a `Vec`, so it is `vec`'s. |
@@ -959,7 +961,7 @@ Inference flows from the context into an expression and never from later code:
 ## Not implemented yet
 
 - A `const` that is a `Vec` or a `Map`, a `const` inside a function, and a global whose first value is computed.
-- For strings: slices that share the buffer, upper and lower case, and interpolation such as `"{x}"`.
+- For strings: slices that share the buffer, and interpolation such as `"{x}"`.
 - A trap inside a function of the standard library, such as `s.slice(a, b)`, names the library's line rather than the caller's.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Callbacks from C, and calling Pithy from C.

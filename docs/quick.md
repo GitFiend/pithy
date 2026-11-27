@@ -22,7 +22,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
 - **No package clause.** A file starts with its imports; its package is its directory.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
-- **Not in the language yet:** upper and lower case, string interpolation, formatting a float to a fixed number of decimals, tuples (use a struct), trait objects or lists of mixed types (use an `enum`, or a struct of closures), and `map` on `Vec` (write the loop).
+- **Not in the language yet:** string interpolation, formatting a float to a fixed number of decimals, tuples (use a struct), trait objects or lists of mixed types (use an `enum`, or a struct of closures), and `map` on `Vec` (write the loop).
 
 ## Declarations
 
@@ -155,11 +155,12 @@ fn demo_strings() {
   let parts = s.split("=") // ["  width ", " 40 !"]
   let Option.Some(w) = parts[1].trim().slice(0, 2).parse_int() else { return }
   print("w is " + w.str())
-  var upper: Vec[u8] = []
-  for b of s {
-    if b >= 'a' && b <= 'z' { upper.push(b - 32) } else { upper.push(b) }
+  print(s.upper() + s.lower()) // Unicode's rules; `ascii_upper` changes only a-z
+  var digits = 0
+  for b of s {               // a String's elements are bytes, `u8`s
+    if b >= '0' && b <= '9' { digits += 1 }
   }
-  print(upper as String)
+  print(digits)
   let first = [s[2]] as String // one byte as a String
   print(first + s.slice(3, 7)) // slice and s[i] trap when out of bounds
   print(s.contains("40") && s.trim().starts_with("w"))
@@ -170,7 +171,7 @@ fn demo_strings() {
 }
 ```
 
-`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `reserve` (room for more elements), and `join` (on a `Vec[String]`); `string` has `find`, `contains`, `starts_with`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `parse_int` and `parse_float`; `map` has `get`, `has`, `remove`, `keys` and `values`. `os` has `read_file`, `write_file`, `append_file`, `remove`, `exists`, `mkdir`, `rename`, `read_line` and `args`. `sort` and `sort_by` keep equal elements in order.
+`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `reserve` (room for more elements), and `join` (on a `Vec[String]`); `string` has `find`, `contains`, `starts_with`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `upper`, `lower`, `ascii_upper`, `ascii_lower`, `parse_int` and `parse_float`; `map` has `get`, `has`, `remove`, `keys` and `values`. `os` has `read_file`, `write_file`, `append_file`, `remove`, `exists`, `mkdir`, `rename`, `read_line` and `args`. `sort` and `sort_by` keep equal elements in order.
 
 ## Errors
 

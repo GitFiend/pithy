@@ -58,7 +58,10 @@ const STD: &[StdPackage] = &[
   StdPackage {
     path: "string",
     pithy: include_str!("std/string/string.pithy"),
-    c: Some(include_str!("std/string/string.c")),
+    c: Some(concat!(
+      include_str!("std/string/case.c"),
+      include_str!("std/string/string.c")
+    )),
   },
   StdPackage {
     path: "time",

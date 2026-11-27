@@ -8,6 +8,8 @@
 // indexing does, and so does one that cuts a character in two, since the
 // result would not be UTF-8.
 
+import "c"
+
 // The number a whole `String` spells, or `None`. `parse_int` takes an
 // optional `-` and decimal digits; `parse_float` takes C's notation, such as
 // "2.5", "-1e9" or "inf". Neither skips spaces.
@@ -203,6 +205,49 @@ pub fn chars(s: String): i64 {
   return n
 }
 
+// ---- case ----
+
+// `s` in upper case, by Unicode's rules, as Python's `upper` and Rust's
+// `to_uppercase` do: `"straße".upper()` is `"STRASSE"`, so the result can
+// be longer. It does not depend on the locale.
+pub fn upper(s: String): String {
+  return change_case(s, true)
+}
+
+// `s` in lower case, by Unicode's rules. A "Σ" that ends a word becomes
+// "ς", and any other "σ".
+pub fn lower(s: String): String {
+  return change_case(s, false)
+}
+
+// `s` with only `a` to `z` changed to upper case, and every other byte left
+// as it is, for text such as keywords and file extensions where the rest
+// of Unicode should not change. The length stays the same.
+pub fn ascii_upper(s: String): String {
+  var out = s as Vec[u8]
+  for mut b of out {
+    if b >= 'a' && b <= 'z' { b -= 32 }
+  }
+  return out as String
+}
+
+// `s` with only `A` to `Z` changed to lower case.
+pub fn ascii_lower(s: String): String {
+  var out = s as Vec[u8]
+  for mut b of out {
+    if b >= 'A' && b <= 'Z' { b += 32 }
+  }
+  return out as String
+}
+
+fn change_case(s: String, upper: bool): String {
+  var size: usize = 0
+  let data = string_case(s as Vec[u8], s.len as usize, upper, mut size)
+  let bytes = unsafe { c.copy_to_vec(data, size) }
+  string_free(data)
+  return bytes as String
+}
+
 // ---- from bytes ----
 
 // The bytes as a `String`, or `None` when they are not UTF-8. `as String`
@@ -242,5 +287,9 @@ pub fn from_utf8_lossy(b: Vec[u8]): String {
   return out as String
 }
 
+@name("pithy_string_case")
+extern fn string_case(data: ptr[u8], size: usize, upper: bool, mut out_size: ptr[usize]): ptr[u8]
+@name("free")
+extern fn string_free(p: ptr[u8])
 @name("pithy_string_utf8_end")
 extern fn string_utf8_end(data: ptr[u8], size: usize, from: usize): usize
