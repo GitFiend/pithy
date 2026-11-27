@@ -785,6 +785,39 @@ impl Parser {
 
   // ---- statements ----
 
+  /// The error for type arguments written on a struct literal or a call, as
+  /// `Heap[T] { ... }` or `make[i64]()`, which parse as an index with `{` or
+  /// `(` after it where the statement should end.
+  fn type_args_written(&self, stmt: Option<&Stmt>) -> Option<Diag> {
+    let expr = match &stmt?.kind {
+      StmtKind::Let { init, .. } => init,
+      StmtKind::Assign { value, .. } => value,
+      StmtKind::Expr(e) | StmtKind::Return(Some(e)) => e,
+      _ => return None,
+    };
+    let ExprKind::Index(base, _, None) = &expr.kind else {
+      return None;
+    };
+    fn path(e: &Expr) -> Option<String> {
+      match &e.kind {
+        ExprKind::Name(n) => Some(n.clone()),
+        ExprKind::Field(base, field) => Some(format!("{}.{}", path(base)?, field.name)),
+        _ => None,
+      }
+    }
+    let name = path(base)?;
+    let msg = match self.peek() {
+      Tok::LBrace => format!(
+        "expected the end of the statement, found `{{`; a struct literal takes no type arguments: write `{name} {{ ... }}`. They come from the fields, or from the type the value must have, such as a variable's annotation"
+      ),
+      Tok::LParen => format!(
+        "expected the end of the statement, found `(`; type arguments are not written at a call: write `{name}(...)`. They come from the arguments, or from the type the result must have, such as a variable's annotation"
+      ),
+      _ => return None,
+    };
+    Some(Diag::new(self.span(), msg))
+  }
+
   fn block(&mut self) -> PResult<Block> {
     let start = self.expect(Tok::LBrace)?;
     let saved = std::mem::replace(&mut self.no_struct_lit, false);
@@ -796,6 +829,9 @@ impl Parser {
       }
       stmts.push(self.stmt()?);
       if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::RBrace) {
+        if let Some(d) = self.type_args_written(stmts.last()) {
+          return Err(d);
+        }
         return self.unexpected("the end of the statement");
       }
     }

@@ -40,7 +40,7 @@ unsafe fn main() {                                   // error: `main` is called 
 fn run() {
   let squares: Vec[Square] = [Square { side: 2 }]
   print(total(squares))                            // error: `Square` does not satisfy `Area`: its `area` is an `unsafe fn`, which a bound cannot require
-  let f = area                                     // error: unknown variable `area`
+  let f = area                                     // error: `area` is a function, and a function's name cannot be used as a value yet
   print(squares[0].area())                         // error: calling the `unsafe fn` `area` needs `unsafe`
   print(unsafe { area(squares[0]) })
 }

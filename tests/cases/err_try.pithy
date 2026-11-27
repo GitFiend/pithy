@@ -20,5 +20,5 @@ fn e(): i64 {
 
 fn main() {
   let f = fn() { let x = try a() } // error: `try` returns from this closure, so write its return type
-  let g = try a                    // error: unknown variable `a`
+  let g = try a                    // error: `a` is a function; to call it, write `a()`
 }

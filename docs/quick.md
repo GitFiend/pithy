@@ -9,14 +9,18 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`, and finds `f` in the current package or the package of `x`'s type.
 - **`let` is read-only and `var` is mutable.** A parameter is a read-only borrow. To change the caller's value, write `mut` on the parameter and at the call, as in `fn grow(mut p: Point)` and `grow(mut p)`. Method syntax, `p.grow()`, needs no marker.
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
-- **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. They are never written at a call.
+- **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. Type arguments are never written on a call or a struct literal: write `make(1)` and `Box { item: 1 }`. When the arguments do not settle them, give the type on the variable: `let b: Box[i64] = empty()`.
 - **A variant always has its enum's name,** as `Option.Some(x)`, `Option.None` or `Result.Err(e)`, in patterns too.
 - **Another package's names have its name in front:** `geom.Point`, `geom.area(p)`, and `geom.Shape.Circle(r)` in patterns too. The exception is a name listed in the import, as in `import "game/geom" { Point }`.
-- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`.
+- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. `Option` and `Result` have no helper functions such as `unwrap`.
+- **A function type on a parameter is lent for the call.** `f: fn(T)` can be called or passed on, not stored or returned. To keep it, declare the parameter `f: escaping fn(T)`; nothing is written at the call.
+- **A function's name is not a value yet.** Pass a closure that calls it: `v.sort_by(fn(a, b) { return rank(a, b) })`, not `v.sort_by(rank)`.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
 - **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty.
 - **A `String` is UTF-8 bytes.** `s[i]` and `for b of s` give `u8`s, `'a'` is a `u8`, and there is no `char`. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`.
-- **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value.
+- **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
+- **No package clause.** A file starts with its imports; its package is its directory.
+- **No bare `{ ... }` blocks.** A block belongs to an `if`, a loop, a `match` arm, a function or `unsafe`.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
 - **Not in the language yet:** upper and lower case, string interpolation, and `filter` and `map` on `Vec` (write the loop).
 
@@ -143,7 +147,7 @@ fn demo_strings() {
   }
   print(upper as String)
   let first = [s[2]] as String // one byte as a String
-  print(first + s.slice(3, 7))
+  print(first + s.slice(3, 7)) // slice and s[i] trap when out of bounds
   print(s.contains("40") && s.trim().starts_with("w"))
 }
 ```
@@ -222,8 +226,21 @@ fn str(p: Point): String {
 
 struct Version { major: i64, minor: i64 }
 
+// Order is `enum Order { Less Equal Greater }`.
 fn compare(a: Version, b: Version): Order {
   return a.major.compare(b.major).then(a.minor.compare(b.minor))
+}
+
+struct Box[T] { item: T }
+
+fn boxed[T](x: T): Box[T] {
+  return Box { item: x } // no type arguments on the literal
+}
+
+struct Button { label: String, on_click: fn(i64): String } // a stored function
+
+fn set_handler(mut b: Button, f: escaping fn(i64): String) {
+  b.on_click = f // only an `escaping` parameter can be stored
 }
 
 fn counter(): fn(): i64 {
@@ -248,11 +265,49 @@ fn demo_generics() {
   let next = counter()
   next()
   print(next())
+  let b: Box[String] = boxed("x") // a type, when one is needed, goes on the variable
+  print(b.item)
+  var button = Button { label: "ok", on_click: fn(n) { return "clicked" } }
+  button.set_handler(fn(n) { return "clicked " + n.str() })
+  print(button.on_click(2))
+  var words = ["b", "a"]
+  words.sort_by(fn(x, y) { return y.compare(x) })
 }
 ```
 
-- A closure passed to a plain `fn(...)` parameter is lent for the call. A closure that is stored or returned copies what it captures. For state that it can change, capture a `Shared`, as `counter` does.
+- A closure passed to a plain `fn(...)` parameter is lent for the call, and can change the variables around it. One that is stored or returned, through a field, a variable, a return type or an `escaping` parameter, copies what it captures and cannot change it. For state that it can change, capture a `Shared`, as `counter` does.
 - A struct or enum gets `==` and `hash` written by the compiler, and `<` only from a `compare` of its own. `eq`, `hash`, `compare`, `str` and `drop` for a type go in the type's package.
+
+## Shared, Weak and drop
+
+```pithy
+struct Conn { id: i64, queries: i64 }
+
+fn drop(mut c: Conn) {
+  print("closing " + c.id.str())
+}
+
+struct Node { name: String, parent: Option[Weak[Node]], kids: Vec[Shared[Node]] }
+
+fn demo_shared() {
+  let c = shared(Conn { id: 1, queries: 0 }) // a type with `drop` lives only in a Shared
+  let alias = c                              // the same box
+  alias.value.queries += 1                   // `.value` is the way in
+  print(c.value.queries)
+
+  let root = shared(Node { name: "root", parent: Option.None, kids: [] })
+  let kid = shared(Node { name: "kid", parent: Option.Some(weak(root)), kids: [] })
+  root.value.kids.push(kid)
+  let Option.Some(w) = kid.value.parent else { return }
+  let Option.Some(parent) = upgrade(w) else { return } // None once the box is gone
+  print(parent.value.name)
+} // the last handle to `c` goes here, so its `drop` prints "closing 1"
+```
+
+- `shared(value)` puts a value in a box, and every copy of the handle reaches that box. `s.value` reads and changes what is inside.
+- A `Weak[T]`, from `weak(s)`, does not keep the box alive. `upgrade(w)` gives `Option.Some` of a `Shared`, or `Option.None` once the last `Shared` is gone. Boxes that point at each other in a ring are never freed, so make one direction `Weak`.
+- `drop(mut x: T)` runs by itself, once, when the last handle to a box holding a `T` goes: at the end of a block, or when a variable or field gets another handle. A value of a type with a `drop` can only be made inside `shared(...)` and kept in the box. The program never calls `drop`.
+- Using a box's value while a `mut` borrow of it is in progress traps with `borrow conflict`.
 
 ## The program
 
@@ -268,6 +323,7 @@ fn main(args: Vec[String]): i32 {
   demo_strings()
   demo_errors()
   demo_generics()
+  demo_shared()
   print(area(Shape.Rect(Point { x: 0.0, y: 0.0 }, Point { x: 2.0, y: 3.0 })))
   let Result.Ok(_) = save("/dev/null", NAME) else { return 1 }
   let Option.Some(home) = os.env("HOME") else { return 1 }
@@ -291,6 +347,7 @@ shop/inventory/inventory_test.pithy
                                    @test fn adds() { assert_eq(add(1, 2), 3) }
 ```
 
-- A package is a directory, and its name is the directory's. `pub` makes a declaration, or a struct field, visible to other packages.
+- A package is a directory, and its name is the directory's. There is no package clause. `pub` makes a declaration, or a struct field, visible to other packages.
+- A `*_test.pithy` file is part of its directory's package, so it needs no import of it and can call private functions.
 - `pithy run shop` runs the program, and `pithy test shop` runs the tests in its `*_test.pithy` files. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
 - The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` methods need no import.

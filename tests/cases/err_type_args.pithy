@@ -1,0 +1,15 @@
+// Type arguments written on a struct literal or a call.
+
+struct Box[T] { item: T }
+
+fn make[T](x: T): Box[T] {
+  return Box[T] { item: x } // error: a struct literal takes no type arguments: write `Box { ... }`
+}
+
+fn main() {
+  let b = make[i64](1) // error: type arguments are not written at a call: write `make(...)`
+}
+
+fn other() {
+  var h = std.make[String]("x") // error: write `std.make(...)`
+}

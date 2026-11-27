@@ -1,0 +1,11 @@
+// A named function used as a value.
+
+fn rank(a: i64, b: i64): Order { return a.compare(b) }
+fn bump(mut x: i64) { x += 1 }
+fn each(v: Vec[i64], f: fn(mut i64)) {}
+
+fn main() {
+  var v = [3, 1]
+  v.sort_by(rank) // error: `rank` is a function, and a function's name cannot be used as a value yet; pass a closure that calls it: `fn(a, b) { return rank(a, b) }`
+  each(v, bump)   // error: `bump` is a function, and a function's name cannot be used as a value yet; pass a closure that calls it: `fn(mut a) { bump(mut a) }`
+}

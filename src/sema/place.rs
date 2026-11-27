@@ -299,6 +299,35 @@ impl<'a> FnCx<'a> {
             format!(
               "unknown variable `{n}`; to use the standard library's package, write `import \"{n}\"` at the top of the file"
             )
+          } else if let Some(&(_, fid)) = g.fns_named(e.span, n).first() {
+            // A named function is not a value yet; a closure can call it.
+            let sig = &g.sigs[fid];
+            let params: Vec<String> = (0..sig.params.len())
+              .map(|i| {
+                let name = ((b'a' + (i % 26) as u8) as char).to_string();
+                if sig.params[i].is_mut {
+                  format!("mut {name}")
+                } else {
+                  name
+                }
+              })
+              .collect();
+            let call = format!("{n}({})", params.join(", "));
+            let body = if sig.ret == Ty::Unit {
+              call
+            } else {
+              format!("return {call}")
+            };
+            if params.is_empty() {
+              format!(
+                "`{n}` is a function; to call it, write `{n}()`. A function's name cannot be used as a value yet: to pass it, wrap it in a closure, `fn() {{ {body} }}`"
+              )
+            } else {
+              format!(
+                "`{n}` is a function, and a function's name cannot be used as a value yet; pass a closure that calls it: `fn({}) {{ {body} }}`",
+                params.join(", ")
+              )
+            }
           } else {
             format!("unknown variable `{n}`")
           };
