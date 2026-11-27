@@ -42,7 +42,7 @@ pub fn doc(target: Option<&str>) -> Result<String, String> {
     return Ok(index());
   };
   if target == "quick" {
-    return Ok(QUICK.to_string());
+    return Ok(quick());
   }
   if target == "language" {
     return Ok(format!(
@@ -65,18 +65,90 @@ pub fn doc(target: Option<&str>) -> Result<String, String> {
   };
   let found: Vec<String> = packages.iter().filter_map(|d| d.lookup(name)).collect();
   if found.is_empty() {
+    let close = close_names(&packages, name);
+    let close = match close.is_empty() {
+      true => String::new(),
+      false => format!("; close names: {}", close.join(", ")),
+    };
     if let ([docs], Some((_, name))) = (packages.as_slice(), target.split_once('.')) {
       return Err(format!(
-        "`{0}` has no `{name}`; `pithy doc {0}` lists what it has",
+        "`{0}` has no `{name}`{close}; `pithy doc {0}` lists what it has",
         docs.path
       ));
     }
     return Err(format!(
-      "nothing to describe for `{target}`: it is not a file, a directory, or a name in the standard library\n\
+      "nothing to describe for `{target}`: it is not a file, a directory, or a name in the standard library{close}\n\
        `pithy doc` lists the packages, and `pithy doc language` covers what is built into the compiler"
     ));
   }
   Ok(found.join("\n"))
+}
+
+/// The quick reference, ending with the packages of the standard library
+/// and the names in each, taken from their source so that the list cannot
+/// fall behind.
+fn quick() -> String {
+  let mut out = QUICK.to_string();
+  out.push_str(
+    "\n## The standard library\n\n\
+     `pithy doc <package>` describes each function of a package, and `pithy doc <name>` every declaration whose name starts with `<name>`, in all of them. A method call on a `Vec`, `String` or `Map` needs no import; the other packages are imported by name, as `import \"os\"`.\n\n",
+  );
+  for docs in std_packages() {
+    let mut names: Vec<&str> = Vec::new();
+    for entry in &docs.entries {
+      if !names.contains(&entry.name.as_str()) {
+        names.push(&entry.name);
+      }
+    }
+    let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    out.push_str(&format!(
+      "- **{}**: {} {}\n",
+      docs.path,
+      docs.summary(),
+      names.join(", ")
+    ));
+  }
+  out
+}
+
+/// The names in `packages` that look like `name`, for when none starts
+/// with it: the same apart from case and `_`, one inside the other, or a
+/// letter or two apart. Each is written with its package.
+fn close_names(packages: &[Docs], name: &str) -> Vec<String> {
+  let plain = |s: &str| s.replace('_', "").to_lowercase();
+  let want = plain(name);
+  let mut found: Vec<String> = Vec::new();
+  for docs in packages {
+    for entry in &docs.entries {
+      let have = plain(&entry.name);
+      let inside =
+        (have.len() >= 3 && want.contains(&have)) || (want.len() >= 3 && have.contains(&want));
+      if have == want || inside || (want.len() >= 4 && edit_distance(&have, &want) <= 2) {
+        let shown = format!("`{}.{}`", docs.path, entry.name);
+        if !found.contains(&shown) {
+          found.push(shown);
+        }
+      }
+    }
+  }
+  found.truncate(8);
+  found
+}
+
+/// The number of letters to add, remove or change to turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+  let b: Vec<char> = b.chars().collect();
+  let mut row: Vec<usize> = (0..=b.len()).collect();
+  for (i, ca) in a.chars().enumerate() {
+    let mut diag = row[0];
+    row[0] = i + 1;
+    for j in 0..b.len() {
+      let up = row[j + 1];
+      row[j + 1] = (up + 1).min(row[j] + 1).min(diag + usize::from(ca != b[j]));
+      diag = up;
+    }
+  }
+  row[b.len()]
 }
 
 fn index() -> String {
@@ -95,9 +167,9 @@ fn index() -> String {
   }
   row(
     "<package>.<name>",
-    "The declarations of a name in one of these, as in `string.split`.",
+    "The declarations whose names start with this in one of these, as in `string.split`.",
   );
-  row("<name>", "The declarations of a name in any of these.");
+  row("<name>", "The same in any of these, with close names when none matches.");
   row(
     "<dir | file>",
     "The `pub` declarations of a package of your own, as in `./geom`.",
@@ -272,12 +344,13 @@ impl Docs {
     out
   }
 
-  /// The declarations of `name`, each with the comment about it.
+  /// The declarations whose names start with `name`, each with the
+  /// comment about it, so that `trim` also finds `trim_start`.
   fn lookup(&self, name: &str) -> Option<String> {
     let mut out = self.title();
     let mut last_group = None;
     for (i, entry) in self.entries.iter().enumerate() {
-      if entry.name != name {
+      if !entry.name.starts_with(name) {
         continue;
       }
       // The comment above a run of joined entries is about all of them.

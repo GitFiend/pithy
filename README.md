@@ -120,16 +120,16 @@ The formatter is a Pithy program, [`src/fmt/fmt.pithy`](src/fmt/fmt.pithy). It i
 
 ```sh
 pithy doc                 # what there is
-pithy doc quick           # a short reference, for writing code straight away
+pithy doc quick           # a short reference, ending with every package's names
 pithy doc language        # the language guide and a tour
 pithy doc prelude         # what every program starts with
 pithy doc math            # a package of the standard library
 pithy doc string.split    # one name in it, with every overload
-pithy doc split           # a name in any of them
+pithy doc trim            # names starting with `trim` in any of them
 pithy doc ./geom          # the `pub` declarations of a package of your own
 ```
 
-A package's declarations are printed as they are written, without function bodies and private fields, and with the comments in front of them. A comment with an empty line after it is about what follows in general, and the first one in a file is about the package. A name that is both a package and a directory is the package; write `./math` for the directory.
+A package's declarations are printed as they are written, without function bodies and private fields, and with the comments in front of them. A comment with an empty line after it is about what follows in general, and the first one in a file is about the package. A name that is both a package and a directory is the package; write `./math` for the directory. A name finds every declaration that starts with it, so `trim` also gives `trim_start`; when there is none, close names are suggested, such as `starts_with` for `startswith`.
 
 ### Using Pithy in another project
 

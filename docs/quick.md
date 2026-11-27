@@ -171,11 +171,12 @@ fn demo_strings() {
 }
 ```
 
-The other functions, which `pithy doc vec`, `pithy doc string` and `pithy doc map` describe:
+The functions of each package are listed at the end of this page. What their names do not say:
 
-- `vec`: `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, `truncate`, `clear`, `reserve` (room for more elements), and `join` on a `Vec[String]`. `sort` and `sort_by` keep equal elements in order.
-- `string`: `find` (an `Option[i64]` of the byte index), `contains`, `starts_with`, `ends_with`, `trim_start`, `trim_end`, `split`, `words`, `replace`, `repeat`, `chars`, `pad_start`, `pad_end`, `upper`, `lower`, `ascii_upper`, `ascii_lower`, `parse_int` and `parse_float`.
-- `map`: `get`, `has`, `remove`, `keys` and `values`.
+- `join` is in `vec`, since it is called on a `Vec[String]`: `parts.join(", ")`.
+- `s.find(sub)` and `v.find(x)` give an `Option[i64]`, the index of the first match, and `get` on a `Map` an `Option` of the value.
+- `sort` and `sort_by` keep equal elements in order.
+- A function is reached as a method only through the package of its first argument's type: `from_utf8_lossy` takes a `Vec[u8]` but is in `string`, so it is called `string.from_utf8_lossy(bytes)`.
 
 ## Errors
 
@@ -380,7 +381,8 @@ fn main(args: Vec[String]): i32 {
 
 - `main` takes nothing or `args: Vec[String]`, and returns nothing or an `i32` exit status.
 - `os.read_line()` gives an `Option[String]`, `None` at the end of input, so a loop over input is `while true { let Option.Some(line) = os.read_line() else { break } ... }`.
-- `os` also has `read_file`, which gives a `Result[String, os.Error]`, `write_file`, `append_file`, `exists`, `remove`, `remove_all`, `mkdir`, `rename`, `list_dir` (sorted names), `eprint` (to standard error), `write_stdout` (with no newline added, where `print` adds one), and `run` (another program). `pithy doc os` describes them.
+- A function of `os` that can fail gives a `Result[_, os.Error]`, as `os.read_file(path)` gives a `Result[String, os.Error]`; `e.message` describes the error.
+- `print` adds a newline and `os.write_stdout(text)` does not. `os.eprint(text)` writes a line to standard error.
 - The integer `min`, `max` and `abs` are `math.min(a, b)` and so on, with `import "math"`.
 
 ## Packages and tests

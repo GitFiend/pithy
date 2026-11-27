@@ -71,6 +71,34 @@ fn quick_reference_compiles() {
   }
 }
 
+/// The quick reference ends with every package of the standard library and
+/// the names in it, made from their source.
+#[test]
+fn quick_reference_lists_the_packages() {
+  let text = doc("quick");
+  let (_, list) = text
+    .split_once("\n## The standard library\n")
+    .expect("a list of the packages");
+  for (package, name) in [
+    ("prelude", "`shared`"),
+    ("vec", "`retain`"),
+    ("string", "`trim_end`"),
+    ("map", "`keys`"),
+    ("os", "`list_dir`"),
+    ("math", "`hypot`"),
+    ("time", "`now_ns`"),
+  ] {
+    let row = list
+      .lines()
+      .find(|l| l.starts_with(&format!("- **{package}**: ")))
+      .unwrap_or_else(|| panic!("no row for `{package}` in:\n{list}"));
+    assert!(row.contains(name), "no {name} in {row:?}");
+  }
+  // A name with overloads is listed once.
+  let math = list.lines().find(|l| l.starts_with("- **math**")).unwrap();
+  assert_eq!(math.matches("`abs`").count(), 1, "{math}");
+}
+
 #[test]
 fn language_is_the_guide_and_the_tour() {
   let text = doc("language");
@@ -128,8 +156,25 @@ pub fn abs(x: i64): i64
   }
 }
 
+/// A name finds every declaration that starts with it.
+#[test]
+fn names_by_prefix() {
+  let trim = doc("trim");
+  for name in ["fn trim(", "fn trim_start(", "fn trim_end("] {
+    assert!(trim.contains(name), "no {name} in:\n{trim}");
+  }
+  let pad = doc("string.pad");
+  assert!(
+    pad.contains("fn pad_start(") && pad.contains("fn pad_end("),
+    "{pad}"
+  );
+}
+
 #[test]
 fn unknown_names() {
+  assert!(doc_err("startswith").contains("close names: `string.starts_with`"));
+  assert!(doc_err("to_upper").contains("`string.upper`"));
+  assert!(doc_err("string.lstrip").contains("`string` has no `lstrip`"));
   assert!(doc_err("math.nope").contains("`math` has no `nope`"));
   assert!(doc_err("print").contains("pithy doc language"));
   assert!(doc_err("no/such/dir").contains("not a file, a directory"));
