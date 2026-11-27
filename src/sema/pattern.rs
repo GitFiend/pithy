@@ -185,20 +185,8 @@ impl<'a> FnCx<'a> {
         let def = &g.tt.enums[eid];
         let named = g.find(&g.types, enum_name.span, &enum_name.name);
         if named.is_none() {
-          let there = g.imported(&g.types, enum_name.span, &enum_name.name);
-          let msg = match &there[..] {
-            [] => format!(
-              "unknown type `{}`; the value is {} `{}`",
-              enum_name.name,
-              article(&def.name),
-              def.name
-            ),
-            _ => format!(
-              "unknown type `{}`; write {}",
-              enum_name.name,
-              there.join(" or ")
-            ),
-          };
+          let why = format!("the value is {} `{}`", article(&def.name), def.name);
+          let msg = g.unknown_type(enum_name.span, &enum_name.name, Some(why));
           self.err(enum_name.span, msg);
           return Pat::Any(None);
         }

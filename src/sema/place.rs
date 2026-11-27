@@ -298,34 +298,7 @@ impl<'a> FnCx<'a> {
           } else if let Some(why) = g.not_imported(e.span, n, None) {
             format!("unknown variable `{n}`; {why}")
           } else if let Some(&(_, fid)) = g.fns_named(e.span, n).first() {
-            // A named function is not a value yet; a closure can call it.
-            let sig = &g.sigs[fid];
-            let params: Vec<String> = (0..sig.params.len())
-              .map(|i| {
-                let name = ((b'a' + (i % 26) as u8) as char).to_string();
-                if sig.params[i].is_mut {
-                  format!("mut {name}")
-                } else {
-                  name
-                }
-              })
-              .collect();
-            let call = format!("{n}({})", params.join(", "));
-            let body = if sig.ret == Ty::Unit {
-              call
-            } else {
-              format!("return {call}")
-            };
-            if params.is_empty() {
-              format!(
-                "`{n}` is a function; to call it, write `{n}()`. A function's name cannot be used as a value yet: to pass it, wrap it in a closure, `fn() {{ {body} }}`"
-              )
-            } else {
-              format!(
-                "`{n}` is a function, and a function's name cannot be used as a value yet; pass a closure that calls it: `fn({}) {{ {body} }}`",
-                params.join(", ")
-              )
-            }
+            fn_as_value(n, &g.sigs[fid])
           } else {
             format!("unknown variable `{n}`")
           };
@@ -644,5 +617,39 @@ impl<'a> FnCx<'a> {
       shared: false,
       packed: false,
     })
+  }
+}
+
+/// The error for a function's name used as a value, which it cannot be
+/// yet, with a closure that calls it to write instead.
+fn fn_as_value(name: &str, sig: &Sig) -> String {
+  let params: Vec<String> = sig
+    .params
+    .iter()
+    .enumerate()
+    .map(|(i, p)| {
+      let letter = (b'a' + (i % 26) as u8) as char;
+      if p.is_mut {
+        format!("mut {letter}")
+      } else {
+        letter.to_string()
+      }
+    })
+    .collect();
+  let call = format!("{name}({})", params.join(", "));
+  let body = if sig.ret == Ty::Unit {
+    call
+  } else {
+    format!("return {call}")
+  };
+  if params.is_empty() {
+    format!(
+      "`{name}` is a function; to call it, write `{name}()`. A function's name cannot be used as a value yet: to pass it, wrap it in a closure, `fn() {{ {body} }}`"
+    )
+  } else {
+    format!(
+      "`{name}` is a function, and a function's name cannot be used as a value yet; pass a closure that calls it: `fn({}) {{ {body} }}`",
+      params.join(", ")
+    )
   }
 }

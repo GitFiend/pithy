@@ -287,6 +287,30 @@ impl Globals<'_> {
     found
   }
 
+  /// The name the file a span is in imports package `pkg` by, the first in
+  /// order when it has several. For hints.
+  fn alias_of(&self, span: Span, pkg: usize) -> Option<String> {
+    self
+      .scope(span)
+      .imports
+      .iter()
+      .filter(|&(_, &p)| p == pkg)
+      .map(|(alias, _)| alias.clone())
+      .min()
+  }
+
+  /// The error for a type name that is not found: the ways the file could
+  /// write it through its imports, or else `otherwise`, a reason of the
+  /// caller's.
+  fn unknown_type(&self, span: Span, name: &str, otherwise: Option<String>) -> String {
+    let there = self.imported(&self.types, span, name);
+    match (&there[..], otherwise) {
+      ([], Some(why)) => format!("unknown type `{name}`; {why}"),
+      ([], None) => format!("unknown type `{name}`"),
+      _ => format!("unknown type `{name}`; write {}", there.join(" or ")),
+    }
+  }
+
   /// Why `alias` is not a package in the file a span is in, when it names
   /// one the program has: the file's own package, whose names are written
   /// alone, or a package this file does not import, since each file has

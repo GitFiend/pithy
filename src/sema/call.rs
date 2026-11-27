@@ -9,31 +9,21 @@ impl<'a> FnCx<'a> {
   /// type, which can be called by the package's name.
   fn elsewhere_hint(&self, span: Span, name: &str, ty: &Ty) -> Option<String> {
     let g = self.g;
-    let scope = g.scope(span);
-    let mut pkgs: Vec<usize> = g.fn_name_pkgs.get(name)?.iter().copied().collect();
+    let mut pkgs = g.fn_name_pkgs.get(name)?.to_vec();
     pkgs.sort();
     let p = pkgs.into_iter().find(|&p| {
       g.overloads.named(&key(p, name)).iter().any(|(_, id)| {
         g.pub_fns.contains(id) && g.sigs[*id].params.first().is_some_and(|q| q.ty == *ty)
       })
     })?;
-    let alias = scope
-      .imports
-      .iter()
-      .filter(|&(_, &q)| q == p)
-      .map(|(a, _)| a.clone())
-      .min();
-    let path = &g.pkgs.paths[p];
-    Some(match alias {
-      Some(alias) => format!(
-        "; a method is found only in the package of its type, but package `{}` has one: write `{alias}.{name}(...)` with the value first",
-        g.pkgs.names[p]
-      ),
-      None => format!(
-        "; a method is found only in the package of its type, but package `{}` has one: write `import \"{path}\"` and `{}.{name}(...)` with the value first",
-        g.pkgs.names[p], g.pkgs.names[p]
-      ),
-    })
+    let pkg = &g.pkgs.names[p];
+    let write = match g.alias_of(span, p) {
+      Some(alias) => format!("`{alias}.{name}(...)`"),
+      None => format!("`import \"{}\"` and `{pkg}.{name}(...)`", g.pkgs.paths[p]),
+    };
+    Some(format!(
+      "a method is found only in the package of its type, but package `{pkg}` has one: write {write} with the value first"
+    ))
   }
 
   /// Reports each type argument that does not satisfy a bound of its type parameter.
@@ -242,16 +232,7 @@ impl<'a> FnCx<'a> {
             .iter()
             .any(|(_, id)| g.pub_fns.contains(id))
       });
-      let alias = there.and_then(|&p| {
-        let imports = &g.scope(callee.span).imports;
-        let mut aliases: Vec<&String> = imports
-          .iter()
-          .filter(|&(_, &q)| q == p)
-          .map(|(a, _)| a)
-          .collect();
-        aliases.sort();
-        aliases.first().map(|a| a.to_string())
-      });
+      let alias = there.and_then(|&p| g.alias_of(callee.span, p));
       // A function with a parameter can also be reached as a method.
       let method = there.is_some_and(|&p| {
         g.overloads
@@ -313,7 +294,7 @@ impl<'a> FnCx<'a> {
             self.name(&pi.ty)
           );
           if let Some(hint) = self.elsewhere_hint(callee.span, name, &pi.ty) {
-            msg += &hint;
+            msg = format!("{msg}; {hint}");
           }
           msg
         };
