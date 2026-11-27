@@ -201,6 +201,7 @@ impl Parser {
     }
   }
 
+  #[track_caller]
   fn unexpected<T>(&self, wanted: &str) -> PResult<T> {
     Err(Diag::new(
       self.span(),
@@ -208,6 +209,7 @@ impl Parser {
     ))
   }
 
+  #[track_caller]
   fn expect(&mut self, tok: Tok) -> PResult<Span> {
     if *self.peek() == tok {
       Ok(self.bump().span)

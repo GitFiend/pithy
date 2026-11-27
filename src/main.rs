@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
-use pithy::cc;
+use pithy::{cc, log};
 
 const USAGE: &str =
   "usage: pithy <command> <file.pithy | dir> [C inputs] [options] [-- program arguments]
@@ -36,19 +36,24 @@ options:
 The C compiler is taken from $CC, or `cc` if unset.";
 
 fn main() -> ExitCode {
-  match run() {
+  log::start(env::args().skip(1).collect());
+  let code = match run() {
     Ok(code) => code,
     Err(msg) => {
+      log::error(&msg);
       eprint!("{msg}");
       if !msg.ends_with('\n') {
         eprintln!();
       }
-      ExitCode::from(1)
+      1
     }
-  }
+  };
+  log::finish(code);
+  ExitCode::from(code)
 }
 
-fn run() -> Result<ExitCode, String> {
+/// Runs the command and returns its exit code.
+fn run() -> Result<u8, String> {
   let mut command = None;
   let mut input = None;
   let mut output = None;
@@ -94,7 +99,7 @@ fn run() -> Result<ExitCode, String> {
     let text = pithy::doc::doc(input.as_deref().and_then(Path::to_str))?;
     // A reader such as `head` may close the pipe early.
     let _ = std::io::stdout().write_all(text.as_bytes());
-    return Ok(ExitCode::SUCCESS);
+    return Ok(0);
   }
   let (Some(command), Some(input)) = (command, input) else {
     return Err(USAGE.to_string());
@@ -115,7 +120,7 @@ fn run() -> Result<ExitCode, String> {
       eprintln!("{}", msg.trim_end());
     }
     let ok = report.errors.is_empty() && !(check && !report.changed.is_empty());
-    return Ok(ExitCode::from(u8::from(!ok)));
+    return Ok(u8::from(!ok));
   }
 
   if command == "test" {
@@ -127,8 +132,11 @@ fn run() -> Result<ExitCode, String> {
     return test(&input, filter.as_deref(), &link, sanitize);
   }
 
+  log::stage("load");
   let packages = pithy::load(&input)?;
-  let c_source = pithy::compile(&input.to_string_lossy(), &packages)?;
+  log::packages(&packages);
+  log::stage("compile");
+  let c_source = pithy::compile(&input.to_string_lossy(), &packages).inspect_err(log::failure)?;
   // The `.c` files of the program's packages come before the C inputs
   // given on the command line.
   let package_c = packages
@@ -151,7 +159,7 @@ fn run() -> Result<ExitCode, String> {
   match command.as_str() {
     "emit-c" => {
       print!("{c_source}");
-      Ok(ExitCode::SUCCESS)
+      Ok(0)
     }
     "build" => {
       // A directory builds into the current one, named after it.
@@ -169,17 +177,20 @@ fn run() -> Result<ExitCode, String> {
           exe.display()
         ));
       }
+      log::stage("cc");
       cc::build(&c_source, &exe, sanitize, &link, &libraries()?)?;
-      Ok(ExitCode::SUCCESS)
+      Ok(0)
     }
     "run" => {
       let exe = env::temp_dir().join(format!("pithy-{}", std::process::id()));
+      log::stage("cc");
       cc::build(&c_source, &exe, sanitize, &link, &libraries()?)?;
+      log::stage("run");
       let status = Command::new(&exe).args(&program_args).status();
       let _ = fs::remove_file(&exe);
       let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
       // A program killed by a signal has no exit code.
-      Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+      Ok(status.code().unwrap_or(1) as u8)
     }
     other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
   }
@@ -193,12 +204,7 @@ fn is_c_input(arg: &str) -> bool {
 
 /// `pithy test`: builds and runs the tests of each package with test files,
 /// and fails if any test fails or any package does not build.
-fn test(
-  input: &Path,
-  filter: Option<&str>,
-  link: &[String],
-  sanitize: bool,
-) -> Result<ExitCode, String> {
+fn test(input: &Path, filter: Option<&str>, link: &[String], sanitize: bool) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
     test_dirs(input, &mut dirs)?;
@@ -229,6 +235,7 @@ fn test(
     match test_package(dir, filter, link, sanitize) {
       Ok(passed) => ok &= passed,
       Err(msg) => {
+        log::error(&msg);
         eprint!("{msg}");
         if !msg.ends_with('\n') {
           eprintln!();
@@ -237,7 +244,7 @@ fn test(
       }
     }
   }
-  Ok(ExitCode::from(u8::from(!ok)))
+  Ok(u8::from(!ok))
 }
 
 /// Builds the tests of one package and runs them. Returns whether they all
@@ -248,8 +255,12 @@ fn test_package(
   link: &[String],
   sanitize: bool,
 ) -> Result<bool, String> {
+  log::stage("load");
   let packages = pithy::load_tests(input)?;
-  let c_source = pithy::compile_tests(&input.to_string_lossy(), &packages)?;
+  log::packages(&packages);
+  log::stage("compile");
+  let c_source =
+    pithy::compile_tests(&input.to_string_lossy(), &packages).inspect_err(log::failure)?;
   let mut inputs: Vec<String> = packages
     .iter()
     .flat_map(|p| &p.c_files)
@@ -263,7 +274,9 @@ fn test_package(
     .collect();
   let libraries = pithy::link::resolve(&all, &compiler)?;
   let exe = env::temp_dir().join(format!("pithy-test-{}", std::process::id()));
+  log::stage("cc");
   cc::build(&c_source, &exe, sanitize, &inputs, &libraries)?;
+  log::stage("run");
   let status = Command::new(&exe).args(filter).status();
   let _ = fs::remove_file(&exe);
   let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;

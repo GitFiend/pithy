@@ -1,5 +1,7 @@
 //! Source spans and diagnostics.
 
+use std::panic::Location;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
   pub start: u32,
@@ -19,15 +21,41 @@ impl Span {
 pub struct Diag {
   pub span: Span,
   pub msg: String,
+  /// Where in the compiler the error was raised, which names the kind of
+  /// error for the diagnostics log. Helpers that build a `Diag` for their
+  /// caller are `#[track_caller]`, so this is the caller's line.
+  pub origin: &'static Location<'static>,
 }
 
 impl Diag {
+  #[track_caller]
   pub fn new(span: Span, msg: impl Into<String>) -> Diag {
     Diag {
       span,
       msg: msg.into(),
+      origin: Location::caller(),
     }
   }
+
+  /// The kind of error, as the diagnostics log names it: the compiler's
+  /// source file and line that raised it, such as `sema/expr.rs:120`.
+  pub fn id(&self) -> String {
+    let file = self.origin.file();
+    let file = file.strip_prefix("src/").unwrap_or(file);
+    format!("{file}:{}", self.origin.line())
+  }
+}
+
+/// A diagnostic placed in its file, for the diagnostics log.
+#[derive(Clone, Debug)]
+pub struct Record {
+  pub id: String,
+  pub file: String,
+  /// 1-based.
+  pub line: u32,
+  /// 1-based, in bytes.
+  pub col: u32,
+  pub msg: String,
 }
 
 /// One source file, at its own range of offsets.
@@ -102,6 +130,20 @@ impl SourceMap {
     let (i, f) = self.file(offset);
     let line = f.line_starts.partition_point(|&s| s <= offset - f.base) as u32;
     ((i as u32 + 1) << LINE_BITS) | line.min((1 << LINE_BITS) - 1)
+  }
+
+  pub fn record(&self, d: &Diag) -> Record {
+    let (_, f) = self.file(d.span.start);
+    let start = (d.span.start - f.base) as usize;
+    let line = f.line_starts.partition_point(|&s| s as usize <= start);
+    let line_start = f.line_starts[line - 1] as usize;
+    Record {
+      id: d.id(),
+      file: f.name.clone(),
+      line: line as u32,
+      col: (start - line_start + 1) as u32,
+      msg: d.msg.clone(),
+    }
   }
 
   pub fn render(&self, d: &Diag) -> String {

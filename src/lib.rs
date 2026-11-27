@@ -9,6 +9,7 @@ pub mod fmt;
 pub mod ir;
 pub mod lexer;
 pub mod link;
+pub mod log;
 pub mod mono;
 pub mod own;
 pub mod parser;
@@ -116,15 +117,36 @@ impl Package {
 /// or not. The files of a package see each other's declarations. `program`
 /// names the program in a trap that has no line. On failure, returns the
 /// rendered diagnostics.
-pub fn compile(program: &str, packages: &[Package]) -> Result<String, String> {
+pub fn compile(program: &str, packages: &[Package]) -> Result<String, Failure> {
   compile_with(program, packages, false)
 }
 
 /// Compiles a program for `pithy test`: it runs the `@test` functions of
 /// `packages[0]`, which `load_tests` read with its test files, instead of
 /// `main`.
-pub fn compile_tests(program: &str, packages: &[Package]) -> Result<String, String> {
+pub fn compile_tests(program: &str, packages: &[Package]) -> Result<String, Failure> {
   compile_with(program, packages, true)
+}
+
+/// Why a program did not compile.
+#[derive(Debug)]
+pub struct Failure {
+  /// The diagnostics, rendered for a person to read.
+  pub text: String,
+  /// The same diagnostics, for the diagnostics log.
+  pub records: Vec<diag::Record>,
+}
+
+impl std::fmt::Display for Failure {
+  fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+    f.write_str(&self.text)
+  }
+}
+
+impl From<Failure> for String {
+  fn from(failure: Failure) -> String {
+    failure.text
+  }
 }
 
 /// Whether a file is a test file, which only `pithy test` compiles.
@@ -138,10 +160,11 @@ pub fn is_test_file(path: &Path) -> bool {
 /// The end of the name of a test file.
 pub const TEST_SUFFIX: &str = "_test.pithy";
 
-fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<String, String> {
+fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<String, Failure> {
   let mut sm = diag::SourceMap::new();
-  let render = |sm: &diag::SourceMap, diags: Vec<diag::Diag>| {
-    diags.iter().map(|d| sm.render(d)).collect::<String>()
+  let render = |sm: &diag::SourceMap, diags: Vec<diag::Diag>| Failure {
+    text: diags.iter().map(|d| sm.render(d)).collect(),
+    records: diags.iter().map(|d| sm.record(d)).collect(),
   };
   // The prelude is package 0, the given packages follow it, and the
   // standard library's come last.

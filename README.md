@@ -172,6 +172,12 @@ A directory's comments are read from its files in name order. A file with `// er
 
 `tests/doc.rs` covers `pithy doc`, and `tests/fmt.rs` covers `pithy fmt`.
 
+## Diagnostics log
+
+To learn which errors cost people (or LLMs) the most effort, set `PITHY_DIAG_LOG` to a directory. Each `pithy` command then appends one JSON line to `log.jsonl` there, and saves each source file it read under `blobs/`, named by a hash of its text, so the edits between one compile and the next can be rebuilt. Set `PITHY_SESSION` to group the commands of one session. Logging never changes what a command does.
+
+A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git commit, plus `-dirty-<hash>` when built from uncommitted changes under `src`), `cwd`, `args`, `stage` (how far it got: `start`, `load`, `compile`, `cc` or `run`), `exit`, `files` (`name` and `hash`), `diags` and `errors` (failures that are not diagnostics, such as a C compile error). Each diagnostic has `file`, `line`, `col`, `msg` and an `id`: the compiler's source line that raised it, such as `sema/place.rs:305`, which stays the same however the message's text varies. An `id` is only stable within one `compiler` version.
+
 ## Source layout
 
 | File | Role |
@@ -186,6 +192,7 @@ A directory's comments are read from its files in name order. A file with `// er
 | `src/std/os`, `src/std/time`, `src/std/math`, `src/std/c` | The standard library's packages: the command line, files, and standard input and output; clocks; floating-point functions; and the functions for pointers. Each `.c` file is its package's C side. |
 | `src/std/vec`, `src/std/string`, `src/std/map` | The functions of `Vec`, `String` and `Map`, which method calls find through the type. |
 | `src/diag.rs` | The table of source files, positions, and error rendering. |
+| `src/log.rs` | The diagnostics log that `PITHY_DIAG_LOG` turns on. `build.rs` gives it the compiler's version. |
 | `src/lib.rs` | Finding a program's packages from `pithy.mod`, and the steps from source to C. |
 | `src/link.rs` | Finding the C libraries that `link` lines name, with `pkg-config` or the C compiler. |
 | `src/cc.rs` | Running the C compiler on the generated C. |

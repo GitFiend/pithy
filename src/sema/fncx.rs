@@ -468,6 +468,7 @@ impl<'a> FnCx<'a> {
     self.temp(out, value.ty(), rv, span)
   }
 
+  #[track_caller]
   pub(super) fn err(&mut self, span: Span, msg: impl Into<String>) {
     self.diags.push(Diag::new(span, msg));
   }

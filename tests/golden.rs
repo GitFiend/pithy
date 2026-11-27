@@ -98,7 +98,8 @@ fn run_case(path: &Path) -> Result<(), String> {
   let c_source = match pithy::compile(&name, &packages) {
     Ok(_) if !errors.is_empty() => return Err("compiled, but errors were expected".to_string()),
     Ok(c) => c,
-    Err(diags) => {
+    Err(failure) => {
+      let diags = failure.text;
       if errors.is_empty() {
         return Err(format!("unexpected compile errors:\n{diags}"));
       }
