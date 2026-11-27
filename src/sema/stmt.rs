@@ -11,6 +11,42 @@ pub(super) struct ValueTarget {
   pub(super) result: Option<(LocalId, Ty)>,
 }
 
+/// Why a statement that always leaves does, for the error on the line
+/// after it.
+fn leaves_because(s: &Stmt) -> String {
+  match &s.kind {
+    StmtKind::Return(_) => "the `return` before it leaves the function".to_string(),
+    StmtKind::Break => "the `break` before it leaves the loop".to_string(),
+    StmtKind::Continue => "the `continue` before it goes back to the top of the loop".to_string(),
+    StmtKind::If { .. } => "both branches of the `if` before it leave".to_string(),
+    StmtKind::Match { .. } => "every arm of the `match` before it leaves".to_string(),
+    StmtKind::While { .. } => "the `while true` before it has no `break`".to_string(),
+    StmtKind::Block(b) | StmtKind::Unsafe(b) => match b.stmts.last() {
+      Some(last) => leaves_because(last),
+      None => "the line before it always leaves".to_string(),
+    },
+    StmtKind::Expr(e) => match &e.kind {
+      ExprKind::Call { callee, .. } if callee.name == "assert" => {
+        "`assert(false)` before it always traps".to_string()
+      }
+      ExprKind::Call { callee, .. } => {
+        format!(
+          "`{}` before it never returns: its return type is `never`",
+          callee.name
+        )
+      }
+      ExprKind::MethodCall { name, .. } => {
+        format!(
+          "`{}` before it never returns: its return type is `never`",
+          name.name
+        )
+      }
+      _ => "the line before it always leaves".to_string(),
+    },
+    _ => "the line before it always leaves".to_string(),
+  }
+}
+
 impl<'a> FnCx<'a> {
   pub(super) fn block(&mut self, b: &Block, out: &mut Vec<ir::Stmt>) {
     self.scopes.push(HashMap::new());
@@ -28,10 +64,11 @@ impl<'a> FnCx<'a> {
         && let Some(next) = stmts.get(i + 1)
         && self.stmt_exits(s, self.loop_depth > 0)
       {
-        self.err(
-          next.span,
-          "this line can never run, because the one before it always leaves",
+        let msg = format!(
+          "this line can never run, because {}; remove it",
+          leaves_because(s)
         );
+        self.err(next.span, msg);
         reported = true;
       }
     }

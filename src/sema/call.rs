@@ -28,6 +28,21 @@ impl<'a> FnCx<'a> {
   ) -> (Operand, Ty) {
     let g = self.g;
     let name = callee.name.as_str();
+    // `pkg.f(x)` with `pkg` not imported here reads as a method call on a
+    // value named `pkg`; say what it is instead.
+    if let Some(Expr {
+      kind: ExprKind::Name(n),
+      span: recv_span,
+      ..
+    }) = recv
+      && !self.visible(n)
+      && g.find(&g.global_ids, *recv_span, n).is_none()
+      && g.find(&g.const_ids, *recv_span, n).is_none()
+      && let Some(why) = g.not_imported(*recv_span, n, Some(&format!("{name}(...)")))
+    {
+      self.err(*recv_span, format!("unknown variable `{n}`; {why}"));
+      return bad();
+    }
     if name == "drop" {
       self.err(
                 callee.span,

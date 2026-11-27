@@ -1,0 +1,6 @@
+import "game/rng"
+
+fn main() {
+  let r = rng.new(1)
+  print(r.s)
+}

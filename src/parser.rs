@@ -761,7 +761,19 @@ impl Parser {
       ))
     } else {
       let name = self.ident("a type")?;
-      let name = self.qualified(name);
+      // Nothing else follows a type with `.`, so `pkg.Name` is joined here
+      // even when the file does not import `pkg`, for the checker to say so.
+      let name = match (self.peek(), self.peek2().clone()) {
+        (Tok::Dot, Tok::Ident(rest)) => {
+          self.bump();
+          let end = self.bump().span;
+          Ident {
+            name: format!("{}.{rest}", name.name),
+            span: name.span.to(end),
+          }
+        }
+        _ => name,
+      };
       let mut args = Vec::new();
       if self.eat(&Tok::LBracket) {
         while !self.eat(&Tok::RBracket) {

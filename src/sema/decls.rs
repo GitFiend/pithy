@@ -406,7 +406,14 @@ pub(super) fn resolve_type(
               "`Self` can only be used inside a trait".to_string()
             } else {
               let there = g.imported(&g.types, id.span, &id.name);
+              let why = id
+                .name
+                .split_once('.')
+                .and_then(|(alias, rest)| g.not_imported(id.span, alias, Some(rest)));
               match &there[..] {
+                [] if why.is_some() => {
+                  format!("unknown type `{}`; {}", id.name, why.unwrap_or_default())
+                }
                 [] => format!("unknown type `{}`", id.name),
                 _ => format!("unknown type `{}`; write {}", id.name, there.join(" or ")),
               }

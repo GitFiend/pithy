@@ -287,6 +287,35 @@ impl Globals<'_> {
     found
   }
 
+  /// Why `alias` is not a package in the file a span is in, when it names
+  /// one the program has: the file's own package, whose names are written
+  /// alone, or a package this file does not import, since each file has
+  /// imports of its own. `rest` is the name after `alias.`, if any.
+  fn not_imported(&self, span: Span, alias: &str, rest: Option<&str>) -> Option<String> {
+    let scope = self.scope(span);
+    if scope.imports.contains_key(alias) {
+      return None;
+    }
+    let own = scope.pkg != PRELUDE_PKG && scope.pkg < self.pkgs.std_base;
+    if own && self.pkgs.names[scope.pkg] == alias {
+      let alone = rest.map_or(String::new(), |r| format!(": write `{r}`"));
+      return Some(format!(
+        "`{alias}` is this file's own package, whose names are written alone{alone}"
+      ));
+    }
+    let i = (1..self.pkgs.names.len())
+      .find(|&i| i != scope.pkg && self.pkgs.names[i] == alias && !self.pkgs.paths[i].is_empty())?;
+    let path = &self.pkgs.paths[i];
+    if i >= self.pkgs.std_base {
+      return Some(format!(
+        "to use the standard library's package, write `import \"{path}\"` at the top of the file"
+      ));
+    }
+    Some(format!(
+      "this file does not import package `{path}`; each file has its own imports, so write `import \"{path}\"` at the top of this one"
+    ))
+  }
+
   /// The name a file imports by name, when `name` is one.
   fn named(&self, span: Span, name: &str) -> Option<&NamedImport> {
     self.scope(span).named.get(name)

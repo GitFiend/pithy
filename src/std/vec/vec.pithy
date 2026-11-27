@@ -64,6 +64,30 @@ pub fn reverse[T](mut v: Vec[T]) {
   }
 }
 
+// The elements of `v` for which `keep` is true, in order, as a new `Vec`.
+pub fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
+  var out: Vec[T] = []
+  for x of v {
+    if keep(x) { out.push(x) }
+  }
+  return out
+}
+
+// Removes the elements of `v` for which `keep` is false, in place, keeping
+// the others in order. It calls `keep` once per element, in order.
+pub fn retain[T](mut v: Vec[T], keep: fn(T): bool) {
+  var kept = 0
+  for i of 0..v.len {
+    if keep(v[i]) {
+      if kept != i { v[kept] = v[i] }
+      kept += 1
+    }
+  }
+  while v.len > kept {
+    v.pop()
+  }
+}
+
 // Where `x` first appears in `v`, or `None`.
 pub fn find[T: Eq](v: Vec[T], x: T): Option[i64] {
   for i of 0..v.len {

@@ -22,7 +22,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
 - **No package clause.** A file starts with its imports; its package is its directory.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
-- **Not in the language yet:** upper and lower case, string interpolation, and `filter` and `map` on `Vec` (write the loop).
+- **Not in the language yet:** upper and lower case, string interpolation, formatting a float to a fixed number of decimals, tuples, and `map` on `Vec` (write the loop).
 
 ## Declarations
 
@@ -142,6 +142,9 @@ fn demo_collections() {
   // A part of a Vec or String; there is no `v[1..]`.
   let tail = v.slice(1, v.len)
   print(tail.len)
+  let big = v.filter(fn(x) { return x > 2 }) // a new Vec
+  v.retain(fn(x) { return x != 2 })          // removes in place
+  print(big.len + v.len)
 }
 
 fn demo_strings() {
@@ -165,7 +168,7 @@ fn demo_strings() {
 }
 ```
 
-`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest, such as `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `join`, `words`, `replace` and `parse_float`. `sort` and `sort_by` keep equal elements in order.
+`pithy doc vec`, `pithy doc string` and `pithy doc map` list the rest. `vec` has `insert`, `remove`, `slice`, `find`, `contains`, `reverse`, `sort_by`, `filter`, `retain`, and `join` (on a `Vec[String]`); `string` has `find`, `contains`, `starts_with`, `words`, `replace`, `chars`, `pad_start`, `pad_end`, `parse_int` and `parse_float`; `map` has `get`, `has` and `remove`. `sort` and `sort_by` keep equal elements in order.
 
 ## Errors
 
@@ -368,7 +371,7 @@ fn main(args: Vec[String]): i32 {
 }
 ```
 
-`main` takes nothing or `args: Vec[String]`, and returns nothing or an `i32` exit status. `os.read_line()`, `os.read_file(path)` and `os.eprint(text)` are the usual input and output; `pithy doc os` lists the rest.
+`main` takes nothing or `args: Vec[String]`, and returns nothing or an `i32` exit status. `os.read_line()` gives an `Option[String]`, `None` at the end of input, so a loop over input is `while true { let Option.Some(line) = os.read_line() else { break } ... }`. `os.read_file(path)` gives a `Result[String, os.Error]` and `os.eprint(text)` writes to standard error; `pithy doc os` lists the rest. The integer `min`, `max` and `abs` are `math.min(a, b)` and so on, with `import "math"`.
 
 ## Packages and tests
 
@@ -384,6 +387,8 @@ shop/inventory/inventory_test.pithy
 ```
 
 - A package is a directory, and its name is the directory's. There is no package clause, and imports come before the other declarations of a file.
+- `pithy.mod` at the project's root is one line, `module shop`. The package in `shop/inventory` is imported as `import "shop/inventory"` and used as `inventory.Name`.
+- **Each file has its own imports.** A package imported in `main.pithy` must be imported again in any other file that uses it. Inside a package, its own names are written alone: `Inventory`, not `inventory.Inventory`.
 - `pub` makes a declaration visible to other packages. A struct's fields are each `pub` on their own: `pub struct Sale { pub units: i64, price: i64 }` shows `units` and hides `price`.
 - A `*_test.pithy` file is part of its directory's package, so it needs no import of it and can call private functions.
 - `pithy run shop` runs the program, and `pithy test shop` runs the tests in its `*_test.pithy` files. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.

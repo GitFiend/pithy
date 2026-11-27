@@ -16,7 +16,7 @@ fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
   return out
 }
 
-fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
+fn keep_if[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
   var out: Vec[T] = []
   // The closure is passed on to another function.
   each(v, fn(x) {
@@ -81,7 +81,7 @@ fn main() {
   })
   print(names[0] + names[1])      // expect: oddeven
 
-  let evens = filter(nums, fn(x) { return x % 2 == 0 })
+  let evens = keep_if(nums, fn(x) { return x % 2 == 0 })
   print(evens.len)                // expect: 2
   print(evens[1])                 // expect: 4
 

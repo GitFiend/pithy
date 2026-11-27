@@ -1,0 +1,32 @@
+// `filter` makes a new `Vec`; `retain` removes elements in place.
+
+struct Conn { id: i64 }
+
+fn drop(mut c: Conn) {
+  print("closing " + c.id.str())
+}
+
+fn main() {
+  let v = [1, 2, 3, 4, 5, 6]
+  let evens = v.filter(fn(x) { return x % 2 == 0 })
+  print(evens.len)                                      // expect: 3
+  var w = v
+  var calls = 0
+  w.retain(fn(x) {
+    calls += 1
+    return x > 2 && x != 5
+  })
+  print(w.len)                                          // expect: 3
+  print(calls)                                          // expect: 6
+  print(v.len)                                          // expect: 6
+  var names = ["ann", "bo", "cy", "dee"]
+  names.retain(fn(n) { return n.len > 2 })
+  print(names.join(","))                                // expect: ann,dee
+  var conns = [shared(Conn { id: 1 }), shared(Conn { id: 2 }), shared(Conn { id: 3 })]
+  conns.retain(fn(c) { return c.value.id != 2 })        // expect: closing 2
+  print(conns.len)                                      // expect: 2
+  var none: Vec[i64] = []
+  none.retain(fn(x) { return true })
+  print(none.filter(fn(x) { return false }).len)        // expect: 0
+}                                                       // expect: closing 1
+                                                        // expect: closing 3

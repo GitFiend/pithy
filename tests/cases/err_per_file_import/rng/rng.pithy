@@ -1,0 +1,9 @@
+// A package's own names are written alone inside it.
+
+pub struct Rng { pub s: u64 }
+
+pub fn new(seed: u64): Rng { return Rng { s: seed } }
+
+fn again(): rng.Rng { // error: unknown type `rng.Rng`; `rng` is this file's own package, whose names are written alone: write `Rng`
+  return rng.new(1) // error: unknown variable `rng`; `rng` is this file's own package, whose names are written alone: write `new(...)`
+}

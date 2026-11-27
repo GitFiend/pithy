@@ -1,0 +1,6 @@
+// Each file has its own imports: main.pithy's does not reach this file.
+
+fn roll(r: rng.Rng): u64 { // error: unknown type `rng.Rng`; this file does not import package `game/rng`; each file has its own imports, so write `import "game/rng"` at the top of this one
+  let x = rng.new(2) // error: unknown variable `rng`; this file does not import package `game/rng`
+  return r.s
+}

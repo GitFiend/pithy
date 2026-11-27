@@ -295,10 +295,8 @@ impl<'a> FnCx<'a> {
             format!("`{n}` is a type, not a value")
           } else if g.scope(e.span).imports.contains_key(n.as_str()) {
             format!("`{n}` is a package, not a value; write `{n}.name` for one of its names")
-          } else if g.pkgs.paths[g.pkgs.std_base..].contains(n) {
-            format!(
-              "unknown variable `{n}`; to use the standard library's package, write `import \"{n}\"` at the top of the file"
-            )
+          } else if let Some(why) = g.not_imported(e.span, n, None) {
+            format!("unknown variable `{n}`; {why}")
           } else if let Some(&(_, fid)) = g.fns_named(e.span, n).first() {
             // A named function is not a value yet; a closure can call it.
             let sig = &g.sigs[fid];
