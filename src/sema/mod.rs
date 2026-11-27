@@ -916,12 +916,18 @@ pub fn check<'a>(
       }
     }
     // The compiler calls these by itself, where no `unsafe` is written.
-    if f.is_unsafe && matches!(name.as_str(), "main" | "drop" | "eq" | "hash" | "compare") {
+    if f.is_unsafe
+      && matches!(
+        name.as_str(),
+        "main" | "drop" | "eq" | "hash" | "compare" | "from"
+      )
+    {
       let why = match name.as_str() {
                 "main" => "`main` is called when the program starts, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "drop" => "`drop` runs by itself, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "eq" => "`eq` is called by `==`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 "compare" => "`compare` is called by `<`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
+                "from" => "`from` is called by `try`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
                 _ => "`hash` is called for `Map` keys, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
             };
       diags.push(Diag::new(f.name.span, why));

@@ -1,0 +1,20 @@
+import "os"
+
+pub enum AppError {
+  Io(os.Error)
+  Parse(String)
+  Code(i64)
+}
+
+// Found by `try` in the package of the function's error type.
+pub fn from(e: os.Error): AppError { return AppError.Io(e) }
+
+pub fn from(e: String): AppError { return AppError.Parse(e) }
+
+pub fn describe(e: AppError): String {
+  return match e {
+    AppError.Io(io) => "io: " + io.message
+    AppError.Parse(m) => "parse: " + m
+    AppError.Code(c) => "code " + c.str()
+  }
+}

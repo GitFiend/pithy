@@ -20,7 +20,6 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **A `String` is UTF-8 bytes.** `s[i]` and `for b of s` give `u8`s, `'a'` is a `u8`, and there is no `char`. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`.
 - **Assignment copies.** `Vec`, `String` and `Map` share their buffer until one copy changes. `Shared[T]` is the one type whose copies reach the same value; see [Shared, Weak and drop](#shared-weak-and-drop).
 - **No package clause.** A file starts with its imports; its package is its directory.
-- **No bare `{ ... }` blocks.** A block belongs to an `if`, a loop, a `match` arm, a function or `unsafe`.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
 - **Not in the language yet:** upper and lower case, string interpolation, and `filter` and `map` on `Vec` (write the loop).
 
@@ -149,6 +148,7 @@ fn demo_strings() {
   let first = [s[2]] as String // one byte as a String
   print(first + s.slice(3, 7)) // slice and s[i] trap when out of bounds
   print(s.contains("40") && s.trim().starts_with("w"))
+  print("ann".pad_end(6) + 42.str().pad_start(4)) // "ann     42": widths in characters
 }
 ```
 
@@ -174,6 +174,21 @@ fn sum(a: String, b: String): Result[i64, ParseError] {
   return Result.Ok(x + y)
 }
 
+enum AppError {
+  Io(os.Error)
+  Parse(ParseError)
+}
+
+// `try` converts an error with a `from` in the package of either type.
+fn from(e: os.Error): AppError { return AppError.Io(e) }
+
+fn from(e: ParseError): AppError { return AppError.Parse(e) }
+
+fn load(path: String): Result[i64, AppError] {
+  let text = try os.read_file(path) // an os.Error becomes an AppError
+  return Result.Ok(try parse(text.trim()))
+}
+
 fn save(path: String, text: String): Result[(), os.Error] {
   try os.write_file(path, text) // `()` is "nothing to give back"
   return Result.Ok(())
@@ -192,10 +207,14 @@ fn demo_errors() {
   }
   let Result.Ok(n) = parse("7") else { fail("no number") }
   print(n)
+  match load("/no/such/file") {
+    Result.Err(AppError.Io(e)) => print("io error: " + e.message)
+    _ => {}
+  }
 }
 ```
 
-`try` on an `Option` gives back `None` from a function that returns an `Option`. It never converts an `Option` into a `Result`, or one error type into another; use `let ... else` for that. A function that returns `never` ends a branch with no value needed, and so does `assert(false)`.
+`try` on an `Option` gives back `None` from a function that returns an `Option`. On a `Result` whose error type differs from the function's, it calls `fn from(e: E): F`, found in the package of either type. It never converts an `Option` into a `Result`; use `let ... else` for that. A function that returns `never` ends a branch with no value needed, and so does `assert(false)`.
 
 ## Generics, traits and closures
 
@@ -301,12 +320,16 @@ fn demo_shared() {
   let Option.Some(w) = kid.value.parent else { return }
   let Option.Some(parent) = upgrade(w) else { return } // None once the box is gone
   print(parent.value.name)
+  {
+    let temp = shared(Conn { id: 2, queries: 0 })
+    print(temp.value.id)
+  } // a block's variables end at its `}`, so this prints "closing 2"
 } // the last handle to `c` goes here, so its `drop` prints "closing 1"
 ```
 
 - `shared(value)` puts a value in a box, and every copy of the handle reaches that box. `s.value` reads and changes what is inside.
 - A `Weak[T]`, from `weak(s)`, does not keep the box alive. `upgrade(w)` gives `Option.Some` of a `Shared`, or `Option.None` once the last `Shared` is gone. Boxes that point at each other in a ring are never freed, so make one direction `Weak`.
-- `drop(mut x: T)` runs by itself, once, when the last handle to a box holding a `T` goes: at the end of a block, or when a variable or field gets another handle. A value of a type with a `drop` can only be made inside `shared(...)` and kept in the box. The program never calls `drop`.
+- `drop(mut x: T)` runs by itself, once, when the last handle to a box holding a `T` goes: at the end of a block, or when a variable or field gets another handle. A `{ ... }` block on its own ends its variables early. A value of a type with a `drop` can only be made inside `shared(...)` and kept in the box. The program never calls `drop`.
 - Using a box's value while a `mut` borrow of it is in progress traps with `borrow conflict`.
 
 ## The program

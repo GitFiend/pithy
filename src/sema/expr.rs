@@ -1021,10 +1021,39 @@ impl<'a> FnCx<'a> {
     )
   }
 
+  /// The `fn from(e: E): F` that `try` calls to turn an error of type `E`
+  /// into the function's error type `F`, with its type arguments. It is
+  /// looked for in the package of `F`, then in that of `E`, as a type's
+  /// `eq` is in the type's package, and can be generic.
+  fn find_from(&mut self, from: &Ty, to: &Ty, span: Span) -> Option<(usize, Vec<Ty>)> {
+    let g = self.g;
+    let here = g.pkg_at(span);
+    let mut pkgs = vec![g.tt.pkg_of(to), g.tt.pkg_of(from)];
+    pkgs.dedup();
+    for pkg in pkgs {
+      for &(_, fid) in g.overloads.named(&key(pkg, "from")) {
+        if pkg != here && !g.pub_fns.contains(&fid) {
+          continue;
+        }
+        let sig = &g.sigs[fid];
+        if sig.params.iter().any(|p| p.is_mut) {
+          continue;
+        }
+        let params = sig.params.iter().map(|p| &p.ty);
+        let want = [from.clone()];
+        if let Some(type_args) = instantiate(sig.type_params.len(), params, &sig.ret, &want, to) {
+          self.check_bounds(sig, &type_args, span);
+          return Some((fid, type_args));
+        }
+      }
+    }
+    None
+  }
+
   /// `try e` on a `Result` or `Option`: the value of an `Ok` or `Some`, or
   /// else a return of the `Err`, or of `None`, from the function. The
-  /// function returns the same kind of enum, and for a `Result` the same
-  /// error type: there is no conversion.
+  /// function returns the same kind of enum. For a `Result` with another
+  /// error type, a `from` converts the error; see `find_from`.
   fn try_expr(
     &mut self,
     inner: &Expr,
@@ -1079,6 +1108,7 @@ impl<'a> FnCx<'a> {
     // What the function returns on failure: the same kind of enum, and
     // for a `Result`, the same error type.
     let ret = self.ret.clone();
+    let mut convert = None;
     let fits = match &ret {
       _ if self.infer_ret => {
         self.err(
@@ -1088,7 +1118,14 @@ impl<'a> FnCx<'a> {
         return bad();
       }
       Ty::Error => true,
-      Ty::Enum(rid, rargs) if *rid == eid => !is_result || rargs[1] == args[1],
+      Ty::Enum(rid, rargs) if *rid == eid => {
+        if !is_result || rargs[1] == args[1] || rargs[1] == Ty::Error {
+          true
+        } else {
+          convert = self.find_from(&args[1], &rargs[1], span);
+          convert.is_some()
+        }
+      }
       _ => false,
     };
     if !fits {
@@ -1102,10 +1139,30 @@ impl<'a> FnCx<'a> {
       } else {
         format!("returns `{}`", self.name(&ret))
       };
-      let msg = format!(
+      let mut msg = format!(
         "`try` returns the {} from the function, which needs to return `{want}`, but it {found}",
         if is_result { "`Err`" } else { "`None`" },
       );
+      if let Ty::Enum(rid, rargs) = &ret
+        && *rid == eid
+        && is_result
+      {
+        // A `from` can go only where one of the two types is declared.
+        let mut homes: Vec<String> = [&rargs[1], &args[1]]
+          .iter()
+          .filter(|t| t.is_declared())
+          .map(|t| format!("`{}`", g.pkgs.names[g.tt.pkg_of(t)]))
+          .collect();
+        homes.dedup();
+        if !homes.is_empty() {
+          msg += &format!(
+            "; to convert the error, define `fn from(e: {}): {}` in package {}",
+            self.name(&args[1]),
+            self.name(&rargs[1]),
+            homes.join(" or ")
+          );
+        }
+      }
       self.err(span, msg);
       return bad();
     }
@@ -1142,10 +1199,16 @@ impl<'a> FnCx<'a> {
     let mut leave = Vec::new();
     if ret != Ty::Error {
       let ops = if is_result {
-        let (err, err_ty) = payload(self, fail, &mut leave);
+        let (mut err, mut err_ty) = payload(self, fail, &mut leave);
         let Ty::Enum(_, rargs) = &ret else {
           unreachable!()
         };
+        if let Some((fid, type_args)) = convert {
+          let to = rargs[1].clone();
+          let call = Rvalue::Call(fid, type_args, vec![ir::Arg::Value(err)]);
+          err = self.temp(&mut leave, to.clone(), call, span);
+          err_ty = to;
+        }
         let (_, boxed) = boxed_field(&g.tt.enums[eid].variants[fail].payload[0].subst(rargs));
         vec![self.box_field(err, &err_ty, boxed, span, &mut leave)]
       } else {

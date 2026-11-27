@@ -3,9 +3,10 @@
 // `string.split(s, ",")`. A function with no body is one the compiler
 // implements.
 //
-// Like `s.len` and `s[i]`, these count in bytes. A range that is out of
-// bounds traps, as indexing does, and so does one that cuts a character in
-// two, since the result would not be UTF-8.
+// Like `s.len` and `s[i]`, these count in bytes, apart from the width of
+// `pad_start` and `pad_end`. A range that is out of bounds traps, as
+// indexing does, and so does one that cuts a character in two, since the
+// result would not be UTF-8.
 
 // The number a whole `String` spells, or `None`. `parse_int` takes an
 // optional `-` and decimal digits; `parse_float` takes C's notation, such as
@@ -171,6 +172,29 @@ pub fn repeat(s: String, n: i64): String {
     out += s
   }
   return out
+}
+
+// `s` with spaces in front, to make it `width` characters long, which lines
+// it up on the right: `"7".pad_start(3)` is `"  7"`. Unlike the rest of this
+// package, the width counts characters, not bytes, so that text with
+// accents lines up too. A longer `s` is returned as it is.
+pub fn pad_start(s: String, width: i64): String {
+  return " ".repeat(width - chars(s)) + s
+}
+
+// `s` with spaces after it, to make it `width` characters long, which lines
+// it up on the left: `"ab".pad_end(4)` is `"ab  "`.
+pub fn pad_end(s: String, width: i64): String {
+  return s + " ".repeat(width - chars(s))
+}
+
+// The number of characters in `s`: the bytes that start one.
+fn chars(s: String): i64 {
+  var n = 0
+  for b of s {
+    if b & 0xC0 != 0x80 { n += 1 }
+  }
+  return n
 }
 
 // ---- from bytes ----

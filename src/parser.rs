@@ -851,6 +851,7 @@ impl Parser {
         self.bump();
         StmtKind::Unsafe(self.block()?)
       }
+      Tok::LBrace => StmtKind::Block(self.block()?),
       Tok::While => {
         self.bump();
         if *self.peek() == Tok::Let {

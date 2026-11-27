@@ -1,0 +1,10 @@
+// Padding to a width in characters.
+
+fn main() {
+  print("[" + "7".pad_start(3) + "]")                         // expect: [  7]
+  print("[" + "ab".pad_end(4) + "]")                          // expect: [ab  ]
+  print("[" + "héllo".pad_end(7) + "]")                       // expect: [héllo  ]
+  print("[" + "toolong".pad_start(3) + "]")                   // expect: [toolong]
+  print("[" + "x".pad_start(-2) + "]")                        // expect: [x]
+  print(42.str().pad_start(6) + "|" + "ann".pad_end(5) + "|") // expect:     42|ann  |
+}

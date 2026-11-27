@@ -1,0 +1,43 @@
+// `try` converts an error with a `from` in the package of either type.
+
+import "os"
+import "app/errs"
+
+struct Status { code: i64 }
+
+// Found in the package of the error being converted.
+fn from(s: Status): errs.AppError { return errs.AppError.Code(s.code) }
+
+fn number(s: String): Result[i64, String] {
+  let Option.Some(n) = s.parse_int() else { return Result.Err("not a number: " + s) }
+  return Result.Ok(n)
+}
+
+fn check(n: i64): Result[i64, Status] {
+  if n < 0 { return Result.Err(Status { code: n }) }
+  return Result.Ok(n)
+}
+
+fn load(path: String): Result[i64, errs.AppError] {
+  let text = try os.read_file(path)
+  let n = try number(text.trim())
+  return Result.Ok(try check(n))
+}
+
+fn show(r: Result[i64, errs.AppError]) {
+  match r {
+    Result.Ok(n) => print(n)
+    Result.Err(e) => print(e.describe())
+  }
+}
+
+fn main() {
+  let Option.Some(dir) = os.env("PITHY_TEST_DIR") else { return }
+  show(load(dir + "/missing.txt"))      // expect: io: No such file or directory
+  let Result.Ok(_) = os.write_file(dir + "/bad.txt", "12x") else { return }
+  show(load(dir + "/bad.txt"))          // expect: parse: not a number: 12x
+  let Result.Ok(_) = os.write_file(dir + "/neg.txt", "-3") else { return }
+  show(load(dir + "/neg.txt"))          // expect: code -3
+  let Result.Ok(_) = os.write_file(dir + "/ok.txt", "42\n") else { return }
+  show(load(dir + "/ok.txt"))           // expect: 42
+}

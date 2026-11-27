@@ -105,7 +105,7 @@ pub(super) fn block_names(b: &Block, out: &mut Vec<String>) {
         }
       }
       StmtKind::Break | StmtKind::Continue => {}
-      StmtKind::Unsafe(body) => block_names(body, out),
+      StmtKind::Unsafe(body) | StmtKind::Block(body) => block_names(body, out),
     }
   }
 }
@@ -416,7 +416,7 @@ impl<'a> FnCx<'a> {
       StmtKind::Match { arms, .. } => {
         !arms.is_empty() && arms.iter().all(|a| self.exits(&a.body, loop_exits))
       }
-      StmtKind::Unsafe(body) => self.exits(body, loop_exits),
+      StmtKind::Unsafe(body) | StmtKind::Block(body) => self.exits(body, loop_exits),
       StmtKind::Expr(e) => self.leaving.contains(&e.span),
       StmtKind::While { .. } => self.leaving.contains(&s.span),
       _ => false,

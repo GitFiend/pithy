@@ -188,6 +188,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
 - `for key, value of map` goes through a `Map`; see [Map](#map).
 - `break` and `continue` work in `while` and `for`.
+- A `{ ... }` block can stand alone as a statement. The variables declared in it end at its `}`, so a value is released there, and a `Shared` handle's `drop` can run there rather than at the end of the function.
 
 ### Leaving
 
@@ -197,7 +198,8 @@ A line *leaves* when control never goes on to the line after it:
 - a call of a function whose return type is `never`, such as `os.exit`;
 - `assert(false)`, which always traps;
 - `while true` with no `break` in its body;
-- an `if` with an `else`, or a `match`, whose every branch leaves.
+- an `if` with an `else`, or a `match`, whose every branch leaves;
+- a `{ ... }` or `unsafe { ... }` block whose last line leaves.
 
 A function that returns a value needs no `return` after a line that leaves, and a branch that leaves gives no value:
 
@@ -277,7 +279,7 @@ print("width is " + width.str())    // width is 40
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
 - A `String`'s functions are in the standard library's package `string`, which `pithy doc string` prints. As for a `Vec`, a method call `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
 - `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
-- `string` has these functions on text, all counting in bytes:
+- `string` has these functions on text, counting in bytes apart from the width of `pad_start` and `pad_end`:
 
   | Function | Gives |
   | --- | --- |
@@ -289,6 +291,7 @@ print("width is " + width.str())    // width is 40
   | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
   | `s.replace(old, new)` | `s` with each `old` replaced. |
   | `s.repeat(n)` | `s` written `n` times in a row. |
+  | `s.pad_start(width)`, `s.pad_end(width)` | `s` with spaces in front or after, to make it `width` characters long, for lining text up on the right or the left: `"7".pad_start(3)` is `"  7"`. The width counts characters, not bytes. A longer `s` stays as it is. |
   | `string.from_utf8(bytes)` | The bytes as a `String`, or `None` when they are not UTF-8, where `as String` traps. |
   | `string.from_utf8_lossy(bytes)` | The bytes as a `String`, with `�` (U+FFFD) for each byte that is not part of valid UTF-8, for text from outside such as another program's output. |
   | `parts.join(sep)` | The `String`s of a `Vec` with `sep` between them. This one takes a `Vec`, so it is `vec`'s. |
@@ -540,7 +543,22 @@ fn last_word(text: String): Option[String] {
 ```
 
 - A function that can fail returns a `Result[T, E]`, the prelude's enum with variants `Ok(T)` and `Err(E)`. One with nothing to give back returns a `Result[(), E]`.
-- `try e` takes apart a `Result`. For `Ok(x)` its value is `x`. For `Err(e)` it returns `Result.Err(e)` from the function, which must return a `Result` with the same error type. Nothing converts one error type into another.
+- `try e` takes apart a `Result`. For `Ok(x)` its value is `x`. For `Err(e)` it returns `Result.Err(e)` from the function, which must return a `Result`.
+- When the function's error type is another one, `try` converts the error with a function `fn from(e: E): F`, from the error type `E` to the function's `F`. It is found in the package of `F`, or else of `E`, as a type's `eq` is found in its package, and from another package it must be `pub`. It can be generic. Since functions share a name only when their first parameters differ, a package has at most one `from` for each type of error it converts.
+
+  ```
+  enum AppError {
+    Io(os.Error)
+    Parse(String)
+  }
+
+  fn from(e: os.Error): AppError { return AppError.Io(e) }
+
+  fn load(path: String): Result[i64, AppError] {
+    let text = try os.read_file(path)       // an `os.Error` becomes an `AppError`
+    ...
+  }
+  ```
 - On an `Option`, `try` gives the value of a `Some` and returns `Option.None` from a function that returns an `Option`.
 - The operand takes its type from what the context requires of the `try` and from the function's return type. In a function that returns a `Result[(), E]`, `let n: i64 = try f()` requires a `Result[i64, E]` from `f`.
 - `try f(x)` can stand alone as a statement, which checks the call and drops what it gave back.

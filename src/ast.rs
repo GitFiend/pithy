@@ -267,6 +267,8 @@ pub enum StmtKind {
   Continue,
   /// `unsafe { ... }`: a block whose code may use raw pointers.
   Unsafe(Block),
+  /// `{ ... }`: a block of its own, whose variables end at its `}`.
+  Block(Block),
 }
 
 #[derive(Debug)]

@@ -1,0 +1,33 @@
+// A `{ ... }` block of its own: its variables end at its `}`.
+
+struct Conn { id: i64 }
+
+fn drop(mut c: Conn) {
+  print("closing " + c.id.str())
+}
+
+fn first(v: Vec[i64]): i64 {
+  {
+    if v.len > 0 { return v[0] }
+    return -1
+  }
+}
+
+fn main() {
+  let x = 1
+  {
+    let c = shared(Conn { id: 1 })
+    let x = 2
+    print(x)                      // expect: 2
+  }                               // expect: closing 1
+  print(x)                        // expect: 1
+  var total = 0
+  {
+    var s = "abc"
+    s += "d"
+    total += s.len
+  }
+  print(total)                    // expect: 4
+  print(first([7]))               // expect: 7
+  print(first([]))                // expect: -1
+}

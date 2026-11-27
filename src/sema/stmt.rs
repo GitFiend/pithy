@@ -46,6 +46,11 @@ impl<'a> FnCx<'a> {
         self.unsafe_depth -= 1;
         self.push(out, s.span, ir::StmtKind::Block(body));
       }
+      StmtKind::Block(b) => {
+        let mut body = Vec::new();
+        self.block(b, &mut body);
+        self.push(out, s.span, ir::StmtKind::Block(body));
+      }
       StmtKind::Let {
         name,
         mutable,

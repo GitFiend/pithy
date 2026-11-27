@@ -1,0 +1,6 @@
+pub struct Failure { code: i64 }
+
+pub fn fail(): Result[i64, Failure] { return Result.Err(Failure { code: 1 }) }
+
+// Not `pub`, so `try` in another package does not find it.
+fn from(f: Failure): String { return "failed" }

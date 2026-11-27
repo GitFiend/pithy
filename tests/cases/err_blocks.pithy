@@ -1,0 +1,13 @@
+fn f(): i64 {
+  {
+    return 1
+  }
+  print(2)                        // error: this line can never run, because the one before it always leaves
+}
+
+fn main() {
+  {
+    let y = 1
+  }
+  print(y)                        // error: unknown variable `y`
+}
