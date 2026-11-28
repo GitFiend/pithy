@@ -26,7 +26,9 @@ fn leaves_because(s: &Stmt) -> String {
       None => "the line before it always leaves".to_string(),
     },
     StmtKind::Expr(e) => match &e.kind {
-      ExprKind::Call { callee, .. } if callee.name == "assert" => {
+      ExprKind::Call { callee: name, .. } | ExprKind::MethodCall { name, .. }
+        if name.name == "assert" =>
+      {
         "`assert(false)` before it always traps".to_string()
       }
       ExprKind::Call { callee, .. } => {

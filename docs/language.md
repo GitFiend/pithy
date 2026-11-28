@@ -624,7 +624,7 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 ```
 
 - `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. `hash(x)` returns a `u64`.
-- The compiler supplies `eq` for the numeric types, `bool` and `String`, and `hash` for all of those except the floats.
+- The prelude declares `eq` for the numeric types, `bool` and `String`, and `hash` for all of those except the floats, as functions with no body, which the compiler implements.
 - A struct, an enum, an array or a `Vec` gets `eq` when each of its fields, payloads or elements has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
 - A `Map` gets `eq` when its keys can be looked up and its values have `eq`. Two maps are equal when they hold equal values under the same keys. A `Map` has no `hash`.
 - A type with a float or a `Map` inside has `eq` but no `hash`, so it cannot be a key.
@@ -801,7 +801,7 @@ FAIL  origin_is_inside
     right: 5
   ```
 
-  Both are built in, like `print`, so the trap names the line of the call. They work in any code, not only in tests.
+  The compiler writes both in place, so the trap names the line of the call; see [Built-ins](#built-ins). They work in any code, not only in tests.
 
 ## Calling C
 
@@ -939,7 +939,8 @@ Inference flows from the context into an expression and never from later code:
   ```
 
   The `str` is found as `==` finds `eq`: in the package of the type, or through a bound. The prelude's trait `Str` requires `fn str(x: Self): String`, which the numbers, `bool` and `String` meet, so `T: Str` allows `print` on a `T`. A built-in type such as `Vec` or `Option` has no `str`, so it cannot be printed.
-- `assert(cond)` and `assert_eq(a, b)` trap when the condition is false or the values differ; see [Tests](#tests). Like `print`, they are built in, and no program can declare a function with their names.
+- `assert(cond)` and `assert_eq(a, b)` trap when the condition is false or the values differ; see [Tests](#tests).
+- `print`, `assert` and `assert_eq` are declared in the prelude, as `fn print[T: Str](x: T)`, `fn assert(cond: bool)` and `fn assert_eq[T: Eq](a: T, b: T)`, and can be called as methods, as in `x.print()`. The compiler writes each call in place instead of calling a function: that is how `print` takes a number as it is, how a failed `assert` names the line of its call, and how `assert(false)` leaves like `return`. No program can declare another function with their names, and none of them can be used as a value.
 - `str(x)` gives the text of a number or a `bool`; see [String](#string). It is in the prelude, with `shared`, `weak` and `upgrade`.
 - The functions of `Vec`, `String` and `Map` are in the packages `vec`, `string` and `map`; see [Vec](#vec), [String](#string) and [Map](#map). Most are written in Pithy. A function declared with no body, such as `push`, `pop`, `get`, `has`, `remove` and `parse_int`, is one the compiler implements. A program can define functions with these names for its own types, and a trait can require them.
 - `eq` and `hash` exist for most types, and `compare` for many; see [Equality and hashing](#equality-and-hashing) and [Ordering](#ordering).

@@ -9,6 +9,7 @@ use pithy::fmt::Formatter;
 use pithy::{Analysis, Options};
 
 use crate::convert::{self, Encoding};
+use crate::std_files;
 
 pub struct State {
   pub enc: Encoding,
@@ -86,6 +87,7 @@ impl State {
           debug: false,
         };
         let analysis = pithy::analyse_names(&packages, options);
+        std_files::write(&analysis);
         for name in analysis.sm.names().filter(|n| !n.starts_with('<')) {
           found.insert(full(name), Vec::new());
         }
@@ -117,6 +119,12 @@ impl State {
   /// The last analysis with names that has the file, and the file's name
   /// in it.
   pub fn analysis(&self, path: &Path) -> Option<(&Analysis, &str)> {
+    // A file of the standard library is in every analysis.
+    if let Some(std_name) = std_files::name_of(path) {
+      let analysis = self.packages.values().find_map(|c| c.names.as_ref())?;
+      let name = analysis.sm.names().find(|n| *n == std_name)?;
+      return Some((analysis, name));
+    }
     let analysis = self.packages.get(path.parent()?)?.names.as_ref()?;
     let name = analysis.sm.names().find(|n| full(n) == path)?;
     Some((analysis, name))

@@ -171,12 +171,21 @@ fn names_by_prefix() {
 }
 
 #[test]
+fn functions_the_compiler_writes_in_place() {
+  let text = doc("print");
+  assert!(text.contains("fn print[T: Str](x: T)"), "{text}");
+  assert!(doc("assert_eq").contains("fn assert_eq[T: Eq](a: T, b: T)"));
+  assert!(doc("hash").contains("fn hash(x: String): u64"));
+}
+
+#[test]
 fn unknown_names() {
   assert!(doc_err("startswith").contains("close names: `string.starts_with`"));
   assert!(doc_err("to_upper").contains("`string.upper`"));
   assert!(doc_err("string.lstrip").contains("`string` has no `lstrip`"));
   assert!(doc_err("math.nope").contains("`math` has no `nope`"));
-  assert!(doc_err("print").contains("pithy doc language"));
+  // A type built into the language has no declaration.
+  assert!(doc_err("never").contains("pithy doc language"));
   assert!(doc_err("no/such/dir").contains("not a file, a directory"));
 }
 

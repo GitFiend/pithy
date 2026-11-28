@@ -1,0 +1,35 @@
+// `print`, `assert` and `assert_eq` are declared in the prelude, and each
+// call is written in place. Their declared bounds take what the calls take,
+// and they can be called as methods.
+
+struct Coin { cents: i64 }
+
+fn str(c: Coin): String {
+  return str(c.cents) + "c"
+}
+
+struct Pair { a: i64, b: String }
+
+fn show[T: Str](x: T) {
+  print(x)
+}
+
+fn same[T: Eq](a: T, b: T) {
+  assert_eq(a, b)
+}
+
+fn main() {
+  show(7)                      // expect: 7
+  show(1.5)                    // expect: 1.5
+  show(true)                   // expect: true
+  show("text")                 // expect: text
+  show(Coin { cents: 25 })     // expect: 25c
+  same(1, 1)
+  same("a", "a")
+  same(Pair { a: 1, b: "x" }, Pair { a: 1, b: "x" })
+  same([1, 2], [1, 2])
+  "method".print()             // expect: method
+  Coin { cents: 5 }.print()    // expect: 5c
+  (1 < 2).assert()
+  3.assert_eq(3)
+}

@@ -126,6 +126,11 @@ fn names_refer_to_their_declarations() {
   // A match binding, and a variable a closure captures.
   assert_eq!(at(&a, "q", 1), local("Shape.Dot(q) => print(q.x)", "Point"));
   assert_eq!(at(&a, "p", 5), local(main_p, "Point"));
+  // A function of the prelude that each call is written in place of.
+  assert_eq!(
+    at(&a, "print", 0),
+    (s("fn print[T: Str](x: T)"), NameKind::Func, None)
+  );
   // A variable holding a function, called.
   assert_eq!(
     at(&a, "add", 1),

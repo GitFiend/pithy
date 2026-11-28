@@ -262,17 +262,17 @@ impl<'a> FnCx<'a> {
         self.finish_value(target, switch, e.span, out)
       }
       ExprKind::Call { callee, args } => {
-        match callee.name.as_str() {
-          "print" => return self.print(args, e.span, out),
-          "assert" => return self.assert(args, e.span, out),
-          "assert_eq" => return self.assert_eq(args, e.span, out),
-          _ => {}
+        if let Some(done) = self.in_place(callee, None, args, e.span, out) {
+          return done;
         }
         self.call(callee, None, args, hint, e.span, out)
       }
       ExprKind::MethodCall { recv, name, args } => {
         if let Some(eid) = self.enum_named(recv) {
           return self.variant(eid, name, args, hint, e.span, out);
+        }
+        if let Some(done) = self.in_place(name, Some(recv), args, e.span, out) {
+          return done;
         }
         self.call(name, Some(recv), args, hint, e.span, out)
       }
@@ -613,31 +613,60 @@ impl<'a> FnCx<'a> {
     )
   }
 
-  pub(super) fn print(
+  /// A call of one of the functions in `IN_PLACE`, written where it is.
+  /// `recv` is the receiver of `recv.f(args)`, which is the first argument.
+  fn in_place(
     &mut self,
+    name: &Ident,
+    recv: Option<&Expr>,
     args: &[Arg],
     span: Span,
     out: &mut Vec<ir::Stmt>,
+  ) -> Option<(Operand, Ty)> {
+    if !IN_PLACE.contains(&name.name.as_str()) {
+      return None;
+    }
+    if let Some(&(_, id)) = self.g.overloads.named(&name.name).first() {
+      self.g.note_func(name.span, id);
+    }
+    let args: Vec<(&Expr, bool)> = recv
+      .map(|r| (r, false))
+      .into_iter()
+      .chain(args.iter().map(|a| (&a.expr, a.is_mut)))
+      .collect();
+    Some(match name.name.as_str() {
+      "print" => self.print(&args, span, out),
+      "assert" => self.assert(&args, span, out),
+      _ => self.assert_eq(&args, span, out),
+    })
+  }
+
+  /// Each argument is an expression, and whether it was written `mut`.
+  fn print(
+    &mut self,
+    args: &[(&Expr, bool)],
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    let [arg] = args else {
+    let [(arg, _)] = args else {
       self.err(span, "`print` takes one argument");
       return bad();
     };
-    let (op, ty) = self.expr(&arg.expr, None, out);
+    let (op, ty) = self.expr(arg, None, out);
     match ty {
       Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str => {
         self.push(out, span, ir::StmtKind::Print(op, ty));
       }
       Ty::Error => {}
       Ty::Unit => self.err(
-        arg.expr.span,
+        arg.span,
         "`print` needs a value, but this call returns none",
       ),
       // Anything else is printed as its `str` gives it, found as `==`
       // finds `eq`.
       _ => {
         if let Some(text) =
-          self.operator_call("`print`", "str", Ty::Str, vec![op], &ty, arg.expr.span, out)
+          self.operator_call("`print`", "str", Ty::Str, vec![op], &ty, arg.span, out)
         {
           self.push(out, span, ir::StmtKind::Print(text, Ty::Str));
         }
@@ -647,28 +676,27 @@ impl<'a> FnCx<'a> {
   }
 
   /// `assert(cond)` traps with `assertion failed` unless the condition holds.
-  /// It is built in, like `print`, so that the trap names the caller's line.
-  pub(super) fn assert(
+  fn assert(
     &mut self,
-    args: &[Arg],
+    args: &[(&Expr, bool)],
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    let [arg] = args else {
+    let &[(arg, is_mut)] = args else {
       self.err(span, "`assert` takes one argument, a `bool`");
       return bad();
     };
-    if arg.is_mut {
+    if is_mut {
       self.err(
-        arg.expr.span,
+        arg.span,
         "`assert` only reads its argument, so it takes no `mut`",
       );
     }
-    let (op, ty) = self.expr(&arg.expr, Some(&Ty::Bool), out);
-    self.expect(&ty, &Ty::Bool, arg.expr.span);
+    let (op, ty) = self.expr(arg, Some(&Ty::Bool), out);
+    self.expect(&ty, &Ty::Bool, arg.span);
     self.fail_unless(op, Vec::new(), false, None, span, out);
     // `assert(false)` always traps, so it leaves like `return`.
-    if matches!(arg.expr.kind, ExprKind::Bool(false)) {
+    if matches!(arg.kind, ExprKind::Bool(false)) {
       self.leaving.insert(span);
       self.push(out, span, ir::StmtKind::Unreachable);
     }
@@ -677,25 +705,25 @@ impl<'a> FnCx<'a> {
 
   /// `assert_eq(a, b)` traps unless `a == b`, and the trap shows both values
   /// when their type has `str`.
-  pub(super) fn assert_eq(
+  fn assert_eq(
     &mut self,
-    args: &[Arg],
+    args: &[(&Expr, bool)],
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    let [a, b] = args else {
+    let &[(a, _), (b, _)] = args else {
       self.err(span, "`assert_eq` takes two arguments, which must be equal");
       return bad();
     };
-    for arg in args {
-      if arg.is_mut {
+    for &(arg, is_mut) in args {
+      if is_mut {
         self.err(
-          arg.expr.span,
+          arg.span,
           "`assert_eq` only reads its arguments, so it takes no `mut`",
         );
       }
     }
-    let ((l, lty), (r, rty)) = self.pair(&a.expr, &b.expr, None, out);
+    let ((l, lty), (r, rty)) = self.pair(a, b, None, out);
     let (equal, ty) = self.bin_result(BinOp::Eq, l.clone(), &lty, r.clone(), &rty, span, out);
     if ty == Ty::Error {
       return (Operand::Bool(false), Ty::Unit);

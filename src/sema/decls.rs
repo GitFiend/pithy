@@ -1,84 +1,8 @@
-//! Declarations: the compiler's own functions, the prelude and `extern
+//! Declarations: the prelude's functions without a body, `extern
 //! fn`s, type expressions resolved to types, and the checks on recursive
 //! types.
 
 use super::*;
-
-/// The `eq` and `hash` that the compiler supplies for numbers, `bool` and
-/// `String`. A float has no `hash`: `NaN` is not equal to itself, so a float
-/// cannot be looked up by its hash.
-pub(super) fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
-  use IntTy::*;
-  let mut tys: Vec<Ty> = [I8, I16, I32, I64, U8, U16, U32, U64, Usize]
-    .map(Ty::Int)
-    .to_vec();
-  tys.extend([
-    Ty::Bool,
-    Ty::Str,
-    Ty::Float(FloatTy::F32),
-    Ty::Float(FloatTy::F64),
-  ]);
-  let mut funcs = Vec::new();
-  for ty in &tys {
-    for name in ["eq", "hash"] {
-      let (arity, ret, rv) = if name == "eq" {
-        (
-          2,
-          Ty::Bool,
-          Rvalue::Bin(BinOp::Eq, Operand::Local(0), Operand::Local(1), ty.clone()),
-        )
-      } else if matches!(ty, Ty::Float(_)) {
-        continue;
-      } else {
-        (1, Ty::Int(U64), Rvalue::Hash(Operand::Local(0), ty.clone()))
-      };
-      let local = |ty: &Ty| ir::Local {
-        name: None,
-        ty: ty.clone(),
-        by_ref: false,
-        guard: false,
-        global: false,
-      };
-      let mut locals = vec![local(ty); arity];
-      locals.push(local(&ret));
-      let stmt = |kind| ir::Stmt { kind, line: 0 };
-      g.overloads.add(name, ty.head(), g.sigs.len());
-      g.defs.funcs.push(Span { start: 0, end: 0 });
-      g.sigs.push(Sig {
-        type_params: Vec::new(),
-        bounds: Vec::new(),
-        params: vec![
-          ParamSig {
-            ty: ty.clone(),
-            is_mut: false
-          };
-          arity
-        ],
-        ret: ret.clone(),
-      });
-      funcs.push(ir::Func {
-        name: name.to_string(),
-        span: Span { start: 0, end: 0 },
-        overloaded: true,
-        builtin: true,
-        type_params: 0,
-        type_args: Vec::new(),
-        params: arity,
-        ret,
-        locals,
-        body: vec![
-          stmt(ir::StmtKind::Let(arity, rv)),
-          stmt(ir::StmtKind::Return(Some(Operand::Local(arity)))),
-        ],
-        map_keys: Vec::new(),
-        captures: None,
-        boxed: false,
-        extern_sym: None,
-      });
-    }
-  }
-  funcs
-}
 
 /// The body of a function that the prelude declares without one. The
 /// declaration gives the signature, and is checked and called like any other.
@@ -103,7 +27,10 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
   };
   let second = Operand::Local(1);
   let mut map_keys = Vec::new();
-  let body = if let "push" | "reserve" = f.name.name.as_str() {
+  let body = if IN_PLACE.contains(&f.name.name.as_str()) {
+    // Never called: each call is written where it is.
+    vec![stmt(ir::StmtKind::Unreachable)]
+  } else if let "push" | "reserve" = f.name.name.as_str() {
     let kind = if f.name.name == "push" {
       ir::StmtKind::Push(first, second)
     } else {
@@ -122,6 +49,13 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       "copy_to_vec" => Rvalue::PtrToVec(Operand::Local(0), second),
       "from_cstr" => Rvalue::FromCStr(Operand::Local(0)),
       "str" => Rvalue::ToStr(Operand::Local(0), sig.params[0].ty.clone()),
+      "eq" => Rvalue::Bin(
+        BinOp::Eq,
+        Operand::Local(0),
+        second,
+        sig.params[0].ty.clone(),
+      ),
+      "hash" => Rvalue::Hash(Operand::Local(0), sig.params[0].ty.clone()),
       "parse_int" => Rvalue::ParseInt(Operand::Local(0)),
       "parse_float" => Rvalue::ParseFloat(Operand::Local(0)),
       "get" => Rvalue::MapGet(first, second),

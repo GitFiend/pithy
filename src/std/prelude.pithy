@@ -15,8 +15,7 @@ enum Result[T, E] {
   Err(E)
 }
 
-// `a == b` means `eq(a, b)`. The compiler supplies `eq` for numbers, `bool`
-// and `String`, and `hash` for all of those but floats. It writes both for a
+// `a == b` means `eq(a, b)`. The compiler writes `eq` and `hash` for a
 // struct, an enum, an array or a `Vec` whose members have them, unless the
 // program defines its own.
 
@@ -27,6 +26,36 @@ trait Eq {
 trait Hash {
   fn hash(x: Self): u64
 }
+
+// Whether two numbers, `bool`s or `String`s are the same. A float `NaN` is
+// not equal to anything, itself included.
+fn eq(a: i8, b: i8): bool
+fn eq(a: i16, b: i16): bool
+fn eq(a: i32, b: i32): bool
+fn eq(a: i64, b: i64): bool
+fn eq(a: u8, b: u8): bool
+fn eq(a: u16, b: u16): bool
+fn eq(a: u32, b: u32): bool
+fn eq(a: u64, b: u64): bool
+fn eq(a: usize, b: usize): bool
+fn eq(a: bool, b: bool): bool
+fn eq(a: String, b: String): bool
+fn eq(a: f32, b: f32): bool
+fn eq(a: f64, b: f64): bool
+
+// A number for a key of a `Map`: equal values have equal hashes. A float has
+// none, since `NaN` is not equal to itself, so it could not be found again.
+fn hash(x: i8): u64
+fn hash(x: i16): u64
+fn hash(x: i32): u64
+fn hash(x: i64): u64
+fn hash(x: u8): u64
+fn hash(x: u16): u64
+fn hash(x: u32): u64
+fn hash(x: u64): u64
+fn hash(x: usize): u64
+fn hash(x: bool): u64
+fn hash(x: String): u64
 
 // How two values are ordered: what `compare` returns.
 enum Order {
@@ -236,3 +265,14 @@ fn str(x: usize): String
 fn str(x: f32): String
 fn str(x: f64): String
 fn str(x: bool): String
+
+// Prints a value and a newline: a number, a `bool` or a `String` as it is,
+// and anything else as its `str` gives it.
+fn print[T: Str](x: T)
+
+// Traps unless `cond` holds, saying where. `assert(false)` always traps, so
+// the code after it never runs.
+fn assert(cond: bool)
+
+// Traps unless `a == b`, and shows both values when their type has `str`.
+fn assert_eq[T: Eq](a: T, b: T)

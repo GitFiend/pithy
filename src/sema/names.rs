@@ -40,7 +40,7 @@ pub(super) struct Defs {
   pub(super) uses: Option<RefCell<Vec<NameUse>>>,
   /// The types, traits, globals and constants, by key.
   pub(super) keyed: HashMap<String, (Span, NameKind)>,
-  /// Every function, by id. The compiler's own have an empty span.
+  /// Every function, by id.
   pub(super) funcs: Vec<Span>,
   /// The fields of each struct and the variants of each enum, by id.
   pub(super) fields: Vec<Vec<Span>>,

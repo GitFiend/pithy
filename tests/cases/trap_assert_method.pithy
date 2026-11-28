@@ -1,0 +1,9 @@
+// `x.assert_eq(y)` is `assert_eq(x, y)`.
+
+fn main() {
+  let n = 2
+  n.assert_eq(3) // trap: assertion failed: the values differ at
+}
+
+// stderr:   left:  2
+// stderr:   right: 3

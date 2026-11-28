@@ -6,6 +6,7 @@
 mod convert;
 mod hover;
 mod state;
+mod std_files;
 mod symbols;
 
 use std::error::Error;
@@ -134,7 +135,9 @@ fn publish(conn: &Connection, state: &mut State) {
 fn notify(state: &mut State, not: Notification) {
   let changed = |state: &mut State, uri: &Url, text: Option<String>| {
     let Some(path) = path_of(uri) else { return };
-    if path.extension().is_none_or(|e| e != "pithy") {
+    // The standard library's files are only read: they are not a package
+    // of the program.
+    if path.extension().is_none_or(|e| e != "pithy") || std_files::name_of(&path).is_some() {
       return;
     }
     match text {

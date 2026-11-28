@@ -165,7 +165,7 @@ The formatter is a Pithy program, [`src/fmt/fmt.pithy`](src/fmt/fmt.pithy). It i
 cargo install --path lsp
 ```
 
-It checks the package of each file you change, with the package's test files and the text of your open files, as `pithy check` would. What it knows of names comes from the last version of the package in which every file parsed, so it keeps working while you type a line. The packages a file imports are read from its `import` lines on disk, so a new import counts once the file is saved. A name declared in the standard library has a hover but no definition to go to, since its files are inside the compiler.
+It checks the package of each file you change, with the package's test files and the text of your open files, as `pithy check` would. What it knows of names comes from the last version of the package in which every file parsed, so it keeps working while you type a line. The packages a file imports are read from its `import` lines on disk, so a new import counts once the file is saved. The standard library's files are inside the compiler, so to go to a name declared there, the server writes them, read-only, to `~/.cache/pithy/std/`, in a directory for each version of their text.
 
 [`editors/README.md`](editors/README.md) sets it up for Neovim, Zed and Claude Code, along with syntax highlighting.
 
@@ -257,7 +257,7 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | `src/cc.rs` | Running the C compiler on the generated C files in parallel, and the cache of compiled ones. |
 | `src/fmt.rs` | `pithy fmt`: finding the files, compiling and running the formatter, and checking its output. |
 | `src/fmt/fmt.pithy` | The formatter. Its tokens must match those of `src/lexer.rs`. |
-| `lsp/` | `pithy-lsp`, the language server, a crate of its own so that the compiler has no dependencies: `main.rs` talks to the editor, `state.rs` keeps the open files and checks packages, `hover.rs` answers hover, definition and references from the compiler's `analyse_names`, `symbols.rs` outlines a file, and `convert.rs` turns offsets into the editor's positions. `lsp/tests/server.rs` runs it as an editor would. |
+| `lsp/` | `pithy-lsp`, the language server, a crate of its own so that the compiler has no dependencies: `main.rs` talks to the editor, `state.rs` keeps the open files and checks packages, `hover.rs` answers hover, definition and references from the compiler's `analyse_names`, `std_files.rs` writes out the standard library's files to go to, `symbols.rs` outlines a file, and `convert.rs` turns offsets into the editor's positions. `lsp/tests/server.rs` runs it as an editor would. |
 | `editors/` | Syntax highlighting, and the language server set up for Neovim, Zed and Claude Code. |
 | `src/doc.rs` | `pithy doc`: declarations and their comments, from a package's source. |
 | `docs/language.md`, `docs/quick.md` | The language guide and the short reference, which `pithy doc` embeds. The `pithy` blocks of the reference are one program that `tests/doc.rs` compiles. |

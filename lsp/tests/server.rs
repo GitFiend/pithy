@@ -270,6 +270,13 @@ fn hover_shows_types_and_declarations() {
     hover["contents"]["value"],
     "```pithy\nfn str(x: i64): String\n```"
   );
+  // One the compiler writes in place, which has a declaration all the same.
+  let hover = s.at("textDocument/hover", &main, MAIN, "print", 0);
+  let value = hover["contents"]["value"].as_str().unwrap();
+  assert!(
+    value.starts_with("```pithy\nfn print[T: Str](x: T)\n```\n\nPrints a value"),
+    "{value}"
+  );
 }
 
 #[test]
@@ -287,9 +294,6 @@ fn definitions_and_references_across_packages() {
     def["range"],
     json!({ "start": { "line": 4, "character": 7 }, "end": { "line": 4, "character": 12 } })
   );
-  // `str` is in the compiler, so it has no file to go to.
-  let def = s.at("textDocument/definition", &main, MAIN, "str", 0);
-  assert_eq!(def, Value::Null);
 
   let refs = s.at("textDocument/references", &main, MAIN, "start", 0);
   let lines: Vec<(&str, u64)> = refs
@@ -307,6 +311,39 @@ fn definitions_and_references_across_packages() {
   // The field `x`: its declaration, the literals that set it and the reads.
   let refs = s.at("textDocument/references", &main, MAIN, "x)", 0);
   assert_eq!(refs.as_array().unwrap().len(), 5, "{refs}");
+}
+
+#[test]
+fn the_standard_library_is_written_out_to_go_to() {
+  let root = shop("std");
+  let mut s = Server::start(&root, false);
+  let main = uri(&root.join("main.pithy"));
+  s.open(&main, MAIN);
+  s.diagnostics(&main);
+
+  // `str` for an `i64`, in the prelude, which is inside the compiler.
+  let def = s.at("textDocument/definition", &main, MAIN, "str", 0);
+  let prelude = def["uri"].as_str().unwrap().to_string();
+  assert!(prelude.ends_with("/prelude.pithy"), "{prelude}");
+  assert!(prelude.contains("/pithy/std/"), "{prelude}");
+  let path = PathBuf::from(prelude.strip_prefix("file://").unwrap());
+  assert!(fs::metadata(&path).unwrap().permissions().readonly());
+  let text = fs::read_to_string(&path).unwrap();
+  let line = def["range"]["start"]["line"].as_u64().unwrap() as usize;
+  assert_eq!(text.lines().nth(line).unwrap(), "fn str(x: i64): String");
+
+  // Opened, it is not checked as a package, and its names work.
+  s.open(&prelude, &text);
+  let hover = s.at("textDocument/hover", &prelude, &text, "Str]", 0);
+  let value = hover["contents"]["value"].as_str().unwrap();
+  assert!(value.starts_with("```pithy\ntrait Str"), "{value}");
+  let def = s.at("textDocument/definition", &prelude, &text, "Str]", 0);
+  assert_eq!(def["uri"], prelude.as_str());
+  assert!(
+    !s.notes
+      .iter()
+      .any(|n| n["params"]["uri"] == prelude.as_str())
+  );
 }
 
 #[test]

@@ -161,6 +161,13 @@ pub struct NamedImport {
 /// The main package. Its names, like the prelude's, are shown without one.
 const MAIN_PKG: usize = 1;
 
+/// The functions the prelude declares that are not called but written in
+/// place, since they do what a call cannot: `assert` traps at the line of
+/// its call and leaves when given `false`, `assert_eq` makes its message only
+/// when it fails, and `print` takes numbers as they are. A program cannot
+/// declare another of the name, since it would never be called.
+const IN_PLACE: [&str; 3] = ["print", "assert", "assert_eq"];
+
 struct Globals<'a> {
   sm: &'a SourceMap,
   pkgs: &'a Packages,
@@ -934,10 +941,7 @@ fn check_with<'a>(
     _ => panic!("the prelude must declare `enum Order {{ Less Equal Greater }}`"),
   };
 
-  // The compiler's own functions come first, so a program that redefines
-  // one gets the error on its own declaration.
-  let mut funcs = builtin_funcs(&mut g);
-  let first_user = funcs.len();
+  let mut funcs = Vec::new();
 
   let mut func_decls: Vec<&FuncDecl> = Vec::new();
   for item in &module.items {
@@ -1035,7 +1039,7 @@ fn check_with<'a>(
     let first = params.first().map(|p| &p.ty);
     let head = first.and_then(Ty::head);
     let others = g.fns_named(f.name.span, name);
-    let clash = if matches!(name.as_str(), "print" | "assert" | "assert_eq") {
+    let clash = if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
       Some(String::new())
     } else if head.is_some() && others.iter().any(|(h, _)| *h == head) {
       Some(format!(" for `{}`", head_name(&g.tt, head.unwrap())))
@@ -1105,7 +1109,7 @@ fn check_with<'a>(
       for &other in g.fn_name_pkgs.get(name).into_iter().flatten() {
         for &(h, id) in g.overloads.named(&key(other, name)) {
           if h == head && other != pkg {
-            let span = func_decls[id - first_user].name.span;
+            let span = func_decls[id].name.span;
             diags.push(Diag::new(span, g.hides_msg(name, head, pkg)));
           }
         }
@@ -1163,7 +1167,7 @@ fn check_with<'a>(
     if f.extern_sym.is_none() {
       continue;
     }
-    let sig = &g.sigs[first_user + i];
+    let sig = &g.sigs[i];
     if f.name.name == "main" {
       diags.push(Diag::new(f.name.span, "`main` cannot be an `extern fn`"));
     }
@@ -1179,7 +1183,7 @@ fn check_with<'a>(
       }
     }
     if let Some(texpr) = &f.ret
-      && !g.never_fns.contains(&(first_user + i))
+      && !g.never_fns.contains(&(i))
       && let Some(why) = not_plain(&g.tt, &sig.ret, "returned from")
     {
       diags.push(Diag::new(texpr.span(), why));
@@ -1217,7 +1221,7 @@ fn check_with<'a>(
   }
   for (i, f) in func_decls.iter().enumerate() {
     if let Some(texpr) = &f.ret
-      && let Some(found) = g.loose_drop(&g.sigs[first_user + i].ret)
+      && let Some(found) = g.loose_drop(&g.sigs[i].ret)
     {
       diags.push(Diag::new(
         texpr.span(),
@@ -1301,20 +1305,12 @@ fn check_with<'a>(
 
   // The function each closure body becomes, numbered after the declared ones.
   let mut closures = Vec::new();
-  let closure_base = first_user + func_decls.len();
+  let closure_base = func_decls.len();
   for (i, f) in func_decls.iter().enumerate() {
     funcs.push(match &f.body {
-      Some(body) => check_func(
-        &g,
-        f,
-        body,
-        first_user + i,
-        closure_base,
-        &mut closures,
-        &mut diags,
-      ),
-      None if f.extern_sym.is_some() => extern_func(&g, f, first_user + i),
-      None => prelude_func(&g, f, first_user + i),
+      Some(body) => check_func(&g, f, body, i, closure_base, &mut closures, &mut diags),
+      None if f.extern_sym.is_some() => extern_func(&g, f, i),
+      None => prelude_func(&g, f, i),
     });
   }
   let init = if global_decls.is_empty() {
@@ -1357,7 +1353,7 @@ fn check_with<'a>(
                     }
                 }
                 _ => diags.push(Diag::new(
-                    func_decls[*id - first_user].name.span,
+                    func_decls[*id].name.span,
                     "`main` is `fn main()` or `fn main(args: Vec[String])`, and may return an `i32` exit status",
                 )),
             }
@@ -1381,8 +1377,7 @@ fn check_with<'a>(
     if f.test.is_none() {
       continue;
     }
-    let id = first_user + i;
-    let sig = &g.sigs[id];
+    let sig = &g.sigs[i];
     if !sig.params.is_empty() || !sig.type_params.is_empty() || sig.ret != Ty::Unit {
       diags.push(Diag::new(
         f.name.span,
@@ -1396,7 +1391,7 @@ fn check_with<'a>(
     } else if f.name.name == "main" {
       diags.push(Diag::new(f.name.span, "`main` cannot be a test"));
     }
-    tests.push((f.name.name.clone(), id));
+    tests.push((f.name.name.clone(), i));
   }
 
   diags.append(&mut g.private_uses.borrow_mut());

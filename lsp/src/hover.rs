@@ -8,6 +8,7 @@ use pithy::sema::{NameKind, NameUse};
 
 use crate::convert::{self, Encoding};
 use crate::state::full;
+use crate::std_files;
 
 /// The name at a position in the file the analysis names `file`.
 pub fn name_at<'a>(
@@ -52,8 +53,7 @@ pub fn hover(a: &Analysis, u: &NameUse) -> String {
   out
 }
 
-/// Where the name's declaration is, unless it is in the standard library,
-/// whose files are inside the compiler.
+/// Where the name's declaration is.
 pub fn definition(a: &Analysis, u: &NameUse, enc: Encoding) -> Option<Location> {
   location(a, u.def, enc)
 }
@@ -72,14 +72,17 @@ pub fn references(a: &Analysis, u: &NameUse, with_decl: bool, enc: Encoding) -> 
     .collect()
 }
 
+/// Where a span is. A file of the standard library is opened from where
+/// `std_files` writes it.
 fn location(a: &Analysis, span: Span, enc: Encoding) -> Option<Location> {
   let (name, text, start) = a.sm.locate(span.start);
-  if name.starts_with('<') {
-    return None;
-  }
+  let path = match name.starts_with('<') {
+    true => std_files::path(a, name)?,
+    false => full(name),
+  };
   let end = start + (span.end - span.start);
   Some(Location {
-    uri: Url::from_file_path(full(name)).ok()?,
+    uri: Url::from_file_path(path).ok()?,
     range: convert::range(text, start, end, enc),
   })
 }
