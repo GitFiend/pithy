@@ -1,7 +1,9 @@
 //! Running the C compiler on the generated C. Each of a program's C files is
 //! compiled apart, in parallel, and the object file kept in a cache under a
 //! hash of its text, the C compiler and the flags. The next build finds the
-//! files that did not change there, and compiles only the others.
+//! files that did not change there, and compiles only the others. A release
+//! build compiles the program as one file instead, so that the C compiler
+//! sees all of it at once.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -42,12 +44,25 @@ fn unique(what: &str) -> String {
   format!("pithy-{}-{n}-{what}", std::process::id())
 }
 
+/// How to build a program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+  /// Quickly, to try a change: each C file apart, so that a change
+  /// recompiles only the files it changed, with what a debugger needs.
+  Dev,
+  /// To run fast and be given to others: one C file, optimised, with the
+  /// code nothing uses left out and the symbols stripped.
+  Release,
+}
+
 /// Compiles the program's C files, then links them with the C inputs and
 /// the libraries. The two steps are separate so that a failure is blamed on
-/// the right one.
+/// the right one. The C should have `#line` in it for `Mode::Dev`, and not
+/// for `Mode::Release`.
 pub fn build(
   program: &CProgram,
   exe: &Path,
+  mode: Mode,
   sanitize: bool,
   link: &[String],
   libraries: &Flags,
@@ -58,7 +73,28 @@ pub fn build(
   } else {
     &[]
   };
-  let mut flags = vec!["-std=c11", "-O1"];
+  // A dev build is not optimised, so that a debugger can show every
+  // variable; `-Og` already loses some. Functions each in a section of
+  // their own let the linker leave out the ones nothing calls.
+  let optimise: &[&str] = match mode {
+    Mode::Dev => &["-O0", "-g"],
+    Mode::Release => &["-O2", "-ffunction-sections", "-fdata-sections"],
+  };
+  let mut link_flags: Vec<&str> = optimise.to_vec();
+  if mode == Mode::Release {
+    link_flags.push(if cfg!(target_os = "macos") {
+      "-Wl,-dead_strip"
+    } else {
+      "-Wl,--gc-sections"
+    });
+    // A sanitizer's reports need the symbols.
+    if !sanitize && !cfg!(target_os = "macos") {
+      link_flags.push("-s");
+    }
+  }
+  link_flags.extend(sanitize_flags);
+  let mut flags = vec!["-std=c11"];
+  flags.extend(optimise);
   flags.extend(sanitize_flags);
   let version = Command::new(&compiler)
     .arg("--version")
@@ -94,19 +130,32 @@ pub fn build(
       env::consts::ARCH,
     )
       .hash(&mut hasher);
-    let object = dir.join(format!("{:016x}.o", hasher.finish()));
-    if object.is_file() {
-      // Used now, so the cache keeps it.
-      let _ = fs::File::options()
-        .write(true)
-        .open(&object)
-        .and_then(|f| f.set_modified(SystemTime::now()));
+    let key = format!("{:016x}", hasher.finish());
+    let object = dir.join(format!("{key}.o"));
+    // In a dev build the C is kept by its object, where a debugger stepping
+    // through code with no Pithy line, such as a helper, finds it.
+    let keep_c = mode == Mode::Dev && cache.is_some();
+    let c_path = match keep_c {
+      true => dir.join(format!("{key}.c")),
+      false => env::temp_dir().join(unique("c")).with_extension("c"),
+    };
+    if object.is_file() && (!keep_c || c_path.is_file()) {
+      // Used now, so the cache keeps them.
+      for path in [&object, &c_path] {
+        let _ = fs::File::options()
+          .write(true)
+          .open(path)
+          .and_then(|f| f.set_modified(SystemTime::now()));
+      }
       return Ok(object);
     }
-    let c_path = env::temp_dir().join(unique("c")).with_extension("c");
-    // Renamed once it is whole, since another build may be looking for it.
+    // Each is renamed once it is whole, since another build may be looking
+    // for it.
     let part = dir.join(unique("part"));
-    fs::write(&c_path, text).map_err(|e| format!("cannot write {}: {e}", c_path.display()))?;
+    let c_part = c_path.with_file_name(unique("c-part"));
+    fs::write(&c_part, text)
+      .and_then(|()| fs::rename(&c_part, &c_path))
+      .map_err(|e| format!("cannot write {}: {e}", c_path.display()))?;
     let status = Command::new(&compiler)
       .args(&flags)
       .arg("-c")
@@ -114,7 +163,9 @@ pub fn build(
       .arg(&part)
       .arg(&c_path)
       .status();
-    let _ = fs::remove_file(&c_path);
+    if !keep_c {
+      let _ = fs::remove_file(&c_path);
+    }
     let result = match status {
       Ok(s) if s.success() => match fs::rename(&part, &object) {
         Ok(()) => Ok(object),
@@ -130,7 +181,10 @@ pub fn build(
   };
 
   // As many compilers at once as there are processors.
-  let files = program.files();
+  let files = match mode {
+    Mode::Dev => program.files(),
+    Mode::Release => vec![program.single()],
+  };
   let next = AtomicUsize::new(0);
   let results: Mutex<Vec<Option<Result<PathBuf, String>>>> = Mutex::new(vec![None; files.len()]);
   let workers = thread::available_parallelism().map_or(4, |n| n.get());
@@ -155,7 +209,8 @@ pub fn build(
 
   let result = objects.and_then(|objects| {
     let status = Command::new(&compiler)
-      .args(["-O1", "-o"])
+      .args(&link_flags)
+      .arg("-o")
       .arg(exe)
       .args(&objects)
       // For the packages' `.c` files, which may include the
@@ -166,7 +221,6 @@ pub fn build(
       // The C library's maths, which the `math` package uses, is
       // apart from the rest of it on Linux.
       .arg("-lm")
-      .args(sanitize_flags)
       .status();
     match status {
       Ok(s) if s.success() => Ok(()),

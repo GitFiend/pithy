@@ -141,7 +141,11 @@ impl SourceMap {
   /// The file and 1-based line of an offset, packed as `LINE_BITS` says.
   pub fn loc(&self, offset: u32) -> u32 {
     let (i, f) = self.file(offset);
-    let line = f.line_starts.partition_point(|&s| s <= offset - f.base) as u32;
+    // An offset before the first file, as of a function the compiler made,
+    // is on its first line.
+    let line = f
+      .line_starts
+      .partition_point(|&s| s <= offset.saturating_sub(f.base)) as u32;
     ((i as u32 + 1) << LINE_BITS) | line.min((1 << LINE_BITS) - 1)
   }
 

@@ -117,20 +117,16 @@ impl Package {
   }
 }
 
-/// Compiles a program to C. `packages[0]` is the main package, whose `main`
-/// starts the program, and the others are the packages it imports, directly
-/// or not. The files of a package see each other's declarations. `program`
-/// names the program in a trap that has no line. On failure, returns the
-/// rendered diagnostics.
-pub fn compile(program: &str, packages: &[Package]) -> Result<CProgram, Failure> {
-  compile_with(program, packages, false)
-}
-
-/// Compiles a program for `pithy test`: it runs the `@test` functions of
-/// `packages[0]`, which `load_tests` read with its test files, instead of
-/// `main`.
-pub fn compile_tests(program: &str, packages: &[Package]) -> Result<CProgram, Failure> {
-  compile_with(program, packages, true)
+/// How to compile a program.
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+  /// For `pithy test`: the program runs the `@test` functions of
+  /// `packages[0]`, which `load_tests` read with its test files, instead
+  /// of `main`.
+  pub tests: bool,
+  /// The C names, with `#line`, the Pithy line each of its lines comes
+  /// from, so that a debugger shows the Pithy source.
+  pub debug: bool,
 }
 
 /// Why a program did not compile.
@@ -165,7 +161,12 @@ pub fn is_test_file(path: &Path) -> bool {
 /// The end of the name of a test file.
 pub const TEST_SUFFIX: &str = "_test.pithy";
 
-fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<CProgram, Failure> {
+/// Compiles a program to C. `packages[0]` is the main package, whose `main`
+/// starts the program, and the others are the packages it imports, directly
+/// or not. The files of a package see each other's declarations. `program`
+/// names the program in a trap that has no line. On failure, returns the
+/// rendered diagnostics.
+pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<CProgram, Failure> {
   let mut sm = diag::SourceMap::new();
   let render = |sm: &diag::SourceMap, diags: Vec<diag::Diag>| Failure {
     text: diags.iter().map(|d| sm.render(d)).collect(),
@@ -179,7 +180,7 @@ fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<
     paths: vec![String::new()],
     std_base,
     files: Vec::new(),
-    test_mode,
+    test_mode: options.tests,
   };
   for path in packages
     .iter()
@@ -307,12 +308,27 @@ fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<
     .iter()
     .filter_map(|p| Some((format!("pithy_{}_", p.path), p.c?)))
     .collect();
-  let fn_files: Vec<usize> = program_ir
+  let fn_locs: Vec<u32> = program_ir
     .funcs
     .iter()
-    .map(|f| sm.file_index(f.span.start))
+    .map(|f| sm.loc(f.span.start))
     .collect();
-  Ok(cgen::emit(&program_ir, program, &names, &fn_files, &std_c))
+  // A debugger finds a file by the path `#line` gives, from wherever it is.
+  let line_files: Option<Vec<String>> = options.debug.then(|| {
+    names
+      .iter()
+      .map(|name| match fs::canonicalize(name) {
+        Ok(path) if !name.starts_with('<') => path.to_string_lossy().into_owned(),
+        _ => name.to_string(),
+      })
+      .collect()
+  });
+  let sources = cgen::Sources {
+    names: &names,
+    fn_locs: &fn_locs,
+    line_files: line_files.as_deref(),
+  };
+  Ok(cgen::emit(&program_ir, program, &sources, &std_c))
 }
 
 /// The file that marks the root of a project and names its module.

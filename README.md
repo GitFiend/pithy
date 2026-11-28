@@ -71,7 +71,35 @@ Print the generated C without compiling it:
 pithy emit-c examples/tour.pithy
 ```
 
-A program is compiled to several C files, one for each source file and a few for the rest, which the C compiler compiles in parallel. Each compiled file is kept in `$XDG_CACHE_HOME/pithy/obj`, or `~/.cache/pithy/obj`, under a hash of its C, so the next build compiles only the files that changed. A file no build has used for 14 days is removed. `emit-c` prints them as one file.
+### Dev and release builds
+
+A build is quick and can be debugged unless it is given `--release`, which takes longer and makes a program to run fast and give to others:
+
+```sh
+pithy build             # quick, unoptimised, with what a debugger needs
+pithy build --release   # optimised, without the code nothing uses, stripped
+```
+
+A dev build compiles the program to several C files, one for each source file and a few for the rest, which the C compiler compiles in parallel. Each compiled file is kept in `$XDG_CACHE_HOME/pithy/obj`, or `~/.cache/pithy/obj`, under a hash of its C, so the next build compiles only the files that changed, and the C is kept with it for the debugger. A release build compiles the program as one C file with `-O2`, so that the C compiler can optimise across all of it, and the linker leaves out the functions nothing calls; it is kept in the cache too. A file no build has used for 14 days is removed. `emit-c` prints the C as one file.
+
+### Debugging
+
+A dev build can be debugged with `gdb` or `lldb` at the Pithy source: its C says which Pithy line each of its lines comes from.
+
+```
+$ gdb ./game
+(gdb) break geom/geom.pithy:12
+(gdb) run
+(gdb) next
+(gdb) info locals
+(gdb) print count_3
+(gdb) bt
+```
+
+- A variable has its Pithy name followed by `_` and a number, as `count_3`. A name of `t` and a number is a value the compiler made.
+- A function is `p_` and its name, with its package's in front outside the main package: `break p_area`, `break p_geom_area`.
+- `break pithy_trap` stops at a trap before it prints its message, so `bt` shows how the program got there.
+- Code the compiler wrote, such as `vec_at_Vec_i64`, which checks an index, is shown as C.
 
 Format a file, or every `.pithy` file in a directory and below it:
 
@@ -93,6 +121,7 @@ pithy test game/geom --filter length
 | `-o <path>` | `build` | Output path. The default for a file is its path without the extension. A directory builds into the current one: the root of a project is named by the module in its `pithy.mod`, another package by the last part of its import path, and a directory outside a project by its own name. |
 | `--check` | `fmt` | Changes nothing, lists the files that are not formatted, and exits with code 1 if there are any. |
 | `--filter <word>` | `test` | Runs only the tests whose names contain the word. |
+| `--release` | `build`, `run`, `test` | Optimises the program, leaves out the code it does not use, and strips it; see [Dev and release builds](#dev-and-release-builds). |
 | `--sanitize` | `build`, `run`, `test` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
 | `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run`, `test` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
 | `-l<name>`, `-L<dir>` | `build`, `run`, `test` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
@@ -177,7 +206,7 @@ A directory case with a `pithy.mod` is a project, and its subdirectories are its
 
 A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
-`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, and `tests/build_cmd.rs` covers the name `pithy build` gives the executable.
+`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, and `tests/build_cmd.rs` covers what `pithy build` makes in each mode and what it names it.
 
 ## Diagnostics log
 

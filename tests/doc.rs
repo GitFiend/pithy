@@ -66,7 +66,7 @@ fn quick_reference_compiles() {
     c_files: Vec::new(),
     links: Vec::new(),
   };
-  if let Err(e) = pithy::compile("quick", &[package]) {
+  if let Err(e) = pithy::compile("quick", &[package], pithy::Options::default()) {
     panic!("the quick reference does not compile:\n{e}");
   }
 }

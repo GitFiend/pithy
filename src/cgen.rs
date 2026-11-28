@@ -87,19 +87,29 @@ impl CProgram {
   }
 }
 
-/// `program` names the program in traps with no line, and `files` are the
-/// names of its source files, in the order the source map has them, and
-/// `fn_files` the index in them of each function's file. `std_c` is the C
+/// The program's source files, as the C refers to them.
+pub struct Sources<'a> {
+  /// The name of each file, in the order the source map has them, which
+  /// traps show.
+  pub names: &'a [&'a str],
+  /// Where each function is declared, packed as `Stmt::line` is.
+  pub fn_locs: &'a [u32],
+  /// For a debugger: the path of each file, which `#line` gives for every
+  /// line of a function's C. `None` leaves `#line` out.
+  pub line_files: Option<&'a [String]>,
+}
+
+/// `program` names the program in traps with no line. `std_c` is the C
 /// side of each package of the standard library that has one, with the
 /// prefix of its symbols: it is included when the program reaches an
 /// `extern fn` bound to one of them.
 pub fn emit(
   program: &Program,
   program_name: &str,
-  files: &[&str],
-  fn_files: &[usize],
+  sources: &Sources,
   std_c: &[(String, &str)],
 ) -> CProgram {
+  let files = sources.names;
   let mut g = Gen {
     p: program,
     out: String::new(),
@@ -114,6 +124,11 @@ pub fn emit(
     shared: String::new(),
     drain: String::new(),
     draining: String::new(),
+    line_files: sources
+      .line_files
+      .map(|files| files.iter().map(|f| c_string(f)).collect()),
+    loc: 0,
+    next_loc: None,
   };
   let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
   let names: Vec<String> = files.iter().map(|f| quote(f)).collect();
@@ -220,24 +235,28 @@ pub fn emit(
   let decls = std::mem::take(&mut g.out);
   // The code of each file, by the index of its source file. The standard
   // library's functions, and those of no file, go in the main file.
-  let mut parts: Vec<(String, String)> = vec![("main".to_string(), main_part)];
+  let mut parts: Vec<(String, String)> = vec![("main".to_string(), String::new())];
   let mut part_of_file: HashMap<usize, usize> = HashMap::new();
   for (id, f) in program.funcs.iter().enumerate() {
     if f.extern_sym.is_some() {
       continue;
     }
-    let part = match fn_files
-      .get(id)
-      .filter(|&&i| !files[i].starts_with("<std>/"))
-    {
-      Some(&file) => *part_of_file.entry(file).or_insert_with(|| {
+    let loc = sources.fn_locs[id];
+    let file = (loc >> crate::diag::LINE_BITS) as usize - 1;
+    let part = if files[file].starts_with("<std>/") {
+      0
+    } else {
+      *part_of_file.entry(file).or_insert_with(|| {
         parts.push((files[file].to_string(), String::new()));
         parts.len() - 1
-      }),
-      None => 0,
+      })
     };
+    // The function's own line, until a statement gives another.
+    g.loc = loc;
+    g.next_loc = None;
     let sig = g.signature(id, f);
-    writeln!(g.out, "\n{sig} {{").unwrap();
+    g.out.push('\n');
+    g.line(0, &format!("{sig} {{"));
     // A closure reaches each variable it captured through its address.
     for (slot, local) in f.captures.iter().flatten().enumerate() {
       let text = format!(
@@ -252,6 +271,7 @@ pub fn emit(
     }
     g.block(f, &f.body, 1);
     g.out.push_str("}\n");
+    g.loc = 0;
     let code = std::mem::take(&mut g.out);
     parts[part].1.push_str(&code);
   }
@@ -314,8 +334,10 @@ pub fn emit(
     "    return 0;\n}\n"
   });
   g.out.push_str(&text);
-  parts[0].1.push_str(&g.shared);
-  parts[0].1.push_str(&g.out);
+  // `main` and the state come before the functions, whose every line is
+  // given a Pithy line by `#line` when there are any.
+  let functions = std::mem::take(&mut parts[0].1);
+  parts[0].1 = format!("{main_part}{}{}{functions}", g.shared, g.out);
   CProgram {
     prelude,
     std_c: std_text,
@@ -427,6 +449,16 @@ struct Gen<'a> {
   boxes: HashMap<FuncId, (String, String)>,
   /// Definitions of the state the helpers share, for the main file.
   shared: String,
+  /// The path of each source file as a C string, when the C is to name
+  /// the Pithy line of each of its lines with `#line`.
+  line_files: Option<Vec<String>>,
+  /// The Pithy line, packed as `Stmt::line` is, of the C being written,
+  /// or 0 for none.
+  loc: u32,
+  /// The file and line the C compiler counts the next line as being on,
+  /// when it is known, so that `#line` is written only where it is not
+  /// the one wanted.
+  next_loc: Option<(usize, u32)>,
   /// C names of the function that frees dead `Rc` boxes and of the flag
   /// that says it is running.
   drain: String,
@@ -1898,6 +1930,16 @@ static {n} {cstr}({n} s, int line) {{
   }
 
   fn line(&mut self, indent: usize, text: &str) {
+    if let Some(files) = &self.line_files
+      && self.loc != 0
+    {
+      let file = (self.loc >> crate::diag::LINE_BITS) as usize - 1;
+      let line = self.loc & ((1 << crate::diag::LINE_BITS) - 1);
+      if self.next_loc != Some((file, line)) {
+        writeln!(self.out, "#line {line} {}", files[file]).unwrap();
+      }
+      self.next_loc = Some((file, line + 1 + text.matches('\n').count() as u32));
+    }
     for _ in 0..indent {
       self.out.push_str("    ");
     }
@@ -2066,6 +2108,9 @@ static {n} {cstr}({n} s, int line) {{
   }
 
   fn stmt(&mut self, f: &Func, s: &Stmt, indent: usize) {
+    if s.line != 0 {
+      self.loc = s.line;
+    }
     match &s.kind {
       StmtKind::Let(id, rv) => self.let_stmt(f, *id, rv, s.line, indent),
       StmtKind::Assign(place, value) => {

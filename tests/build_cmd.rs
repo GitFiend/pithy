@@ -63,3 +63,42 @@ fn a_directory_outside_a_project_is_named_by_itself() {
   assert_eq!(build(&prog, &[]), ["hello", "main.pithy"]);
   fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Runs the program at `exe` and returns its standard output.
+fn output_of(exe: &Path) -> String {
+  let out = Command::new(exe).output().unwrap();
+  assert!(out.status.success());
+  String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn dev_and_release_builds_run_the_same() {
+  let dir = scratch("modes");
+  let prog = dir.join("hello");
+  fs::create_dir_all(&prog).unwrap();
+  fs::write(prog.join("main.pithy"), MAIN).unwrap();
+  fs::write(
+    prog.join("util.pithy"),
+    "fn unused(): i64 {\n  return 1\n}\n",
+  )
+  .unwrap();
+  build(&prog, &["-o", "dev"]);
+  build(&prog, &["--release", "-o", "release"]);
+  assert_eq!(output_of(&prog.join("dev")), "hi\n");
+  assert_eq!(output_of(&prog.join("release")), "hi\n");
+  fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn only_builds_take_release() {
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .args(["fmt", "--release"])
+    .output()
+    .unwrap();
+  assert!(!out.status.success());
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(
+    stderr.contains("only `build`, `run` and `test` take `--release`"),
+    "{stderr}"
+  );
+}

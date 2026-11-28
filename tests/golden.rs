@@ -95,7 +95,12 @@ fn run_case(path: &Path) -> Result<(), String> {
     .map(|l| format!("{l}\n"))
     .collect();
 
-  let c_source = match pithy::compile(&name, &packages) {
+  // With `#line`, as a dev build has it, so that every case checks it.
+  let options = pithy::Options {
+    tests: false,
+    debug: true,
+  };
+  let c_source = match pithy::compile(&name, &packages, options) {
     Ok(_) if !errors.is_empty() => return Err("compiled, but errors were expected".to_string()),
     Ok(c) => c,
     Err(failure) => {

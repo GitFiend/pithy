@@ -31,6 +31,9 @@ options:
   -L<dir>       look for libraries in `dir`
   --check       for `fmt`: change nothing, and list the files that would change
   --filter <w>  for `test`: run only the tests whose names contain `w`
+  --release     for `build`, `run` and `test`: optimise the program, leave out
+                the code it does not use, and strip it. It takes longer to
+                build. Without it a build is quick, and can be debugged
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
   -- <args>     for `run`: pass the rest of the arguments to the program
 
@@ -59,6 +62,7 @@ fn run() -> Result<u8, String> {
   let mut input = None;
   let mut output = None;
   let mut sanitize = false;
+  let mut release = false;
   let mut check = false;
   // Passed on to the C compiler after the generated C, in order.
   let mut link: Vec<String> = Vec::new();
@@ -73,6 +77,7 @@ fn run() -> Result<u8, String> {
       }
       "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
       "--sanitize" => sanitize = true,
+      "--release" => release = true,
       "--check" => check = true,
       "--filter" => filter = Some(args.next().ok_or("`--filter` needs a word")?),
       "-l" | "-L" => {
@@ -96,6 +101,15 @@ fn run() -> Result<u8, String> {
   if filter.is_some() && command.as_deref() != Some("test") {
     return Err(format!("only `test` takes `--filter`\n\n{USAGE}"));
   }
+  if release && !matches!(command.as_deref(), Some("build" | "run" | "test")) {
+    return Err(format!(
+      "only `build`, `run` and `test` take `--release`\n\n{USAGE}"
+    ));
+  }
+  let mode = match release {
+    true => cc::Mode::Release,
+    false => cc::Mode::Dev,
+  };
   if command.as_deref() == Some("doc") {
     if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
       return Err(format!(
@@ -133,18 +147,23 @@ fn run() -> Result<u8, String> {
   if command == "test" {
     if output.is_some() || !program_args.is_empty() {
       return Err(format!(
-        "`test` takes a path, C inputs, `--filter` and `--sanitize`\n\n{USAGE}"
+        "`test` takes a path, C inputs, `--filter`, `--release` and `--sanitize`\n\n{USAGE}"
       ));
     }
-    return test(&input, filter.as_deref(), &link, sanitize);
+    return test(&input, filter.as_deref(), &link, mode, sanitize);
   }
 
   log::stage("load");
   let packages = pithy::load(&input)?;
   log::packages(&packages);
   log::stage("compile");
+  let options = pithy::Options {
+    tests: false,
+    // `emit-c` shows the C as it is, without `#line`.
+    debug: mode == cc::Mode::Dev && command != "emit-c",
+  };
   let c_source =
-    pithy::compile(&pithy::program_name(&input), &packages).inspect_err(log::failure)?;
+    pithy::compile(&pithy::program_name(&input), &packages, options).inspect_err(log::failure)?;
   // The `.c` files of the program's packages come before the C inputs
   // given on the command line.
   let package_c = packages
@@ -182,13 +201,13 @@ fn run() -> Result<u8, String> {
         ));
       }
       log::stage("cc");
-      cc::build(&c_source, &exe, sanitize, &link, &libraries()?)?;
+      cc::build(&c_source, &exe, mode, sanitize, &link, &libraries()?)?;
       Ok(0)
     }
     "run" => {
       let exe = env::temp_dir().join(format!("pithy-{}", std::process::id()));
       log::stage("cc");
-      cc::build(&c_source, &exe, sanitize, &link, &libraries()?)?;
+      cc::build(&c_source, &exe, mode, sanitize, &link, &libraries()?)?;
       log::stage("run");
       let status = Command::new(&exe).args(&program_args).status();
       let _ = fs::remove_file(&exe);
@@ -208,7 +227,13 @@ fn is_c_input(arg: &str) -> bool {
 
 /// `pithy test`: builds and runs the tests of each package with test files,
 /// and fails if any test fails or any package does not build.
-fn test(input: &Path, filter: Option<&str>, link: &[String], sanitize: bool) -> Result<u8, String> {
+fn test(
+  input: &Path,
+  filter: Option<&str>,
+  link: &[String],
+  mode: cc::Mode,
+  sanitize: bool,
+) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
     test_dirs(input, &mut dirs)?;
@@ -236,7 +261,7 @@ fn test(input: &Path, filter: Option<&str>, link: &[String], sanitize: bool) -> 
       println!("{}", shown.unwrap_or(dir).display());
     }
     let _ = std::io::stdout().flush();
-    match test_package(dir, filter, link, sanitize) {
+    match test_package(dir, filter, link, mode, sanitize) {
       Ok(passed) => ok &= passed,
       Err(msg) => {
         log::error(&msg);
@@ -257,14 +282,19 @@ fn test_package(
   input: &Path,
   filter: Option<&str>,
   link: &[String],
+  mode: cc::Mode,
   sanitize: bool,
 ) -> Result<bool, String> {
   log::stage("load");
   let packages = pithy::load_tests(input)?;
   log::packages(&packages);
   log::stage("compile");
+  let options = pithy::Options {
+    tests: true,
+    debug: mode == cc::Mode::Dev,
+  };
   let c_source =
-    pithy::compile_tests(&input.to_string_lossy(), &packages).inspect_err(log::failure)?;
+    pithy::compile(&input.to_string_lossy(), &packages, options).inspect_err(log::failure)?;
   let mut inputs: Vec<String> = packages
     .iter()
     .flat_map(|p| &p.c_files)
@@ -279,7 +309,7 @@ fn test_package(
   let libraries = pithy::link::resolve(&all, &compiler)?;
   let exe = env::temp_dir().join(format!("pithy-test-{}", std::process::id()));
   log::stage("cc");
-  cc::build(&c_source, &exe, sanitize, &inputs, &libraries)?;
+  cc::build(&c_source, &exe, mode, sanitize, &inputs, &libraries)?;
   log::stage("run");
   let status = Command::new(&exe).args(filter).status();
   let _ = fs::remove_file(&exe);

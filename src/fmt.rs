@@ -103,9 +103,13 @@ impl Formatter {
       c_files: Vec::new(),
       links: Vec::new(),
     };
-    let c_source = crate::compile("fmt", &[package])
+    let c_source = crate::compile("fmt", &[package], crate::Options::default())
       .map_err(|e| format!("the formatter does not compile; this is a bug in pithy\n{e}"))?;
-    let build = |exe: &Path| cc::build(&c_source, exe, false, &[], &link::Flags::default());
+    // Built once and kept, so built to run fast.
+    let build = |exe: &Path| {
+      let mode = cc::Mode::Release;
+      cc::build(&c_source, exe, mode, false, &[], &link::Flags::default())
+    };
 
     if let Some(dir) = cache.filter(|dir| fs::create_dir_all(dir).is_ok()) {
       let mut hasher = DefaultHasher::new();

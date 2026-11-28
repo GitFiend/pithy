@@ -4,7 +4,7 @@ Pithy is a small systems language that compiles to C. Every type is a value, par
 
 This is the guide to the language; `pithy doc quick` is a short reference to it. `pithy doc language` prints it, followed by a tour of the language in one program. The declarations of the standard library are printed by `pithy doc prelude`, `pithy doc vec` and so on; `pithy doc` lists them. Where they differ from this guide, they are right.
 
-`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, `pithy test` runs [tests](#tests), and `pithy fmt` formats source files in place. Given no file or directory, each works on the current directory. `pithy --help` lists the options.
+`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, `pithy test` runs [tests](#tests), and `pithy fmt` formats source files in place. Given no file or directory, each works on the current directory. A build is quick to make and can be debugged at the Pithy source; `pithy build --release` makes one that runs fast. `pithy --help` lists the options.
 
 ## Declarations
 

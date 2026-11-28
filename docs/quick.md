@@ -2,7 +2,7 @@
 
 Pithy is a small language that compiles to C. Every type is a value, parameters borrow, and changing a caller's value is marked `mut` at both ends. This page is the language in brief, for writing code straight away. `pithy doc language` is the full guide, and `pithy doc vec`, `pithy doc string`, `pithy doc os` and so on list each package's functions. The `pithy` blocks below are one program, which the compiler's tests build.
 
-`pithy run [file | dir] [-- args]` compiles and runs, `pithy build` writes an executable, `pithy test [dir]` runs `@test` functions, and `pithy fmt [file | dir]` formats files in place. With no file or directory, each works on the current directory.
+`pithy run [file | dir] [-- args]` compiles and runs, `pithy build` writes an executable, `pithy test [dir]` runs `@test` functions, and `pithy fmt [file | dir]` formats files in place. With no file or directory, each works on the current directory. A build is quick and can be debugged with `gdb` at the Pithy lines; `--release` optimises it instead.
 
 ## Where Pithy differs from what you may expect
 
