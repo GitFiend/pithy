@@ -310,6 +310,7 @@ impl<'a> FnCx<'a> {
             }
           };
         };
+        let start = out.len();
         let (op, elem_ty) = self.expr(first, elem_hint.as_ref(), out);
         let mut ops = vec![self.pin(op, &elem_ty, rest.iter().any(has_call), first.span, out)];
         for (i, elem) in rest.iter().enumerate() {
@@ -318,7 +319,14 @@ impl<'a> FnCx<'a> {
           ops.push(self.pin(op, &ty, rest[i + 1..].iter().any(has_call), elem.span, out));
         }
         if as_vec {
-          self.array_value(elem_ty, None, Rvalue::VecNew(ops), e.span, out)
+          let rv = match vec_consts(self.g, &elem_ty, &ops, &out[start..], &self.locals) {
+            Some(values) => {
+              out.truncate(start);
+              Rvalue::VecConst(values)
+            }
+            None => Rvalue::VecNew(ops),
+          };
+          self.array_value(elem_ty, None, rv, e.span, out)
         } else {
           self.array_value(
             elem_ty,

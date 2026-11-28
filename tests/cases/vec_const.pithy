@@ -1,0 +1,82 @@
+// A `Vec` literal whose elements are constants of a type with no heap data
+// is copied from a static array. It must behave as one built element by
+// element: each evaluation is a new `Vec`, and changing it changes no other.
+
+const LIMIT = 10
+
+struct Range { lo: u32, hi: u32 }
+
+struct Pair[T] { a: T, b: T }
+
+enum Shape {
+  Dot
+  Box(i64, i64)
+}
+
+var table: Vec[Range] = [
+  Range { lo: 0x300, hi: 0x36F },
+  Range { lo: 0x483, hi: 0x489 },
+  Range { lo: 0x591, hi: 0x5BD },
+]
+
+fn area(s: Shape): i64 {
+  match s {
+    Shape.Dot => return 0
+    Shape.Box(w, h) => return w * h
+  }
+}
+
+fn fresh(): Vec[i64] {
+  return [1, 2, 3]
+}
+
+fn main() {
+  print(table.len)                                     // expect: 3
+  print(table[2].hi)                                   // expect: 1469
+  table.push(Range { lo: 1, hi: 2 })
+  print(table.len)                                     // expect: 4
+
+  let nums = [-1, LIMIT, LIMIT * 2, 0x7fffffffffffffff]
+  print(nums[0] + nums[1] + nums[2])                   // expect: 29
+  print(nums[3])                                       // expect: 9223372036854775807
+  let small: Vec[u8] = [255, 0, 7]
+  print(small[0])                                      // expect: 255
+  let floats = [1.5, -0.25]
+  print(floats[0] + floats[1])                         // expect: 1.25
+  let narrow: Vec[f32] = [0.5, 2.0]
+  print(narrow[0] * narrow[1])                         // expect: 1
+  let flags = [true, false, 1 < 2]
+  print(flags[2])                                      // expect: true
+
+  let shapes = [Shape.Dot, Shape.Box(2, 3), Shape.Box(4, 5)]
+  print(area(shapes[0]) + area(shapes[1]) + area(shapes[2])) // expect: 26
+  let pairs = [Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 }]
+  print(pairs[1].a + pairs[1].b)                       // expect: 7
+  let grids: Vec[[i64; 2]] = [[1, 2], [3, 4]]
+  print(grids[1][0])                                   // expect: 3
+  let zeros: Vec[[u8; 3]] = [[0; 3], [9; 3]]
+  print(zeros[1][2])                                   // expect: 9
+
+  // Each call makes a new `Vec`, which a change to another leaves alone.
+  var first = fresh()
+  first[0] = 100
+  first.push(4)
+  let second = fresh()
+  print(first[0])                                      // expect: 100
+  print(second[0])                                     // expect: 1
+  print(second.len)                                    // expect: 3
+  var total = 0
+  for i of 0..3 {
+    var v = [10, 20]
+    v[0] += i
+    total += v[0]
+  }
+  print(total)                                         // expect: 33
+
+  // An element only the running program knows is built as before.
+  let n = nums.len as i64
+  let mixed = [n, 5]
+  print(mixed[0] + mixed[1])                           // expect: 9
+  let words = ["a", "b"]
+  print(words[1])                                      // expect: b
+}

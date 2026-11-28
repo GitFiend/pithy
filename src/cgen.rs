@@ -562,6 +562,53 @@ impl Gen<'_> {
   }
 
   /// The name of a generated helper function for a type.
+  /// A C initializer for a constant of type `ty`, written as the struct,
+  /// variant and array values of `emit_let` are.
+  fn const_init(&self, f: &Func, ty: &Ty, c: &Const) -> String {
+    let members = |items: &[Const], tys: Vec<Ty>| -> Vec<String> {
+      items
+        .iter()
+        .zip(&tys)
+        .map(|(c, t)| self.const_init(f, t, c))
+        .collect()
+    };
+    match (c, ty) {
+      (Const::Op(op), _) => operand(f, op),
+      (Const::Struct(fields), Ty::Struct(sid, args)) => {
+        let def = &self.p.types.structs[*sid];
+        let tys = def.fields.iter().map(|(_, t)| t.subst(args)).collect();
+        let values = members(fields, tys);
+        if values.is_empty() {
+          return "{ 0 }".to_string();
+        }
+        let inits: Vec<String> = def
+          .fields
+          .iter()
+          .zip(values)
+          .map(|((fname, _), value)| format!(".f_{fname} = {value}"))
+          .collect();
+        format!("{{ {} }}", inits.join(", "))
+      }
+      (Const::Variant(variant, payload), Ty::Enum(eid, args)) => {
+        let v = &self.p.types.enums[*eid].variants[*variant];
+        if payload.is_empty() {
+          return format!("{{ .tag = {variant} }}");
+        }
+        let tys = v.payload.iter().map(|t| t.subst(args)).collect();
+        format!(
+          "{{ .tag = {variant}, .u = {{ .v_{} = {{ {} }} }} }}",
+          v.name,
+          members(payload, tys).join(", ")
+        )
+      }
+      (Const::Array(items), Ty::Array(elem, _)) => {
+        let values: Vec<String> = items.iter().map(|c| self.const_init(f, elem, c)).collect();
+        format!("{{ {{ {} }} }}", values.join(", "))
+      }
+      _ => unreachable!("a constant has the shape of its type"),
+    }
+  }
+
   fn helper(&self, kind: &'static str, ty: &Ty) -> &str {
     &self.helpers[&(kind, ty.clone())]
   }
@@ -2487,6 +2534,30 @@ static {n} {cstr}({n} s, int line) {{
           self.line(indent, &format!("{name}->len = {len};"));
           return;
         }
+      }
+      Rvalue::VecConst(elems) => {
+        let Ty::Vec(elem) = ty else { unreachable!() };
+        let len = elems.len();
+        let inits: Vec<String> = elems.iter().map(|c| self.const_init(f, elem, c)).collect();
+        let data = format!("{name}_data");
+        self.line(
+          indent,
+          &format!(
+            "static const {} {data}[{len}] = {{ {} }};",
+            self.c_type(elem),
+            inits.join(", ")
+          ),
+        );
+        self.line(
+          indent,
+          &format!("{c_ty} {name} = {}({len});", self.helper("vec_alloc", ty)),
+        );
+        self.line(
+          indent,
+          &format!("memcpy({name}->data, {data}, sizeof {data});"),
+        );
+        self.line(indent, &format!("{name}->len = {len};"));
+        return;
       }
       Rvalue::VecRepeat(_, Operand::Int(0, _)) => "NULL".to_string(),
       Rvalue::VecRepeat(value, len) => {

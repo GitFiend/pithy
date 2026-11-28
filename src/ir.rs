@@ -189,6 +189,18 @@ pub enum StmtKind {
   Drop(LocalId),
 }
 
+/// A value known when the program is compiled, for `Rvalue::VecConst`. Its
+/// type is the `Vec`'s element type.
+#[derive(Clone)]
+pub enum Const {
+  /// A number or a `bool`, never a local.
+  Op(Operand),
+  /// Field values in declaration order.
+  Struct(Vec<Const>),
+  Variant(usize, Vec<Const>),
+  Array(Vec<Const>),
+}
+
 #[derive(Clone)]
 pub enum Operand {
   /// A local that is not `by_ref`.
@@ -310,6 +322,10 @@ pub enum Rvalue {
   Repeat(Operand, u64),
   /// A new `Vec` holding the values.
   VecNew(Vec<Operand>),
+  /// A new `Vec` holding values known when the program is compiled, of a
+  /// type with no heap data. The C copies them from a static array, which
+  /// the C compiler handles much faster than one statement per element.
+  VecConst(Vec<Const>),
   /// A new `Vec` of copies of the value, as many as the `usize` operand.
   VecRepeat(Operand, Operand),
   /// A new `Rc` whose box holds the value.

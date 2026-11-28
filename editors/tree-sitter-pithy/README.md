@@ -30,4 +30,4 @@ find ../.. -name '*.pithy' -not -path '*/target/*' -not -path '*/err_*' \
 
 ## Queries
 
-`queries/` uses nvim-treesitter's capture names (`@keyword.function`, `@variable.member`, ...). Editors with other conventions, such as Zed, need their own copy.
+`queries/` uses nvim-treesitter's capture names (`@keyword.function`, `@variable.member`, ...). `editors/zed/configure.sh` makes Zed's copy from them.

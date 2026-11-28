@@ -252,6 +252,56 @@ pub(super) fn const_form(g: &Globals, e: &Expr) -> Result<(), Span> {
   }
 }
 
+/// The values of a `Vec` literal's elements, when the program need not
+/// work them out: each is constant, and their type holds no heap data, so
+/// they can be copied from a static array. `stmts` are what the elements
+/// lowered to, and `ops` their values. `None` leaves them to the program,
+/// as for an element that would trap.
+pub(super) fn vec_consts(
+  g: &Globals,
+  elem: &Ty,
+  ops: &[Operand],
+  stmts: &[ir::Stmt],
+  locals: &[ir::Local],
+) -> Option<Vec<ir::Const>> {
+  if !plain(g, elem) {
+    return None;
+  }
+  let mut env = HashMap::new();
+  const_run(stmts, locals, &mut env).ok()?;
+  ops
+    .iter()
+    .map(|op| ir_const(&const_get(op, &env).ok()?))
+    .collect()
+}
+
+/// Whether a type is made only of numbers and `bool`s.
+fn plain(g: &Globals, ty: &Ty) -> bool {
+  match ty {
+    Ty::Int(_) | Ty::Float(_) | Ty::Bool => true,
+    Ty::Array(elem, _) => plain(g, elem),
+    Ty::Struct(..) | Ty::Enum(..) => g.tt.members(ty).iter().all(|t| plain(g, t)),
+    _ => false,
+  }
+}
+
+/// A constant as the IR holds it. A long `[x; n]` is left to the program,
+/// where it is a loop rather than `n` values.
+fn ir_const(value: &ConstValue) -> Option<ir::Const> {
+  let all = |values: &[ConstValue]| values.iter().map(ir_const).collect::<Option<Vec<_>>>();
+  Some(match value {
+    ConstValue::Op(op) => ir::Const::Op(op.clone()),
+    ConstValue::Str(_) => return None,
+    ConstValue::Struct(_, fields) => ir::Const::Struct(all(fields)?),
+    ConstValue::Variant(_, variant, payload) => ir::Const::Variant(*variant, all(payload)?),
+    ConstValue::Array(_, items) => ir::Const::Array(all(items)?),
+    ConstValue::Repeat(_, item, n) if *n <= 64 => {
+      ir::Const::Array(vec![ir_const(item)?; *n as usize])
+    }
+    ConstValue::Repeat(..) => return None,
+  })
+}
+
 pub(super) fn operand_type(op: &Operand) -> Ty {
   match op {
     Operand::Int(_, t) => Ty::Int(*t),
