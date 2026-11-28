@@ -1,5 +1,5 @@
 // A short tour of what the compiler supports today.
-// Run it with: cargo run -- run examples/tour.pithy
+// Run it with: cargo run -- run examples/tour
 
 struct Point { x: f32, y: f32 }
 

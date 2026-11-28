@@ -1,8 +1,8 @@
 // Counts the words in a file, or in standard input, and prints each with
 // its count, most common first.
 //
-//     cargo run -- run examples/wc.pithy -- README.md
-//     echo "the cat and the hat" | cargo run -- run examples/wc.pithy
+//     cargo run -- run examples/wc -- README.md
+//     echo "the cat and the hat" | cargo run -- run examples/wc
 
 import "os"
 

@@ -10,7 +10,7 @@ use crate::{PRELUDE, STD, lexer, parser};
 
 const LANGUAGE: &str = include_str!("../docs/language.md");
 const QUICK: &str = include_str!("../docs/quick.md");
-const TOUR: &str = include_str!("../examples/tour.pithy");
+const TOUR: &str = include_str!("../examples/tour/main.pithy");
 
 /// The documentation of one package.
 struct Docs {

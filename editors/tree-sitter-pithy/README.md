@@ -17,8 +17,8 @@ A statement ends at a newline, and the compiler's lexer emits a newline token on
 ```sh
 tree-sitter generate   # grammar.js -> src/
 tree-sitter test       # test/corpus/*.txt
-tree-sitter parse ../../examples/calc.pithy
-tree-sitter highlight --grammar-path . ../../examples/calc.pithy
+tree-sitter parse ../../examples/calc/main.pithy
+tree-sitter highlight --grammar-path . ../../examples/calc/main.pithy
 ```
 
 To check that every Pithy file in the repo parses:

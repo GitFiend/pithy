@@ -1,8 +1,8 @@
 // A calculator. Each line of standard input is an expression to print, or
 // `let name = expression` to name a value for later lines.
 //
-//     printf 'let r = 2\n2 * pi * r\n' | cargo run -- run examples/calc.pithy
-//     cargo run -- run examples/calc.pithy
+//     printf 'let r = 2\n2 * pi * r\n' | cargo run -- run examples/calc
+//     cargo run -- run examples/calc
 
 import "math"
 import "os"

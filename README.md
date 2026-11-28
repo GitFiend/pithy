@@ -46,13 +46,13 @@ The binary is `target/release/pithy`. During development, `cargo run --` in plac
 Compile and run a program in one step:
 
 ```sh
-pithy run examples/tour.pithy
+pithy run examples/tour
 ```
 
 Compile to an executable:
 
 ```sh
-pithy build examples/tour.pithy -o tour
+pithy build examples/tour
 ./tour
 ```
 
@@ -77,7 +77,7 @@ An error in a package that several others import is shown once. `check` exits wi
 Print the generated C without compiling it:
 
 ```sh
-pithy emit-c examples/tour.pithy
+pithy emit-c examples/tour
 ```
 
 ### Dev and release builds
@@ -113,7 +113,7 @@ $ gdb ./game
 Format a file, or every `.pithy` file in a directory and below it:
 
 ```sh
-pithy fmt examples/tour.pithy
+pithy fmt examples/tour
 pithy fmt game
 pithy fmt --check game    # change nothing, and list the files that would change
 ```
@@ -142,7 +142,7 @@ A program exits with the status `main` returns, or 0. One that traps prints `tra
 
 The language is described in [the language guide](docs/language.md), which `pithy doc language` also prints.
 
-[`examples/tour.pithy`](examples/tour.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc.pithy) counts words, [`calc`](examples/calc.pithy) parses and evaluates arithmetic, [`route`](examples/route) finds the cheapest path across a map, with a priority queue in a package of its own, and [`drift`](examples/drift) is a small game over [raylib](https://www.raylib.com), whose bindings are a package that links the library. Each program in [`tests/cases`](tests/cases) exercises one area.
+[`examples/tour`](examples/tour/main.pithy) shows most of this in one file. The other programs in [`examples`](examples) are small tools: [`wc`](examples/wc) counts words, [`calc`](examples/calc) parses and evaluates arithmetic, [`route`](examples/route) finds the cheapest path across a map, with a priority queue in a package of its own, and [`drift`](examples/drift) is a small game over [raylib](https://www.raylib.com), whose bindings are a package that links the library. Each program in [`tests/cases`](tests/cases) exercises one area.
 
 ## Formatting
 
