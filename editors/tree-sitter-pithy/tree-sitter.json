@@ -1,0 +1,30 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "pithy",
+      "camelcase": "Pithy",
+      "title": "Pithy",
+      "scope": "source.pithy",
+      "path": ".",
+      "file-types": ["pithy"],
+      "highlights": "queries/highlights.scm",
+      "injection-regex": "^pithy$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "description": "Pithy grammar for tree-sitter",
+    "links": {
+      "repository": "https://github.com/GitFiend/pithy"
+    }
+  },
+  "bindings": {
+    "c": false,
+    "go": false,
+    "node": false,
+    "python": false,
+    "rust": false,
+    "swift": false
+  }
+}

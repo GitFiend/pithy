@@ -1,0 +1,235 @@
+================================================================================
+Operators
+================================================================================
+
+const X = -a + b * c & d == e +% f || !g && h as i64 < 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (unary_expression
+            (identifier))
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (identifier)))
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (binary_expression
+        (unary_expression
+          (identifier))
+        (binary_expression
+          (cast_expression
+            (identifier)
+            (type_identifier))
+          (integer_literal))))))
+
+================================================================================
+Postfix
+================================================================================
+
+const X = a.b(mut c)[d else 0].e
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_declaration
+    (identifier)
+    (field_expression
+      (index_expression
+        (call_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (arguments
+            (argument
+              (mutable_specifier)
+              (identifier))))
+        (identifier)
+        (integer_literal))
+      (field_identifier))))
+
+================================================================================
+Literals
+================================================================================
+
+const X = [1, 0x1F, 0b1010, 1_000, 1.5e3, 'a', '\n', "x\t\u{1F600}", true, ()]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_declaration
+    (identifier)
+    (array_expression
+      (integer_literal)
+      (integer_literal)
+      (integer_literal)
+      (integer_literal)
+      (float_literal)
+      (char_literal)
+      (char_literal
+        (escape_sequence))
+      (string_literal
+        (string_content)
+        (escape_sequence)
+        (escape_sequence))
+      (boolean_literal)
+      (unit_expression))))
+
+================================================================================
+Map and repeat
+================================================================================
+
+const X = [["a": 1, "b": 2], [0; 4], []]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_declaration
+    (identifier)
+    (array_expression
+      (map_expression
+        (map_entry
+          (string_literal
+            (string_content))
+          (integer_literal))
+        (map_entry
+          (string_literal
+            (string_content))
+          (integer_literal)))
+      (array_repeat_expression
+        (integer_literal)
+        (integer_literal))
+      (array_expression))))
+
+================================================================================
+Struct literals
+================================================================================
+
+const X = geom.Point {
+  x: 1
+  y: Inner { z: 2 }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_declaration
+    (identifier)
+    (struct_expression
+      (scoped_identifier
+        (identifier)
+        (identifier))
+      (field_initializer_list
+        (field_initializer
+          (field_identifier)
+          (integer_literal))
+        (field_initializer
+          (field_identifier)
+          (struct_expression
+            (type_identifier)
+            (field_initializer_list
+              (field_initializer
+                (field_identifier)
+                (integer_literal)))))))))
+
+================================================================================
+Closures and try
+================================================================================
+
+fn f(): Result[i64, String] {
+  let g = fn(x, mut y: i64): i64 { x + y }
+  return try h(g)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (type_identifier)
+        (type_identifier)))
+    (block
+      (let_declaration
+        (identifier)
+        (closure_expression
+          (closure_parameters
+            (closure_parameter
+              (identifier))
+            (closure_parameter
+              (mutable_specifier)
+              (identifier)
+              (type_identifier)))
+          (type_identifier)
+          (block
+            (expression_statement
+              (binary_expression
+                (identifier)
+                (identifier))))))
+      (return_statement
+        (try_expression
+          (call_expression
+            (identifier)
+            (arguments
+              (argument
+                (identifier)))))))))
+
+================================================================================
+If and unsafe as values
+================================================================================
+
+const X = if a { 1 } else { unsafe { 2 } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_declaration
+    (identifier)
+    (if_expression
+      (identifier)
+      (block
+        (expression_statement
+          (integer_literal)))
+      (else_clause
+        (block
+          (expression_statement
+            (unsafe_block
+              (block
+                (expression_statement
+                  (integer_literal))))))))))
+
+================================================================================
+Comments
+================================================================================
+
+// top
+fn f() { // trailing
+  // own line
+  a()
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (comment)
+      (comment)
+      (expression_statement
+        (call_expression
+          (identifier)
+          (arguments))))))

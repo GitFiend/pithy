@@ -63,6 +63,8 @@ pithy run game
 pithy build game -o bin/game
 ```
 
+With no file or directory, every command works on the current directory, so inside `game` these are `pithy run` and `pithy build`.
+
 Print the generated C without compiling it:
 
 ```sh
@@ -77,17 +79,18 @@ pithy fmt game
 pithy fmt --check game    # change nothing, and list the files that would change
 ```
 
-Run the tests of a package, or of every package in a directory and below it. A word after the path runs only the tests whose names contain it; see [Tests](docs/language.md#tests):
+Run the tests of a package, or of every package in a directory and below it. `--filter` runs only the tests whose names contain a word; see [Tests](docs/language.md#tests):
 
 ```sh
 pithy test game
-pithy test game/geom length
+pithy test game/geom --filter length
 ```
 
 | Option | Applies to | Effect |
 | --- | --- | --- |
-| `-o <path>` | `build` | Output path. The default is the source path without its extension. |
+| `-o <path>` | `build` | Output path. The default for a file is its path without the extension. A directory builds into the current one: the root of a project is named by the module in its `pithy.mod`, another package by the last part of its import path, and a directory outside a project by its own name. |
 | `--check` | `fmt` | Changes nothing, lists the files that are not formatted, and exits with code 1 if there are any. |
+| `--filter <word>` | `test` | Runs only the tests whose names contain the word. |
 | `--sanitize` | `build`, `run`, `test` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
 | `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run`, `test` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
 | `-l<name>`, `-L<dir>` | `build`, `run`, `test` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
@@ -172,7 +175,7 @@ A directory case with a `pithy.mod` is a project, and its subdirectories are its
 
 A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
-`tests/doc.rs` covers `pithy doc`, and `tests/fmt.rs` covers `pithy fmt`.
+`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, and `tests/build_cmd.rs` covers the name `pithy build` gives the executable.
 
 ## Diagnostics log
 

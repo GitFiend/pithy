@@ -29,7 +29,7 @@ pub fn fmt(input: &Path, check: bool) -> Result<Report, String> {
   if input.is_dir() {
     find(input, &mut paths)?;
     if paths.is_empty() {
-      return Err(format!("{} has no .pithy files", input.display()));
+      return Err(format!("{} has no .pithy files", shown(input)));
     }
   } else {
     paths.push(input.to_path_buf());

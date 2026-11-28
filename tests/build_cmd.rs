@@ -1,0 +1,65 @@
+//! What `pithy build` names the executable when given no `-o`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// A new, empty directory for one test.
+fn scratch(name: &str) -> PathBuf {
+  let dir = std::env::temp_dir().join(format!("pithy-build-{name}-{}", std::process::id()));
+  let _ = fs::remove_dir_all(&dir);
+  fs::create_dir_all(&dir).unwrap();
+  dir
+}
+
+const MAIN: &str = "fn main() {\n  print(\"hi\")\n}\n";
+
+/// Runs `pithy build` with `args` in `dir`, and returns the names of the
+/// files in `dir` after it, in order.
+fn build(dir: &Path, args: &[&str]) -> Vec<String> {
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .arg("build")
+    .args(args)
+    .current_dir(dir)
+    .output()
+    .unwrap();
+  assert!(
+    out.status.success(),
+    "{}",
+    String::from_utf8_lossy(&out.stderr)
+  );
+  let mut names: Vec<String> = fs::read_dir(dir)
+    .unwrap()
+    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+    .collect();
+  names.sort();
+  names
+}
+
+#[test]
+fn a_project_is_named_by_its_module() {
+  let dir = scratch("module");
+  let root = dir.join("shop-cli");
+  fs::create_dir_all(root.join("tool")).unwrap();
+  fs::write(root.join("pithy.mod"), "module shop\n").unwrap();
+  fs::write(root.join("main.pithy"), MAIN).unwrap();
+  fs::write(root.join("tool/main.pithy"), MAIN).unwrap();
+
+  assert!(build(&root, &[]).contains(&"shop".to_string()));
+  // A package below the root by the last part of its import path,
+  // `shop/tool`.
+  assert!(build(&root.join("tool"), &[]).contains(&"tool".to_string()));
+  // Built from elsewhere, into the current directory.
+  assert!(build(&dir, &["shop-cli"]).contains(&"shop".to_string()));
+  fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_directory_outside_a_project_is_named_by_itself() {
+  let dir = scratch("plain");
+  let prog = dir.join("hello");
+  fs::create_dir_all(&prog).unwrap();
+  fs::write(prog.join("main.pithy"), MAIN).unwrap();
+  assert_eq!(build(&prog, &[]), ["hello", "main.pithy"]);
+  fs::remove_dir_all(&dir).unwrap();
+}

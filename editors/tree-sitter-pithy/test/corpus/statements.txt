@@ -1,0 +1,231 @@
+================================================================================
+Newlines end statements
+================================================================================
+
+fn f() {
+  let a = b +
+    c
+  d(e,
+    f)
+  g
+  -h
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (let_declaration
+        (identifier)
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (expression_statement
+        (call_expression
+          (identifier)
+          (arguments
+            (argument
+              (identifier))
+            (argument
+              (identifier)))))
+      (expression_statement
+        (identifier))
+      (expression_statement
+        (unary_expression
+          (identifier))))))
+
+================================================================================
+Else on the next line
+================================================================================
+
+fn f() {
+  if a {
+  }
+  else if b {
+  } else {}
+  c()
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (if_expression
+          (identifier)
+          (block)
+          (else_clause
+            (if_expression
+              (identifier)
+              (block)
+              (else_clause
+                (block))))))
+      (expression_statement
+        (call_expression
+          (identifier)
+          (arguments))))))
+
+================================================================================
+Blocks after a condition
+================================================================================
+
+fn f() {
+  if p == Point { x: 1 } {}
+  while running {}
+  for x of items {}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (if_expression
+          (binary_expression
+            (identifier)
+            (struct_expression
+              (type_identifier)
+              (field_initializer_list
+                (field_initializer
+                  (field_identifier)
+                  (integer_literal)))))
+          (block)))
+      (while_statement
+        (identifier)
+        (block))
+      (for_statement
+        (identifier)
+        (identifier)
+        (block)))))
+
+================================================================================
+Loops
+================================================================================
+
+fn f() {
+  for i of 0..n {}
+  for key, mut value of map {}
+  for mut item of list { break }
+  while true { continue }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (for_statement
+        (identifier)
+        (range_expression
+          (integer_literal)
+          (identifier))
+        (block))
+      (for_statement
+        (identifier)
+        (mutable_specifier)
+        (identifier)
+        (identifier)
+        (block))
+      (for_statement
+        (mutable_specifier)
+        (identifier)
+        (identifier)
+        (block
+          (break_statement)))
+      (while_statement
+        (boolean_literal)
+        (block
+          (continue_statement))))))
+
+================================================================================
+Match
+================================================================================
+
+fn f() {
+  match mut shape {
+    Shape.Circle(r)
+      | Shape.Dot => r * r
+    1 | -2 => {}
+    c if c > 0 => total += 1
+    _ => return
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (match_expression
+          (mutable_specifier)
+          (identifier)
+          (match_block
+            (match_arm
+              (or_pattern
+                (variant_pattern
+                  (identifier)
+                  (identifier)
+                  (identifier))
+                (variant_pattern
+                  (identifier)
+                  (identifier)))
+              (binary_expression
+                (identifier)
+                (identifier)))
+            (match_arm
+              (or_pattern
+                (integer_literal)
+                (negative_literal
+                  (integer_literal)))
+              (block))
+            (match_arm
+              (identifier)
+              (binary_expression
+                (identifier)
+                (integer_literal))
+              (assignment
+                (identifier)
+                (integer_literal)))
+            (match_arm
+              (identifier)
+              (return_statement))))))))
+
+================================================================================
+Let else
+================================================================================
+
+fn f() {
+  let Option.Some(v) = find() else { return }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (let_else_declaration
+        (variant_pattern
+          (identifier)
+          (identifier)
+          (identifier))
+        (call_expression
+          (identifier)
+          (arguments))
+        (block
+          (return_statement))))))

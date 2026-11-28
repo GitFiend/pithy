@@ -4,7 +4,7 @@ Pithy is a small systems language that compiles to C. Every type is a value, par
 
 This is the guide to the language; `pithy doc quick` is a short reference to it. `pithy doc language` prints it, followed by a tour of the language in one program. The declarations of the standard library are printed by `pithy doc prelude`, `pithy doc vec` and so on; `pithy doc` lists them. Where they differ from this guide, they are right.
 
-`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, `pithy test` runs [tests](#tests), and `pithy fmt` formats source files in place; `pithy --help` lists the options.
+`pithy run <file | dir>` compiles and runs a program, `pithy build` writes an executable, `pithy test` runs [tests](#tests), and `pithy fmt` formats source files in place. Given no file or directory, each works on the current directory. `pithy --help` lists the options.
 
 ## Declarations
 
@@ -790,7 +790,7 @@ FAIL  origin_is_inside
 
 - **A test is a function marked `@test`** that takes nothing and returns nothing. It passes if it returns, and fails if it traps.
 - **Tests go in files whose names end in `_test.pithy`.** Such a file is part of its directory's package, so its tests can call the package's private functions, but only `pithy test` compiles it: `build`, `run` and the packages that import it leave it out. `@test` anywhere else is an error.
-- **`pithy test <dir>`** runs the tests of the package in the directory and of every package below it, leaving out hidden directories. A package's `main`, if it has one, does not run. `pithy test <file>` runs the tests of one file. A word after the path, as in `pithy test game length`, runs only the tests whose names contain it.
+- **`pithy test <dir>`** runs the tests of the package in the directory and of every package below it, leaving out hidden directories. A package's `main`, if it has one, does not run. `pithy test <file>` runs the tests of one file. `--filter`, as in `pithy test game --filter length`, runs only the tests whose names contain the word.
 - **Each test runs in a process of its own,** so one that traps fails alone and leaves nothing behind for the next: each starts with every global at its first value. What a test prints is shown only if it fails.
 - `pithy test` exits with 1 if any test fails or a package does not build.
 - **`assert(cond)`** traps with `assertion failed` unless the condition holds. **`assert_eq(a, b)`** traps unless `a == b`, so the type needs `eq`; when the type has `str`, the trap is followed by both values, `String`s in quotes:

@@ -2,7 +2,7 @@
 
 Pithy is a small language that compiles to C. Every type is a value, parameters borrow, and changing a caller's value is marked `mut` at both ends. This page is the language in brief, for writing code straight away. `pithy doc language` is the full guide, and `pithy doc vec`, `pithy doc string`, `pithy doc os` and so on list each package's functions. The `pithy` blocks below are one program, which the compiler's tests build.
 
-`pithy run <file | dir> [-- args]` compiles and runs, `pithy build` writes an executable, `pithy test <dir>` runs `@test` functions, and `pithy fmt <file | dir>` formats files in place.
+`pithy run [file | dir] [-- args]` compiles and runs, `pithy build` writes an executable, `pithy test [dir]` runs `@test` functions, and `pithy fmt [file | dir]` formats files in place. With no file or directory, each works on the current directory.
 
 ## Where Pithy differs from what you may expect
 
@@ -403,7 +403,7 @@ shop/inventory/inventory_test.pithy
 - **Each file has its own imports.** A package imported in `main.pithy` must be imported again in any other file that uses it. Inside a package, its own names are written alone: `Inventory`, not `inventory.Inventory`.
 - `pub` makes a declaration visible to other packages. A struct's fields are each `pub` on their own: `pub struct Sale { pub units: i64, price: i64 }` shows `units` and hides `price`.
 - A `*_test.pithy` file is part of its directory's package, so it needs no import of it and can call private functions.
-- `pithy run shop` runs the program. `pithy build .` inside `shop` writes the executable `./shop`, named after the directory; `-o path` names it, and is needed when a subdirectory already has that name. A directory with no `main` is a library package: it is built only as part of a program that imports it.
-- `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
+- `pithy run shop` runs the program. `pithy build` inside `shop` writes the executable `./shop`, named by the module in `pithy.mod`, whatever the directory is called; a package below the root is named by the last part of its import path, and a directory outside a project by its own name. `-o path` names it, and is needed when a subdirectory already has that name. A directory with no `main` is a library package: it is built only as part of a program that imports it.
+- `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it, and `--filter word` only those whose names contain `word`. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
 - `pithy fmt shop` formats every `.pithy` file below `shop`, so give sample inputs for a program you write another extension.
 - The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` methods need no import.

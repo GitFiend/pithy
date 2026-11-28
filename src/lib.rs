@@ -391,6 +391,30 @@ fn load_one(input: &Path) -> Result<Package, String> {
   Package::read(import_path(&root, input), input, false)
 }
 
+/// The name of the program in `input`, which `build` names the executable
+/// and traps with no line give. A directory in a project is named by the
+/// last part of its package's import path, so the project's root is named
+/// by `pithy.mod`'s module; another directory by its own name. A file is
+/// named as it was given.
+pub fn program_name(input: &Path) -> String {
+  if !input.is_dir() {
+    return input.to_string_lossy().into_owned();
+  }
+  // A `pithy.mod` that cannot be read failed `load` before this.
+  let root = find_module(input).ok().flatten();
+  let path = import_path(&root, input);
+  if let Some(last) = path.rsplit('/').next().filter(|l| !l.is_empty()) {
+    return last.to_string();
+  }
+  // `.` and `..` name no directory until resolved.
+  let full = input.canonicalize().unwrap_or_else(|_| input.to_path_buf());
+  full
+    .file_name()
+    .unwrap_or(input.as_os_str())
+    .to_string_lossy()
+    .into_owned()
+}
+
 /// The directory of a program given as a file or a directory.
 fn dir_of(input: &Path) -> PathBuf {
   if input.is_dir() {
@@ -436,11 +460,13 @@ fn find_module(dir: &Path) -> Result<Option<(PathBuf, String)>, String> {
 }
 
 /// A path as messages show it: from the current directory when it is
-/// inside it, and in full otherwise.
-fn shown(path: &Path) -> String {
+/// inside it, and in full otherwise. The current directory itself, which
+/// the commands take when given no path, is named in words.
+pub fn shown(path: &Path) -> String {
   let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
   let cwd = std::env::current_dir().and_then(|d| d.canonicalize());
   match cwd.as_ref().map(|cwd| full.strip_prefix(cwd)) {
+    Ok(Ok(rel)) if rel.as_os_str().is_empty() => "the current directory".to_string(),
     Ok(Ok(rel)) => rel.to_string_lossy().into_owned(),
     _ => full.to_string_lossy().into_owned(),
   }
@@ -541,7 +567,7 @@ fn read_dir_or_file(input: &Path, tests: bool) -> Result<Vec<Source>, String> {
     .filter(|p| tests || !is_test_file(p))
     .collect();
   if paths.is_empty() {
-    return Err(format!("{} has no .pithy files", input.display()));
+    return Err(format!("{} has no .pithy files", shown(input)));
   }
   paths.sort();
   paths.iter().map(|p| read(p)).collect()

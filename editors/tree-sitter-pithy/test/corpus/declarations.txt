@@ -1,0 +1,226 @@
+================================================================================
+Imports and link
+================================================================================
+
+import "math"
+import "game/geom" as g { Point, distance as dist }
+link "raylib"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration
+    (string_literal
+      (string_content)))
+  (import_declaration
+    (string_literal
+      (string_content))
+    (identifier)
+    (import_name
+      (identifier))
+    (import_name
+      (identifier)
+      (identifier)))
+  (link_declaration
+    (string_literal
+      (string_content))))
+
+================================================================================
+Struct with attributes
+================================================================================
+
+@packed
+pub struct Header[T] {
+  @align(8) pub id: u64
+  data: [u8; 16], next: Option[T]
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    (attribute
+      (identifier))
+    (visibility_modifier)
+    (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (field_declaration_list
+      (field_declaration
+        (attribute
+          (identifier)
+          (integer_literal))
+        (visibility_modifier)
+        (field_identifier)
+        (type_identifier))
+      (field_declaration
+        (field_identifier)
+        (array_type
+          (type_identifier)
+          (integer_literal)))
+      (field_declaration
+        (field_identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))))))
+
+================================================================================
+Enum with space-separated variants
+================================================================================
+
+enum Stock { Low Out Count(i64, String) }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    (type_identifier)
+    (enum_variant_list
+      (enum_variant
+        (identifier))
+      (enum_variant
+        (identifier))
+      (enum_variant
+        (identifier)
+        (type_identifier)
+        (type_identifier)))))
+
+================================================================================
+Generic function with bounds
+================================================================================
+
+pub fn max[T: Eq + cmp.Ord](a: T, mut b: T): T {
+  return a
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (visibility_modifier)
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (trait_bounds
+          (type_identifier)
+          (scoped_type_identifier
+            (identifier)
+            (type_identifier)))))
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (mutable_specifier)
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (return_statement
+        (identifier)))))
+
+================================================================================
+Extern declarations
+================================================================================
+
+@name("SDL_Init") unsafe extern fn init(flags: u32): i32
+extern type Window
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (extern_function_declaration
+    (attribute
+      (identifier)
+      (string_literal
+        (string_content)))
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier))
+  (extern_type_declaration
+    (type_identifier)))
+
+================================================================================
+Trait and check
+================================================================================
+
+trait Show {
+  fn show(x: Self): String
+}
+check Point: Show + Eq
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (trait_declaration
+    (type_identifier)
+    (trait_body
+      (trait_function
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier))))
+  (check_declaration
+    (type_identifier)
+    (trait_bounds
+      (type_identifier)
+      (type_identifier))))
+
+================================================================================
+Globals and constants
+================================================================================
+
+var count: i64 = 0
+pub const LIMIT: i64 = 1 << 10
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (global_declaration
+    (identifier)
+    (type_identifier)
+    (integer_literal))
+  (const_declaration
+    (visibility_modifier)
+    (identifier)
+    (type_identifier)
+    (binary_expression
+      (integer_literal)
+      (integer_literal))))
+
+================================================================================
+Function types
+================================================================================
+
+fn compose(f: escaping fn(i64): i64, g: fn(mut Vec[i64])): fn(): () {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (function_type
+          (type_identifier)
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (function_type
+          (mutable_specifier)
+          (generic_type
+            (type_identifier)
+            (type_arguments
+              (type_identifier))))))
+    (function_type
+      (unit_type))
+    (block)))

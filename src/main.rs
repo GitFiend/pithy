@@ -6,9 +6,10 @@ use std::{env, fs};
 use pithy::{cc, log};
 
 const USAGE: &str =
-  "usage: pithy <command> <file.pithy | dir> [C inputs] [options] [-- program arguments]
+  "usage: pithy <command> [file.pithy | dir] [C inputs] [options] [-- program arguments]
 
 A directory is one program: every .pithy file in it, compiled together.
+With no file or directory, a command works on the current directory.
 The .c files of the program's packages are compiled and linked with it,
 and so are the C libraries their `link \"name\"` lines name.
 
@@ -16,8 +17,7 @@ commands:
   build     compile to an executable
   run       compile, then run the program
   test      run the tests of a package, or of every package in a directory
-            and below it: the `@test` functions in its `*_test.pithy` files.
-            A word after the path runs only the tests whose names contain it.
+            and below it: the `@test` functions in its `*_test.pithy` files
   emit-c    print the generated C
   fmt       format a file, or every .pithy file in a directory and below it
   doc       print documentation: `pithy doc` says of what
@@ -30,6 +30,7 @@ options:
   -l<name>      link the C library `name`, as `-lm`
   -L<dir>       look for libraries in `dir`
   --check       for `fmt`: change nothing, and list the files that would change
+  --filter <w>  for `test`: run only the tests whose names contain `w`
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
   -- <args>     for `run`: pass the rest of the arguments to the program
 
@@ -73,6 +74,7 @@ fn run() -> Result<u8, String> {
       "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
       "--sanitize" => sanitize = true,
       "--check" => check = true,
+      "--filter" => filter = Some(args.next().ok_or("`--filter` needs a word")?),
       "-l" | "-L" => {
         let value = args.next().ok_or(format!("`{arg}` needs a value"))?;
         link.push(format!("{arg}{value}"));
@@ -81,14 +83,18 @@ fn run() -> Result<u8, String> {
       "-h" | "--help" => return Err(USAGE.to_string()),
       _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`\n\n{USAGE}")),
       _ if command.is_none() => command = Some(arg),
-      _ if input.is_none() => input = Some(PathBuf::from(arg)),
+      // Before the program, which is otherwise the first path: in `pithy
+      // run glue.c`, the program is the current directory.
       _ if is_c_input(&arg) => link.push(arg),
-      _ if command.as_deref() == Some("test") && filter.is_none() => filter = Some(arg),
+      _ if input.is_none() => input = Some(PathBuf::from(arg)),
       _ => return Err(format!("unexpected argument `{arg}`\n\n{USAGE}")),
     }
   }
   if check && command.as_deref() != Some("fmt") {
     return Err(format!("only `fmt` takes `--check`\n\n{USAGE}"));
+  }
+  if filter.is_some() && command.as_deref() != Some("test") {
+    return Err(format!("only `test` takes `--filter`\n\n{USAGE}"));
   }
   if command.as_deref() == Some("doc") {
     if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
@@ -101,9 +107,10 @@ fn run() -> Result<u8, String> {
     let _ = std::io::stdout().write_all(text.as_bytes());
     return Ok(0);
   }
-  let (Some(command), Some(input)) = (command, input) else {
+  let Some(command) = command else {
     return Err(USAGE.to_string());
   };
+  let input = input.unwrap_or_else(|| PathBuf::from("."));
   if command == "fmt" {
     if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
       return Err(format!(
@@ -126,7 +133,7 @@ fn run() -> Result<u8, String> {
   if command == "test" {
     if output.is_some() || !program_args.is_empty() {
       return Err(format!(
-        "`test` takes a path, a filter, C inputs and `--sanitize`\n\n{USAGE}"
+        "`test` takes a path, C inputs, `--filter` and `--sanitize`\n\n{USAGE}"
       ));
     }
     return test(&input, filter.as_deref(), &link, sanitize);
@@ -136,7 +143,8 @@ fn run() -> Result<u8, String> {
   let packages = pithy::load(&input)?;
   log::packages(&packages);
   log::stage("compile");
-  let c_source = pithy::compile(&input.to_string_lossy(), &packages).inspect_err(log::failure)?;
+  let c_source =
+    pithy::compile(&pithy::program_name(&input), &packages).inspect_err(log::failure)?;
   // The `.c` files of the program's packages come before the C inputs
   // given on the command line.
   let package_c = packages
@@ -162,13 +170,9 @@ fn run() -> Result<u8, String> {
       Ok(0)
     }
     "build" => {
-      // A directory builds into the current one, named after it.
+      // A directory builds into the current one, named after its package.
       let exe = output.unwrap_or_else(|| match input.is_dir() {
-        true => {
-          // `.` and `..` name no directory until resolved.
-          let full = input.canonicalize().unwrap_or_else(|_| input.clone());
-          PathBuf::from(full.file_name().unwrap_or(input.as_os_str()))
-        }
+        true => PathBuf::from(pithy::program_name(&input)),
         false => input.with_extension(""),
       });
       if exe.is_dir() {
@@ -215,7 +219,7 @@ fn test(input: &Path, filter: Option<&str>, link: &[String], sanitize: bool) -> 
     return Err(format!(
       "there are no test files, named `*{}`, in {} or below it",
       pithy::TEST_SUFFIX,
-      input.display()
+      pithy::shown(input)
     ));
   }
   let mut ok = true;
