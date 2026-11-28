@@ -132,21 +132,28 @@ pub struct Options {
 /// Why a program did not compile.
 #[derive(Debug)]
 pub struct Failure {
-  /// The diagnostics, rendered for a person to read.
-  pub text: String,
+  /// Each diagnostic, rendered for a person to read.
+  pub messages: Vec<String>,
   /// The same diagnostics, for the diagnostics log.
   pub records: Vec<diag::Record>,
 }
 
+impl Failure {
+  /// All the diagnostics, rendered.
+  pub fn text(&self) -> String {
+    self.messages.concat()
+  }
+}
+
 impl std::fmt::Display for Failure {
   fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-    f.write_str(&self.text)
+    f.write_str(&self.text())
   }
 }
 
 impl From<Failure> for String {
   fn from(failure: Failure) -> String {
-    failure.text
+    failure.text()
   }
 }
 
@@ -167,9 +174,51 @@ pub const TEST_SUFFIX: &str = "_test.pithy";
 /// names the program in a trap that has no line. On failure, returns the
 /// rendered diagnostics.
 pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<CProgram, Failure> {
+  let (mut program_ir, sm) = analyse(packages, options)?;
+  own::insert(&mut program_ir);
+  let names: Vec<&str> = sm.names().collect();
+  let std_c: Vec<(String, &str)> = STD
+    .iter()
+    .filter_map(|p| Some((format!("pithy_{}_", p.path), p.c?)))
+    .collect();
+  let fn_locs: Vec<u32> = program_ir
+    .funcs
+    .iter()
+    .map(|f| sm.loc(f.span.start))
+    .collect();
+  // A debugger finds a file by the path `#line` gives, from wherever it is.
+  let line_files: Option<Vec<String>> = options.debug.then(|| {
+    names
+      .iter()
+      .map(|name| match fs::canonicalize(name) {
+        Ok(path) if !name.starts_with('<') => path.to_string_lossy().into_owned(),
+        _ => name.to_string(),
+      })
+      .collect()
+  });
+  let sources = cgen::Sources {
+    names: &names,
+    fn_locs: &fn_locs,
+    line_files: line_files.as_deref(),
+  };
+  Ok(cgen::emit(&program_ir, program, &sources, &std_c))
+}
+
+/// Checks a program as `compile` does, without making C: it finds every
+/// error `compile` would, sooner.
+pub fn check(packages: &[Package], options: Options) -> Result<(), Failure> {
+  analyse(packages, options).map(|_| ())
+}
+
+/// The front of `compile`: parses and checks the program, and makes a copy
+/// of each generic function for each set of types it is used with.
+fn analyse(
+  packages: &[Package],
+  options: Options,
+) -> Result<(ir::Program, diag::SourceMap), Failure> {
   let mut sm = diag::SourceMap::new();
   let render = |sm: &diag::SourceMap, diags: Vec<diag::Diag>| Failure {
-    text: diags.iter().map(|d| sm.render(d)).collect(),
+    messages: diags.iter().map(|d| sm.render(d)).collect(),
     records: diags.iter().map(|d| sm.record(d)).collect(),
   };
   // The prelude is package 0, the given packages follow it, and the
@@ -301,34 +350,8 @@ pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<
   }
 
   let program_ir = sema::check(&program_module, &sm, &pkgs).map_err(|d| render(&sm, d))?;
-  let mut program_ir = mono::monomorphize(program_ir).map_err(|d| render(&sm, vec![d]))?;
-  own::insert(&mut program_ir);
-  let names: Vec<&str> = sm.names().collect();
-  let std_c: Vec<(String, &str)> = STD
-    .iter()
-    .filter_map(|p| Some((format!("pithy_{}_", p.path), p.c?)))
-    .collect();
-  let fn_locs: Vec<u32> = program_ir
-    .funcs
-    .iter()
-    .map(|f| sm.loc(f.span.start))
-    .collect();
-  // A debugger finds a file by the path `#line` gives, from wherever it is.
-  let line_files: Option<Vec<String>> = options.debug.then(|| {
-    names
-      .iter()
-      .map(|name| match fs::canonicalize(name) {
-        Ok(path) if !name.starts_with('<') => path.to_string_lossy().into_owned(),
-        _ => name.to_string(),
-      })
-      .collect()
-  });
-  let sources = cgen::Sources {
-    names: &names,
-    fn_locs: &fn_locs,
-    line_files: line_files.as_deref(),
-  };
-  Ok(cgen::emit(&program_ir, program, &sources, &std_c))
+  let program_ir = mono::monomorphize(program_ir).map_err(|d| render(&sm, vec![d]))?;
+  Ok((program_ir, sm))
 }
 
 /// The file that marks the root of a project and names its module.

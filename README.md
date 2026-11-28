@@ -65,6 +65,15 @@ pithy build game -o bin/game
 
 With no file or directory, every command works on the current directory, so inside `game` these are `pithy run` and `pithy build`.
 
+Find the errors in a package, or in every package in a directory and below it, without building anything. It checks the packages' test files too, and a library package needs no `main`. It is the quickest way to know whether a change compiles:
+
+```sh
+pithy check game
+pithy check              # the current directory: the whole project from its root
+```
+
+An error in a package that several others import is shown once. `check` exits with code 1 if it finds any errors and prints nothing if it finds none. It catches every error of the Pithy compiler; only C code a package brings with it, in its `.c` files, is not compiled.
+
 Print the generated C without compiling it:
 
 ```sh
@@ -127,7 +136,7 @@ pithy test game/geom --filter length
 | `-l<name>`, `-L<dir>` | `build`, `run`, `test` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
 | `-- <args>` | `run` | Passes the rest of the arguments to the program. |
 
-A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the standard library is a file such as `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1. `pithy run` exits with the program's status, and `pithy test` with 1 if any test fails or a package does not build.
+A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101. The file is the one the trap happens in, which for the standard library is a file such as `<std>/os.pithy`. In code the compiler wrote, such as a derived `eq`, there is no line, and the message is `trap: <reason> in <program>`. A compile error exits with code 1, as does `pithy check` when it finds one. `pithy run` exits with the program's status, and `pithy test` with 1 if any test fails or a package does not build.
 
 ## The language
 
@@ -206,7 +215,7 @@ A directory case with a `pithy.mod` is a project, and its subdirectories are its
 
 A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
-`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, and `tests/build_cmd.rs` covers what `pithy build` makes in each mode and what it names it.
+`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, `tests/check_cmd.rs` covers `pithy check`, and `tests/build_cmd.rs` covers what `pithy build` makes in each mode and what it names it.
 
 ## Diagnostics log
 

@@ -104,7 +104,7 @@ fn run_case(path: &Path) -> Result<(), String> {
     Ok(_) if !errors.is_empty() => return Err("compiled, but errors were expected".to_string()),
     Ok(c) => c,
     Err(failure) => {
-      let diags = failure.text;
+      let diags = failure.text();
       if errors.is_empty() {
         return Err(format!("unexpected compile errors:\n{diags}"));
       }

@@ -116,7 +116,7 @@ pub fn packages(packages: &[Package]) {
 pub fn failure(failure: &Failure) {
   with(|e| {
     e.diags.extend(failure.records.iter().cloned());
-    e.failures.push(failure.text.clone());
+    e.failures.push(failure.text());
   });
 }
 

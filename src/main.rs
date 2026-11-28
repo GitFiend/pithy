@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -18,6 +19,8 @@ commands:
   run       compile, then run the program
   test      run the tests of a package, or of every package in a directory
             and below it: the `@test` functions in its `*_test.pithy` files
+  check     find the errors in a package and its test files, without
+            building it; in a directory, every package in it and below it
   emit-c    print the generated C
   fmt       format a file, or every .pithy file in a directory and below it
   doc       print documentation: `pithy doc` says of what
@@ -63,7 +66,7 @@ fn run() -> Result<u8, String> {
   let mut output = None;
   let mut sanitize = false;
   let mut release = false;
-  let mut check = false;
+  let mut fmt_check = false;
   // Passed on to the C compiler after the generated C, in order.
   let mut link: Vec<String> = Vec::new();
   let mut program_args: Vec<String> = Vec::new();
@@ -78,7 +81,7 @@ fn run() -> Result<u8, String> {
       "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
       "--sanitize" => sanitize = true,
       "--release" => release = true,
-      "--check" => check = true,
+      "--check" => fmt_check = true,
       "--filter" => filter = Some(args.next().ok_or("`--filter` needs a word")?),
       "-l" | "-L" => {
         let value = args.next().ok_or(format!("`{arg}` needs a value"))?;
@@ -95,7 +98,7 @@ fn run() -> Result<u8, String> {
       _ => return Err(format!("unexpected argument `{arg}`\n\n{USAGE}")),
     }
   }
-  if check && command.as_deref() != Some("fmt") {
+  if fmt_check && command.as_deref() != Some("fmt") {
     return Err(format!("only `fmt` takes `--check`\n\n{USAGE}"));
   }
   if filter.is_some() && command.as_deref() != Some("test") {
@@ -131,8 +134,8 @@ fn run() -> Result<u8, String> {
         "`fmt` takes one file or directory, and `--check`\n\n{USAGE}"
       ));
     }
-    let report = pithy::fmt::fmt(&input, check)?;
-    if check {
+    let report = pithy::fmt::fmt(&input, fmt_check)?;
+    if fmt_check {
       for name in &report.changed {
         println!("{name}");
       }
@@ -140,8 +143,15 @@ fn run() -> Result<u8, String> {
     for msg in &report.errors {
       eprintln!("{}", msg.trim_end());
     }
-    let ok = report.errors.is_empty() && !(check && !report.changed.is_empty());
+    let ok = report.errors.is_empty() && !(fmt_check && !report.changed.is_empty());
     return Ok(u8::from(!ok));
+  }
+
+  if command == "check" {
+    if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
+      return Err(format!("`check` takes one file or directory\n\n{USAGE}"));
+    }
+    return check(&input);
   }
 
   if command == "test" {
@@ -236,7 +246,7 @@ fn test(
 ) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
-    test_dirs(input, &mut dirs)?;
+    package_dirs(input, &pithy::is_test_file, &mut dirs)?;
   } else {
     dirs.push(input.to_path_buf());
   }
@@ -317,13 +327,77 @@ fn test_package(
   Ok(status.success())
 }
 
-/// The directories at and below `dir` that hold test files, in name order,
-/// leaving out hidden directories and symbolic links.
-fn test_dirs(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+/// `pithy check`: checks each package at and below `input`, with its test
+/// files, as `build` and `test` would but without compiling C, and fails
+/// if any has an error. An error in a package that several import is shown
+/// once.
+fn check(input: &Path) -> Result<u8, String> {
+  let mut dirs = Vec::new();
+  if input.is_dir() {
+    package_dirs(
+      input,
+      &|p| p.extension().is_some_and(|e| e == "pithy"),
+      &mut dirs,
+    )?;
+  } else {
+    dirs.push(input.to_path_buf());
+  }
+  if dirs.is_empty() {
+    return Err(format!(
+      "there are no .pithy files in {} or below it",
+      pithy::shown(input)
+    ));
+  }
+  let mut shown = HashSet::new();
+  let mut ok = true;
+  for dir in &dirs {
+    log::stage("load");
+    let messages = match pithy::load_tests(dir) {
+      Err(msg) => {
+        log::error(&msg);
+        vec![msg]
+      }
+      Ok(packages) => {
+        log::packages(&packages);
+        log::stage("check");
+        // In test mode, so that a library package needs no `main`.
+        let options = pithy::Options {
+          tests: true,
+          debug: false,
+        };
+        match pithy::check(&packages, options) {
+          Ok(()) => continue,
+          Err(failure) => {
+            log::failure(&failure);
+            failure.messages
+          }
+        }
+      }
+    };
+    ok = false;
+    for msg in messages {
+      if shown.insert(msg.clone()) {
+        eprint!("{msg}");
+        if !msg.ends_with('\n') {
+          eprintln!();
+        }
+      }
+    }
+  }
+  Ok(u8::from(!ok))
+}
+
+/// The directories at and below `dir` that hold a file `wanted` picks, in
+/// name order, leaving out hidden directories and symbolic links.
+fn package_dirs(
+  dir: &Path,
+  wanted: &dyn Fn(&Path) -> bool,
+  out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
   let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
   let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
   paths.sort();
-  if paths.iter().any(|p| p.is_file() && pithy::is_test_file(p)) {
+  if paths.iter().any(|p| p.is_file() && wanted(p)) {
     out.push(dir.to_path_buf());
   }
   for path in paths {
@@ -333,7 +407,7 @@ fn test_dirs(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
       .is_some_and(|n| n.starts_with('.'));
     let link = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
     if path.is_dir() && !hidden && !link {
-      test_dirs(&path, out)?;
+      package_dirs(&path, wanted, out)?;
     }
   }
   Ok(())
