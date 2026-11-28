@@ -765,7 +765,7 @@ Each function in `math` takes and returns an `f64`, or an `f32` when its first a
 - `Result[T, E]` is the prelude's: an enum with the variants `Ok(T)` and `Err(E)`. `os.Error` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
 - An argument, an environment variable or a line of input that is not UTF-8 traps with `invalid UTF-8`, and so does a path or name containing a zero byte, with `zero byte in C string`. A program that needs raw bytes calls C itself.
 - A program may declare these names for itself, since they are in their packages. The packages' C bindings are private to them.
-- A package of the standard library that has a C side, `os.c`, `time.c` or `math.c`, has it included in the generated C when a program reaches one of its functions.
+- A package of the standard library that has a C side, `os.c`, `time.c` or `math.c`, has it compiled with the program when the program reaches one of its functions.
 
 ## Tests
 

@@ -1,5 +1,13 @@
-//! Emits one C11 translation unit from the IR. Needs GCC or Clang for the
-//! overflow builtins.
+//! Emits C11 from the IR. Needs GCC or Clang for the overflow builtins.
+//!
+//! A program is several C files, compiled apart, in parallel, and linked:
+//! one for the functions of each of the program's source files, a main one
+//! with `main`, the standard library's functions and the state the files
+//! share, and one for the C side of the standard library. Each but the last
+//! starts with the same declarations: the runtime, the types, a prototype
+//! of every function, and the helpers. Helpers stay
+//! `static`, so each file has its own copy to inline. A change to a
+//! function changes only its file's C, so only that file is compiled again.
 //!
 //! Every user name is prefixed (`p_` functions, `P_` types, `f_` fields,
 //! `v_` variants) or suffixed with its local id, so no source name can
@@ -39,17 +47,59 @@ use crate::ir::*;
 use crate::types::*;
 
 const RUNTIME: &str = include_str!("runtime.h");
+
+/// The C of a program, as the text of the files it is compiled from.
+pub struct CProgram {
+  /// The runtime, with the program's name and the names of its files.
+  prelude: String,
+  /// The C side of the standard library's packages the program uses. With
+  /// the prelude, it is a file of its own, the one that defines the state
+  /// of the runtime. It seldom changes, so it is seldom compiled.
+  std_c: String,
+  /// The types, the prototypes and the helpers, after the prelude.
+  decls: String,
+  /// The code of each of the other files, with a name for it: `main`
+  /// first, then the functions of each source file that has any.
+  parts: Vec<(String, String)>,
+}
+
+impl CProgram {
+  /// The text of each C file.
+  pub fn files(&self) -> Vec<String> {
+    let first = format!("#define PITHY_MAIN_PART\n{}{}", self.prelude, self.std_c);
+    let rest = self
+      .parts
+      .iter()
+      .map(|(_, code)| format!("{}{}{code}", self.prelude, self.decls));
+    std::iter::once(first).chain(rest).collect()
+  }
+
+  /// The whole program as one C file, as `emit-c` prints it.
+  pub fn single(&self) -> String {
+    let mut text = format!(
+      "#define PITHY_MAIN_PART\n{}{}{}",
+      self.prelude, self.std_c, self.decls
+    );
+    for (name, code) in &self.parts {
+      write!(text, "\n// {name}\n{code}").unwrap();
+    }
+    text
+  }
+}
+
 /// `program` names the program in traps with no line, and `files` are the
-/// names of its source files, in the order the source map has them. `std_c`
-/// is the C side of each package of the standard library that has one, with
-/// the prefix of its symbols: it is included when the program reaches an
+/// names of its source files, in the order the source map has them, and
+/// `fn_files` the index in them of each function's file. `std_c` is the C
+/// side of each package of the standard library that has one, with the
+/// prefix of its symbols: it is included when the program reaches an
 /// `extern fn` bound to one of them.
 pub fn emit(
   program: &Program,
   program_name: &str,
   files: &[&str],
+  fn_files: &[usize],
   std_c: &[(String, &str)],
-) -> String {
+) -> CProgram {
   let mut g = Gen {
     p: program,
     out: String::new(),
@@ -61,19 +111,19 @@ pub fn emit(
     global_names: Vec::new(),
     used: HashSet::new(),
     boxes: HashMap::new(),
+    shared: String::new(),
     drain: String::new(),
     draining: String::new(),
   };
   let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
   let names: Vec<String> = files.iter().map(|f| quote(f)).collect();
-  writeln!(
-        g.out,
-        "#define PITHY_PROGRAM {}\n#define PITHY_LINE_BITS {}\nstatic const char *const pithy_files[] = {{{}}};\n{RUNTIME}",
-        quote(program_name),
-        crate::diag::LINE_BITS,
-        names.join(", ")
-    )
-    .unwrap();
+  let prelude = format!(
+    "#define PITHY_PROGRAM {}\n#define PITHY_LINE_BITS {}\nstatic const char *const pithy_files[] = {{{}}};\n{RUNTIME}\n",
+    quote(program_name),
+    crate::diag::LINE_BITS,
+    names.join(", ")
+  );
+  let mut std_text = String::new();
   for (prefix, c) in std_c {
     let reached = program.funcs.iter().any(|f| {
       f.extern_sym
@@ -81,7 +131,7 @@ pub fn emit(
         .is_some_and(|s| s.starts_with(prefix.as_str()))
     });
     if reached {
-      writeln!(g.out, "{c}").unwrap();
+      writeln!(std_text, "{c}").unwrap();
     }
   }
 
@@ -103,14 +153,17 @@ pub fn emit(
     g.define(&Ty::Shared(Rc::new(global.ty.clone())));
   }
   g.finish_buffers();
-  // The box of each global. It starts with the one owner that a `Shared`
-  // box has while its value exists, so no handle to it ever frees it.
+  // The box of each global, which the main file defines. It starts with
+  // the one owner that a `Shared` box has while its value exists, so no
+  // handle to it ever frees it.
+  let mut main_part = String::new();
   for global in &program.globals {
     let name = g.unique(format!("g_{}", global.name));
     let ty = &g.type_names[&Ty::Shared(Rc::new(global.ty.clone()))];
+    writeln!(g.out, "extern struct {ty}_buf {name};").unwrap();
     writeln!(
-      g.out,
-      "static struct {ty}_buf {name} = {{ .count = 1, .weak = 1 }};"
+      main_part,
+      "struct {ty}_buf {name} = {{ .count = 1, .weak = 1 }};"
     )
     .unwrap();
     g.global_names.push(name);
@@ -164,10 +217,25 @@ pub fn emit(
         .unwrap();
     g.boxes.insert(id, (name, drop));
   }
+  let decls = std::mem::take(&mut g.out);
+  // The code of each file, by the index of its source file. The standard
+  // library's functions, and those of no file, go in the main file.
+  let mut parts: Vec<(String, String)> = vec![("main".to_string(), main_part)];
+  let mut part_of_file: HashMap<usize, usize> = HashMap::new();
   for (id, f) in program.funcs.iter().enumerate() {
     if f.extern_sym.is_some() {
       continue;
     }
+    let part = match fn_files
+      .get(id)
+      .filter(|&&i| !files[i].starts_with("<std>/"))
+    {
+      Some(&file) => *part_of_file.entry(file).or_insert_with(|| {
+        parts.push((files[file].to_string(), String::new()));
+        parts.len() - 1
+      }),
+      None => 0,
+    };
     let sig = g.signature(id, f);
     writeln!(g.out, "\n{sig} {{").unwrap();
     // A closure reaches each variable it captured through its address.
@@ -184,6 +252,8 @@ pub fn emit(
     }
     g.block(f, &f.body, 1);
     g.out.push_str("}\n");
+    let code = std::mem::take(&mut g.out);
+    parts[part].1.push_str(&code);
   }
   let mut text = "\nint main(int argc, char **argv) {\n    pithy_argc = argc;\n    pithy_argv = argv;\n    pithy_stack_init();\n".to_string();
   if let Some(init) = program.init {
@@ -244,7 +314,14 @@ pub fn emit(
     "    return 0;\n}\n"
   });
   g.out.push_str(&text);
-  g.out
+  parts[0].1.push_str(&g.shared);
+  parts[0].1.push_str(&g.out);
+  CProgram {
+    prelude,
+    std_c: std_text,
+    decls,
+    parts,
+  }
 }
 
 /// The C that runs the tests of a program built for `pithy test`. Each test
@@ -348,6 +425,8 @@ struct Gen<'a> {
   /// C names of the box of each closure that can be stored and of the
   /// function that frees it.
   boxes: HashMap<FuncId, (String, String)>,
+  /// Definitions of the state the helpers share, for the main file.
+  shared: String,
   /// C names of the function that frees dead `Rc` boxes and of the flag
   /// that says it is running.
   drain: String,
@@ -874,10 +953,11 @@ impl Gen<'_> {
       self.drain = self.unique("pithy_drain".to_string());
       self.draining = self.unique("pithy_draining".to_string());
       let text = format!(
-        "\nstatic bool {};\nstatic void {}(void);\n",
+        "\nextern bool {};\nstatic void {}(void);\n",
         self.draining, self.drain
       );
       self.out.push_str(&text);
+      writeln!(self.shared, "bool {};", self.draining).unwrap();
     }
     self.out.push('\n');
     for ty in &managed {
@@ -897,6 +977,16 @@ impl Gen<'_> {
         _ => self.aggregate_helpers(ty),
       };
       self.out.push_str(&text);
+      // The list of dead boxes, which every file's helpers add to.
+      let dead = match ty {
+        Ty::Rc(_) => Some(self.helper("rc_dead", ty)),
+        Ty::Shared(_) => Some(self.helper("shared_dead", ty)),
+        _ => None,
+      };
+      if let Some(dead) = dead {
+        let def = format!("{} {dead};\n", self.type_names[ty]);
+        self.shared.push_str(&def);
+      }
     }
     if !boxes.is_empty() {
       let mut text = format!(
@@ -1037,7 +1127,7 @@ impl Gen<'_> {
     };
     format!(
       r#"
-static {n} {dead};
+extern {n} {dead};
 
 static {n} {new}({t} value) {{
     {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
@@ -1102,7 +1192,7 @@ static void {release}({n} *h) {{
     };
     format!(
       r#"
-static {n} {dead};
+extern {n} {dead};
 
 static {n} {new}({t} value) {{
     {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
@@ -1802,7 +1892,8 @@ static {n} {cstr}({n} s, int line) {{
     let name = &self.fn_names[id];
     match &f.extern_sym {
       Some(sym) => format!("extern {ret} {name}({params}) PITHY_SYM(\"{sym}\")"),
-      None => format!("static {ret} {name}({params})"),
+      // Not `static`: another of the program's C files may call it.
+      None => format!("{ret} {name}({params})"),
     }
   }
 

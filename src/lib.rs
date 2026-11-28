@@ -16,6 +16,8 @@ pub mod parser;
 pub mod sema;
 pub mod types;
 
+pub use cgen::CProgram;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -120,14 +122,14 @@ impl Package {
 /// or not. The files of a package see each other's declarations. `program`
 /// names the program in a trap that has no line. On failure, returns the
 /// rendered diagnostics.
-pub fn compile(program: &str, packages: &[Package]) -> Result<String, Failure> {
+pub fn compile(program: &str, packages: &[Package]) -> Result<CProgram, Failure> {
   compile_with(program, packages, false)
 }
 
 /// Compiles a program for `pithy test`: it runs the `@test` functions of
 /// `packages[0]`, which `load_tests` read with its test files, instead of
 /// `main`.
-pub fn compile_tests(program: &str, packages: &[Package]) -> Result<String, Failure> {
+pub fn compile_tests(program: &str, packages: &[Package]) -> Result<CProgram, Failure> {
   compile_with(program, packages, true)
 }
 
@@ -163,7 +165,7 @@ pub fn is_test_file(path: &Path) -> bool {
 /// The end of the name of a test file.
 pub const TEST_SUFFIX: &str = "_test.pithy";
 
-fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<String, Failure> {
+fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<CProgram, Failure> {
   let mut sm = diag::SourceMap::new();
   let render = |sm: &diag::SourceMap, diags: Vec<diag::Diag>| Failure {
     text: diags.iter().map(|d| sm.render(d)).collect(),
@@ -305,7 +307,12 @@ fn compile_with(program: &str, packages: &[Package], test_mode: bool) -> Result<
     .iter()
     .filter_map(|p| Some((format!("pithy_{}_", p.path), p.c?)))
     .collect();
-  Ok(cgen::emit(&program_ir, program, &names, &std_c))
+  let fn_files: Vec<usize> = program_ir
+    .funcs
+    .iter()
+    .map(|f| sm.file_index(f.span.start))
+    .collect();
+  Ok(cgen::emit(&program_ir, program, &names, &fn_files, &std_c))
 }
 
 /// The file that marks the root of a project and names its module.

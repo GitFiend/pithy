@@ -14,6 +14,15 @@
 
 _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 
+// A program is several C files that share this header and the declarations
+// after it. State the files share is defined in the one that defines
+// PITHY_MAIN_PART, which has `main`, and declared in the others.
+#ifdef PITHY_MAIN_PART
+#define PITHY_SHARED
+#else
+#define PITHY_SHARED extern
+#endif
+
 // Binds a declaration to a C symbol whatever its name in the generated code,
 // so an `extern fn` needs no header and cannot clash with one.
 #define PITHY_STR2(x) #x
@@ -24,9 +33,12 @@ _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 // one that gives the terminal back. A trap runs them once, the newest first,
 // before it prints its message.
 #define PITHY_TRAP_HOOKS 16
-static void (*pithy_trap_hooks[PITHY_TRAP_HOOKS])(void);
-static int pithy_trap_hook_count;
+PITHY_SHARED void (*pithy_trap_hooks[PITHY_TRAP_HOOKS])(void);
+PITHY_SHARED int pithy_trap_hook_count;
+// Set while the hooks run: a hook that traps itself must not run them again.
+PITHY_SHARED bool pithy_trap_hooks_running;
 
+#ifdef PITHY_MAIN_PART
 // Registers a function for traps to run. Returns 0, or -1 when there are
 // too many already. Not `static`, so that a package's `.c` file can call it.
 int pithy_on_trap(void (*hook)(void)) {
@@ -34,12 +46,11 @@ int pithy_on_trap(void (*hook)(void)) {
     pithy_trap_hooks[pithy_trap_hook_count++] = hook;
     return 0;
 }
+#endif
 
-// A hook that traps itself must not run the hooks again.
 static void pithy_run_trap_hooks(void) {
-    static bool running = false;
-    if (running) return;
-    running = true;
+    if (pithy_trap_hooks_running) return;
+    pithy_trap_hooks_running = true;
     for (int i = pithy_trap_hook_count - 1; i >= 0; i--) pithy_trap_hooks[i]();
 }
 
@@ -83,7 +94,7 @@ static _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, const ui
 // run off the end of the stack, so each function checks on entry and traps
 // first. The margin leaves room for the frames of C library calls and of the
 // trap itself. Zero until `main` sets it, which turns the check off.
-static uintptr_t pithy_stack_limit;
+PITHY_SHARED uintptr_t pithy_stack_limit;
 
 static void pithy_stack_init(void) {
     const uintptr_t margin = 256 * 1024;
@@ -115,15 +126,15 @@ static _Noreturn void pithy_out_of_memory(void) {
 }
 
 // The command line, for `os.args`.
-static int pithy_argc;
-static char **pithy_argv;
+PITHY_SHARED int pithy_argc;
+PITHY_SHARED char **pithy_argv;
 
 #define PITHY_MAX(a, b) ((a) > (b) ? (a) : (b))
 
 // What an empty `Vec` lends to C: a valid pointer, aligned for any element,
 // to no data. C functions such as `memcpy` must not be given a null pointer,
 // even with a length of zero.
-static _Alignas(4096) unsigned char pithy_empty[1];
+PITHY_SHARED _Alignas(4096) unsigned char pithy_empty[1];
 
 // Allocates or grows a buffer of a header followed by `cap` elements, at an
 // address that is a multiple of `align`. `old_bytes` is the size of the old

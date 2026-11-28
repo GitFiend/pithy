@@ -34,7 +34,7 @@ pub fn fmt(input: &Path, check: bool) -> Result<Report, String> {
   } else {
     paths.push(input.to_path_buf());
   }
-  let formatter = Formatter::new(cache_dir().as_deref())?;
+  let formatter = Formatter::new(cc::cache_dir().as_deref())?;
   let mut report = Report {
     changed: Vec::new(),
     errors: Vec::new(),
@@ -83,17 +83,6 @@ fn find(dir: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
   Ok(())
 }
 
-/// Where compiled formatters are kept, if there is such a place.
-fn cache_dir() -> Option<PathBuf> {
-  let absolute = |var| {
-    env::var_os(var)
-      .map(PathBuf::from)
-      .filter(|p| p.is_absolute())
-  };
-  let base = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?;
-  Some(base.join("pithy"))
-}
-
 /// The formatter, compiled.
 pub struct Formatter {
   exe: PathBuf,
@@ -120,7 +109,7 @@ impl Formatter {
 
     if let Some(dir) = cache.filter(|dir| fs::create_dir_all(dir).is_ok()) {
       let mut hasher = DefaultHasher::new();
-      (&c_source, env::consts::OS, env::consts::ARCH).hash(&mut hasher);
+      (c_source.single(), env::consts::OS, env::consts::ARCH).hash(&mut hasher);
       let exe = dir.join(format!("fmt-{:016x}", hasher.finish()));
       if exe.is_file() {
         return Ok(Formatter {

@@ -166,7 +166,7 @@ fn run() -> Result<u8, String> {
   };
   match command.as_str() {
     "emit-c" => {
-      print!("{c_source}");
+      print!("{}", c_source.single());
       Ok(0)
     }
     "build" => {

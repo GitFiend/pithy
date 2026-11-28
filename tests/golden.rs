@@ -137,10 +137,16 @@ fn run_case(path: &Path) -> Result<(), String> {
     }
   };
 
+  // The program's C files, compiled and linked together as `pithy build`
+  // does, so that what they share is checked too.
   let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-  let c_path = dir.join(format!("{name}.c"));
   let exe = dir.join(format!("{name}.bin"));
-  fs::write(&c_path, &c_source).map_err(|e| e.to_string())?;
+  let mut c_paths = Vec::new();
+  for (i, text) in c_source.files().iter().enumerate() {
+    let c_path = dir.join(format!("{name}.{i}.c"));
+    fs::write(&c_path, text).map_err(|e| e.to_string())?;
+    c_paths.push(c_path);
+  }
   let cc = Command::new("cc")
     .args([
       "-std=c11",
@@ -153,7 +159,7 @@ fn run_case(path: &Path) -> Result<(), String> {
     .arg("-Wno-unused-parameter")
     .arg("-o")
     .arg(&exe)
-    .arg(&c_path)
+    .args(&c_paths)
     .args(&libraries.cflags)
     .args(packages.iter().flat_map(|p| &p.c_files))
     .args(
@@ -178,7 +184,7 @@ fn run_case(path: &Path) -> Result<(), String> {
   if !cc.status.success() {
     return Err(format!(
       "cc failed on {}:\n{}",
-      c_path.display(),
+      c_paths[0].display(),
       String::from_utf8_lossy(&cc.stderr)
     ));
   }

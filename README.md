@@ -71,6 +71,8 @@ Print the generated C without compiling it:
 pithy emit-c examples/tour.pithy
 ```
 
+A program is compiled to several C files, one for each source file and a few for the rest, which the C compiler compiles in parallel. Each compiled file is kept in `$XDG_CACHE_HOME/pithy/obj`, or `~/.cache/pithy/obj`, under a hash of its C, so the next build compiles only the files that changed. A file no build has used for 14 days is removed. `emit-c` prints them as one file.
+
 Format a file, or every `.pithy` file in a directory and below it:
 
 ```sh
@@ -192,7 +194,7 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | `src/sema/` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. `mod.rs` collects the declarations and runs the passes; `decls.rs`, `traits.rs` and `consts.rs` handle types, traits and constants; `fncx.rs` holds the state of the function being checked, and `stmt.rs`, `expr.rs`, `call.rs`, `closure.rs` and `place.rs` check and lower its body. `pattern.rs` checks patterns, lowers their tests and bindings, and checks that the arms of a `match` cover every value. |
 | `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. Writes the derived `eq` and `hash`. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
-| `src/cgen.rs` | IR to C. The runtime support is `src/runtime.h`. |
+| `src/cgen.rs` | IR to C: a C file for each source file, sharing one set of declarations. The runtime support is `src/runtime.h`. |
 | `src/std/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
 | `src/std/os`, `src/std/time`, `src/std/math`, `src/std/c` | The standard library's packages: the command line, files, and standard input and output; clocks; floating-point functions; and the functions for pointers. Each `.c` file is its package's C side. |
 | `src/std/vec`, `src/std/string`, `src/std/map` | The functions of `Vec`, `String` and `Map`, which method calls find through the type. |
@@ -200,7 +202,7 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | `src/log.rs` | The diagnostics log that `PITHY_DIAG_LOG` turns on. `build.rs` gives it the compiler's version. |
 | `src/lib.rs` | Finding a program's packages from `pithy.mod`, and the steps from source to C. |
 | `src/link.rs` | Finding the C libraries that `link` lines name, with `pkg-config` or the C compiler. |
-| `src/cc.rs` | Running the C compiler on the generated C. |
+| `src/cc.rs` | Running the C compiler on the generated C files in parallel, and the cache of compiled ones. |
 | `src/fmt.rs` | `pithy fmt`: finding the files, compiling and running the formatter, and checking its output. |
 | `src/fmt/fmt.pithy` | The formatter. Its tokens must match those of `src/lexer.rs`. |
 | `src/doc.rs` | `pithy doc`: declarations and their comments, from a package's source. |
