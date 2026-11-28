@@ -1,0 +1,12 @@
+[package]
+name = "pithy-lsp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pithy = { path = ".." }
+lsp-server = "0.7"
+lsp-types = "0.95"
+serde_json = "1"
+serde = "1"
+crossbeam-channel = "0.5"

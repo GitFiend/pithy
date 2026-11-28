@@ -23,6 +23,7 @@ mod consts;
 mod decls;
 mod expr;
 mod fncx;
+mod names;
 mod pattern;
 mod place;
 mod stmt;
@@ -32,6 +33,8 @@ use closure::*;
 use consts::*;
 use decls::*;
 use fncx::*;
+use names::*;
+pub use names::{NameKind, NameUse};
 use pattern::*;
 use place::*;
 use stmt::*;
@@ -213,6 +216,8 @@ struct Globals<'a> {
   ptr_builtins: HashSet<ir::FuncId>,
   /// The `extern fn`s, whose `ptr` and `cstr` parameters take lends.
   extern_fns: HashSet<ir::FuncId>,
+  /// Where declarations are, and the names that refer to them, for tools.
+  defs: Defs,
 }
 
 impl Globals<'_> {
@@ -362,6 +367,7 @@ impl Globals<'_> {
     {
       self.private(span, name, pkg);
     }
+    self.note_key(span, &key);
     map.get(&key).copied()
   }
 
@@ -515,11 +521,26 @@ enum ConstState {
   Done(Option<ConstValue>),
 }
 
-pub fn check<'a>(
+pub fn check(module: &Module, sm: &SourceMap, pkgs: &Packages) -> Result<ir::Program, Vec<Diag>> {
+  check_with(module, sm, pkgs, false).0
+}
+
+/// Checks a program as `check` does, and also gives what each name written
+/// in it refers to, whether or not it has errors.
+pub fn check_names(
+  module: &Module,
+  sm: &SourceMap,
+  pkgs: &Packages,
+) -> (Result<ir::Program, Vec<Diag>>, Vec<NameUse>) {
+  check_with(module, sm, pkgs, true)
+}
+
+fn check_with<'a>(
   module: &'a Module,
   sm: &'a SourceMap,
   pkgs: &'a Packages,
-) -> Result<ir::Program, Vec<Diag>> {
+  names: bool,
+) -> (Result<ir::Program, Vec<Diag>>, Vec<NameUse>) {
   let mut diags = Vec::new();
   let mut g = Globals {
     sm,
@@ -551,6 +572,10 @@ pub fn check<'a>(
     sized_ptr_fns: HashSet::new(),
     ptr_builtins: HashSet::new(),
     extern_fns: HashSet::new(),
+    defs: Defs {
+      uses: names.then(|| RefCell::new(Vec::new())),
+      ..Defs::default()
+    },
   };
   g.tt.vec_pkg = g.std_pkg("vec");
   g.tt.string_pkg = g.std_pkg("string");
@@ -570,6 +595,10 @@ pub fn check<'a>(
     if d.is_pub {
       g.pub_keys.insert(key.clone());
     }
+    g.defs
+      .keyed
+      .insert(key.clone(), (d.name.span, NameKind::Const));
+    g.note_def(&d.name, NameKind::Const, None);
     g.const_ids.insert(key, g.const_decls.len());
     g.const_decls.push(d);
     g.consts.borrow_mut().push(ConstState::Todo);
@@ -592,6 +621,10 @@ pub fn check<'a>(
           if *is_pub {
             g.pub_keys.insert(key.clone());
           }
+          g.defs
+            .keyed
+            .insert(key.clone(), (name.span, NameKind::Type));
+          g.note_def(name, NameKind::Type, None);
           g.types.insert(key, TypeDef::Extern(g.tt.externs.len()));
           let pkg = g.pkg_at(name.span);
           g.tt.externs.push(g.display(pkg, &name.name));
@@ -633,6 +666,7 @@ pub fn check<'a>(
           align: None,
           field_aligns: Vec::new(),
         });
+        g.defs.fields.push(Vec::new());
         (TypeDef::Struct(g.tt.structs.len() - 1), s.is_pub)
       }
       Item::Enum(e) => {
@@ -642,6 +676,7 @@ pub fn check<'a>(
           params,
           variants: Vec::new(),
         });
+        g.defs.variants.push(Vec::new());
         (TypeDef::Enum(g.tt.enums.len() - 1), e.is_pub)
       }
       _ => unreachable!(),
@@ -650,6 +685,10 @@ pub fn check<'a>(
     if is_pub {
       g.pub_keys.insert(key.clone());
     }
+    g.defs
+      .keyed
+      .insert(key.clone(), (name.span, NameKind::Type));
+    g.note_def(name, NameKind::Type, None);
     g.types.insert(key, def);
     declared.push(Some(def));
   }
@@ -685,6 +724,8 @@ pub fn check<'a>(
                             "a field of a `@packed` struct may be misaligned, so it can only be a number, a `bool`, a `ptr`, or a fixed array of `u8`, `i8` or `bool`",
                         ));
           }
+          g.note_def(fname, NameKind::Field, Some(&ty));
+          g.defs.fields[*id].push(fname.span);
           fields.push((fname.name.clone(), ty));
           field_pubs.push(*is_pub);
           field_aligns.push(align.and_then(|a| check_align(a, &mut diags)));
@@ -719,6 +760,8 @@ pub fn check<'a>(
             .iter()
             .map(|t| resolve_type(&g, &g.tt.enums[*id].params, t, &mut diags))
             .collect();
+          g.note_def(&v.name, NameKind::Variant, None);
+          g.defs.variants[*id].push(v.name.span);
           variants.push(VariantDef {
             name: v.name.name.clone(),
             payload,
@@ -859,6 +902,10 @@ pub fn check<'a>(
     if t.is_pub {
       g.pub_keys.insert(key.clone());
     }
+    g.defs
+      .keyed
+      .insert(key.clone(), (t.name.span, NameKind::Trait));
+    g.note_def(&t.name, NameKind::Trait, None);
     g.trait_ids.insert(key, g.traits.len());
     let pkg = g.pkg_at(t.name.span);
     g.traits.push(TraitDef {
@@ -1099,6 +1146,8 @@ pub fn check<'a>(
     if f.is_pub {
       g.pub_fns.insert(g.sigs.len());
     }
+    g.defs.funcs.push(f.name.span);
+    g.note_def(&f.name, NameKind::Func, None);
     g.sigs.push(Sig {
       type_params,
       bounds,
@@ -1224,6 +1273,10 @@ pub fn check<'a>(
     if d.is_pub {
       g.pub_keys.insert(key.clone());
     }
+    g.defs
+      .keyed
+      .insert(key.clone(), (d.name.span, NameKind::Global));
+    g.note_def(&d.name, NameKind::Global, Some(&ty));
     g.global_ids.insert(key, g.globals.len());
     let pkg = g.pkg_at(d.name.span);
     g.globals.push(ir::Global {
@@ -1347,7 +1400,8 @@ pub fn check<'a>(
   }
 
   diags.append(&mut g.private_uses.borrow_mut());
-  if diags.is_empty() {
+  let names = take_names(std::mem::take(&mut g.defs));
+  let result = if diags.is_empty() {
     Ok(ir::Program {
       types: g.tt,
       funcs,
@@ -1364,7 +1418,8 @@ pub fn check<'a>(
   } else {
     diags.sort_by_key(|d| d.span.start);
     Err(diags)
-  }
+  };
+  (result, names)
 }
 
 /// Checks the names each file imports by name: each must be a `pub` name of

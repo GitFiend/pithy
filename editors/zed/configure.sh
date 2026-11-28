@@ -38,13 +38,17 @@ name = "Pithy"
 version = "0.1.0"
 schema_version = 1
 authors = ["Toby"]
-description = "Pithy syntax highlighting, indentation, brackets and outline."
+description = "Pithy syntax highlighting, indentation, brackets and outline, and pithy-lsp for errors, hover, go to definition, references and formatting."
 repository = "https://github.com/GitFiend/pithy"
 
 [grammars.pithy]
 repository = "$repo_url"
 rev = "$rev"
 path = "$grammar_path"
+
+[language_servers.pithy-lsp]
+name = "pithy-lsp"
+languages = ["Pithy"]
 TOML
 
 # The grammar's queries use nvim-treesitter's names. Zed's built-in themes

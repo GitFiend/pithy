@@ -43,6 +43,7 @@ pub(super) fn builtin_funcs(g: &mut Globals) -> Vec<ir::Func> {
       locals.push(local(&ret));
       let stmt = |kind| ir::Stmt { kind, line: 0 };
       g.overloads.add(name, ty.head(), g.sigs.len());
+      g.defs.funcs.push(Span { start: 0, end: 0 });
       g.sigs.push(Sig {
         type_params: Vec::new(),
         bounds: Vec::new(),

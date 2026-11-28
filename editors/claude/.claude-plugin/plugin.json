@@ -1,0 +1,4 @@
+{
+  "name": "pithy",
+  "description": "Pithy code intelligence through pithy-lsp: the compiler's errors after each edit, types, definitions and references."
+}

@@ -112,6 +112,19 @@ impl SourceMap {
     &f.src[start..end.max(start)]
   }
 
+  /// The name and text of the file an offset is in, and the offset within
+  /// that text.
+  pub fn locate(&self, offset: u32) -> (&str, &str, u32) {
+    let (_, f) = self.file(offset);
+    (&f.name, &f.src, offset.saturating_sub(f.base))
+  }
+
+  /// Where the file named `name` starts, and its text.
+  pub fn by_name(&self, name: &str) -> Option<(u32, &str)> {
+    let f = self.files.iter().find(|f| f.name == name)?;
+    Some((f.base, &f.src))
+  }
+
   /// Where the last file starts.
   pub fn last_start(&self) -> u32 {
     self.files.last().map_or(0, |f| f.base)

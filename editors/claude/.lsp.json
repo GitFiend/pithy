@@ -1,0 +1,8 @@
+{
+  "pithy": {
+    "command": "pithy-lsp",
+    "extensionToLanguage": {
+      ".pithy": "pithy"
+    }
+  }
+}

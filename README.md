@@ -157,6 +157,18 @@ Files in hidden directories and symbolic links are left out of a directory. A fi
 
 The formatter is a Pithy program, [`src/fmt/fmt.pithy`](src/fmt/fmt.pithy). It is compiled the first time it is needed and kept in `$XDG_CACHE_HOME/pithy`, or `~/.cache/pithy`. Before a file is written, the compiler checks that its tokens and comments are still the same.
 
+## Editors
+
+`pithy-lsp` is a language server: editors run it to show the compiler's errors as you type, the type of a variable or field and the declaration of anything else on hover, where a name is declared and everywhere it is used, an outline of each file, and formatting. Install it with:
+
+```sh
+cargo install --path lsp
+```
+
+It checks the package of each file you change, with the package's test files and the text of your open files, as `pithy check` would. What it knows of names comes from the last version of the package in which every file parsed, so it keeps working while you type a line. The packages a file imports are read from its `import` lines on disk, so a new import counts once the file is saved. A name declared in the standard library has a hover but no definition to go to, since its files are inside the compiler.
+
+[`editors/README.md`](editors/README.md) sets it up for Neovim, Zed and Claude Code, along with syntax highlighting.
+
 ## Documentation
 
 `pithy doc` prints documentation from the compiler itself, so it needs no copy of this repository and always matches the compiler that is installed:
@@ -194,8 +206,10 @@ Do not guess function names; look them up there.
 ## Tests
 
 ```sh
-cargo test
+cargo test --workspace
 ```
+
+`cargo test` alone tests the compiler; `--workspace` adds the language server in `lsp/`.
 
 The test runner compiles every program in `tests/cases` and `examples`, each a `.pithy` file or a directory of them, builds the generated C with warnings as errors under AddressSanitizer and UndefinedBehaviorSanitizer, and runs it. A leak, a double free or a use of freed memory in a test program fails the run. Expectations are comments in each program:
 
@@ -215,7 +229,7 @@ A directory case with a `pithy.mod` is a project, and its subdirectories are its
 
 A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
-`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, `tests/check_cmd.rs` covers `pithy check`, and `tests/build_cmd.rs` covers what `pithy build` makes in each mode and what it names it.
+`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, `tests/check_cmd.rs` covers `pithy check`, `tests/names.rs` covers what each name refers to, for tools, and `tests/build_cmd.rs` covers what `pithy build` makes in each mode and what it names it.
 
 ## Diagnostics log
 
@@ -229,7 +243,7 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | --- | --- |
 | `src/lexer.rs` | Source text to tokens, including where statements end. |
 | `src/parser.rs` | Tokens to the syntax tree in `src/ast.rs`. |
-| `src/sema/` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. `mod.rs` collects the declarations and runs the passes; `decls.rs`, `traits.rs` and `consts.rs` handle types, traits and constants; `fncx.rs` holds the state of the function being checked, and `stmt.rs`, `expr.rs`, `call.rs`, `closure.rs` and `place.rs` check and lower its body. `pattern.rs` checks patterns, lowers their tests and bindings, and checks that the arms of a `match` cover every value. |
+| `src/sema/` | Name resolution, type checking, trait bounds, the exclusivity check, and lowering to the IR in `src/ir.rs`. `mod.rs` collects the declarations and runs the passes; `decls.rs`, `traits.rs` and `consts.rs` handle types, traits and constants; `fncx.rs` holds the state of the function being checked, and `stmt.rs`, `expr.rs`, `call.rs`, `closure.rs` and `place.rs` check and lower its body. `pattern.rs` checks patterns, lowers their tests and bindings, and checks that the arms of a `match` cover every value. `names.rs` notes what each name refers to, when a tool such as the language server asks; the compiler itself does not use it. |
 | `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. Writes the derived `eq` and `hash`. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C: a C file for each source file, sharing one set of declarations. The runtime support is `src/runtime.h`. |
@@ -243,6 +257,8 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | `src/cc.rs` | Running the C compiler on the generated C files in parallel, and the cache of compiled ones. |
 | `src/fmt.rs` | `pithy fmt`: finding the files, compiling and running the formatter, and checking its output. |
 | `src/fmt/fmt.pithy` | The formatter. Its tokens must match those of `src/lexer.rs`. |
+| `lsp/` | `pithy-lsp`, the language server, a crate of its own so that the compiler has no dependencies: `main.rs` talks to the editor, `state.rs` keeps the open files and checks packages, `hover.rs` answers hover, definition and references from the compiler's `analyse_names`, `symbols.rs` outlines a file, and `convert.rs` turns offsets into the editor's positions. `lsp/tests/server.rs` runs it as an editor would. |
+| `editors/` | Syntax highlighting, and the language server set up for Neovim, Zed and Claude Code. |
 | `src/doc.rs` | `pithy doc`: declarations and their comments, from a package's source. |
 | `docs/language.md`, `docs/quick.md` | The language guide and the short reference, which `pithy doc` embeds. The `pithy` blocks of the reference are one program that `tests/doc.rs` compiles. |
 | `src/main.rs` | The command line. |

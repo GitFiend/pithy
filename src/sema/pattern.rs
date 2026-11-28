@@ -207,6 +207,12 @@ impl<'a> FnCx<'a> {
           );
           return Pat::Any(None);
         };
+        g.note(
+          variant.span,
+          g.defs.variants[eid][idx],
+          NameKind::Variant,
+          None,
+        );
         let arity = def.variants[idx].payload.len();
         if args.len() != arity {
           let msg = format!(

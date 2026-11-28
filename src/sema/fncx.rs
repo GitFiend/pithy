@@ -318,6 +318,8 @@ pub(super) struct FnCx<'a> {
   pub(super) locals: Vec<ir::Local>,
   /// Kind of each local that is a source variable, parallel to `locals`.
   pub(super) vars: Vec<Option<VarKind>>,
+  /// Where each variable is declared, parallel to `locals`, for tools.
+  pub(super) local_spans: Vec<Span>,
   pub(super) scopes: Vec<HashMap<String, LocalId>>,
   /// Places borrowed immutably by an enclosing `match` or `for`, with the
   /// keyword to name in a diagnostic. Writes to them are rejected.
@@ -384,6 +386,7 @@ impl<'a> FnCx<'a> {
       bounds,
       locals: Vec::new(),
       vars: Vec::new(),
+      local_spans: Vec::new(),
       scopes: vec![HashMap::new()],
       frozen: Vec::new(),
       locked: Vec::new(),
@@ -498,6 +501,7 @@ impl<'a> FnCx<'a> {
       global: false,
     });
     self.vars.push(var);
+    self.local_spans.push(Span { start: 0, end: 0 });
     self.locals.len() - 1
   }
 
@@ -526,7 +530,9 @@ impl<'a> FnCx<'a> {
         .loose_drop_msg(&format!("`{}` would hold", name.name), &found);
       self.err(name.span, msg);
     }
+    self.g.note_def(name, NameKind::Local, Some(&ty));
     let id = self.new_local(Some(&name.name), ty, Some(kind));
+    self.local_spans[id] = name.span;
     self
       .scopes
       .last_mut()
@@ -568,6 +574,14 @@ impl<'a> FnCx<'a> {
       }
     }
     Some(id)
+  }
+
+  /// Notes that the name at `span` is the variable `id`.
+  pub(super) fn note_local(&self, span: Span, id: LocalId) {
+    let ty = &self.locals[id].ty;
+    self
+      .g
+      .note(span, self.local_spans[id], NameKind::Local, Some(ty));
   }
 
   /// Stores an rvalue in a fresh temporary.

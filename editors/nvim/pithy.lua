@@ -1,4 +1,5 @@
--- Pithy for Neovim with nvim-treesitter (main branch) and lazy.nvim.
+-- Pithy for Neovim 0.11 or later, with nvim-treesitter (main branch) and
+-- lazy.nvim.
 --
 -- Copy to ~/.config/nvim/lua/plugins/pithy.lua and set `pithy_path` to this
 -- repo's editors/tree-sitter-pithy. Then run :TSInstall pithy, and again
@@ -7,6 +8,15 @@
 local pithy_path = vim.fn.fnamemodify(vim.fn.expand("~/Repos/pithy/editors/tree-sitter-pithy"), ":p")
 
 vim.filetype.add({ extension = { pithy = "pithy" } })
+
+-- The language server: `cargo install --path lsp` in this repo puts
+-- pithy-lsp on the PATH.
+vim.lsp.config("pithy", {
+  cmd = { "pithy-lsp" },
+  filetypes = { "pithy" },
+  root_markers = { "pithy.mod", ".git" },
+})
+vim.lsp.enable("pithy")
 
 -- nvim-treesitter reloads its parser list before installing (User TSUpdate),
 -- so the parser is registered again there.

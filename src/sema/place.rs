@@ -305,6 +305,7 @@ impl<'a> FnCx<'a> {
           self.err(e.span, msg);
           return None;
         };
+        self.note_local(e.span, local);
         let ty = self.locals[local].ty.clone();
         if ty == Ty::Error {
           return None;
@@ -408,6 +409,12 @@ impl<'a> FnCx<'a> {
               self.err(field.span, msg);
             }
             let field_ty = def.fields[idx].1.subst(args);
+            g.note(
+              field.span,
+              g.defs.fields[*sid][idx],
+              NameKind::Field,
+              Some(&field_ty),
+            );
             pi.packed |= def.packed;
             pi.place.proj.push(Proj::Field(idx));
             pi.path.steps.push(Step::Field(idx));

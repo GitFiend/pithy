@@ -985,6 +985,12 @@ impl<'a> FnCx<'a> {
       );
       return bad();
     };
+    g.note(
+      name.span,
+      g.defs.variants[eid][idx],
+      NameKind::Variant,
+      None,
+    );
     let payload = &def.variants[idx].payload;
     if args.len() != payload.len() {
       let msg = format!(
@@ -1279,6 +1285,8 @@ impl<'a> FnCx<'a> {
       if ops[idx].is_some() {
         self.err(fname.span, format!("field `{}` is set twice", fname.name));
       }
+      let fdef = g.defs.fields[sid][idx];
+      g.note(fname.span, fdef, NameKind::Field, Some(&def.fields[idx].1));
       let (fty, boxed) = boxed_field(&def.fields[idx].1);
       let (op, got) = self.expr(value, Some(&inf.hint(fty)), out);
       self.unify(&mut inf, fty, &got, value.span);

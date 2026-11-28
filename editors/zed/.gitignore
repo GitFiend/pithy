@@ -1,3 +1,6 @@
 grammars/
 extension.toml
 languages/pithy/highlights.scm
+target/
+Cargo.lock
+extension.wasm

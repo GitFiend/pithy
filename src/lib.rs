@@ -210,17 +210,54 @@ pub fn check(packages: &[Package], options: Options) -> Result<(), Failure> {
   analyse(packages, options).map(|_| ())
 }
 
+/// What a tool, such as an editor's language server, is told of a program.
+pub struct Analysis {
+  /// The program's files, which the spans below are offsets into.
+  pub sm: diag::SourceMap,
+  /// Every error `check` would report.
+  pub diags: Vec<diag::Diag>,
+  /// What each name refers to. Empty when a file does not parse.
+  pub names: Vec<sema::NameUse>,
+}
+
+/// Checks a program as `check` does, and also finds what each name written
+/// in it refers to, for tools.
+pub fn analyse_names(packages: &[Package], options: Options) -> Analysis {
+  let (sm, result, names) = front(packages, options, true);
+  Analysis {
+    sm,
+    diags: result.err().unwrap_or_default(),
+    names,
+  }
+}
+
 /// The front of `compile`: parses and checks the program, and makes a copy
 /// of each generic function for each set of types it is used with.
 fn analyse(
   packages: &[Package],
   options: Options,
 ) -> Result<(ir::Program, diag::SourceMap), Failure> {
+  let (sm, result, _) = front(packages, options, false);
+  match result {
+    Ok(program) => Ok((program, sm)),
+    Err(diags) => Err(Failure {
+      messages: diags.iter().map(|d| sm.render(d)).collect(),
+      records: diags.iter().map(|d| sm.record(d)).collect(),
+    }),
+  }
+}
+
+/// `analyse`, which with `names` also finds what each name refers to.
+fn front(
+  packages: &[Package],
+  options: Options,
+  names: bool,
+) -> (
+  diag::SourceMap,
+  Result<ir::Program, Vec<diag::Diag>>,
+  Vec<sema::NameUse>,
+) {
   let mut sm = diag::SourceMap::new();
-  let render = |sm: &diag::SourceMap, diags: Vec<diag::Diag>| Failure {
-    messages: diags.iter().map(|d| sm.render(d)).collect(),
-    records: diags.iter().map(|d| sm.record(d)).collect(),
-  };
   // The prelude is package 0, the given packages follow it, and the
   // standard library's come last.
   let std_base = packages.len() + 1;
@@ -346,12 +383,15 @@ fn analyse(
     program_module.spans.append(&mut module.spans);
   }
   if !diags.is_empty() {
-    return Err(render(&sm, diags));
+    return (sm, Err(diags), Vec::new());
   }
 
-  let program_ir = sema::check(&program_module, &sm, &pkgs).map_err(|d| render(&sm, d))?;
-  let program_ir = mono::monomorphize(program_ir).map_err(|d| render(&sm, vec![d]))?;
-  Ok((program_ir, sm))
+  let (result, uses) = match names {
+    true => sema::check_names(&program_module, &sm, &pkgs),
+    false => (sema::check(&program_module, &sm, &pkgs), Vec::new()),
+  };
+  let result = result.and_then(|program| mono::monomorphize(program).map_err(|d| vec![d]));
+  (sm, result, uses)
 }
 
 /// The file that marks the root of a project and names its module.

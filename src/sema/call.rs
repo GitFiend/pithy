@@ -132,6 +132,7 @@ impl<'a> FnCx<'a> {
     if let Some(local) = self.lookup(name)
       && let Ty::Fn(f) = &self.locals[local].ty
     {
+      self.note_local(callee.span, local);
       value = Some((
         Place {
           local,
@@ -245,6 +246,7 @@ impl<'a> FnCx<'a> {
       (Callee::Value(place), &local_sig)
     } else if let ([(_, fid)], false) = (&fns[..], by_first_arg) {
       g.check_fn_visible(callee.span, name, *fid);
+      g.note_func(callee.span, *fid);
       (Callee::User(*fid), &g.sigs[*fid])
     } else if !by_first_arg {
       // A plain call does not look in other packages, but may have
@@ -329,6 +331,7 @@ impl<'a> FnCx<'a> {
       let target = match found {
         Found::Func(fid) => {
           g.check_fn_visible(callee.span, name, fid);
+          g.note_func(callee.span, fid);
           (Callee::User(fid), &g.sigs[fid])
         }
         Found::Required(req) => (Callee::Required, &req.sig),

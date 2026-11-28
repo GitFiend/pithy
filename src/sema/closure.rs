@@ -8,6 +8,7 @@ use super::*;
 pub(super) struct Enclosing {
   pub(super) locals: Vec<ir::Local>,
   pub(super) vars: Vec<Option<VarKind>>,
+  pub(super) local_spans: Vec<Span>,
   pub(super) scopes: Vec<HashMap<String, LocalId>>,
   pub(super) frozen: Vec<(Path, &'static str)>,
   pub(super) locked: Vec<(Path, &'static str)>,
@@ -27,6 +28,7 @@ impl<'a> FnCx<'a> {
     let f = &mut self.enclosing[level];
     swap(&mut self.locals, &mut f.locals);
     swap(&mut self.vars, &mut f.vars);
+    swap(&mut self.local_spans, &mut f.local_spans);
     swap(&mut self.scopes, &mut f.scopes);
     swap(&mut self.frozen, &mut f.frozen);
     swap(&mut self.locked, &mut f.locked);
@@ -48,7 +50,11 @@ impl<'a> FnCx<'a> {
       return *id;
     }
     let p = &self.enclosing[parent];
-    let (ty, kind) = (p.locals[outer].ty.clone(), p.vars[outer]);
+    let (ty, kind, def) = (
+      p.locals[outer].ty.clone(),
+      p.vars[outer],
+      p.local_spans[outer],
+    );
     let held = |paths: &[(Path, &'static str)]| -> Vec<(Path, &'static str)> {
       paths
         .iter()
@@ -69,6 +75,7 @@ impl<'a> FnCx<'a> {
       locked.clear();
     }
     let id = self.new_local(Some(name), ty, kind);
+    self.local_spans[id] = def;
     self.locals[id].by_ref = true;
     self.captures.push((outer, id));
     for (path, _) in frozen.iter_mut().chain(&mut locked) {
@@ -170,6 +177,7 @@ impl<'a> FnCx<'a> {
     let outer = Enclosing {
       locals: take(&mut self.locals),
       vars: take(&mut self.vars),
+      local_spans: take(&mut self.local_spans),
       scopes: replace(&mut self.scopes, vec![HashMap::new()]),
       frozen: take(&mut self.frozen),
       locked: take(&mut self.locked),
