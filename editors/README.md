@@ -45,4 +45,11 @@ Copy `nvim/pithy.lua` to `~/.config/nvim/lua/plugins/`, set `pithy_path` in it t
 claude --plugin-dir editors/claude
 ```
 
-To keep it, add it through a plugin marketplace; see Claude Code's plugin documentation. `/reload-plugins` picks up changes in a running session.
+To keep it, install it once. `claude/` is also a marketplace of its own, whose `.claude-plugin/marketplace.json` lists the plugin:
+
+```sh
+claude plugin marketplace add "$PWD/editors/claude"
+claude plugin install pithy@pithy --scope user
+```
+
+This enables `pithy@pithy` in `~/.claude/settings.json` for every project. Claude Code reads the plugin from this directory rather than a copy, so a change to `.lsp.json` needs only `/reload-plugins` or a new session.
