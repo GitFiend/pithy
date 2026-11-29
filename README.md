@@ -229,7 +229,7 @@ A directory case with a `pithy.mod` is a project, and its subdirectories are its
 
 A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
-`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, `tests/check_cmd.rs` covers `pithy check`, `tests/names.rs` covers what each name refers to, for tools, and `tests/build_cmd.rs` covers what `pithy build` makes in each mode and what it names it.
+`tests/doc.rs` covers `pithy doc`, `tests/fmt.rs` covers `pithy fmt`, `tests/test_cmd.rs` covers `pithy test`, `tests/check_cmd.rs` covers `pithy check`, `tests/names.rs` covers what each name refers to, for tools, `tests/build_cmd.rs` covers what `pithy build` makes in each mode and what it names it, and `tests/usage.rs` covers the usage message, asked for with `--help` or shown after a mistake.
 
 ## Diagnostics log
 

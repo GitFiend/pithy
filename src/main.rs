@@ -88,7 +88,11 @@ fn run() -> Result<u8, String> {
         link.push(format!("{arg}{value}"));
       }
       _ if arg.len() > 2 && (arg.starts_with("-l") || arg.starts_with("-L")) => link.push(arg),
-      "-h" | "--help" => return Err(USAGE.to_string()),
+      // Asked for, so not an error: on standard output, with status 0.
+      "-h" | "--help" => {
+        println!("{USAGE}");
+        return Ok(0);
+      }
       _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`\n\n{USAGE}")),
       _ if command.is_none() => command = Some(arg),
       // Before the program, which is otherwise the first path: in `pithy
