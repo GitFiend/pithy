@@ -237,6 +237,8 @@ To learn which errors cost people (or LLMs) the most effort, set `PITHY_DIAG_LOG
 
 A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git commit, plus `-dirty-<hash>` when built from uncommitted changes under `src`), `cwd`, `args`, `stage` (how far it got: `start`, `load`, `compile`, `cc` or `run`), `exit`, `files` (`name` and `hash`), `diags` and `errors` (failures that are not diagnostics, such as a C compile error). Each diagnostic has `file`, `line`, `col`, `msg` and an `id`: the compiler's source line that raised it, such as `sema/place.rs:305`, which stays the same however the message's text varies. An `id` is only stable within one `compiler` version.
 
+`python3 tools/diagsum.py <log dir> [session prefix]` summarizes a log: for each session, how many compiles failed and how it ended, then each error `id` by how often it came up, in how many sessions, and its longest run of consecutive failing compiles.
+
 ## Source layout
 
 | File | Role |
@@ -259,6 +261,7 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | `src/fmt/fmt.pithy` | The formatter. Its tokens must match those of `src/lexer.rs`. |
 | `lsp/` | `pithy-lsp`, the language server, a crate of its own so that the compiler has no dependencies: `main.rs` talks to the editor, `state.rs` keeps the open files and checks packages, `hover.rs` answers hover, definition and references from the compiler's `analyse_names`, `std_files.rs` writes out the standard library's files to go to, `symbols.rs` outlines a file, and `convert.rs` turns offsets into the editor's positions. `lsp/tests/server.rs` runs it as an editor would. |
 | `editors/` | Syntax highlighting, and the language server set up for Neovim, Zed and Claude Code. |
+| `tools/` | Scripts for working on Pithy: `diagsum.py` summarizes a diagnostics log. |
 | `src/doc.rs` | `pithy doc`: declarations and their comments, from a package's source. |
 | `docs/language.md`, `docs/quick.md` | The language guide and the short reference, which `pithy doc` embeds. The `pithy` blocks of the reference are one program that `tests/doc.rs` compiles. |
 | `src/main.rs` | The command line. |
