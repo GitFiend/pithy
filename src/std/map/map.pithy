@@ -3,13 +3,13 @@
 // `map.get(m, k)`. The compiler implements the first three.
 
 // The value for `key`, or `None`.
-pub fn get[K: Eq + Hash, V](m: Map[K, V], key: K): Option[V]
+@builtin pub fn get[K: Eq + Hash, V](m: Map[K, V], key: K): Option[V]
 
 // Whether there is a value for `key`.
-pub fn has[K: Eq + Hash, V](m: Map[K, V], key: K): bool
+@builtin pub fn has[K: Eq + Hash, V](m: Map[K, V], key: K): bool
 
 // Takes the value for `key` out and returns it, or `None`.
-pub fn remove[K: Eq + Hash, V](mut m: Map[K, V], key: K): Option[V]
+@builtin pub fn remove[K: Eq + Hash, V](mut m: Map[K, V], key: K): Option[V]
 
 // The keys, in no particular order: the order of `for key, _ of m`.
 pub fn keys[K, V](m: Map[K, V]): Vec[K] {

@@ -230,6 +230,94 @@ pub(super) fn type_param_names<'a>(
   names
 }
 
+/// Whether a program cannot declare a type of this name, because the
+/// language has one.
+pub(super) fn reserved_type(name: &str) -> bool {
+  Ty::primitive(name).is_some() || name == "never" || BUILTIN_TYPES.contains(&name)
+}
+
+/// A type the prelude declares with `@builtin struct`, as the compiler has
+/// it, with `params` for its type parameters.
+fn builtin_type(name: &str, params: &[Ty]) -> Option<Ty> {
+  let one = |t: &Ty| Rc::new(t.clone());
+  Some(match (name, params) {
+    ("String", []) => Ty::Str,
+    ("cstr", []) => Ty::CStr,
+    ("Vec", [t]) => Ty::Vec(one(t)),
+    ("Shared", [t]) => Ty::Shared(one(t)),
+    ("Weak", [t]) => Ty::Weak(one(t)),
+    ("ptr", [t]) => Ty::Ptr(one(t)),
+    ("Map", [k, v]) => Ty::Map(one(k), one(v)),
+    _ => return None,
+  })
+}
+
+/// The name a type the compiler supplies is declared under.
+pub(super) fn builtin_name(ty: &Ty) -> Option<&'static str> {
+  Some(match ty {
+    Ty::Str => "String",
+    Ty::CStr => "cstr",
+    Ty::Vec(_) => "Vec",
+    Ty::Shared(_) => "Shared",
+    Ty::Weak(_) => "Weak",
+    Ty::Ptr(_) => "ptr",
+    Ty::Map(..) => "Map",
+    _ => return None,
+  })
+}
+
+/// The fields the compiler gives a type, with their types, in the order
+/// its `@builtin struct` declares them. A fixed array has a `len` too, but
+/// no declaration.
+pub(super) fn builtin_fields(ty: &Ty) -> Vec<(&'static str, Ty)> {
+  match ty {
+    Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Array(..) => vec![("len", Ty::Int(IntTy::I64))],
+    Ty::Shared(inner) | Ty::Ptr(inner) => vec![("value", (**inner).clone())],
+    _ => Vec::new(),
+  }
+}
+
+/// Checks that each `@builtin struct` is a type the compiler supplies, with
+/// the type parameters and fields it gives the type, and that each such
+/// type has one. They are in the standard library, so a mistake is the
+/// compiler's.
+pub(super) fn check_builtin_types(g: &mut Globals, module: &Module, diags: &mut Vec<Diag>) {
+  for item in &module.items {
+    let Item::Struct(s) = item else { continue };
+    if s.builtin.is_none() {
+      continue;
+    }
+    let name = &s.name.name;
+    let params = type_param_names(s.type_params.iter(), diags);
+    let Some(ty) = builtin_type(name, &own_params(&params)) else {
+      panic!(
+        "`@builtin struct {name}` with these type parameters is not a type the compiler supplies"
+      );
+    };
+    let fields: Vec<(&str, Ty)> = s
+      .fields
+      .iter()
+      .map(|(f, t)| (f.name.as_str(), resolve_type(g, &params, t, diags)))
+      .collect();
+    assert!(
+      fields == builtin_fields(&ty),
+      "`@builtin struct {name}` declares other fields than the compiler gives it"
+    );
+    g.note_def(&s.name, NameKind::Type, None);
+    for ((f, _), (_, fty)) in s.fields.iter().zip(&fields) {
+      g.note_def(f, NameKind::Field, Some(fty));
+    }
+    let spans = s.fields.iter().map(|(f, _)| f.span).collect();
+    g.defs.builtins.insert(name.clone(), (s.name.span, spans));
+  }
+  for name in BUILTIN_TYPES {
+    assert!(
+      g.defs.builtins.contains_key(name),
+      "the prelude declares `@builtin struct {name}`"
+    );
+  }
+}
+
 /// Resolves a written type. `params` are the type parameters in scope.
 pub(super) fn resolve_type(
   g: &Globals,
@@ -237,6 +325,11 @@ pub(super) fn resolve_type(
   t: &TypeExpr,
   diags: &mut Vec<Diag>,
 ) -> Ty {
+  if let TypeExpr::Name(id, _) = t
+    && !params.contains(&id.name)
+  {
+    g.note_builtin_type(id);
+  }
   match t {
     TypeExpr::Name(id, arg_exprs) if id.name == "ptr" => {
       let [arg] = &arg_exprs[..] else {

@@ -11,6 +11,16 @@ The language server is `pithy-lsp`, which each editor finds on the `PATH`. Insta
 cargo install --path lsp
 ```
 
+An editor keeps running the server it started, so after installing a new one, restart the server in each editor: in Zed, `editor: restart language server` from the command palette with a Pithy file open; in Neovim 0.12, `:lsp restart`; in Claude Code, start a new session or run `/reload-plugins`.
+
+What needs redoing after a change:
+
+| Changed | Then |
+| --- | --- |
+| The compiler or the server: anything under `src/` or `lsp/` | `cargo install --path lsp`, and restart the server in each editor. No editor's extension or plugin needs rebuilding, since each finds `pithy-lsp` on the `PATH`. |
+| The grammar or its queries, in `tree-sitter-pithy/` | For Zed, commit, run `zed/configure.sh` and rebuild the extension. For Neovim, see below. |
+| The Zed extension itself: `zed/src/lib.rs`, or what `configure.sh` writes into `extension.toml` | Run `zed/configure.sh` and rebuild the extension. |
+
 ## Zed
 
 Zed builds the grammar from a git commit, so the grammar must be committed first.
@@ -21,7 +31,7 @@ editors/zed/configure.sh
 
 This writes `editors/zed/extension.toml`, pointing at this repo's `HEAD` through a `file://` URL and naming the language server, and generates `languages/pithy/highlights.scm` from the grammar's queries, renamed to Zed's capture names. Both files are ignored by git, since they depend on the checkout.
 
-Then in Zed run `zed: install dev extension` and pick `editors/zed`. The extension has Rust code, `src/lib.rs`, which starts `pithy-lsp`, so Zed needs Rust installed through rustup to build it. After changing the grammar or its queries, commit, run `configure.sh` again, and rebuild the extension from the Extensions page.
+Then in Zed run `zed: install dev extension` and pick `editors/zed`. The extension has Rust code, `src/lib.rs`, which starts `pithy-lsp`, so Zed needs Rust installed through rustup to build it. After changing the grammar or its queries, commit, run `configure.sh` again, and rebuild the extension from the Extensions page. Rebuilding the extension stops `pithy-lsp`, and Zed starts it again only when a Pithy file needs it, so restart the language server afterwards.
 
 ## Neovim
 

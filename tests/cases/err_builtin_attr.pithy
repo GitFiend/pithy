@@ -1,0 +1,8 @@
+// `@builtin` declares what the compiler supplies, which only the standard
+// library does.
+
+@builtin fn f()                    // error: `@builtin` is only for the standard library, to declare what the compiler supplies
+
+@builtin struct S { len: i64 }     // error: `@builtin` is only for the standard library, to declare what the compiler supplies
+
+fn main() {}

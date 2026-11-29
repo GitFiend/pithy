@@ -1,6 +1,6 @@
 // The functions of `String`. A method call finds them through the type, so
 // `s.split(",")` needs no import; `import "string"` lets a file write
-// `string.split(s, ",")`. A function with no body is one the compiler
+// `string.split(s, ",")`. A `@builtin fn` is one the compiler
 // implements.
 //
 // Like `s.len` and `s[i]`, these count in bytes, apart from `chars` and the
@@ -13,12 +13,12 @@ import "c"
 // The number a whole `String` spells, or `None`. `parse_int` takes an
 // optional `-` and decimal digits; `parse_float` takes C's notation, such as
 // "2.5", "-1e9" or "inf". Neither skips spaces.
-pub fn parse_int(s: String): Option[i64]
-pub fn parse_float(s: String): Option[f64]
+@builtin pub fn parse_int(s: String): Option[i64]
+@builtin pub fn parse_float(s: String): Option[f64]
 
 // Makes room for `extra` more bytes, so that appending as many allocates
 // nothing. The text stays as it was, and a count of 0 or less does nothing.
-pub fn reserve(mut s: String, extra: i64)
+@builtin pub fn reserve(mut s: String, extra: i64)
 
 // The `String` itself, so that `T: Str` covers text too.
 pub fn str(s: String): String {

@@ -12,18 +12,18 @@ pub fn parse(toks: Vec<Token>) -> (Module, Vec<Diag>) {
   parse_with(toks, false)
 }
 
-/// Parses the prelude, where a function with no body declares one that the
-/// compiler implements.
+/// Parses the prelude or a package of the standard library, where
+/// `@builtin` declares a function or a type that the compiler supplies.
 pub fn parse_prelude(toks: Vec<Token>) -> (Module, Vec<Diag>) {
   parse_with(toks, true)
 }
 
-fn parse_with(toks: Vec<Token>, bodiless_fns: bool) -> (Module, Vec<Diag>) {
+fn parse_with(toks: Vec<Token>, in_std: bool) -> (Module, Vec<Diag>) {
   let mut p = Parser {
     toks,
     pos: 0,
     no_struct_lit: false,
-    bodiless_fns,
+    in_std,
     imports: Vec::new(),
   };
   let mut items = Vec::new();
@@ -152,8 +152,9 @@ struct Parser {
   /// Set while parsing the head of `if`, `while`, `for` and `match`, where
   /// `name {` starts the body rather than a struct literal.
   no_struct_lit: bool,
-  /// A `fn` may end after its signature.
-  bodiless_fns: bool,
+  /// In the standard library, which may declare what the compiler supplies
+  /// with `@builtin`.
+  in_std: bool,
   /// The names this file gives the packages it imports. `name.x` with one
   /// of them is parsed as one name, `name.x`, which sema looks up in the
   /// package.
@@ -378,6 +379,19 @@ impl Parser {
     Ok(attrs)
   }
 
+  /// Takes `@builtin` from the attributes, which only the standard library
+  /// may give.
+  fn builtin(&self, attrs: &mut Vec<Attr>) -> PResult<Option<Span>> {
+    let builtin = take_flag(attrs, "builtin")?;
+    match builtin {
+      Some(at) if !self.in_std => Err(Diag::new(
+        at,
+        "`@builtin` is only for the standard library, to declare what the compiler supplies",
+      )),
+      _ => Ok(builtin),
+    }
+  }
+
   fn item(&mut self) -> PResult<Item> {
     let mut attrs = self.attrs()?;
     let pub_span = self.span();
@@ -392,7 +406,7 @@ impl Parser {
       Tok::Struct => {
         self.bump();
         // The prelude declares the unit type, whose name is `()`.
-        let name = if self.bodiless_fns && *self.peek() == Tok::LParen {
+        let name = if self.in_std && *self.peek() == Tok::LParen {
           let start = self.bump().span;
           self.expect(Tok::RParen)?;
           Ident {
@@ -403,6 +417,7 @@ impl Parser {
           self.ident("a struct name")?
         };
         let type_params = self.plain_type_params()?;
+        let builtin = self.builtin(&mut attrs)?;
         let packed = take_flag(&mut attrs, "packed")?;
         let align = take_align(&mut attrs)?;
         self.expect(Tok::LBrace)?;
@@ -427,6 +442,7 @@ impl Parser {
         }
         Ok(Item::Struct(StructDecl {
           is_pub,
+          builtin,
           name,
           type_params,
           fields,
@@ -493,7 +509,7 @@ impl Parser {
           body: None,
           extern_sym: Some(sym),
           is_unsafe,
-          in_prelude: self.bodiless_fns,
+          in_prelude: self.in_std,
           test: None,
         }))
       }
@@ -533,13 +549,19 @@ impl Parser {
       Tok::Fn => {
         self.bump();
         let test = take_flag(&mut attrs, "test")?;
+        let builtin = self.builtin(&mut attrs)?;
         let name = self.ident("a function name")?;
         let type_params = self.type_params()?;
         let (params, ret) = self.params_and_return()?;
-        let body = if self.bodiless_fns && *self.peek() != Tok::LBrace {
-          None
-        } else {
-          Some(self.block()?)
+        let body = match builtin {
+          Some(_) if *self.peek() == Tok::LBrace => {
+            return Err(Diag::new(
+              self.span(),
+              "a `@builtin fn` has no body: the compiler supplies it",
+            ));
+          }
+          Some(_) => None,
+          None => Some(self.block()?),
         };
         Ok(Item::Func(FuncDecl {
           is_pub,
@@ -550,7 +572,7 @@ impl Parser {
           body,
           extern_sym: None,
           is_unsafe,
-          in_prelude: self.bodiless_fns,
+          in_prelude: self.in_std,
           test,
         }))
       }

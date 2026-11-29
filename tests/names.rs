@@ -27,6 +27,10 @@ fn main() {
   }
   let add = fn(n: i64): i64 { return n + p.y }
   count = add(1)
+  let v: Vec[i64] = [1, 2]
+  print(v.len)
+  let held = shared(p)
+  print(held.value.y)
 }
 ";
 
@@ -129,7 +133,18 @@ fn names_refer_to_their_declarations() {
   // A function of the prelude that each call is written in place of.
   assert_eq!(
     at(&a, "print", 0),
-    (s("fn print[T: Str](x: T)"), NameKind::Func, None)
+    (s("@builtin fn print[T: Str](x: T)"), NameKind::Func, None)
+  );
+  // The types the compiler supplies, and their fields.
+  let vec = s("@builtin struct Vec[T] {");
+  assert_eq!(at(&a, "Vec", 0), (vec, NameKind::Type, None));
+  assert_eq!(
+    at(&a, "len", 0),
+    (s("len: i64"), NameKind::Field, Some(s("i64")))
+  );
+  assert_eq!(
+    at(&a, "value", 0),
+    (s("value: T"), NameKind::Field, Some(s("Point")))
   );
   // A variable holding a function, called.
   assert_eq!(

@@ -1,18 +1,18 @@
 // The functions of `Vec`. A method call finds them through the type, so
 // `v.push(x)` needs no import; `import "vec"` lets a file write
-// `vec.push(mut v, x)`. A function with no body is one the compiler
+// `vec.push(mut v, x)`. A `@builtin fn` is one the compiler
 // implements.
 
 // Adds `value` at the end.
-pub fn push[T](mut v: Vec[T], value: T)
+@builtin pub fn push[T](mut v: Vec[T], value: T)
 
 // Makes room for `extra` more elements, so that as many `push`es allocate
 // nothing. The length and elements stay as they were, and a count of 0 or
 // less does nothing.
-pub fn reserve[T](mut v: Vec[T], extra: i64)
+@builtin pub fn reserve[T](mut v: Vec[T], extra: i64)
 
 // Takes the last element out and returns it, or `None` when `v` is empty.
-pub fn pop[T](mut v: Vec[T]): Option[T]
+@builtin pub fn pop[T](mut v: Vec[T]): Option[T]
 
 // Keeps the first `n` elements and drops the rest. An `n` of at least
 // `v.len` changes nothing, and a negative one traps.

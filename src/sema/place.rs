@@ -333,6 +333,7 @@ impl<'a> FnCx<'a> {
         }
         let mut pi = self.place_steps(base, pin_indices, out)?;
         unbox(&mut pi);
+        g.note_builtin_field(&pi.ty, field);
         if let Ty::Ptr(inner) = pi.ty.clone() {
           if field.name != "value" {
             let msg = format!(

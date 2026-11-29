@@ -268,13 +268,13 @@ fn hover_shows_types_and_declarations() {
   let hover = s.at("textDocument/hover", &main, MAIN, "str", 0);
   assert_eq!(
     hover["contents"]["value"],
-    "```pithy\nfn str(x: i64): String\n```"
+    "```pithy\n@builtin fn str(x: i64): String\n```\n\nThe text of a number or a `bool`: `str(42)` is \"42\", and `str(0.1)` is\n\"0.1\", the shortest text that reads back as the same float."
   );
   // One the compiler writes in place, which has a declaration all the same.
   let hover = s.at("textDocument/hover", &main, MAIN, "print", 0);
   let value = hover["contents"]["value"].as_str().unwrap();
   assert!(
-    value.starts_with("```pithy\nfn print[T: Str](x: T)\n```\n\nPrints a value"),
+    value.starts_with("```pithy\n@builtin fn print[T: Str](x: T)\n```\n\nPrints a value"),
     "{value}"
   );
 }
@@ -330,7 +330,10 @@ fn the_standard_library_is_written_out_to_go_to() {
   assert!(fs::metadata(&path).unwrap().permissions().readonly());
   let text = fs::read_to_string(&path).unwrap();
   let line = def["range"]["start"]["line"].as_u64().unwrap() as usize;
-  assert_eq!(text.lines().nth(line).unwrap(), "fn str(x: i64): String");
+  assert_eq!(
+    text.lines().nth(line).unwrap(),
+    "@builtin fn str(x: i64): String"
+  );
 
   // Opened, it is not checked as a package, and its names work.
   s.open(&prelude, &text);

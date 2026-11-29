@@ -45,6 +45,8 @@ pub(super) struct Defs {
   /// The fields of each struct and the variants of each enum, by id.
   pub(super) fields: Vec<Vec<Span>>,
   pub(super) variants: Vec<Vec<Span>>,
+  /// Each `@builtin struct` by name, and its fields.
+  pub(super) builtins: HashMap<String, (Span, Vec<Span>)>,
 }
 
 impl Globals<'_> {
@@ -75,6 +77,29 @@ impl Globals<'_> {
       && let Some(&(def, kind)) = self.defs.keyed.get(key)
     {
       self.note(span, def, kind, None);
+    }
+  }
+
+  /// Notes a type name, if it is one the compiler supplies.
+  pub(super) fn note_builtin_type(&self, name: &Ident) {
+    if self.defs.uses.is_some()
+      && let Some(&(def, _)) = self.defs.builtins.get(&name.name)
+    {
+      self.note(name.span, def, NameKind::Type, None);
+    }
+  }
+
+  /// Notes a field the compiler gives the type `of`, such as `v.len`.
+  pub(super) fn note_builtin_field(&self, of: &Ty, field: &Ident) {
+    if self.defs.uses.is_none() {
+      return;
+    }
+    let Some((_, spans)) = builtin_name(of).and_then(|n| self.defs.builtins.get(n)) else {
+      return;
+    };
+    let fields = builtin_fields(of);
+    if let Some(i) = fields.iter().position(|(n, _)| *n == field.name) {
+      self.note(field.span, spans[i], NameKind::Field, Some(&fields[i].1));
     }
   }
 

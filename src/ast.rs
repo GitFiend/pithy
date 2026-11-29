@@ -123,6 +123,10 @@ pub const UNIT: &str = "()";
 #[derive(Debug)]
 pub struct StructDecl {
   pub is_pub: bool,
+  /// `@builtin`: a type the compiler supplies, such as `Vec`, declared in
+  /// the prelude so that it has a place in the source. Its fields are the
+  /// ones the compiler gives it.
+  pub builtin: Option<Span>,
   pub name: Ident,
   pub type_params: Vec<Ident>,
   pub fields: Vec<(Ident, TypeExpr)>,
@@ -167,8 +171,8 @@ pub struct FuncDecl {
   pub type_params: Vec<TypeParam>,
   pub params: Vec<Param>,
   pub ret: Option<TypeExpr>,
-  /// `None` for a function the prelude declares and the compiler
-  /// implements, or for an `extern fn`.
+  /// `None` for a `@builtin fn`, which the compiler implements, or for an
+  /// `extern fn`.
   pub body: Option<Block>,
   /// For an `extern fn`: the C symbol it calls, which is its own name
   /// unless `@name("...")` gives another.

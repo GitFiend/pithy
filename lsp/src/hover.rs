@@ -127,8 +127,14 @@ fn comment_above(text: &str, at: usize) -> Option<String> {
     .lines()
     .rev()
     .map(str::trim)
-    // Attributes such as `@test` sit between a comment and its declaration.
-    .skip_while(|l| l.starts_with('@'))
+    // An attribute on a line of its own, such as `@test`, sits between a
+    // comment and its declaration. So do the other signatures of a group
+    // of functions without bodies, which share the comment above them.
+    .skip_while(|l| {
+      let attr = l.starts_with('@') && l.split_whitespace().count() == 1;
+      let signature = l.contains("fn ") && !l.starts_with("//") && !l.ends_with(['{', '}']);
+      attr || signature
+    })
     .map_while(|l| l.strip_prefix("//"))
     .map(|l| l.strip_prefix(' ').unwrap_or(l))
     .collect();
@@ -156,5 +162,14 @@ mod tests {
     assert_eq!(comment_above(text, 0), None);
     let text = "// A point.\nstruct Point { x: i64 }\n";
     assert_eq!(comment_above(text, text.find('x').unwrap()), None);
+    // A group of signatures shares the comment above it, but not the
+    // comment of a function before it that has a body.
+    let text = "// Text.\n@builtin fn str(x: i8): String\n@builtin fn str(x: i16): String\n";
+    assert_eq!(
+      comment_above(text, text.rfind("str").unwrap()).unwrap(),
+      "Text."
+    );
+    let text = "// One.\nfn one() {\n}\nfn two() {}\n";
+    assert_eq!(comment_above(text, text.find("two").unwrap()), None);
   }
 }

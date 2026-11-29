@@ -15,6 +15,56 @@ enum Result[T, E] {
   Err(E)
 }
 
+// The types below are the compiler's, declared here so that they have a
+// place in the source. Each field is one the compiler gives the type.
+
+// A list of values of one type, which grows as values are pushed onto it.
+// `[1, 2, 3]` makes one, and `v[i]` is a value in it, counting from 0. Its
+// functions are in package `vec`: `pithy doc vec`.
+@builtin struct Vec[T] {
+  // How many values it holds. It cannot be assigned: `push` and `pop`
+  // change it.
+  len: i64
+}
+
+// Text, held as UTF-8 bytes. `s[i]` is a byte, a `u8`. Its functions are in
+// package `string`: `pithy doc string`.
+@builtin struct String {
+  // How many bytes it holds, which is more than its characters when some
+  // are not ASCII. It cannot be assigned.
+  len: i64
+}
+
+// Values kept under keys. `[key: value]` makes one, and `m[key]` is the
+// value under a key. Its functions are in package `map`: `pithy doc map`.
+@builtin struct Map[K, V] {
+  // How many keys it holds. It cannot be assigned.
+  len: i64
+}
+
+// A value in a box that every copy of the handle reaches: a change made
+// through one copy is seen through the others. `shared(x)` makes one.
+@builtin struct Shared[T] {
+  // The value in the box, the only way to it. It is a place like a
+  // variable: it can be read, assigned, and passed as a `mut` argument.
+  value: T
+}
+
+// A handle to a `Shared` box that does not keep its value alive. `weak(s)`
+// makes one, and `upgrade` gives the `Shared` back while the value exists.
+@builtin struct Weak[T] {}
+
+// The address of plain data or of an `extern type`, for C. Only `unsafe`
+// code goes through one. Its functions are in package `c`: `pithy doc c`.
+@builtin struct ptr[T] {
+  // The value it points at, which `unsafe` code can read and assign.
+  value: T
+}
+
+// C's `const char *`, the type of an `extern fn` parameter that takes text:
+// a `String` is passed as one.
+@builtin struct cstr {}
+
 // `a == b` means `eq(a, b)`. The compiler writes `eq` and `hash` for a
 // struct, an enum, an array or a `Vec` whose members have them, unless the
 // program defines its own.
@@ -29,33 +79,33 @@ trait Hash {
 
 // Whether two numbers, `bool`s or `String`s are the same. A float `NaN` is
 // not equal to anything, itself included.
-fn eq(a: i8, b: i8): bool
-fn eq(a: i16, b: i16): bool
-fn eq(a: i32, b: i32): bool
-fn eq(a: i64, b: i64): bool
-fn eq(a: u8, b: u8): bool
-fn eq(a: u16, b: u16): bool
-fn eq(a: u32, b: u32): bool
-fn eq(a: u64, b: u64): bool
-fn eq(a: usize, b: usize): bool
-fn eq(a: bool, b: bool): bool
-fn eq(a: String, b: String): bool
-fn eq(a: f32, b: f32): bool
-fn eq(a: f64, b: f64): bool
+@builtin fn eq(a: i8, b: i8): bool
+@builtin fn eq(a: i16, b: i16): bool
+@builtin fn eq(a: i32, b: i32): bool
+@builtin fn eq(a: i64, b: i64): bool
+@builtin fn eq(a: u8, b: u8): bool
+@builtin fn eq(a: u16, b: u16): bool
+@builtin fn eq(a: u32, b: u32): bool
+@builtin fn eq(a: u64, b: u64): bool
+@builtin fn eq(a: usize, b: usize): bool
+@builtin fn eq(a: bool, b: bool): bool
+@builtin fn eq(a: String, b: String): bool
+@builtin fn eq(a: f32, b: f32): bool
+@builtin fn eq(a: f64, b: f64): bool
 
 // A number for a key of a `Map`: equal values have equal hashes. A float has
 // none, since `NaN` is not equal to itself, so it could not be found again.
-fn hash(x: i8): u64
-fn hash(x: i16): u64
-fn hash(x: i32): u64
-fn hash(x: i64): u64
-fn hash(x: u8): u64
-fn hash(x: u16): u64
-fn hash(x: u32): u64
-fn hash(x: u64): u64
-fn hash(x: usize): u64
-fn hash(x: bool): u64
-fn hash(x: String): u64
+@builtin fn hash(x: i8): u64
+@builtin fn hash(x: i16): u64
+@builtin fn hash(x: i32): u64
+@builtin fn hash(x: i64): u64
+@builtin fn hash(x: u8): u64
+@builtin fn hash(x: u16): u64
+@builtin fn hash(x: u32): u64
+@builtin fn hash(x: u64): u64
+@builtin fn hash(x: usize): u64
+@builtin fn hash(x: bool): u64
+@builtin fn hash(x: String): u64
 
 // How two values are ordered: what `compare` returns.
 enum Order {
@@ -233,17 +283,17 @@ trait Drop {
   fn drop(mut x: Self)
 }
 
-// A function with no body is one the compiler implements. The functions of
-// `Vec`, `String` and `Map` are in the packages `vec`, `string` and `map`.
+// A `@builtin fn` is one the compiler implements. The functions of `Vec`,
+// `String` and `Map` are in the packages `vec`, `string` and `map`.
 
 // Puts a value in a box that every copy of the handle reaches: a change made
 // through one copy is seen through the others. `s.value` is the value.
-fn shared[T](value: T): Shared[T]
+@builtin fn shared[T](value: T): Shared[T]
 
 // A handle that does not keep the value alive. `upgrade` gives the `Shared`
 // back, or `None` once every `Shared` for the box is gone.
-fn weak[T](s: Shared[T]): Weak[T]
-fn upgrade[T](w: Weak[T]): Option[Shared[T]]
+@builtin fn weak[T](s: Shared[T]): Weak[T]
+@builtin fn upgrade[T](w: Weak[T]): Option[Shared[T]]
 
 // `print(x)` prints `str(x)` for a type that is not a number, a `bool` or
 // a `String`, and `T: Str` allows `print` on a `T`.
@@ -253,26 +303,26 @@ trait Str {
 
 // The text of a number or a `bool`: `str(42)` is "42", and `str(0.1)` is
 // "0.1", the shortest text that reads back as the same float.
-fn str(x: i8): String
-fn str(x: i16): String
-fn str(x: i32): String
-fn str(x: i64): String
-fn str(x: u8): String
-fn str(x: u16): String
-fn str(x: u32): String
-fn str(x: u64): String
-fn str(x: usize): String
-fn str(x: f32): String
-fn str(x: f64): String
-fn str(x: bool): String
+@builtin fn str(x: i8): String
+@builtin fn str(x: i16): String
+@builtin fn str(x: i32): String
+@builtin fn str(x: i64): String
+@builtin fn str(x: u8): String
+@builtin fn str(x: u16): String
+@builtin fn str(x: u32): String
+@builtin fn str(x: u64): String
+@builtin fn str(x: usize): String
+@builtin fn str(x: f32): String
+@builtin fn str(x: f64): String
+@builtin fn str(x: bool): String
 
 // Prints a value and a newline: a number, a `bool` or a `String` as it is,
 // and anything else as its `str` gives it.
-fn print[T: Str](x: T)
+@builtin fn print[T: Str](x: T)
 
 // Traps unless `cond` holds, saying where. `assert(false)` always traps, so
 // the code after it never runs.
-fn assert(cond: bool)
+@builtin fn assert(cond: bool)
 
 // Traps unless `a == b`, and shows both values when their type has `str`.
-fn assert_eq[T: Eq](a: T, b: T)
+@builtin fn assert_eq[T: Eq](a: T, b: T)

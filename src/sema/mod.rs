@@ -168,6 +168,10 @@ const MAIN_PKG: usize = 1;
 /// declare another of the name, since it would never be called.
 const IN_PLACE: [&str; 3] = ["print", "assert", "assert_eq"];
 
+/// The types the compiler supplies that the prelude declares, with
+/// `@builtin struct`, so that they have a place in the source.
+const BUILTIN_TYPES: [&str; 7] = ["Vec", "String", "Map", "Shared", "Weak", "ptr", "cstr"];
+
 struct Globals<'a> {
   sm: &'a SourceMap,
   pkgs: &'a Packages,
@@ -615,10 +619,15 @@ fn check_with<'a>(
   let mut declared: Vec<Option<TypeDef>> = Vec::new();
   for item in &module.items {
     let (name, type_params) = match item {
+      // The compiler's own, checked below.
+      Item::Struct(s) if s.builtin.is_some() => {
+        declared.push(None);
+        continue;
+      }
       Item::Struct(s) => (&s.name, &s.type_params),
       Item::Enum(e) => (&e.name, &e.type_params),
       Item::ExternType(name, is_pub) => {
-        if Ty::primitive(&name.name).is_some() || g.taken(&g.types, name) {
+        if reserved_type(&name.name) || g.taken(&g.types, name) {
           diags.push(Diag::new(
             name.span,
             format!("type `{}` is already defined", name.name),
@@ -645,12 +654,7 @@ fn check_with<'a>(
         continue;
       }
     };
-    let built_in = Ty::primitive(&name.name).is_some()
-      || matches!(
-        name.name.as_str(),
-        "Vec" | "String" | "Map" | "Shared" | "Weak" | "ptr" | "cstr"
-      );
-    if built_in || g.taken(&g.types, name) {
+    if reserved_type(&name.name) || g.taken(&g.types, name) {
       diags.push(Diag::new(
         name.span,
         format!("type `{}` is already defined", name.name),
@@ -699,6 +703,8 @@ fn check_with<'a>(
     g.types.insert(key, def);
     declared.push(Some(def));
   }
+
+  check_builtin_types(&mut g, module, &mut diags);
 
   for (item, def) in module.items.iter().zip(&declared) {
     match (item, def) {

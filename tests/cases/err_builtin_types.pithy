@@ -1,0 +1,13 @@
+// The prelude declares the types the compiler supplies, so a program cannot
+// declare another of their names, as a struct or as an `extern type`.
+
+struct Vec { n: i64 }    // error: type `Vec` is already defined
+extern type Map          // error: type `Map` is already defined
+struct never {}          // error: type `never` is already defined
+
+fn main() {
+  var v = [1, 2]
+  v.len = 3              // error: cannot assign to a temporary value
+  let s = shared(1)
+  s.value = 2
+}

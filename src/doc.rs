@@ -51,7 +51,18 @@ pub fn doc(target: Option<&str>) -> Result<String, String> {
     ));
   }
   if let Some(docs) = std_package(target) {
-    return Ok(docs.render());
+    // `Vec` is also the type the prelude declares, whose fields come first.
+    let decl = std_package("prelude")
+      .filter(|_| target != docs.path)
+      .and_then(|prelude| prelude.lookup(target));
+    return Ok(match decl {
+      Some(decl) => format!(
+        "{decl}
+{}",
+        docs.render()
+      ),
+      None => docs.render(),
+    });
   }
   if Path::new(target).exists() {
     return Ok(user_package(Path::new(target))?.render());
@@ -462,8 +473,9 @@ fn declaration(text: &str, item: &Item, span: Span, is_prelude: bool) -> String 
     Item::Func(f) => {
       let end = f.body.as_ref().map_or(span.end, |b| b.span.start);
       let decl = text[span.start as usize..end as usize].trim_end();
-      // `@name("symbol")` is the one attribute a function can have.
-      match decl.strip_prefix('@').and_then(|d| d.split_once(')')) {
+      // The C symbol of an `extern fn` is not for other packages. A
+      // `@builtin` stays, since it says the compiler supplies the function.
+      match decl.strip_prefix("@name(").and_then(|d| d.split_once(')')) {
         Some((_, rest)) => rest.trim_start().to_string(),
         None => decl.to_string(),
       }

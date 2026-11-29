@@ -247,7 +247,7 @@ A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git co
 | `src/mono.rs` | One copy of each generic function per set of type arguments, with each call that a bound allows pointed at the function for that type. Writes the derived `eq` and `hash`. |
 | `src/own.rs` | Adds the reference-count retains and drops, and turns final uses into moves. |
 | `src/cgen.rs` | IR to C: a C file for each source file, sharing one set of declarations. The runtime support is `src/runtime.h`. |
-| `src/std/prelude.pithy` | Declarations compiled in front of every program, including the signatures of the functions the compiler implements. |
+| `src/std/prelude.pithy` | Declarations compiled in front of every program, including the `@builtin` declarations of the types and functions the compiler supplies, which `sema/decls.rs` checks against what it supplies. |
 | `src/std/os`, `src/std/time`, `src/std/math`, `src/std/c` | The standard library's packages: the command line, files, and standard input and output; clocks; floating-point functions; and the functions for pointers. Each `.c` file is its package's C side. |
 | `src/std/vec`, `src/std/string`, `src/std/map` | The functions of `Vec`, `String` and `Map`, which method calls find through the type. |
 | `src/diag.rs` | The table of source files, positions, and error rendering. |
