@@ -5,6 +5,7 @@
 //! is saved once under `blobs/`, named by a hash of its text, so the edits
 //! between one command and the next can be rebuilt. `PITHY_SESSION`, when
 //! set, is copied into each line to group the commands of one session.
+//! For `pithy test`, a line also holds how each test that ran turned out.
 //!
 //! Logging never changes what a command does: when the log cannot be
 //! written, the command goes on without it and says nothing.
@@ -39,7 +40,23 @@ struct Entry {
   /// as an error string is not logged twice.
   failures: Vec<String>,
   errors: Vec<String>,
+  tests: Vec<TestResult>,
 }
+
+/// How one test turned out, as the test runner wrote it.
+struct TestResult {
+  /// The directory of the test's package, as `pithy test` was given it.
+  package: String,
+  name: String,
+  ok: bool,
+  /// The signal that killed the test, or 0.
+  signal: i32,
+  /// What the test printed, its trap message included, when it failed.
+  output: String,
+}
+
+/// The most of a failing test's output that is logged.
+const OUTPUT_LIMIT: usize = 4000;
 
 static ENTRY: Mutex<Option<Entry>> = Mutex::new(None);
 
@@ -71,8 +88,58 @@ pub fn start(args: Vec<String>) {
       diags: Vec::new(),
       failures: Vec::new(),
       errors: Vec::new(),
+      tests: Vec::new(),
     });
   }
+}
+
+/// Whether this command is being logged.
+pub fn active() -> bool {
+  ENTRY.lock().is_ok_and(|guard| guard.is_some())
+}
+
+/// Notes the results the test runner wrote for the package in `package`,
+/// in the form `TEST_RUNNER` in `cgen.rs` describes. A record cut short,
+/// as by a runner that crashed, ends them.
+pub fn tests(package: &str, results: &[u8]) {
+  with(|e| {
+    let mut rest = results;
+    while let Some(end) = rest.iter().position(|&b| b == b'\n') {
+      let header = String::from_utf8_lossy(&rest[..end]).into_owned();
+      rest = &rest[end + 1..];
+      let mut words = header.split(' ');
+      let result = match (words.next(), words.next()) {
+        (Some("ok"), Some(name)) => TestResult {
+          package: package.to_string(),
+          name: name.to_string(),
+          ok: true,
+          signal: 0,
+          output: String::new(),
+        },
+        (Some("FAIL"), Some(name)) => {
+          let signal = words.next().and_then(|w| w.parse().ok());
+          let len = words.next().and_then(|w| w.parse::<usize>().ok());
+          let (Some(signal), Some(len)) = (signal, len) else {
+            return;
+          };
+          if len > rest.len() {
+            return;
+          }
+          let output = &rest[..len];
+          rest = &rest[len..];
+          TestResult {
+            package: package.to_string(),
+            name: name.to_string(),
+            ok: false,
+            signal,
+            output: String::from_utf8_lossy(&output[..len.min(OUTPUT_LIMIT)]).into_owned(),
+          }
+        }
+        _ => return,
+      };
+      e.tests.push(result);
+    }
+  });
 }
 
 /// Notes how far the command got: `load`, `compile`, `cc`, `run`.
@@ -174,7 +241,26 @@ pub fn finish(exit: u8) {
       json(&d.msg)
     ))
   );
-  line += &format!(",\"errors\":{}}}\n", list(e.errors.iter(), |m| json(m)));
+  line += &format!(",\"errors\":{}", list(e.errors.iter(), |m| json(m)));
+  line += &format!(
+    ",\"tests\":{}}}\n",
+    list(e.tests.iter(), |t| {
+      let mut s = format!(
+        "{{\"package\":{},\"name\":{},\"ok\":{}",
+        json(&t.package),
+        json(&t.name),
+        t.ok
+      );
+      if !t.ok {
+        let (trap, loc) = trap(&t.output);
+        s += &format!(",\"signal\":{}", t.signal);
+        s += &format!(",\"trap\":{}", trap.map_or("null".into(), json));
+        s += &format!(",\"loc\":{}", loc.map_or("null".into(), json));
+        s += &format!(",\"output\":{}", json(&t.output));
+      }
+      s + "}"
+    })
+  );
 
   // One write per line, so lines from concurrent commands do not mix.
   if let Ok(mut file) = fs::OpenOptions::new()
@@ -183,6 +269,22 @@ pub fn finish(exit: u8) {
     .open(e.dir.join("log.jsonl"))
   {
     let _ = file.write_all(line.as_bytes());
+  }
+}
+
+/// The kind of a test's trap and where it happened, from the line the
+/// runtime's `pithy_trap_print` wrote: `trap: <kind> at <file>:<line>`, or
+/// `trap: <kind> in <program>` for code with no line of its own.
+fn trap(output: &str) -> (Option<&str>, Option<&str>) {
+  let Some(line) = output.lines().rev().find_map(|l| l.strip_prefix("trap: ")) else {
+    return (None, None);
+  };
+  if let Some((kind, loc)) = line.rsplit_once(" at ") {
+    (Some(kind), Some(loc))
+  } else if let Some((kind, _)) = line.rsplit_once(" in ") {
+    (Some(kind), None)
+  } else {
+    (Some(line), None)
   }
 }
 

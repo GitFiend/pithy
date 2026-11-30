@@ -349,6 +349,12 @@ pub fn emit(
 /// The C that runs the tests of a program built for `pithy test`. Each test
 /// runs in a process of its own, so that a trap, an assertion that fails
 /// included, ends only that test. Its output is shown only if it fails.
+///
+/// When `PITHY_TEST_RESULTS` names a file, which `pithy test` does for the
+/// diagnostics log, each test that runs also writes a record there: `ok
+/// <name>\n`, or `FAIL <name> <signal or 0> <length>\n` and then that many
+/// bytes of the test's output. The variable is cleared before any test
+/// runs, so the tests do not see it.
 const TEST_RUNNER: &str = r#"
 #include <errno.h>
 #include <sys/wait.h>
@@ -356,6 +362,9 @@ const TEST_RUNNER: &str = r#"
 
 static int32_t pithy_run_tests(int n, const char *const *names, void (*const *tests)(void), const char *filter) {
     int passed = 0, failed = 0, skipped = 0;
+    const char *results_path = getenv("PITHY_TEST_RESULTS");
+    FILE *results = results_path && *results_path ? fopen(results_path, "wb") : NULL;
+    unsetenv("PITHY_TEST_RESULTS");
     for (int i = 0; i < n; i++) {
         if (filter && !strstr(names[i], filter)) {
             skipped++;
@@ -363,6 +372,9 @@ static int32_t pithy_run_tests(int n, const char *const *names, void (*const *te
         }
         fflush(stdout);
         fflush(stderr);
+        // Empty before the fork, so a test that exits through `exit` does
+        // not write the buffer a second time.
+        if (results) fflush(results);
         int fds[2];
         if (pipe(fds) != 0) {
             perror("pithy test: pipe");
@@ -405,8 +417,13 @@ static int32_t pithy_run_tests(int n, const char *const *names, void (*const *te
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
             passed++;
             printf("ok    %s\n", names[i]);
+            if (results) fprintf(results, "ok %s\n", names[i]);
         } else {
             failed++;
+            if (results) {
+                fprintf(results, "FAIL %s %d %zu\n", names[i], WIFSIGNALED(status) ? WTERMSIG(status) : 0, len);
+                fwrite(buf, 1, len, results);
+            }
             printf("FAIL  %s\n", names[i]);
             // The output, indented, with a line break at its end.
             bool line_start = true;
@@ -420,6 +437,7 @@ static int32_t pithy_run_tests(int n, const char *const *names, void (*const *te
         }
         free(buf);
     }
+    if (results) fclose(results);
     printf("%d passed, %d failed", passed, failed);
     if (skipped) printf(", %d left out by the filter", skipped);
     printf("\n");

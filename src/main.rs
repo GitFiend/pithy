@@ -325,8 +325,21 @@ fn test_package(
   log::stage("cc");
   cc::build(&c_source, &exe, mode, sanitize, &inputs, &libraries)?;
   log::stage("run");
-  let status = Command::new(&exe).args(filter).status();
+  let mut command = Command::new(&exe);
+  command.args(filter);
+  // For the log, the runner also writes how each test turned out.
+  let results = log::active().then(|| exe.with_extension("results"));
+  if let Some(results) = &results {
+    command.env("PITHY_TEST_RESULTS", results);
+  }
+  let status = command.status();
   let _ = fs::remove_file(&exe);
+  if let Some(results) = &results {
+    if let Ok(bytes) = fs::read(results) {
+      log::tests(&input.to_string_lossy(), &bytes);
+    }
+    let _ = fs::remove_file(results);
+  }
   let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
   Ok(status.success())
 }

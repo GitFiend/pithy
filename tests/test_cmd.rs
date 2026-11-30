@@ -119,3 +119,29 @@ fn no_pithy_files_in_the_current_directory() {
     "{stderr}"
   );
 }
+
+/// With the diagnostics log on, `pithy test` logs how each test turned out,
+/// and shows the same as without it.
+#[test]
+fn the_log_holds_each_test() {
+  let log = std::env::temp_dir().join(format!("pithy-test-log-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&log);
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .args(["test", "calc"])
+    .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/testing"))
+    .env("PITHY_DIAG_LOG", &log)
+    .output()
+    .unwrap();
+  let line = std::fs::read_to_string(log.join("log.jsonl")).unwrap_or_default();
+  let _ = std::fs::remove_dir_all(&log);
+  assert_eq!(String::from_utf8(out.stdout).unwrap(), CALC);
+  let tests = &line[line.find(",\"tests\":").expect(&line)..];
+  for expected in [
+    r#"{"package":"calc","name":"triples","ok":true}"#,
+    r#"{"package":"calc","name":"half_is_wrong","ok":false,"signal":0,"trap":"assertion failed: the values differ","loc":"calc/calc_test.pithy:16","output":"shown\ntrap: assertion failed: the values differ at calc/calc_test.pithy:16\n  left:  4\n  right: 5\n"}"#,
+    r#"{"package":"calc","name":"divides_by_zero","ok":false,"signal":0,"trap":"division by zero","loc":"calc/calc_test.pithy:21","#,
+    r#"{"package":"calc","name":"checks","ok":true}]}"#,
+  ] {
+    assert!(tests.contains(expected), "{expected}\nnot in\n{tests}");
+  }
+}
