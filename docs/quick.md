@@ -22,7 +22,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` and `<` on any type with `eq` or `compare` (including `Option`, `Result`, `String` and `Vec`), `& | ^ << >>` on integers, and `+% -% *%`, which wrap around instead of trapping on overflow, for hashes and random numbers.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
 - **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `b.utf8()`; `s.bytes()` goes the other way. `as` converts only numbers and pointers. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), `\x41` up to `\x7f`, and `\u{e9}` for any character.
-- **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
+- **`print` takes any type with a `fn str(x: T): String`.** The numbers, `bool`, `String`, and a `Vec`, `Map`, `Option` or `Result` of them have one; give your own types one.
 - **Not in the language yet:** string interpolation, formatting a float to a fixed number of decimals, tuples (use a struct), trait objects or lists of mixed types (use an `enum`, or a struct of closures), and `map` on `Vec` (write the loop).
 
 ## Declarations
@@ -177,7 +177,6 @@ The functions of each package are listed at the end of this page. What their nam
 - `join` is in `vec`, since it is called on a `Vec[String]`: `parts.join(", ")`.
 - `s.find(sub)` and `v.find(x)` give an `Option[i64]`, the index of the first match, and `get` on a `Map` an `Option` of the value.
 - `sort` and `sort_by` keep equal elements in order.
-- A function is reached as a method only through the package of its first argument's type: `from_utf8_lossy` takes a `Vec[u8]` but is in `string`, so it is called `string.from_utf8_lossy(bytes)`.
 - `Option` and `Result` have no `<`: say where `None` goes with `sort_by`.
 
 ## Errors

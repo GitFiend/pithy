@@ -236,6 +236,22 @@ fn compare(a: bool, b: bool): Order {
   return Order.Greater
 }
 
+// The text of an `Option` or a `Result` as it is written: `Option.Some(3)`,
+// `Option.None`, `Result.Err(...)`, with the value by its own `str`.
+fn str[T: Str](o: Option[T]): String {
+  return match o {
+    Option.Some(x) => "Option.Some(" + x.str() + ")"
+    Option.None => "Option.None"
+  }
+}
+
+fn str[T: Str, E: Str](r: Result[T, E]): String {
+  return match r {
+    Result.Ok(x) => "Result.Ok(" + x.str() + ")"
+    Result.Err(e) => "Result.Err(" + e.str() + ")"
+  }
+}
+
 // A `@builtin fn` is one the compiler implements. The functions of `Vec`,
 // `String` and `Map` are in the packages `vec`, `string` and `map`.
 
@@ -249,7 +265,8 @@ fn compare(a: bool, b: bool): Order {
 @builtin fn upgrade[T](w: Weak[T]): Option[Shared[T]]
 
 // `print(x)` prints `str(x)` for a type that is not a number, a `bool` or
-// a `String`, and `T: Str` allows `print` on a `T`.
+// a `String`, and `T: Str` allows `print` on a `T`. `Vec`, `Map`, `Option`
+// and `Result` have one when what they hold does.
 trait Str {
   fn str(x: Self): String
 }

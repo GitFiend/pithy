@@ -1,15 +1,13 @@
-// `string.from_utf8` and `string.from_utf8_lossy` read text from bytes
-// without trapping.
-
-import "string"
+// `b.try_utf8()` and `b.utf8_lossy()` read text from bytes without
+// trapping.
 
 fn main() {
   let good: Vec[u8] = ['h', 0xC3, 0xA9]
   let bad: Vec[u8] = ['a', 0xFF, 'b', 0xE6, 0x97]
-  print(string.from_utf8(good) == Option.Some("hé"))    // expect: true
-  print(string.from_utf8(bad) == Option.None)           // expect: true
-  print(string.from_utf8_lossy(good))                   // expect: hé
-  print(string.from_utf8_lossy(bad))                    // expect: a�b��
+  print(good.try_utf8() == Option.Some("hé"))   // expect: true
+  print(bad.try_utf8() == Option.None)          // expect: true
+  print(good.utf8_lossy())                      // expect: hé
+  print(bad.utf8_lossy())                       // expect: a�b��
   let empty: Vec[u8] = []
-  print(string.from_utf8_lossy(empty).len)              // expect: 0
+  print(empty.utf8_lossy().len)                 // expect: 0
 }

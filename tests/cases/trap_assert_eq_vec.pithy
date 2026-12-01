@@ -1,0 +1,8 @@
+// A `Vec` of values with `str` is shown as a literal is written.
+
+fn main() {
+  assert_eq([1, 2], [1, 3])   // trap: assertion failed: the values differ at
+}
+
+// stderr:   left:  [1, 2]
+// stderr:   right: [1, 3]

@@ -1,6 +1,6 @@
 // A method whose function is in a package other than its type's.
 
 fn main() {
-  let b: Vec[u8] = [104, 105]
-  print(b.from_utf8_lossy()) // error: a method is found only in the package of its type, but package `string` has one: write `import "string"` and `string.from_utf8_lossy(...)` with the value first
+  let path = "/tmp"
+  print(path.exists()) // error: a method is found only in the package of its type, but package `os` has one: write `import "os"` and `os.exists(...)` with the value first
 }

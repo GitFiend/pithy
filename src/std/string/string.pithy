@@ -280,48 +280,7 @@ fn change_case(s: String, upper: bool): String {
   return bytes.utf8()
 }
 
-// ---- from bytes ----
-
-// The bytes as a `String`, or `None` when they are not UTF-8. `b.utf8()`
-// does the same, but traps instead.
-pub fn from_utf8(b: Vec[u8]): Option[String] {
-  if string_utf8_end(b, b.len as usize, 0) as i64 != b.len {
-    return Option.None
-  }
-  return Option.Some(b.utf8())
-}
-
-// The bytes as a `String`, with U+FFFD, `�`, in place of each byte that is
-// not part of valid UTF-8. For text from outside, such as a file name or
-// the output of another program, that is better shown damaged than not.
-pub fn from_utf8_lossy(b: Vec[u8]): String {
-  var end = string_utf8_end(b, b.len as usize, 0) as i64
-  if end == b.len {
-    return b.utf8()
-  }
-  var out: Vec[u8] = []
-  var start: i64 = 0
-  while true {
-    var i = start
-    while i < end {
-      out.push(b[i])
-      i += 1
-    }
-    if end == b.len {
-      break
-    }
-    out.push(0xEF)
-    out.push(0xBF)
-    out.push(0xBD)
-    start = end + 1
-    end = string_utf8_end(b, b.len as usize, start as usize) as i64
-  }
-  return out.utf8()
-}
-
 @name("pithy_string_case")
 extern fn string_case(data: ptr[u8], size: usize, upper: bool, mut out_size: ptr[usize]): ptr[u8]
 @name("free")
 extern fn string_free(p: ptr[u8])
-@name("pithy_string_utf8_end")
-extern fn string_utf8_end(data: ptr[u8], size: usize, from: usize): usize

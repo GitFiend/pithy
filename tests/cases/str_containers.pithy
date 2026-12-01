@@ -1,0 +1,27 @@
+// `Vec`, `Map`, `Option` and `Result` have a `str` when what they hold
+// does, so `print` and `assert_eq` can show them.
+
+struct Point { x: i64, y: i64 }
+
+fn str(p: Point): String {
+  return "(" + p.x.str() + ", " + p.y.str() + ")"
+}
+
+fn main() {
+  print([1, 2, 3])                              // expect: [1, 2, 3]
+  print([[1], [2, 3]])                          // expect: [[1], [2, 3]]
+  let none: Vec[i64] = []
+  print(none)                                   // expect: []
+  print(["a", "b"])                             // expect: [a, b]
+  print([Point { x: 1, y: 2 }])                 // expect: [(1, 2)]
+  print(Option.Some(2.5))                       // expect: Option.Some(2.5)
+  let missing: Option[i64] = Option.None
+  print(missing)                                // expect: Option.None
+  let ok: Result[i64, String] = Result.Ok(1)
+  let err: Result[i64, String] = Result.Err("bad")
+  print(ok.str() + " " + err.str())             // expect: Result.Ok(1) Result.Err(bad)
+  print(["k": [true]])                          // expect: [k: [true]]
+  let empty: Map[String, i64] = []
+  print(empty)                                  // expect: []
+  print([Option.Some([1])])                     // expect: [Option.Some([1])]
+}

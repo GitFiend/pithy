@@ -2,10 +2,9 @@
 // `os.read` and `os.poll`.
 
 import "os"
-import "string"
 
 fn text(b: Vec[u8]): String {
-  return string.from_utf8_lossy(b).trim()
+  return b.utf8_lossy().trim()
 }
 
 fn main() {
