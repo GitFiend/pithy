@@ -196,7 +196,7 @@ impl<'a> FnCx<'a> {
   pub(super) fn check_writable(&mut self, pi: &PlaceInfo, span: Span, action: &str) {
     if pi.string_byte {
       let msg = format!(
-        "cannot {action} a byte of a `String`; convert it with `as Vec[u8]`, change that, and convert back"
+        "cannot {action} a byte of a `String`; change its `.bytes()` and convert back with `.utf8()`"
       );
       self.err(span, msg);
       return;

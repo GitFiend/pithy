@@ -47,7 +47,7 @@ var frames: i64 = 0
 
 Type parameters and arguments are written in square brackets: `fn first[T](v: Vec[T]): Option[T]`.
 
-Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps. `as` binds looser than an index, so the result of one is indexed in parentheses: `(s as Vec[u8])[0]`.
+Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps. `as` binds looser than a method call or an index, so the result of one is used in parentheses: `(n as u8).str()`. `as` converts only numbers and pointers (see [Calling C](#calling-c)); a `String` and its bytes convert with functions, `s.bytes()` and `b.utf8()`.
 
 ## Variables
 
@@ -265,9 +265,9 @@ print(t == "hello, world!")     // true
 print(s.len)                    // 12, counted in bytes
 print(s[0])                     // 104, a u8
 
-var bytes = s as Vec[u8]        // the same buffer, seen as bytes
+var bytes = s.bytes()           // the same buffer, seen as bytes
 bytes[0] = 72
-let again = bytes as String     // checked to be UTF-8
+let again = bytes.utf8()        // checked to be UTF-8
 
 let line = "  width = 40 "
 let parts = line.split("=")     // ["  width ", " 40 "]
@@ -279,7 +279,7 @@ print("width is " + width.str())    // width is 40
 - A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\x` with two hex digits up to `\x7f`, such as `"\x1b[0m"`, and `\u` with 1 to 6 hex digits in braces for any character, such as `"caf\u{e9}"` or `"\u{1F600}"`, which is written as its UTF-8 bytes. `\x` stops at `7f` so that a string stays UTF-8.
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
 - `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
-- `s as Vec[u8]` and `bytes as String` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `as String` traps if the bytes are not valid UTF-8.
+- `s.bytes()` and `b.utf8()` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `utf8` traps if the bytes are not valid UTF-8; `string.from_utf8(b)` returns an `Option` instead, and `string.from_utf8_lossy(b)` puts `�` in place of each bad byte. A `[...]` literal before `.utf8()` is a `Vec[i64]`, so bytes written out are given their type first: `let b: Vec[u8] = [104, 105]`.
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value, so `str(0.1)` is `"0.1"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
 - A `String`'s functions are in the standard library's package `string`, which `pithy doc string` prints. As for a `Vec`, a method call `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
 - `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
@@ -956,7 +956,7 @@ Inference flows from the context into an expression and never from later code:
 | `index out of bounds` | Indexing an array, `Vec` or `String` outside its length |
 | `missing key` | `m[key]` on a `Map` that does not have the key |
 | `conversion out of range` | `as` on a value the target type cannot hold |
-| `invalid UTF-8` | `as String` on bytes that are not UTF-8 |
+| `invalid UTF-8` | `b.utf8()` on bytes that are not UTF-8 |
 | `shift out of range` | `<<` or `>>` by less than 0, or by at least the number of bits in the type |
 | `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |
 | `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |

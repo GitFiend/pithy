@@ -30,10 +30,11 @@ fn main() {
   if n as u8 < 20 { print("small") }  // expect: small
 
   // A type's closing bracket ends a statement.
-  let bytes = "abc" as Vec[u8]
-  print(bytes[1])                     // expect: 98
-  print(bytes as String < "b")        // expect: true
-  print(("abc" as Vec[u8])[2])        // expect: 99
+  unsafe {
+    let p = 16 as ptr[u8]
+    print(p as usize)                 // expect: 16
+    print((32 as ptr[u8]) as usize)   // expect: 32
+  }
 
   // `as` inside an index, a fallback and a literal.
   var m: Map[i64, i64] = [1 as i64: 2]

@@ -49,7 +49,7 @@ pub fn read_file(path: String): Result[String, Error] {
   return match read_bytes(path) {
     Result.Ok(bytes) => {
       let code = os_check_utf8(bytes, bytes.len as usize)
-      if code == 0 { Result.Ok(bytes as String) } else { Result.Err(error(code)) }
+      if code == 0 { Result.Ok(bytes.utf8()) } else { Result.Err(error(code)) }
     }
     Result.Err(e) => Result.Err(e)
   }
@@ -101,7 +101,7 @@ pub fn list_dir(path: String): Result[Vec[String], Error] {
   var start = 0
   for i of 0..bytes.len {
     if bytes[i] == 0 {
-      names.push(bytes.slice(start, i) as String)
+      names.push(bytes.slice(start, i).utf8())
       start = i + 1
     }
   }
@@ -144,7 +144,7 @@ pub fn read_line(): Option[String] {
   }
   let bytes = unsafe { c.copy_to_vec(line, size) }
   os_free(line)
-  return Option.Some(bytes as String)
+  return Option.Some(bytes.utf8())
 }
 
 // Writes text to standard output, as `print` does but with no newline.

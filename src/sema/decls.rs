@@ -37,6 +37,14 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       ir::StmtKind::Reserve(first, second)
     };
     vec![stmt(kind), stmt(ir::StmtKind::Return(None))]
+  } else if let "bytes" | "utf8" = f.name.name.as_str() {
+    // A call is done in place; this body does the same, for completeness.
+    let mut body = Vec::new();
+    if f.name.name == "utf8" {
+      body.push(stmt(ir::StmtKind::CheckUtf8(Operand::Local(0))));
+    }
+    body.push(stmt(ir::StmtKind::Return(Some(Operand::Local(0)))));
+    body
   } else {
     let rv = match f.name.name.as_str() {
       "shared" => Rvalue::SharedNew(Operand::Local(0)),

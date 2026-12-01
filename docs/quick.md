@@ -21,7 +21,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` and `<` on any type with `eq` or `compare` (including `Option`, `Result`, `String` and `Vec`), `& | ^ << >>` on integers, and `+% -% *%`, which wrap around instead of trapping on overflow, for hashes and random numbers.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
-- **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `as String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), `\x41` up to `\x7f`, and `\u{e9}` for any character.
+- **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `b.utf8()`; `s.bytes()` goes the other way. `as` converts only numbers and pointers. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), `\x41` up to `\x7f`, and `\u{e9}` for any character.
 - **`print` takes numbers, `bool` and `String`,** plus any type that has a `fn str(x: T): String`. `Vec` and `Option` have no `str`.
 - **Not in the language yet:** string interpolation, formatting a float to a fixed number of decimals, tuples (use a struct), trait objects or lists of mixed types (use an `enum`, or a struct of closures), and `map` on `Vec` (write the loop).
 
@@ -162,7 +162,7 @@ fn demo_strings() {
     if b >= '0' && b <= '9' { digits += 1 }
   }
   print(digits)
-  let first = [s[2]] as String // one byte as a String
+  let first = [s[2]].utf8()    // one byte as a String
   print(first + s.slice(3, 7)) // slice and s[i] trap when out of bounds
   print(s.contains("40") && s.trim().starts_with("w"))
   print("ann".pad_end(6) + 42.str().pad_start(4)) // "ann     42": widths in characters

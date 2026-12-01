@@ -111,21 +111,23 @@ fn main() {
   print(count("banana", 97))          // expect: 3
 
   // To bytes and back, without copying when the value is not used again.
-  var bytes = "abc" as Vec[u8]
+  var bytes = "abc".bytes()
   bytes[0] = 65
   bytes.push(33)
-  let back = bytes as String
+  let back = bytes.utf8()
   print(back)                         // expect: Abc!
   print(bytes.len)                    // expect: 4
-  print([104, 105] as String)         // expect: hi
+  let hi: Vec[u8] = [104, 105]
+  print(hi.utf8())                    // expect: hi
   let kept = "keep"
-  var raw = kept as Vec[u8]
+  var raw = kept.bytes()
   raw[0] = 75
   print(kept)                         // expect: keep
-  print(raw as String)                // expect: Keep
+  print(raw.utf8())                   // expect: Keep
   let empty: Vec[u8] = []
-  print((empty as String).len)        // expect: 0
-  print([0xE2, 0x9C, 0x93] as String) // expect: ✓
+  print(empty.utf8().len)             // expect: 0
+  let check: Vec[u8] = [0xE2, 0x9C, 0x93]
+  print(check.utf8())                 // expect: ✓
 
   // `\u{...}` writes any character by its code point.
   print("caf\u{e9} \u{2713}")         // expect: café ✓

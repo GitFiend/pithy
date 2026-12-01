@@ -68,7 +68,7 @@ fn generic[T](x: T, stop: bool): Option[T] {
 // Here the context does not give the type of the operand.
 fn loose(): Option[i64] {
   var words = ["ab"]
-  let bytes = (try words.pop()) as Vec[u8]
+  let bytes = (try words.pop()).bytes()
   var bits: Vec[u8] = [1]
   let flipped = !(try bits.pop())
   var indices: Vec[u8] = [1]

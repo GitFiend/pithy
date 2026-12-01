@@ -16,6 +16,10 @@ import "c"
 @builtin pub fn parse_int(s: String): Option[i64]
 @builtin pub fn parse_float(s: String): Option[f64]
 
+// The bytes of `s`, sharing its buffer, so nothing is copied unless one
+// side is changed later. `b.utf8()` turns them back into a `String`.
+@builtin pub fn bytes(s: String): Vec[u8]
+
 // Makes room for `extra` more bytes, so that appending as many allocates
 // nothing. The text stays as it was, and a count of 0 or less does nothing.
 @builtin pub fn reserve(mut s: String, extra: i64)
@@ -49,7 +53,7 @@ pub fn slice(s: String, start: i64, end: i64): String {
   for i of start..end {
     out.push(s[i])
   }
-  return out as String
+  return out.utf8()
 }
 
 // Where `sub` first appears in `s`, or `None`.
@@ -252,39 +256,39 @@ pub fn lower(s: String): String {
 // as it is, for text such as keywords and file extensions where the rest
 // of Unicode should not change. The length stays the same.
 pub fn ascii_upper(s: String): String {
-  var out = s as Vec[u8]
+  var out = s.bytes()
   for mut b of out {
     if b >= 'a' && b <= 'z' { b -= 32 }
   }
-  return out as String
+  return out.utf8()
 }
 
 // `s` with only `A` to `Z` changed to lower case.
 pub fn ascii_lower(s: String): String {
-  var out = s as Vec[u8]
+  var out = s.bytes()
   for mut b of out {
     if b >= 'A' && b <= 'Z' { b += 32 }
   }
-  return out as String
+  return out.utf8()
 }
 
 fn change_case(s: String, upper: bool): String {
   var size: usize = 0
-  let data = string_case(s as Vec[u8], s.len as usize, upper, mut size)
+  let data = string_case(s.bytes(), s.len as usize, upper, mut size)
   let bytes = unsafe { c.copy_to_vec(data, size) }
   string_free(data)
-  return bytes as String
+  return bytes.utf8()
 }
 
 // ---- from bytes ----
 
-// The bytes as a `String`, or `None` when they are not UTF-8. `as String`
+// The bytes as a `String`, or `None` when they are not UTF-8. `b.utf8()`
 // does the same, but traps instead.
 pub fn from_utf8(b: Vec[u8]): Option[String] {
   if string_utf8_end(b, b.len as usize, 0) as i64 != b.len {
     return Option.None
   }
-  return Option.Some(b as String)
+  return Option.Some(b.utf8())
 }
 
 // The bytes as a `String`, with U+FFFD, `�`, in place of each byte that is
@@ -293,7 +297,7 @@ pub fn from_utf8(b: Vec[u8]): Option[String] {
 pub fn from_utf8_lossy(b: Vec[u8]): String {
   var end = string_utf8_end(b, b.len as usize, 0) as i64
   if end == b.len {
-    return b as String
+    return b.utf8()
   }
   var out: Vec[u8] = []
   var start: i64 = 0
@@ -312,7 +316,7 @@ pub fn from_utf8_lossy(b: Vec[u8]): String {
     start = end + 1
     end = string_utf8_end(b, b.len as usize, start as usize) as i64
   }
-  return out as String
+  return out.utf8()
 }
 
 @name("pithy_string_case")

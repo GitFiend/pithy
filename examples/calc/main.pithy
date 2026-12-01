@@ -135,7 +135,7 @@ fn describe(t: Token): String {
   return match t {
     Token.Num(n) => "number " + n.str()
     Token.Name(n) => "name " + n
-    Token.Op(c) => "'" + ([c] as String) + "'"
+    Token.Op(c) => "'" + [c].utf8() + "'"
     Token.End => "end of line"
   }
 }
@@ -170,7 +170,7 @@ fn accept(mut p: Parser, op: u8): bool {
 
 fn expect(mut p: Parser, op: u8): Result[(), Error] {
   if !p.accept(op) {
-    return fail(p.at(), "expected '" + ([op] as String) + "'")
+    return fail(p.at(), "expected '" + [op].utf8() + "'")
   }
   return Result.Ok(())
 }

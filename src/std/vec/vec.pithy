@@ -6,6 +6,11 @@
 // Adds `value` at the end.
 @builtin pub fn push[T](mut v: Vec[T], value: T)
 
+// The bytes as a `String`, sharing their buffer, so nothing is copied
+// unless one side is changed later. Traps if they are not UTF-8; use
+// `string.from_utf8(b)` for an `Option` instead.
+@builtin pub fn utf8(b: Vec[u8]): String
+
 // Makes room for `extra` more elements, so that as many `push`es allocate
 // nothing. The length and elements stay as they were, and a count of 0 or
 // less does nothing.

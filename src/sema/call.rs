@@ -614,9 +614,16 @@ impl<'a> FnCx<'a> {
         }
         let value = |i: usize| match &ir_args[i] {
           ir::Arg::Value(op) => op.clone(),
-          ir::Arg::Mut(_) => unreachable!("pointer builtins borrow"),
+          ir::Arg::Mut(_) => unreachable!("pointer and byte builtins borrow"),
         };
-        if g.ptr_builtins.contains(&fid) {
+        if g.byte_builtins.contains(&fid) {
+          // Both types share one representation, so the buffer is handed
+          // over or shared, never copied.
+          if short == "utf8" {
+            self.push(out, span, ir::StmtKind::CheckUtf8(value(0)));
+          }
+          Rvalue::Use(value(0))
+        } else if g.ptr_builtins.contains(&fid) {
           match short {
             "null" => Rvalue::PtrNull,
             "is_null" => Rvalue::PtrIsNull(value(0)),

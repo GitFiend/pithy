@@ -160,25 +160,25 @@ impl<'a> FnCx<'a> {
       }
       ExprKind::Cast(inner, ty) => {
         let to = self.resolve(ty);
-        // Only bytes convert to a `String`, so a `[...]` literal is taken as bytes.
-        let bytes = Ty::bytes();
         let usize_ty = Ty::Int(IntTy::Usize);
         let hint = match &to {
-          Ty::Str => Some(&bytes),
           // An address is a `usize`. A `try` may give a pointer instead.
           Ty::Ptr(_) if !matches!(inner.kind, ExprKind::Try(_)) => Some(&usize_ty),
           _ => None,
         };
         let (op, from) = self.expr(inner, hint, out);
+        let bytes = Ty::bytes();
         if from == Ty::Error || to == Ty::Error {
           bad()
         } else if (from == Ty::Str && to == bytes) || (from == bytes && to == Ty::Str) {
-          // Both share one representation, so the buffer is handed
-          // over or shared, never copied.
-          if to == Ty::Str {
-            self.push(out, e.span, ir::StmtKind::CheckUtf8(op.clone()));
-          }
-          (self.temp(out, to.clone(), Rvalue::Use(op), e.span), to)
+          let call = if to == Ty::Str { "utf8" } else { "bytes" };
+          let msg = format!(
+            "`as` converts only numbers and pointers; a `{}` converts to a `{}` with `.{call}()`",
+            self.name(&from),
+            self.name(&to)
+          );
+          self.err(e.span, msg);
+          bad()
         } else if matches!(from, Ty::Ptr(_)) || matches!(to, Ty::Ptr(_)) {
           let address = |t: &Ty| matches!(t, Ty::Int(IntTy::Usize | IntTy::U64));
           let to_address = matches!(from, Ty::Ptr(_)) && address(&to);

@@ -104,7 +104,7 @@ fn parse(text: String): Result[Grid, String] {
     for b of line {
       match b {
         '.' | '~' | '^' | '#' | 'S' | 'E' => grid.cells.push(b)
-        _ => return Result.Err("unknown cell '" + ([b] as String) + "' on line " + (grid.height + 1).str())
+        _ => return Result.Err("unknown cell '" + [b].utf8() + "' on line " + (grid.height + 1).str())
       }
     }
     grid.height += 1
@@ -188,7 +188,7 @@ fn cheapest(g: Grid, start: i64, end: i64): Option[Route] {
 fn str(g: Grid): String {
   var rows: Vec[String] = []
   for y of 0..g.height {
-    rows.push(g.cells.slice(y * g.width, (y + 1) * g.width) as String)
+    rows.push(g.cells.slice(y * g.width, (y + 1) * g.width).utf8())
   }
   return rows.join("\n")
 }

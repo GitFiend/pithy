@@ -229,6 +229,10 @@ struct Globals<'a> {
   /// The prelude's functions for pointers, which a call does in place, so
   /// that a trap in one reports the line of the call.
   ptr_builtins: HashSet<ir::FuncId>,
+  /// `bytes` and `utf8`, which hand a `String`'s buffer to a `Vec[u8]` and
+  /// back. A call does them in place, so the buffer is shared and not
+  /// copied, and a trap in `utf8` reports the line of the call.
+  byte_builtins: HashSet<ir::FuncId>,
   /// The `extern fn`s, whose `ptr` and `cstr` parameters take lends.
   extern_fns: HashSet<ir::FuncId>,
   /// Where declarations are, and the names that refer to them, for tools.
@@ -557,6 +561,7 @@ fn check_with<'a>(
     never_fns: HashSet::new(),
     sized_ptr_fns: HashSet::new(),
     ptr_builtins: HashSet::new(),
+    byte_builtins: HashSet::new(),
     extern_fns: HashSet::new(),
     defs: Defs {
       uses: names.then(|| RefCell::new(Vec::new())),
@@ -1086,6 +1091,9 @@ fn check_with<'a>(
         "null" | "is_null" | "offset" | "copy_to_vec" | "from_cstr"
       ) {
         g.ptr_builtins.insert(g.sigs.len());
+      }
+      if matches!(name.as_str(), "bytes" | "utf8") {
+        g.byte_builtins.insert(g.sigs.len());
       }
     }
     if f.is_unsafe {

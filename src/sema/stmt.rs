@@ -327,7 +327,7 @@ impl<'a> FnCx<'a> {
     if is_mut && pi.ty == Ty::Str {
       self.err(
                 iter.span,
-                "cannot change the bytes of a `String` in place; convert it with `as Vec[u8]`, change that, and convert back",
+                "cannot change the bytes of a `String` in place; change its `.bytes()` and convert back with `.utf8()`",
             );
     } else if is_mut {
       self.check_writable(&pi, iter.span, "mutably borrow");
