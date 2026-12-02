@@ -12,9 +12,6 @@ struct Tracked { id: i64, home: Option[Weak[Tracked]] }
 
 struct Key { id: i64, res: Shared[Texture] }
 
-check File: Drop
-check Pair[String]: Drop
-
 var closed: Vec[i64] = []
 var dropped: i64 = 0
 var live: Map[Key, i64] = []

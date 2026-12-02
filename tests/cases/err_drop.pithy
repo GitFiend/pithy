@@ -18,8 +18,6 @@ fn drop(mut n: i32) {}                 // error: 17:4: error: a `drop` function 
 
 fn drop(mut r: Res) {}
 
-check Plain: Drop                   // error: `Plain` does not satisfy `Drop`: there is no `fn drop(mut x: Plain)`
-
 var spare: Option[Res] = Option.None    // error: this global would hold a `Res` outside of a `Shared`
 
 fn make(): Res {                    // error: this function would return a `Res` outside of a `Shared`

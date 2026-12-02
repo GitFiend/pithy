@@ -91,13 +91,6 @@ fn advance[C: Steps](mut c: C): C {
 
 fn tag[T: Labelled + Anything](x: T): String { return label(x) + "!" }
 
-check Point: Eq + Hash + Key + Labelled
-check Option[Vec[Name]]: Eq
-check i64: Key
-check String: Eq + Hash
-check f64: Eq + Anything
-check Counter: Steps
-
 fn main() {
   // The compiler's own `eq` and `hash`.
   print(eq(1, 1))                                 // expect: true

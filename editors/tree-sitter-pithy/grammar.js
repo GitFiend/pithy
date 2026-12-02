@@ -76,7 +76,6 @@ module.exports = grammar({
       $.struct_declaration,
       $.enum_declaration,
       $.trait_declaration,
-      $.check_declaration,
       $.global_declaration,
       $.const_declaration,
     ),
@@ -210,13 +209,6 @@ module.exports = grammar({
       field('name', $.identifier),
       field('parameters', $.parameters),
       optional(seq(':', field('return_type', $._type))),
-    ),
-
-    check_declaration: $ => seq(
-      'check',
-      field('type', $._type),
-      ':',
-      field('bounds', $.trait_bounds),
     ),
 
     global_declaration: $ => seq(

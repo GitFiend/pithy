@@ -144,7 +144,6 @@ fn main() {
   print(any([7: 0], [1, 2]))                      // expect: false
 }
 
-check Map[String, i64]: Eq + Lookup2
 trait Lookup2 {
   fn get(m: Self, key: String): Option[i64]
   fn remove(mut m: Self, key: String): Option[i64]

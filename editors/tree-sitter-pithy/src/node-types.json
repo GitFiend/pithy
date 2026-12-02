@@ -102,10 +102,6 @@
     "named": true,
     "subtypes": [
       {
-        "type": "check_declaration",
-        "named": true
-      },
-      {
         "type": "const_declaration",
         "named": true
       },
@@ -685,32 +681,6 @@
           "named": true
         }
       ]
-    }
-  },
-  {
-    "type": "check_declaration",
-    "named": true,
-    "fields": {
-      "bounds": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "trait_bounds",
-            "named": true
-          }
-        ]
-      },
-      "type": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "_type",
-            "named": true
-          }
-        ]
-      }
     }
   },
   {
@@ -2576,10 +2546,6 @@
   {
     "type": "break_statement",
     "named": true
-  },
-  {
-    "type": "check",
-    "named": false
   },
   {
     "type": "comment",

@@ -107,7 +107,6 @@
   "trait"
   "extern"
   "type"
-  "check"
 ] @keyword.type
 
 "fn" @keyword.function

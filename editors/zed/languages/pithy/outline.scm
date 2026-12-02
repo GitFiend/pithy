@@ -49,7 +49,3 @@
   (visibility_modifier)? @context
   "var" @context
   name: (_) @name) @item
-
-(check_declaration
-  "check" @context
-  type: (_) @name) @item

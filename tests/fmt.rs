@@ -83,8 +83,8 @@ fn spaces() {
     "fn f() {\n  for i of 0..-n { g(mut x, !y, Point { x: 1, y: 2 }) }\n  let m = [\"a\": 1, \"b\": -2]\n  let c = fn(x) {}\n  let d = try (e()) as [u8; 2]\n  let u = ()\n  x <<= 1; y = m[k else []]\n}\n",
   );
   check(
-    "@ name( \"x\" )pub extern fn f( )\ncheck[i32;4]:Eq\ncheck( ):Eq+Hash\n",
-    "@name(\"x\") pub extern fn f()\ncheck [i32; 4]: Eq\ncheck (): Eq + Hash\n",
+    "@ name( \"x\" )pub extern fn f( )\n",
+    "@name(\"x\") pub extern fn f()\n",
   );
   // What is inside a literal stays.
   check(

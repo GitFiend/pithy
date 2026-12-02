@@ -263,7 +263,7 @@ fn total[T: Area](items: Vec[T]): f64 {
   return sum
 }
 
-check Shape: Area // optional: a type meets a trait by having the functions
+// `Shape` meets `Area` by having the function: there is nothing to declare.
 
 fn str(p: Point): String {
   return "(" + p.x.str() + ", " + p.y.str() + ")"

@@ -243,7 +243,6 @@ pub fn far(
 fn hidden() {}
 pub fn after_hidden() {}
 
-check Point: Eq
 pub trait Size { fn size(x: Self): i64 }
 pub extern type File
 @name("puts") pub unsafe extern fn put(s: cstr): i32"#,

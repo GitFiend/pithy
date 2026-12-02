@@ -226,7 +226,7 @@ fn layout(toks: Vec[Tok]): Vec[Line] {
   // The line that the comments below it can hang from.
   var anchor = 0
   for i of 0..toks.len {
-    var t = toks[i]
+    let t = toks[i]
     let comment = t.kind == Kind.Comment
     let first = i == 0 || t.lines > 0
     if first {
@@ -261,10 +261,6 @@ fn layout(toks: Vec[Tok]): Vec[Line] {
       continue
     }
 
-    // `check` is a keyword only at the top level.
-    if first && levels.len == 1 && t.text == "check" {
-      t.kind = Kind.Keyword
-    }
     let level = levels[levels.len - 1]
     let negates = t.is("-") && (!last.ends_value() || first && level.brace)
     if !first && space(last, unary, t) {

@@ -1189,22 +1189,6 @@ fn check_with<'a>(
     }
   }
 
-  for item in &module.items {
-    let Item::Check(c) = item else { continue };
-    let ty = resolve_type(&g, &[], &c.ty, &mut diags);
-    for t in &c.traits {
-      let Some(trait_id) = trait_named(&g, t, &mut diags) else {
-        continue;
-      };
-      if ty == Ty::Error {
-        continue;
-      }
-      if let Err(why) = satisfies(&g, &[], &ty, trait_id, &mut Vec::new()) {
-        diags.push(Diag::new(c.ty.span(), why));
-      }
-    }
-  }
-
   // Global variables. Each states its type, so functions can use them in
   // any order.
   let mut global_decls: Vec<&GlobalDecl> = Vec::new();

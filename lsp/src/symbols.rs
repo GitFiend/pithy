@@ -104,7 +104,7 @@ pub fn symbols(text: &str, enc: Encoding) -> Vec<DocumentSymbol> {
         vec![],
       ),
       Item::ExternType(name, _) => sym(&name.name, SymbolKind::STRUCT, whole, name.span, vec![]),
-      Item::Check(_) | Item::Import(_) => continue,
+      Item::Import(_) => continue,
     };
     out.push(s);
   }

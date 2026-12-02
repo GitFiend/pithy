@@ -236,13 +236,6 @@ fn compare(a: bool, b: bool): Order {
   return Order.Greater
 }
 
-// A type with a `drop` has it called on the value of a `Shared` box when the
-// last handle to the box goes.
-
-trait Drop {
-  fn drop(mut x: Self)
-}
-
 // A `@builtin fn` is one the compiler implements. The functions of `Vec`,
 // `String` and `Map` are in the packages `vec`, `string` and `map`.
 

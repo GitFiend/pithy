@@ -46,10 +46,6 @@ fn count[L: Lookup](c: L, upto: i64): i64 {
   return n
 }
 
-check Vec[i64]: Stack
-check Ring: Stack
-check Map[i64, String]: Lookup
-
 fn main() {
   var ring = Ring { slots: [0; 4], next: 0, len: 0 }
   var list: Vec[i64] = [1, 2, 3]

@@ -43,7 +43,6 @@ pub enum Item {
   Enum(EnumDecl),
   Func(FuncDecl),
   Trait(TraitDecl),
-  Check(CheckDecl),
   Global(GlobalDecl),
   Const(ConstDecl),
   /// `extern type Name`: a C type whose contents Pithy cannot see, used
@@ -107,13 +106,6 @@ pub struct TraitFunc {
   pub name: Ident,
   pub params: Vec<Param>,
   pub ret: Option<TypeExpr>,
-}
-
-/// `check Type: Trait + Trait`: reports an error unless the type satisfies each trait.
-#[derive(Debug)]
-pub struct CheckDecl {
-  pub ty: TypeExpr,
-  pub traits: Vec<Ident>,
 }
 
 /// The name of the unit type, `()`, which the prelude declares as a struct

@@ -394,7 +394,6 @@ impl Parser {
 
   fn item(&mut self) -> PResult<Item> {
     let mut attrs = self.attrs()?;
-    let pub_span = self.span();
     let is_pub = self.eat(&Tok::Pub);
     let is_unsafe = self.eat(&Tok::Unsafe);
     if is_unsafe
@@ -604,20 +603,6 @@ impl Parser {
           funcs,
         }))
       }
-      // `check` is a keyword only here, so it stays usable as a name.
-      Tok::Ident(word) if word == "check" => {
-        if is_pub {
-          return Err(Diag::new(pub_span, "a `check` has nothing to make `pub`"));
-        }
-        self.bump();
-        let ty = self.type_expr()?;
-        self.expect(Tok::Colon)?;
-        let traits = self.bounds()?;
-        if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
-          return self.unexpected("the end of the line");
-        }
-        Ok(Item::Check(CheckDecl { ty, traits }))
-      }
       Tok::Var => {
         self.bump();
         let name = self.ident("a variable name")?;
@@ -665,9 +650,7 @@ impl Parser {
         self.span(),
         "Pithy has no type aliases: write the type out where it is used, or wrap it in a struct of its own",
       )),
-      _ => {
-        self.unexpected("`fn`, `extern fn`, `struct`, `enum`, `trait`, `var`, `const` or `check`")
-      }
+      _ => self.unexpected("`fn`, `extern fn`, `struct`, `enum`, `trait`, `var` or `const`"),
     };
     if item.is_ok() {
       no_attrs(&attrs, "this declaration")?;

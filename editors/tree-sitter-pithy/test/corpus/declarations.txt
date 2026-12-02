@@ -147,13 +147,12 @@ extern type Window
     (type_identifier)))
 
 ================================================================================
-Trait and check
+Trait
 ================================================================================
 
 trait Show {
   fn show(x: Self): String
 }
-check Point: Show + Eq
 
 --------------------------------------------------------------------------------
 
@@ -167,12 +166,7 @@ check Point: Show + Eq
           (parameter
             (identifier)
             (type_identifier)))
-        (type_identifier))))
-  (check_declaration
-    (type_identifier)
-    (trait_bounds
-      (type_identifier)
-      (type_identifier))))
+        (type_identifier)))))
 
 ================================================================================
 Globals and constants

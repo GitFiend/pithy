@@ -55,18 +55,24 @@ fn only_eq[T: Eq](a: T, b: T): bool {
   return a != b
 }
 
-check Plain: Shape                                  // error: `Plain` does not satisfy `Shape`: there is no `fn area(s: Plain): f32`
-check Odd: Eq                                       // error: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
-check Odd: Hash                                     // error: `Odd` does not satisfy `Hash`: its `hash` does not have the signature `fn hash(x: Odd): u64`
-check Plain: Grow                                   // error: `Plain` does not satisfy `Grow`: its `grow` does not have the signature `fn grow(mut x: Plain)`
-check f64: Hash                                     // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-check Option[Odd]: Eq                               // error: `Option[Odd]` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
-// A derived `eq` or `hash` needs one from every member.
-check Holder: Eq                                    // error: `Holder` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature
-check Vec[[Reading; 2]]: Hash                       // error: `Vec[[Reading; 2]]` does not satisfy `Hash`: `[Reading; 2]` does not satisfy `Hash`: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
-check Plain: OddEq                                  // error: `Plain` does not satisfy `OddEq`: its `eq` does not have the signature `fn eq(a: Plain, b: i64): bool`
-check Point: Nothing                                // error: unknown trait `Nothing`
-check Option: Eq                                    // error: `Option` takes 1 type argument(s), but 0 were given
+fn needs_shape[T: Shape](x: T) {}
+fn needs_grow[T: Grow](mut x: T) {}
+fn needs_hash[T: Hash](x: T) {}
+fn needs_odd_eq[T: OddEq](x: T) {}
+
+fn unmet(plain: Plain, odd: Odd, holder: Holder, readings: Vec[[Reading; 2]]) {
+  needs_shape(plain)                              // error: `Plain` does not satisfy `Shape`: there is no `fn area(s: Plain): f32`
+  needs_eq(odd)                                   // error: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
+  needs_hash(odd)                                 // error: `Odd` does not satisfy `Hash`: its `hash` does not have the signature `fn hash(x: Odd): u64`
+  var p = plain
+  needs_grow(mut p)                               // error: `Plain` does not satisfy `Grow`: its `grow` does not have the signature `fn grow(mut x: Plain)`
+  needs_hash(1.5)                                 // error: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
+  needs_eq(Option.Some(odd))                      // error: `Option[Odd]` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature `fn eq(a: Odd, b: Odd): bool`
+  // A derived `eq` or `hash` needs one from every member.
+  needs_eq(holder)                                // error: `Holder` does not satisfy `Eq`: `Odd` does not satisfy `Eq`: its `eq` does not have the signature
+  needs_hash(readings)                            // error: `Vec[[Reading; 2]]` does not satisfy `Hash`: `[Reading; 2]` does not satisfy `Hash`: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
+  needs_odd_eq(plain)                             // error: `Plain` does not satisfy `OddEq`: its `eq` does not have the signature `fn eq(a: Plain, b: i64): bool`
+}
 
 fn main() {
   let plain = Plain { n: 1 }
@@ -75,7 +81,7 @@ fn main() {
   let reading = Reading { value: 1.5 }
   print(hash(reading))                            // error: `Reading` has no `hash`: `f64` does not satisfy `Hash`: there is no `fn hash(x: f64): u64`
   needs_both(reading)                             // error: `Reading` does not satisfy `Hash`: `f64` does not satisfy `Hash`
-  print(eq(plain))                                // error: 78:9: error: `eq` takes 2 argument(s), but 1 were given
+  print(eq(plain))                                // error: 84:9: error: `eq` takes 2 argument(s), but 1 were given
   print(area(plain))                              // error: there is no function `area` for a first argument of type `Plain`
   let odd = Odd { n: 1 }
   print(odd != odd)                               // error: `!=` needs `fn eq(a: Odd, b: Odd): bool`, but the `eq` for `Odd` has a different signature

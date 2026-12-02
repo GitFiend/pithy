@@ -288,7 +288,7 @@ impl Docs {
       }
       pos = span.end as usize;
       let public = match item {
-        Item::Import(_) | Item::Check(_) => false,
+        Item::Import(_) => false,
         _ => is_prelude || is_pub(item),
       };
       if public {
@@ -448,7 +448,7 @@ fn is_pub(item: &Item) -> bool {
     Item::Global(d) => d.is_pub,
     Item::Const(d) => d.is_pub,
     Item::ExternType(_, is_pub) => *is_pub,
-    Item::Check(_) | Item::Import(_) => false,
+    Item::Import(_) => false,
   }
 }
 
@@ -461,7 +461,7 @@ fn name_of(item: &Item) -> &str {
     Item::Global(d) => &d.name.name,
     Item::Const(d) => &d.name.name,
     Item::ExternType(name, _) => &name.name,
-    Item::Check(_) | Item::Import(_) => "",
+    Item::Import(_) => "",
   }
 }
 

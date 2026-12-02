@@ -426,7 +426,7 @@ let copy = f.value              // error: a `File` can only be kept in a `Shared
 ```
 
 - `drop` runs once on the value of a `Shared` box, when the last handle to the box goes: at the end of a scope, when a variable or a field is given another handle, when a collection lets go of it, and for a global when `main` returns. It runs before the value's own fields are released.
-- It is a function named `drop` with a struct or an enum as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop[T](mut p: Pair[T])`, cannot have bounds. `check File: Drop` confirms that a type has one. The program cannot call it: it runs by itself.
+- It is a function named `drop` with a struct or an enum as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop[T](mut p: Pair[T])`, cannot have bounds. The program cannot call it: it runs by itself.
 - Only a box runs it, so a value of a type with a `drop` is kept only in a `Shared`. It is made as the argument of `shared(...)`, written out there as a struct literal or a variant, and nothing can hold a copy of it outside a box: no variable, field, element, global or return value, and no closure that can be stored. Assigning a whole new value to `f.value` is an error too, because the old one's `drop` would not run. A parameter can take one, because it only borrows, so `f.value` can be passed to a function, and its fields can be read and changed like any others.
 - While it runs, no handle to the box is left: an `upgrade` of a `Weak` for it gives `Option.None`.
 - It can run in the middle of other code, wherever the last handle goes. If that is inside a `mut` borrow of a `Shared` or a global, such as a call that has it as a `mut` argument, then `drop` cannot use that value: doing so traps with `borrow conflict`, as it would for any other code.
@@ -594,17 +594,14 @@ fn total[S: Shape](shapes: Vec[S]): f32 {
   }
   return sum
 }
-
-check Circle: Shape
 ```
 
 - A trait is a named list of function signatures written with `Self`. The first parameter of each must have the type `Self`.
-- A type satisfies a trait when a function with each signature exists for it in the type's own [package](#packages). There is nothing to declare, and the function can be generic: `fn show[T: Show](b: Bag[T]): String` covers every `Bag` whose contents have `show`.
+- A type satisfies a trait when a function with each signature exists for it in the type's own [package](#packages). There is nothing to declare: a type that lacks one is reported where it is used with a bound. The function can be generic: `fn show[T: Show](b: Bag[T]): String` covers every `Bag` whose contents have `show`.
 - A bound for a built-in type is met by the compiler's functions or the standard library's: those of `vec`, `string` and `map` for their types, and the prelude's for the others, such as the numbers and `Option`. A program's own function for one of them can be called but meets no bound.
 - A bound is written on a function's type parameter, as `T: Shape` or `T: Eq + Hash`. Inside the function, a value of type `T` can be passed to the functions its bounds require. Each call is checked against the trait once, and each use of the function is checked against the type it is given.
 - Only the signatures count, not the trait's name. A `T: Key` can be passed where `T: Eq` is wanted if `Key` requires the same `eq`.
 - Structs and enums take no bounds on their type parameters. The functions that need one carry it.
-- `check Type: Trait + Trait` at the top level reports an error if the type does not satisfy the traits. It is optional and produces no code. Without it, the error appears where the type is first used with a bound.
 
 Functions can share a name when their first parameters have different types:
 
