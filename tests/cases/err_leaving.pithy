@@ -11,45 +11,11 @@ fn early(): never {
   os.exit(1)
 }
 
-fn after_return(): i64 {
-  return 1
-  print("late")                             // error: 16:3: error: this line can never run, because the `return` before it leaves the function
-}
-
-fn after_exit() {
-  os.exit(0)
-  print("late")                             // error: 21:3: error: this line can never run, because `os.exit` before it never returns
-}
-
-fn after_loop(): i64 {
-  while true {
-    print("spin")
-  }
-  return 2                                  // error: 28:3: error: this line can never run, because the `while true` before it has no `break`
-}
-
 // A `break` lets the loop end, so the function can reach its end.
 fn breaks(): i64 {                          // error: function `breaks` must return a value of type `i64` on every path
   while true {
     break
   }
-}
-
-fn in_loop(v: Vec[i64]) {
-  for x of v {
-    continue
-    print(x)                                // error: 41:5: error: this line can never run, because the `continue` before it
-  }
-}
-
-fn branch(n: i64): i64 {
-  let x = if n > 0 {
-    return 1
-    n                                       // error: 48:5: error: this line can never run
-  } else {
-    0
-  }
-  return x
 }
 
 fn not_a_value(f: fn(): never) {}           // error: `never` can only be the return type of a named function

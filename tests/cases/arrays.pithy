@@ -19,8 +19,8 @@ fn main() {
   print(sum(a))               // expect: 15
   var b = a
   b[0] = 100
-  print(a[0])                 // expect: 1
-  print(b.sum())              // expect: 114
+  print(a[0])   // expect: 1
+  print(sum(b)) // expect: 114
 
   fill(mut b, 7)
   print(sum(b))               // expect: 35

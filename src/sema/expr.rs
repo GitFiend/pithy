@@ -319,7 +319,11 @@ impl<'a> FnCx<'a> {
           ops.push(self.pin(op, &ty, rest[i + 1..].iter().any(has_call), elem.span, out));
         }
         if as_vec {
-          let rv = match vec_consts(self.g, &elem_ty, &ops, &out[start..], &self.locals) {
+          // A constant's own `Vec` is worked out from its elements.
+          let static_data = self.fn_name != CONST_FN;
+          let rv = match vec_consts(self.g, &elem_ty, &ops, &out[start..], &self.locals)
+            .filter(|_| static_data)
+          {
             Some(values) => {
               out.truncate(start);
               Rvalue::VecConst(values)
@@ -733,7 +737,7 @@ impl<'a> FnCx<'a> {
     let shown = match &lty {
       Ty::Str => Some((l, r, true)),
       _ if matches!(
-        find_fn(self.g, self.bounds, "str", &lty, Reach::Bound),
+        find_fn(self.g, self.bounds, "str", &lty, Reach::Type),
         Some(Found::Func(_) | Found::Required(_))
       ) =>
       {
@@ -885,7 +889,7 @@ impl<'a> FnCx<'a> {
       ret: ret.clone(),
       args,
     };
-    let rv = match find_fn(g, self.bounds, name, ty, Reach::Bound) {
+    let rv = match find_fn(g, self.bounds, name, ty, Reach::Type) {
       Some(Found::Required(req)) => {
         let self_arg = [ty.clone()];
         let params = &req.sig.params;

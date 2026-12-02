@@ -17,14 +17,11 @@ pub(super) fn trait_named(g: &Globals, name: &Ident, diags: &mut Vec<Diag>) -> O
 /// Where a function is looked for by name.
 #[derive(Clone, Copy)]
 pub(super) enum Reach {
-  /// For a bound, `==` or a `Map` key: in the package of the type, so
-  /// that every package finds the same one.
-  Bound,
+  /// For a bound, `==`, a `Map` key or a method call `x.f()`: in the
+  /// package of the type, so that every package finds the same one.
+  Type,
   /// For a call `f(x)` written in a package: there.
   Plain(usize),
-  /// For a call `x.f()` written in a package: there, or in the package of
-  /// the type of `x`.
-  Method(usize),
   /// For a call `pkg.f(x)`: in that package only.
   In(usize),
   /// For a call `f(x)` with `f` imported by name from a package: there,
@@ -54,9 +51,8 @@ pub(super) fn find_fn<'g>(
   }
   let of_type = g.tt.pkg_of(first);
   let pkgs = match reach {
-    Reach::Bound => vec![of_type],
+    Reach::Type => vec![of_type],
     Reach::Plain(here) => vec![here],
-    Reach::Method(here) => vec![here, of_type],
     Reach::In(pkg) | Reach::Named(pkg) => vec![pkg],
   };
   for pkg in pkgs {
@@ -162,7 +158,7 @@ pub(super) fn missing_requirement(
   let self_arg = [ty.clone()];
   for req in &g.traits[trait_id].reqs {
     let shown = req.show(&g.tt, ty);
-    let fid = match find_fn(g, bounds, &req.name, ty, Reach::Bound) {
+    let fid = match find_fn(g, bounds, &req.name, ty, Reach::Type) {
       // A type parameter has what its own bounds require.
       Some(Found::Required(own)) => {
         if own.sig.params != req.sig.params || own.sig.ret != req.sig.ret {

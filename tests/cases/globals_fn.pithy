@@ -20,7 +20,7 @@ fn main() {
   print(run(5))                   // expect: 5
   step = fn(x) { return x * 2 }
   print(run(5))                   // expect: 10
-  print(5.step())                 // expect: 10
+  print(step(5))                  // expect: 10
   let k = 7
   step = fn(x) { return x + k }
   print(run(5))                   // expect: 12

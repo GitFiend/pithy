@@ -1,0 +1,92 @@
+// A line after one that always leaves compiles, and never runs. Finding
+// such lines is left to a tool run once the code works.
+import "os"
+
+fn after_return(): i64 {
+  return 1
+  print("late")
+}
+
+fn after_block(): i64 {
+  {
+    return 2
+  }
+  print("late")
+}
+
+fn after_assert(o: Option[i64]): i64 {
+  let Option.Some(n) = o else {
+    assert(false)
+    return 0
+  }
+  return n
+}
+
+fn after_match(o: Option[i64]): i64 {
+  match o {
+    Option.Some(n) => return n
+    Option.None => return 0
+  }
+  return -1
+}
+
+fn after_loop(): i64 {
+  var i = 0
+  while true {
+    i += 1
+    if i == 4 { return i }
+  }
+  return -1
+}
+
+fn in_loop(v: Vec[i64]): i64 {
+  var sum = 0
+  for x of v {
+    sum += x
+    continue
+    sum += 100
+  }
+  return sum
+}
+
+fn in_branch(n: i64): i64 {
+  let x = if n > 0 {
+    return 5
+    n
+  } else {
+    0
+  }
+  return x
+}
+
+fn after_exit() {
+  os.exit(0)
+  print("late")
+}
+
+fn main() {
+  print(after_return())               // expect: 1
+  print(after_block())                // expect: 2
+  print(after_assert(Option.Some(3))) // expect: 3
+  print(after_match(Option.None))     // expect: 0
+  print(after_loop())                 // expect: 4
+  print(in_loop([1, 2, 3]))           // expect: 6
+  print(with_closure([1, 2]))         // expect: 2
+  print(in_branch(1))                 // expect: 5
+  after_exit()
+  print("late")
+}
+
+fn with_closure(v: Vec[i64]): i64 {
+  return v.len
+  let n = count_if(v, fn(x) { return x > v.len })
+  print(n)
+}
+
+fn count_if[T](v: Vec[T], keep: fn(T): bool): i64 {
+  var n = 0
+  for x of v {
+    if keep(x) { n += 1 }
+  }
+  return n
+}

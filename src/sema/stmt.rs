@@ -11,44 +11,6 @@ pub(super) struct ValueTarget {
   pub(super) result: Option<(LocalId, Ty)>,
 }
 
-/// Why a statement that always leaves does, for the error on the line
-/// after it.
-fn leaves_because(s: &Stmt) -> String {
-  match &s.kind {
-    StmtKind::Return(_) => "the `return` before it leaves the function".to_string(),
-    StmtKind::Break => "the `break` before it leaves the loop".to_string(),
-    StmtKind::Continue => "the `continue` before it goes back to the top of the loop".to_string(),
-    StmtKind::If { .. } => "both branches of the `if` before it leave".to_string(),
-    StmtKind::Match { .. } => "every arm of the `match` before it leaves".to_string(),
-    StmtKind::While { .. } => "the `while true` before it has no `break`".to_string(),
-    StmtKind::Block(b) | StmtKind::Unsafe(b) => match b.stmts.last() {
-      Some(last) => leaves_because(last),
-      None => "the line before it always leaves".to_string(),
-    },
-    StmtKind::Expr(e) => match &e.kind {
-      ExprKind::Call { callee: name, .. } | ExprKind::MethodCall { name, .. }
-        if name.name == "assert" =>
-      {
-        "`assert(false)` before it always traps".to_string()
-      }
-      ExprKind::Call { callee, .. } => {
-        format!(
-          "`{}` before it never returns: its return type is `never`",
-          callee.name
-        )
-      }
-      ExprKind::MethodCall { name, .. } => {
-        format!(
-          "`{}` before it never returns: its return type is `never`",
-          name.name
-        )
-      }
-      _ => "the line before it always leaves".to_string(),
-    },
-    _ => "the line before it always leaves".to_string(),
-  }
-}
-
 impl<'a> FnCx<'a> {
   pub(super) fn block(&mut self, b: &Block, out: &mut Vec<ir::Stmt>) {
     self.scopes.push(HashMap::new());
@@ -56,23 +18,16 @@ impl<'a> FnCx<'a> {
     self.scopes.pop();
   }
 
-  /// Checks statements in order. A statement after one that always leaves
-  /// can never run, which is an error, since it is surely a mistake.
+  /// Checks statements in order. A line after one that always leaves is
+  /// checked like any other, but emits nothing, since it cannot run.
+  /// Finding such lines is left to a tool run once the code works, rather
+  /// than failing a compile while it is being written.
   pub(super) fn stmts(&mut self, stmts: &[Stmt], out: &mut Vec<ir::Stmt>) {
-    let mut reported = false;
-    for (i, s) in stmts.iter().enumerate() {
-      self.stmt(s, out);
-      if !reported
-        && let Some(next) = stmts.get(i + 1)
-        && self.stmt_exits(s, self.loop_depth > 0)
-      {
-        let msg = format!(
-          "this line can never run, because {}; remove it",
-          leaves_because(s)
-        );
-        self.err(next.span, msg);
-        reported = true;
-      }
+    let mut dead = Vec::new();
+    let mut left = false;
+    for s in stmts {
+      self.stmt(s, if left { &mut dead } else { &mut *out });
+      left = left || self.stmt_exits(s, self.loop_depth > 0);
     }
   }
 
@@ -750,14 +705,6 @@ impl<'a> FnCx<'a> {
       return;
     };
     self.stmts(rest, out);
-    if let Some(prev) = rest.last()
-      && self.stmt_exits(prev, self.loop_depth > 0)
-    {
-      self.err(
-        last.span,
-        "this line can never run, because the one before it always leaves",
-      );
-    }
     let hint = target
       .result
       .as_ref()

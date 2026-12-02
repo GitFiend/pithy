@@ -6,7 +6,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 
 ## Where Pithy differs from what you may expect
 
-- **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`, and finds `f` in the current package or the package of `x`'s type.
+- **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`, and finds `f` only in the package that declares `x`'s type. A function of your own for another package's type, `Vec` and `String` included, is called by its name: `total(v)`, not `v.total()`.
 - **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. Type arguments are never written on a call or a struct literal: write `make(1)` and `Box { item: 1 }`. When the arguments do not settle them, give the type on the variable: `let b: Box[i64] = empty()`.
 - **A variant always has its enum's name,** as `Option.Some(x)`, `Option.None` or `Result.Err(e)`, in patterns too.
 - **A package is a directory, with no package clause.** Another package's names have its name in front: `geom.Point`, `geom.area(p)`, and `geom.Shape.Circle(r)` in patterns too. The exception is a name listed in the import, as in `import "game/geom" { Point }`.
@@ -16,7 +16,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **A function's name is not a value yet.** Pass a closure that calls it: `v.sort_by(fn(a, b) { return rank(a, b) })`, not `v.sort_by(rank)`.
 - **`_` discards.** `let _ = try check(x)` evaluates the value and releases it, and can be written any number of times; `_` is never a variable.
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
-- **Nothing may follow a line that always leaves.** After `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, or a `while true` with no `break`, the rest of the block is an error, not dead code. So `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
+- **Nothing needs to follow a line that always leaves.** `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, and a `while true` with no `break` all leave, so `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
 - **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. `Option` and `Result` have no helper functions such as `unwrap`.
 - **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` and `<` on any type with `eq` or `compare` (including `Option`, `Result`, `String` and `Vec`), `& | ^ << >>` on integers, and `+% -% *%`, which wrap around instead of trapping on overflow, for hashes and random numbers.
@@ -32,6 +32,7 @@ import "os"
 
 const LIMIT = 10 // an i64; a constant is worked out when compiling
 const NAME = "demo"
+const COMMANDS = ["add", "list"] // a Vec[String], built once and shared
 
 struct Point { x: f64, y: f64 }
 
@@ -177,6 +178,7 @@ The functions of each package are listed at the end of this page. What their nam
 - `s.find(sub)` and `v.find(x)` give an `Option[i64]`, the index of the first match, and `get` on a `Map` an `Option` of the value.
 - `sort` and `sort_by` keep equal elements in order.
 - A function is reached as a method only through the package of its first argument's type: `from_utf8_lossy` takes a `Vec[u8]` but is in `string`, so it is called `string.from_utf8_lossy(bytes)`.
+- `Option` and `Result` have no `<`: say where `None` goes with `sort_by`.
 
 ## Errors
 

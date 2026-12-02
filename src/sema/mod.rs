@@ -212,6 +212,10 @@ struct Globals<'a> {
   const_decls: Vec<&'a ConstDecl>,
   const_ids: HashMap<String, usize>,
   consts: RefCell<Vec<ConstState>>,
+  /// The constants that hold a `Vec`, and the index there of each by the
+  /// constant's id, added as they are first used.
+  statics: RefCell<Vec<ir::Static>>,
+  static_ids: RefCell<HashMap<usize, usize>>,
   /// The prelude's `shared`, `weak` and `upgrade`, which may take a type
   /// with a `drop`: they put it in a box or work on a handle to one.
   boxing_fns: HashSet<ir::FuncId>,
@@ -449,37 +453,6 @@ impl Globals<'_> {
       .collect()
   }
 
-  /// Why a function `name` in package `pkg`, whose first parameter has
-  /// type `first`, cannot be declared: the type's own package already has
-  /// a `pub` one, which a method call outside it would no longer reach.
-  fn hides(
-    &self,
-    name: &str,
-    pkg: usize,
-    head: Option<Head>,
-    first: Option<&Ty>,
-  ) -> Option<String> {
-    let first = first?;
-    let of_type = self.tt.pkg_of(first);
-    if head.is_none() || of_type == pkg || of_type == PRELUDE_PKG || pkg == PRELUDE_PKG {
-      return None;
-    }
-    let theirs = self
-      .overloads
-      .named(&key(of_type, name))
-      .iter()
-      .any(|(h, id)| *h == head && self.pub_fns.contains(id));
-    theirs.then(|| self.hides_msg(name, head, of_type))
-  }
-
-  fn hides_msg(&self, name: &str, head: Option<Head>, of_type: usize) -> String {
-    format!(
-      "function `{name}` for `{}` is already defined in package `{}`, where calls on a `{0}` find it; to give the type functions of your own, wrap it in a struct",
-      head.map_or(String::new(), |h| head_name(&self.tt, h)),
-      self.pkgs.names[of_type],
-    )
-  }
-
   /// Whether the program gives values of the type a `drop` function.
   fn has_drop(&self, ty: &Ty) -> bool {
     matches!(ty, Ty::Struct(..) | Ty::Enum(..))
@@ -577,6 +550,8 @@ fn check_with<'a>(
     const_decls: Vec::new(),
     const_ids: HashMap::new(),
     consts: RefCell::new(Vec::new()),
+    statics: RefCell::new(Vec::new()),
+    static_ids: RefCell::new(HashMap::new()),
     boxing_fns: HashSet::new(),
     unsafe_fns: HashSet::new(),
     never_fns: HashSet::new(),
@@ -1099,28 +1074,6 @@ fn check_with<'a>(
       ));
       continue;
     }
-    // A method call looks in its own package before the type's, so a
-    // function here of a name the type's package has would hide that one.
-    if let Some(clash) = g.hides(name, pkg, head, params.first().map(|p| &p.ty)) {
-      diags.push(Diag::new(f.name.span, clash));
-      continue;
-    }
-    if f.is_pub
-      && let Some(first) = params.first()
-      && head.is_some()
-      && pkg != PRELUDE_PKG
-      && g.tt.pkg_of(&first.ty) == pkg
-    {
-      // ...and the same when the type's package comes later.
-      for &other in g.fn_name_pkgs.get(name).into_iter().flatten() {
-        for &(h, id) in g.overloads.named(&key(other, name)) {
-          if h == head && other != pkg {
-            let span = func_decls[id].name.span;
-            diags.push(Diag::new(span, g.hides_msg(name, head, pkg)));
-          }
-        }
-      }
-    }
     if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
       g.boxing_fns.insert(g.sigs.len());
     }
@@ -1410,6 +1363,7 @@ fn check_with<'a>(
       tests: pkgs.test_mode.then_some(tests),
       args_fn,
       globals: g.globals,
+      statics: g.statics.into_inner(),
       init,
       option,
       overloads: g.overloads,

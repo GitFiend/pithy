@@ -482,7 +482,8 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
     | Rvalue::CLit(_)
     | Rvalue::PtrNull
     | Rvalue::Global(_)
-    | Rvalue::VecConst(_) => {}
+    | Rvalue::VecConst(_)
+    | Rvalue::Static(_) => {}
     Rvalue::Closure(_, _, captures, _) => {
       for id in captures {
         *c.entry(*id).or_insert(0) += 1;

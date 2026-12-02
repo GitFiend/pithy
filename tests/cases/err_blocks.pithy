@@ -1,29 +1,6 @@
-fn f(): i64 {
-  {
-    return 1
-  }
-  print(2)                        // error: this line can never run, because the `return` before it leaves the function; remove it
-}
-
 fn main() {
   {
     let y = 1
   }
   print(y)                        // error: unknown variable `y`
-}
-
-fn trapped(o: Option[i64]): i64 {
-  let Option.Some(n) = o else {
-    assert(false)
-    return 0                      // error: this line can never run, because `assert(false)` before it always traps; remove it
-  }
-  return n
-}
-
-fn all_arms(o: Option[i64]): i64 {
-  match o {
-    Option.Some(n) => return n
-    Option.None => return 0
-  }
-  return -1                       // error: this line can never run, because every arm of the `match` before it leaves; remove it
 }

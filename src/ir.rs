@@ -28,6 +28,8 @@ pub struct Program {
   /// The library's `args`, when `main` takes the command-line arguments.
   pub args_fn: Option<FuncId>,
   pub globals: Vec<Global>,
+  /// The constants that hold a `Vec`, which `Rvalue::Static` reads.
+  pub statics: Vec<Static>,
   /// The function that gives every global its first value. It runs before
   /// `main`, and is absent when there are no globals.
   pub init: Option<FuncId>,
@@ -189,8 +191,9 @@ pub enum StmtKind {
   Drop(LocalId),
 }
 
-/// A value known when the program is compiled, for `Rvalue::VecConst`. Its
-/// type is the `Vec`'s element type.
+/// A value known when the program is compiled, for `Rvalue::VecConst`,
+/// whose type is the `Vec`'s element type, or for a `Static`. Only a
+/// `Static` holds a `Str` or a `Vec`.
 #[derive(Clone)]
 pub enum Const {
   /// A number or a `bool`, never a local.
@@ -199,6 +202,19 @@ pub enum Const {
   Struct(Vec<Const>),
   Variant(usize, Vec<Const>),
   Array(Vec<Const>),
+  Str(String),
+  Vec(Vec<Const>),
+}
+
+/// A constant that holds a `Vec`. The program builds its value the first
+/// time it is used and keeps it, so that each use shares that value's
+/// buffers rather than allocating its own; writing to a copy copies them,
+/// as for any shared buffer. It is never released.
+pub struct Static {
+  /// The constant's name, for the C function that gives its value.
+  pub name: String,
+  pub ty: Ty,
+  pub value: Const,
 }
 
 #[derive(Clone)]
@@ -326,6 +342,9 @@ pub enum Rvalue {
   /// type with no heap data. The C copies them from a static array, which
   /// the C compiler handles much faster than one statement per element.
   VecConst(Vec<Const>),
+  /// The value of a constant that holds a `Vec`: one more owner of the
+  /// value in `Program::statics`.
+  Static(usize),
   /// A new `Vec` of copies of the value, as many as the `usize` operand.
   VecRepeat(Operand, Operand),
   /// A new `Rc` whose box holds the value.

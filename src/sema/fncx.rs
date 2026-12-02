@@ -405,8 +405,8 @@ impl<'a> FnCx<'a> {
 
   /// Whether control never reaches the end of the block. With `loop_exits`,
   /// `break` and `continue` count as leaving it. The block has been checked.
-  /// Any line that leaves counts, not just the last: lines after it are
-  /// reported as never running, and not again as a missing `return`.
+  /// Any line that leaves counts, not just the last, so lines after it need
+  /// no `return` of their own.
   pub(super) fn exits(&self, b: &Block, loop_exits: bool) -> bool {
     b.stmts.iter().any(|s| self.stmt_exits(s, loop_exits))
   }
@@ -442,20 +442,33 @@ impl<'a> FnCx<'a> {
 
   /// The value and type of a constant, used at `span`. One that is not a
   /// number or a `bool` is built here from literals, as if its value were
-  /// written out.
+  /// written out, unless it holds a `Vec`: that one the program builds once
+  /// and shares, so that a use allocates nothing.
   pub(super) fn const_operand(
     &mut self,
     name: &str,
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    match self.const_value_of(name, span) {
-      Some(value) => {
-        let ty = value.ty();
-        (self.const_build(&value, span, out), ty)
-      }
-      None => bad(),
+    let Some(value) = self.const_value_of(name, span) else {
+      return bad();
+    };
+    let ty = value.ty();
+    if !value.holds_vec() || self.fn_name == CONST_FN {
+      return (self.const_build(&value, span, out), ty);
     }
+    let g = self.g;
+    let id = g.find(&g.const_ids, span, name).expect("a constant");
+    let index = *g.static_ids.borrow_mut().entry(id).or_insert_with(|| {
+      let mut statics = g.statics.borrow_mut();
+      statics.push(ir::Static {
+        name: g.display(g.pkg_at(g.const_decls[id].name.span), name),
+        ty: ty.clone(),
+        value: value.to_static(),
+      });
+      statics.len() - 1
+    });
+    (self.temp(out, ty.clone(), Rvalue::Static(index), span), ty)
   }
 
   fn const_build(&mut self, value: &ConstValue, span: Span, out: &mut Vec<ir::Stmt>) -> Operand {
@@ -471,6 +484,7 @@ impl<'a> FnCx<'a> {
       ConstValue::Struct(_, values) => Rvalue::Struct(all(self, values, out)),
       ConstValue::Variant(_, idx, values) => Rvalue::Variant(*idx, all(self, values, out)),
       ConstValue::Array(_, values) => Rvalue::Array(all(self, values, out)),
+      ConstValue::Vec(_, values) => Rvalue::VecNew(all(self, values, out)),
       ConstValue::Repeat(_, value, n) => Rvalue::Repeat(self.const_build(value, span, out), *n),
     };
     self.temp(out, value.ty(), rv, span)

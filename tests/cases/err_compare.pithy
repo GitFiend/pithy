@@ -21,5 +21,9 @@ fn main() {
   fs.sort()                           // error: `f64` does not satisfy `Ord`
   var m = ["a": 1]
   print(m < m)                        // error: `<` cannot be applied to `Map[String, i64]`; it has no `compare`
+  let none: Option[i64] = Option.None
+  print(none < Option.Some(1))        // error: `<` cannot be applied to `Option[i64]`; it has no `compare`
+  let ok: Result[i64, String] = Result.Ok(1)
+  print(ok < ok)                      // error: `<` cannot be applied to `Result[i64, String]`; it has no `compare`
   print(Shade.Light < Shade.Dark)     // error: `<` cannot be applied to `Shade`; define `fn compare(a: Shade, b: Shade): Order` to allow it
 }

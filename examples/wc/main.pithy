@@ -25,7 +25,7 @@ fn run(args: Vec[String]): Result[(), os.Error] {
   let text = try input(args)
   var counts: Map[String, i64] = []
   for word of text.words() {
-    counts[word.trim_punctuation().lower() else 0] += 1
+    counts[trim_punctuation(word).lower() else 0] += 1
   }
 
   // A `Map` has no order, so the counts go into a `Vec` to be sorted.

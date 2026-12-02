@@ -29,7 +29,6 @@ fn main() {
   var v = [3, 1, 2]
   v.push(4)
   vec.push(mut v, 5)
-  print(v.total())                        // expect: 15
   print(total(v))                         // expect: 15
   print(vec.find(v, 4) == Option.Some(3)) // expect: true
   print(v.find(9) == Option.None)         // expect: true

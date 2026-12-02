@@ -1,0 +1,77 @@
+// A constant can hold a `Vec`. The program builds it the first time it is
+// used and every use shares it, so a use allocates nothing; a copy that is
+// changed gets its own buffer first, as any copy of a `Vec` does.
+
+struct Range { lo: u32, hi: u32 }
+
+const WIDE: Vec[Range] = [
+  Range { lo: 0x1100, hi: 0x115F },
+  Range { lo: 0x2E80, hi: 0x303E },
+  Range { lo: 0xAC00, hi: 0xD7A3 },
+]
+
+const NAMES = ["ann", "bo", "cy"]
+const GRID = [[1, 2], [3], []]
+const EMPTY: Vec[String] = []
+
+struct Menu { title: String, items: Vec[String] }
+
+const MENU = Menu { title: "File", items: ["Open", "Save"] }
+
+enum Rule {
+  Keep(Vec[i64])
+  Drop
+}
+
+const RULE = Rule.Keep([7, 8])
+
+// Other constants can use one's length and elements.
+const COUNT = NAMES.len
+const FIRST = NAMES[0] + "!"
+const LAST_HI = WIDE[2].hi
+const TABLE: [i64; COUNT] = [0; COUNT]
+
+// A global's first value can be a constant.
+var current: Vec[String] = NAMES
+
+fn wide(c: u32): bool {
+  for r of WIDE {
+    if c >= r.lo && c <= r.hi { return true }
+  }
+  return false
+}
+
+fn main() {
+  print(wide(0xAC01))                            // expect: true
+  print(wide(0x41))                              // expect: false
+  print(NAMES.join(", "))                        // expect: ann, bo, cy
+  print(GRID[0][1] + GRID[1][0])                 // expect: 5
+  print(GRID[2].len)                             // expect: 0
+  print(EMPTY.len)                               // expect: 0
+  print(MENU.title + " " + MENU.items.join("/")) // expect: File Open/Save
+  match RULE {
+    Rule.Keep(v) => print(v.len) // expect: 2
+    Rule.Drop => print("drop")
+  }
+  print(COUNT)                  // expect: 3
+  print(FIRST)                  // expect: ann!
+  print(LAST_HI)                // expect: 55203
+  print(TABLE.len)              // expect: 3
+
+  // A copy is a value: changing it leaves the constant as it was.
+  var names = NAMES
+  names.push("dee")
+  names[0] = "zed"
+  print(names.join(" "))        // expect: zed bo cy dee
+  print(NAMES.join(" "))        // expect: ann bo cy
+  current.push("eve")
+  print(current.len)            // expect: 4
+  print(NAMES.len)              // expect: 3
+
+  // Each use is the same value, many times over.
+  var total = 0
+  for i of 0..1000 {
+    total += NAMES[i % 3].len
+  }
+  print(total)                  // expect: 2334
+}

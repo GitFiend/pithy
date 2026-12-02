@@ -78,12 +78,15 @@ const DIM = Color { r: WHITE.r / 2, g: 0, b: 0 }
 const SAVE_FILE = NAME + ".save"
 const NAME = "drift"
 const LEVELS: [i64; 3] = [1, 2, 4]
+const KEYWORDS = ["fn", "let", "var"]
+const FIRST_KEYWORD = KEYWORDS[0]
 ```
 
 - A `const` is declared outside any function and is worked out when the program is compiled. Using one costs the same as writing its value.
-- It is an integer, a float, a `bool` or a `String`, or a struct, an enum or a fixed array made of these. Its type is that of its value, as for `let`, so `WIDTH` above is an `i64`; an annotation gives another.
-- Its value can use numbers, `true` and `false`, strings, other constants and their fields and elements, operators, `as`, and literals of structs, enum variants and fixed arrays. It cannot call a function or use a variable. A type that holds a `Vec`, a `Map`, a `Shared`, a pointer or a function, or that contains itself, cannot be a constant's.
+- It is an integer, a float, a `bool` or a `String`, or a struct, an enum, a fixed array or a `Vec` made of these. Its type is that of its value, as for `let`, so `WIDTH` above is an `i64`; an annotation gives another.
+- Its value can use numbers, `true` and `false`, strings, other constants and their fields, elements and `.len`, operators, `as`, and literals of structs, enum variants, fixed arrays and `Vec`s. It cannot call a function or use a variable. A type that holds a `Map`, a `Shared`, a pointer or a function, or that contains itself, cannot be a constant's.
 - A use of a constant that is not a number or a `bool` builds its value there, from literals, as writing it out would. A `String` constant allocates as a string literal does.
+- A constant that holds a `Vec`, such as a table of ranges or a list of names, is built once, the first time the program uses it, and every use shares it, so a use allocates nothing. A copy can be changed like any other value; it gets its own buffer first, and the constant stays as it was.
 - A `String` constant can be a pattern, as its text: `QUIT => return`.
 - Constants can use each other in any order. One that is defined in terms of itself is an error.
 - What would trap in a running program is a compile error in a constant: overflow, division by zero, an index out of bounds, and a conversion that does not fit. A float constant must be finite.
@@ -224,7 +227,7 @@ fn parity(n: i64): String {
 }
 ```
 
-- A line after one that leaves can never run, and is an error.
+- A line after one that leaves compiles, and never runs. It is not an error, so that code can be tried out while it is being written.
 - `never` is written only as the return type of a named function. Such a function cannot `return`, and its body must leave before its end, by calling another `never` function or with a loop that has no way out. A closure in it may return. A value cannot have the type `never`, and neither can a function type, a parameter or a field.
 - Only `assert(false)` itself leaves, written with the literal `false`: a condition that is false whenever it runs does not count.
 
@@ -484,7 +487,7 @@ print(button.on_click(1))
 - A closure written anywhere but as the argument for a plain `fn(...)` parameter is one that can be stored. It gets its own copy of each variable it uses, made when the closure is. It can read the copies and cannot change them, and later changes to the variables do not reach it. For state that it can change, or that it shares with the code outside, capture a [`Shared`](#shared).
 - A stored function is a value like any other: copying it is cheap, and it is freed with its last owner. It has no `eq` or `hash`.
 - A stored function can be passed to a plain `fn(...)` parameter, which borrows it for the call. A function that was lent cannot be stored, so it cannot be passed to an `escaping` parameter or used inside a closure that is stored.
-- `x.f(a)` calls the function in field `f` of `x` when no function or function-typed variable is named `f`. Otherwise it means `f(x, a)` as usual. If both exist, `x.f(a)` is an error, because adding or removing a function elsewhere would change which one it calls: write `f(x, a)`, or `let g = x.f` and then `g(a)`. A function that is an element or the result of a call is given a name first: `let f = table["inc"]`, then `f(1)`.
+- `x.f(a)` calls the function in field `f` of `x` when the type of `x` has no function `f`. Otherwise it means `f(x, a)` as usual. If both exist, `x.f(a)` is an error: write `f(x, a)`, or `let g = x.f` and then `g(a)`. A variable that holds a function is called by its name, `g(x, a)`, never as `x.g(a)`. A function that is an element or the result of a call is given a name first: `let f = table["inc"]`, then `f(1)`.
 - A function type can take a function only if that one is `escaping`.
 
 ## Globals
@@ -504,7 +507,7 @@ fn tick() {
 ```
 
 - A `var` outside any function is a global: one variable that every function can read and change. Its type is always written.
-- It starts as a constant: a literal, a [`const`](#constants), a closure, or a struct, an enum, an array or a `Vec` made of these, with arithmetic and `as` between them. A `Map` starts empty. The value cannot call a function or use another global, so the order of the declarations never matters; set anything else at the start of `main`.
+- It starts as a constant: a literal, a [`const`](#constants), a closure, or a struct, an enum, an array or a `Vec` made of these, with arithmetic and `as` between them. A table that never changes is better as a `const`, which says so. A `Map` starts empty. The value cannot call a function or use another global, so the order of the declarations never matters; set anything else at the start of `main`.
 - A global is used by its name, like a local `var`, and a local of the same name hides it. A function cannot have the name of a global.
 - A closure uses a global directly and does not capture it. So a stored closure can change one, and sees later changes to it.
 - Reading a global, or part of it, gives a copy. So `for x of log` and `match settings.mode` work on the value as it was when they started, and their bodies can change it.
@@ -650,8 +653,8 @@ names.sort_by(fn(a, b) { return b.compare(a) }) // cy bo al
 ```
 
 - On a type that is not a number, `a < b` means `compare(a, b) == Order.Less`, and `<=`, `>` and `>=` follow. `compare` returns the prelude's `enum Order { Less Equal Greater }`.
-- `compare` exists for the integers, `bool` (`false` first) and `()`; for `String`, byte by byte, which for UTF-8 is also the order of code points; for a `Vec` or an array, element by element, with a shorter one before a longer one that starts with it; for `Option`, with `None` first; and for `Result`, with every `Ok` before every `Err`. The last four need `compare` for what they hold.
-- A float has no `compare`, since `NaN` has no place in an order, so `[1.5, 0.5].sort()` is an error; `<` on floats still works, and `v.sort_by(...)` can order them. A `Map` has none.
+- `compare` exists for the integers and `bool` (`false` first); for `String`, byte by byte, which for UTF-8 is also the order of code points; and for a `Vec` or an array, element by element, with a shorter one before a longer one that starts with it, which needs `compare` for the elements.
+- A float has no `compare`, since `NaN` has no place in an order, so `[1.5, 0.5].sort()` is an error; `<` on floats still works, and `v.sort_by(...)` can order them. A `Map` has none. `Option`, `Result` and `()` have none either, so `a.find(x) < a.find(y)` is an error rather than putting `None` first; `v.sort_by(...)` says where a `None` or an `Err` goes.
 - A struct or an enum is ordered only by a `compare` the program writes; the compiler does not write one, since an order taken from the fields would change when they were reordered. Like `eq`, it goes in the package of its type, and should agree with `eq`.
 - `a.then(b)` is `a` unless that is `Equal`, and `b` then, for ordering by one thing and then another.
 - The trait `Ord` requires `compare`. `T: Ord` allows `<` on a `T`, and `v.sort()` needs it of the elements.
@@ -686,8 +689,8 @@ fn main() {
 - **An import can list names to use alone:** `import "game/geom" { Point, length as len }`. The list can span lines. The package's name is still bound, so `geom.other()` works too. A listed function name brings every `pub` function of that name. Variables are not listed: a `pub var` is always written `geom.count`. A listed name may not also be declared in the file's package, be a prelude name, or be the name of an imported package; `as` renames it. Methods need no listing.
 - **Packages may import each other,** in a cycle or not. No code runs before `main`, so there is no order to start them in.
 - **`pub`** makes a declaration usable from other packages: `pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub var`, `pub extern fn` and `pub extern type`. Each struct field is `pub` on its own, and a struct with a field that is not can only be written as a literal in its own package. The variants of a `pub enum` are all public.
-- **A type's methods are in its package.** `x.f()` finds `f` in the current package, or else in the package of the type of `x`, so `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`. `Vec`, `String` and `Map` belong to the packages `vec`, `string` and `map`, so `v.sort()` works anywhere with no import.
-- **A package cannot hide a type's own functions.** A function whose first parameter is another package's type cannot take a name that package gives a `pub` function for the type, since `x.f()` here would then find it instead. `fn find(v: Vec[i64], x: i64)` is an error for this reason. To give such a type functions of your own, wrap it in a struct.
+- **A type's methods are in its package.** `x.f()` finds `f` in the package that declares the type of `x`, and nowhere else, so it means the same in every package and `p.length()` needs only `p`. A plain call `f(x)` looks only in the current package and the prelude; another package's function is called as `geom.f(x)`. `Vec`, `String` and `Map` belong to the packages `vec`, `string` and `map`, so `v.sort()` works anywhere with no import, and the numbers, `bool`, `Option` and `Result` belong to the prelude.
+- **A function for another package's type is called by its name.** A package can declare `fn total(v: Vec[i64]): i64` or `fn area(s: geom.Square): f64`, even with a name the type's package uses, and calls it as `total(v)`; `v.total()` is an error that says so. For method calls of its own, a package wraps the type in a struct.
 - **A bound is met in the type's package.** `T: Measure` for a `Crate` is met by a `measure` in the package that declares `Crate`. `eq`, `hash` and `drop` are found the same way, whether `pub` or not, and declaring one in another package is an error.
 - **Generated C names carry the package,** as `p_geom_length`. Diagnostics and traps show a name from another package as `geom.Point`.
 

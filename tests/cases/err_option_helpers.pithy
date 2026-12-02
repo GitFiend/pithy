@@ -7,9 +7,9 @@ fn parse(s: String): Result[i64, String] {
 
 fn main() {
   let o = "7".parse_int()
-  if o.is_some() {     // error: unknown function `is_some`; `Option` has no helper functions; compare with `Option.None`, as in `v != Option.None`, or use a `match`
-    print(o.unwrap())  // error: unknown function `unwrap`; `Option` has no helper functions; take the value out with `let Option.Some(x) = v else { ... }` or a `match`
+  if o.is_some() {     // error: there is no function `is_some` for a first argument of type `Option[i64]`; `Option` has no helper functions; compare with `Option.None`, as in `v != Option.None`, or use a `match`
+    print(o.unwrap())  // error: there is no function `unwrap` for a first argument of type `Option[i64]`; `Option` has no helper functions; take the value out with `let Option.Some(x) = v else { ... }` or a `match`
   }
   let r = parse("x")
-  print(r.is_err())    // error: unknown function `is_err`; `Result` has no helper functions; take it apart with a `match` or `let Result.Ok(x) = r else { ... }`, or pass the error on with `try r`
+  print(r.is_err())    // error: there is no function `is_err` for a first argument of type `Result[i64, String]`; `Result` has no helper functions; take it apart with a `match` or `let Result.Ok(x) = r else { ... }`, or pass the error on with `try r`
 }

@@ -1,5 +1,4 @@
 struct Vec { x: i64 }                   // error: type `Vec` is already defined
-fn push(mut v: Vec[i64], x: i64) {}     // error: function `push` for `Vec` is already defined in package `vec`
 fn two(mut a: Vec[i64], mut b: i64) {}
 
 fn main() {

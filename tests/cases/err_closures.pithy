@@ -40,7 +40,7 @@ fn main() {
   let kept = keep(fn(x) { count += x })   // error: `count` is the closure's own copy
   let h = Holder { f: fn(x) { print(x) } }
   h.f(true)                                      // error: expected `i64`, found `bool`
-  h.g(1)                                         // error: unknown function `g`
+  h.g(1)                                         // error: there is no function `g` for a first argument of type `Holder`
   print(h == h)                                  // error: `==` cannot be applied to `Holder`
   each(v, fn(x) { total += x })                  // error: `total` is declared with `let`
   each(v, fn(x, y) {})                           // error: this closure takes 2 parameter(s), but it is called with 1

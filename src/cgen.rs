@@ -119,6 +119,7 @@ pub fn emit(
     helpers: HashMap::new(),
     fn_names: Vec::new(),
     global_names: Vec::new(),
+    static_names: Vec::new(),
     used: HashSet::new(),
     boxes: HashMap::new(),
     shared: String::new(),
@@ -206,6 +207,7 @@ pub fn emit(
   // The helpers of a `Map` call the `hash` and `eq` of its key type, so
   // they come after the declarations above.
   g.emit_helpers();
+  g.emit_statics();
   // The box of each closure that can be stored, and the function that
   // frees it. The box starts like a `struct pithy_env`.
   for (id, f) in program.funcs.iter().enumerate() {
@@ -461,6 +463,8 @@ struct Gen<'a> {
   fn_names: Vec<String>,
   /// C name of the box of every global, by id.
   global_names: Vec<String>,
+  /// The function that gives the value of each of `Program::statics`.
+  static_names: Vec<String>,
   used: HashSet<String>,
   /// C names of the box of each closure that can be stored and of the
   /// function that frees it.
@@ -733,6 +737,111 @@ impl Gen<'_> {
       (Const::Array(items), Ty::Array(elem, _)) => {
         let values: Vec<String> = items.iter().map(|c| self.const_init(f, elem, c)).collect();
         format!("{{ {{ {} }} }}", values.join(", "))
+      }
+      _ => unreachable!("a constant has the shape of its type"),
+    }
+  }
+
+  /// The function that gives the value of each constant that holds a
+  /// `Vec`. It builds the value the first time, keeps it, and gives one
+  /// more owner of it each time.
+  fn emit_statics(&mut self) {
+    fn find(stmts: &[Stmt], used: &mut HashSet<usize>) {
+      for stmt in stmts {
+        match &stmt.kind {
+          StmtKind::Let(_, Rvalue::Static(id)) => {
+            used.insert(*id);
+          }
+          StmtKind::If(_, a, b) => {
+            find(a, used);
+            find(b, used);
+          }
+          StmtKind::Block(body) | StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => {
+            find(body, used)
+          }
+          StmtKind::Switch { arms, default, .. } => {
+            arms.iter().for_each(|(_, body)| find(body, used));
+            default.iter().for_each(|body| find(body, used));
+          }
+          _ => {}
+        }
+      }
+    }
+    let p = self.p;
+    // Only the constants that a function the program keeps uses.
+    let mut used = HashSet::new();
+    p.funcs.iter().for_each(|f| find(&f.body, &mut used));
+    for (id, s) in p.statics.iter().enumerate() {
+      if !used.contains(&id) {
+        self.static_names.push(String::new());
+        continue;
+      }
+      let name = self.unique(format!("k_{}", s.name.replace('.', "_")));
+      let c_ty = self.c_type(&s.ty);
+      let mut build = String::new();
+      self.static_build("cell", &s.ty, &s.value, &mut build);
+      let retain = self.count_call("retain", &s.ty, "cell");
+      write!(
+        self.out,
+        "\nstatic {c_ty} {name}(void) {{\n    static {c_ty} cell;\n    static bool built;\n    if (!built) {{\n{build}        built = true;\n    }}\n    {retain}\n    return cell;\n}}\n"
+      )
+      .unwrap();
+      self.static_names.push(name);
+    }
+  }
+
+  /// C statements that store the constant `c`, of type `ty`, in `lvalue`,
+  /// which may be the uninitialised element of a new buffer.
+  fn static_build(&self, lvalue: &str, ty: &Ty, c: &Const, out: &mut String) {
+    let mut line = |text: String| writeln!(out, "        {text}").unwrap();
+    match (c, ty) {
+      (Const::Op(op), _) => {
+        let value = match op {
+          Operand::Int(v, t) => int_const(*v, *t),
+          Operand::Float(v, FloatTy::F32) => format!("((float){v:?})"),
+          Operand::Float(v, FloatTy::F64) => format!("{v:?}"),
+          Operand::Bool(b) => b.to_string(),
+          Operand::Local(_) => unreachable!("a constant has a value"),
+        };
+        line(format!("{lvalue} = {value};"));
+      }
+      (Const::Str(text), _) if text.is_empty() => line(format!("{lvalue} = NULL;")),
+      (Const::Str(text), _) => line(format!(
+        "{lvalue} = {}({}, {});",
+        self.helper("str_lit", &Ty::Str),
+        c_string(text),
+        text.len()
+      )),
+      (Const::Vec(items), _) if items.is_empty() => line(format!("{lvalue} = NULL;")),
+      (Const::Vec(items), Ty::Vec(elem)) => {
+        line(format!(
+          "{lvalue} = {}({});",
+          self.helper("vec_alloc", ty),
+          items.len()
+        ));
+        for (i, item) in items.iter().enumerate() {
+          self.static_build(&format!("{lvalue}->data[{i}]"), elem, item, out);
+        }
+        writeln!(out, "        {lvalue}->len = {};", items.len()).unwrap();
+      }
+      (Const::Struct(fields), Ty::Struct(sid, args)) => {
+        let def = &self.p.types.structs[*sid];
+        for ((fname, fty), field) in def.fields.iter().zip(fields) {
+          self.static_build(&format!("{lvalue}.f_{fname}"), &fty.subst(args), field, out);
+        }
+      }
+      (Const::Variant(variant, payload), Ty::Enum(eid, args)) => {
+        let v = &self.p.types.enums[*eid].variants[*variant];
+        line(format!("{lvalue}.tag = {variant};"));
+        for (i, (pty, item)) in v.payload.iter().zip(payload).enumerate() {
+          let place = format!("{lvalue}.u.v_{}._{i}", v.name);
+          self.static_build(&place, &pty.subst(args), item, out);
+        }
+      }
+      (Const::Array(items), Ty::Array(elem, _)) => {
+        for (i, item) in items.iter().enumerate() {
+          self.static_build(&format!("{lvalue}.data[{i}]"), elem, item, out);
+        }
       }
       _ => unreachable!("a constant has the shape of its type"),
     }
@@ -2740,6 +2849,7 @@ static {n} {cstr}({n} s, int line) {{
         format!("{}({})", self.helper("shared_new", ty), op(value))
       }
       Rvalue::Global(id) => format!("&{}", self.global_names[*id]),
+      Rvalue::Static(id) => format!("{}()", self.static_names[*id]),
       Rvalue::WeakNew(value) => format!("({0}->weak++, {0})", op(value)),
       Rvalue::Upgrade(value) => {
         let Operand::Local(weak) = value else {

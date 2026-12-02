@@ -142,7 +142,7 @@ fn main() {
   let Option.Some(at) = index_of(words, "c") else { return }
   print(at)                                       // expect: 2
   let points: Vec[Point] = [p, q, p]
-  let Option.Some(found) = points.index_of(q) else { return }
+  let Option.Some(found) = index_of(points, q) else { return }
   print(found)                                    // expect: 1
   let Option.Some(deep) = index_of([Option.Some(p), Option.None], Option.None) else { return }
   print(deep)                                     // expect: 1
@@ -171,10 +171,10 @@ fn main_two() {
   var c = Counter { n: 1 }
   print(advance(mut c).n)                         // expect: 8
   print(c.n)                                      // expect: 4
-  // A function for a built-in type is a method in its own package, but it
-  // meets no bound: the type's package is the prelude.
+  // A function for a built-in type is called by its name, as it is not in
+  // the type's package, and it meets no bound: that package is the prelude.
   var big: i64 = 10
-  big.step(1)
+  step(mut big, 1)
   print(big)                                      // expect: 11
 
   print(tag(p))                                   // expect: point!

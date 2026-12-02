@@ -1,12 +1,13 @@
-// A function for `Vec`, `String` or `Map` cannot take a name their packages
-// use: a method call here would find it instead of theirs.
-fn find(v: Vec[i64], x: i64): bool { return false }      // error: function `find` for `Vec` is already defined in package `vec`
-fn split(s: String, sep: u8): Vec[String] { return [] }  // error: function `split` for `String` is already defined in package `string`
-fn get(m: Map[String, i64], k: String): i64 { return 0 } // error: function `get` for `Map` is already defined in package `map`, where calls on a `Map` find it; to give the type functions of your own, wrap it in a struct
+// A function here for `Vec` is not a method of it, so a method call does
+// not reach it, and it may share a name with one of `vec`'s.
+fn find(v: Vec[i64], x: i64): bool { return false }
+fn second(v: Vec[i64]): i64 { return v[1] }
 fn eq(a: Vec[i64], b: Vec[i64]): bool { return true }    // error: `eq` for `Vec[i64]` is found in the package of its type, which is not this one; a built-in type has only the language's own
 
 fn main() {
   var v = [1]
   push(mut v, 2)                      // error: unknown function `push`; package `vec` has one, which `x.push(...)` reaches through the type of `x`
+  print(v.second())                   // error: there is no function `second` for a first argument of type `Vec[i64]`; a method is found only in the package of its type, so this package's `second` is called as `second(x, ...)`
+  print(find(v, 1) || v.find(1) == Option.None)
   vec.pop(mut v)                      // error: unknown variable `vec`; to use the standard library's package, write `import "vec"`
 }

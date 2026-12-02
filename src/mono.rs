@@ -118,6 +118,7 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
     tests,
     args_fn,
     globals: program.globals,
+    statics: program.statics,
     init,
     option: program.option,
     overloads: program.overloads,

@@ -44,7 +44,6 @@ fn main() {
   let big: u8 = 200
   print(show(big.compare(7)))                 // expect: greater
   print(false < true)                         // expect: true
-  print(show(().compare(())))                 // expect: equal
 
   // `then` breaks a tie.
   print(show(Order.Equal.then(Order.Less)))   // expect: less
@@ -62,13 +61,6 @@ fn main() {
   let other: [String; 2] = ["b", "b"]
   print(words < other)                        // expect: true
   print([["x"], ["y"]] < [["x"], ["z"]])      // expect: true
-
-  // `None` comes first, then `Some` by value; `Ok` before `Err`.
-  let none: Option[i64] = Option.None
-  print(none < Option.Some(-5))               // expect: true
-  print(Option.Some(2) > Option.Some(1))      // expect: true
-  let ok: Result[i64, String] = Result.Ok(9)
-  print(ok < Result.Err("a"))                 // expect: true
 
   // A struct with its own `compare`.
   let v1 = Version { major: 1, minor: 4 }

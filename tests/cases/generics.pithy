@@ -57,10 +57,9 @@ fn find(xs: [i64; 4], wanted: i64): Option[i64] {
 fn main() {
   let some = Option.Some(5)
   print(unwrap_or(some, 0))                   // expect: 5
-  print(some.unwrap_or(0))                    // expect: 5
   let nothing: Option[i64] = Option.None
-  print(nothing.unwrap_or(7))                 // expect: 7
-  print(is_some(nothing))                     // expect: false
+  print(unwrap_or(nothing, 7)) // expect: 7
+  print(is_some(nothing))      // expect: false
 
   // The required type reaches the constructor and the literal inside it.
   let wide: Option[i64] = Option.Some(5000000000)

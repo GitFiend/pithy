@@ -117,7 +117,7 @@ fn main() {
 
 // Every arm leaves the function while the matched temporary is still owned.
 fn matched(lists: Vec[Vec[i64]]): i64 {
-  match lists.first_or_none() {
+  match first_or_none(lists) {
     Option.Some(list) => { return list.len }
     Option.None => { return 0 }
   }

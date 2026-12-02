@@ -1,0 +1,15 @@
+// A method is found only in the package of its type. A function here for
+// another package's type is called by its name, and may share a name with
+// one of that package's.
+import "methods/shapes"
+
+fn area(s: shapes.Square): i64 { return 0 }
+
+fn double(s: shapes.Square): i64 { return s.side * 2 }
+
+fn main() {
+  let s = shapes.Square { side: 2 }
+  print(s.area() + area(s) + double(s))
+  print(s.double())       // error: there is no function `double` for a first argument of type `shapes.Square`; a method is found only in the package of its type, so this package's `double` is called as `double(x, ...)`
+  print(s.private_name()) // error: `private_name` is not `pub` in package `shapes`
+}

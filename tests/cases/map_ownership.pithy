@@ -70,9 +70,9 @@ fn main() {
   let y = a["nope" else [1, 2, 3]]
   print(x.len + y.len)                // expect: 5
 
-  // Through `mut` parameters and receivers.
+  // Through `mut` parameters.
   add(mut a, "a", 1)
-  a.add("z", 2)
+  add(mut a, "z", 2)
   print(a["a"].len)                   // expect: 3
   print(a["z"][0])                    // expect: 2
   let Option.Some(n) = first(a, "c") else { return }

@@ -48,13 +48,18 @@ pub(super) fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
   }
 }
 
+/// The name of the function a constant expression is checked in.
+pub(super) const CONST_FN: &str = "const";
+
 /// The value of a constant: a number or a `bool`, which is an operand, or
-/// a `String`, a struct, an enum or a fixed array built from them, which
-/// each use builds again from literals.
+/// a `String`, a struct, an enum, a fixed array or a `Vec` built from them.
+/// Each use builds one without a `Vec` again from literals; one with a
+/// `Vec` is built once by the program and shared.
 #[derive(Clone)]
 pub(super) enum ConstValue {
   Op(Operand),
   Str(String),
+  Vec(Ty, Vec<ConstValue>),
   /// A struct, an enum's variant or an array, of the type given.
   Struct(Ty, Vec<ConstValue>),
   Variant(Ty, usize, Vec<ConstValue>),
@@ -69,9 +74,36 @@ impl ConstValue {
       ConstValue::Op(op) => operand_type(op),
       ConstValue::Str(_) => Ty::Str,
       ConstValue::Struct(ty, _)
+      | ConstValue::Vec(ty, _)
       | ConstValue::Variant(ty, ..)
       | ConstValue::Array(ty, _)
       | ConstValue::Repeat(ty, ..) => ty.clone(),
+    }
+  }
+
+  /// Whether a `Vec` is part of the value.
+  pub(super) fn holds_vec(&self) -> bool {
+    match self {
+      ConstValue::Op(_) | ConstValue::Str(_) => false,
+      ConstValue::Vec(..) => true,
+      ConstValue::Struct(_, items)
+      | ConstValue::Variant(_, _, items)
+      | ConstValue::Array(_, items) => items.iter().any(ConstValue::holds_vec),
+      ConstValue::Repeat(_, item, _) => item.holds_vec(),
+    }
+  }
+
+  /// The value as `Program::statics` holds it.
+  pub(super) fn to_static(&self) -> ir::Const {
+    let all = |items: &[ConstValue]| items.iter().map(ConstValue::to_static).collect();
+    match self {
+      ConstValue::Op(op) => ir::Const::Op(op.clone()),
+      ConstValue::Str(text) => ir::Const::Str(text.clone()),
+      ConstValue::Vec(_, items) => ir::Const::Vec(all(items)),
+      ConstValue::Struct(_, fields) => ir::Const::Struct(all(fields)),
+      ConstValue::Variant(_, variant, payload) => ir::Const::Variant(*variant, all(payload)),
+      ConstValue::Array(_, items) => ir::Const::Array(all(items)),
+      ConstValue::Repeat(_, item, n) => ir::Const::Array(vec![item.to_static(); *n as usize]),
     }
   }
 }
@@ -165,13 +197,13 @@ pub(super) fn const_eval_value(
   if let Err(span) = const_form(g, e) {
     diags.push(Diag::new(
             span,
-            "this must be known when the program is compiled: it can use numbers, `true` and `false`, strings, constants, operators, `as`, and structs, enums and fixed arrays of these",
+            "this must be known when the program is compiled: it can use numbers, `true` and `false`, strings, constants, operators, `as`, and structs, enums, fixed arrays and `Vec`s of these",
         ));
     return None;
   }
   let errors = diags.len();
   let mut closures = Vec::new();
-  let mut cx = FnCx::new(g, diags, "const", 0, &mut closures, &[], &[], Ty::Unit);
+  let mut cx = FnCx::new(g, diags, CONST_FN, 0, &mut closures, &[], &[], Ty::Unit);
   let mut body = Vec::new();
   let (op, ty) = cx.expr(e, hint, &mut body);
   if exact && let Some(want) = hint {
@@ -195,13 +227,14 @@ pub(super) fn const_eval_value(
   }
 }
 
-/// What makes a type one no constant can have: a heap buffer other than a
-/// `String`'s, a pointer, a function, or a part that is the type itself.
+/// What makes a type one no constant can have: a `Map`, whose keys' `hash`
+/// is the program's code, a `Shared`, a pointer, a function, or a part that
+/// is the type itself.
 /// `None` for a type a constant can have.
 fn const_type_problem(g: &Globals, ty: &Ty) -> Option<String> {
   match ty {
     Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => None,
-    Ty::Array(elem, _) => const_type_problem(g, elem),
+    Ty::Array(elem, _) | Ty::Vec(elem) => const_type_problem(g, elem),
     Ty::Struct(..) | Ty::Enum(..) => {
       let members = g.tt.members(ty);
       // A field through which a type reaches itself is kept in a box.
@@ -291,7 +324,7 @@ fn ir_const(value: &ConstValue) -> Option<ir::Const> {
   let all = |values: &[ConstValue]| values.iter().map(ir_const).collect::<Option<Vec<_>>>();
   Some(match value {
     ConstValue::Op(op) => ir::Const::Op(op.clone()),
-    ConstValue::Str(_) => return None,
+    ConstValue::Str(_) | ConstValue::Vec(..) => return None,
     ConstValue::Struct(_, fields) => ir::Const::Struct(all(fields)?),
     ConstValue::Variant(_, variant, payload) => ir::Const::Variant(*variant, all(payload)?),
     ConstValue::Array(_, items) => ir::Const::Array(all(items)?),
@@ -422,25 +455,17 @@ pub(super) fn const_rvalue(
     Rvalue::Struct(ops) => ConstValue::Struct(ty.clone(), all(ops)?),
     Rvalue::Variant(idx, ops) => ConstValue::Variant(ty.clone(), *idx, all(ops)?),
     Rvalue::Array(ops) => ConstValue::Array(ty.clone(), all(ops)?),
-    Rvalue::Repeat(op, n) => ConstValue::Repeat(ty.clone(), Box::new(const_get(op, env)?), *n),
-    Rvalue::Read(place) => {
-      let mut value = env.get(&place.local).ok_or(NOT_CONST)?;
-      for step in &place.proj {
-        value = match (step, value) {
-          (Proj::Field(i), ConstValue::Struct(_, fields)) => &fields[*i],
-          (Proj::Index(i), ConstValue::Array(_, items)) => {
-            let i = const_index(i, items.len() as u64, env)?;
-            &items[i as usize]
-          }
-          (Proj::Index(i), ConstValue::Repeat(_, item, n)) => {
-            const_index(i, *n, env)?;
-            item
-          }
-          _ => return Err(NOT_CONST),
-        };
-      }
-      value.clone()
+    Rvalue::VecNew(ops) => ConstValue::Vec(ty.clone(), all(ops)?),
+    Rvalue::Len(place) => {
+      let len = match const_place(place, env)? {
+        ConstValue::Vec(_, items) => items.len(),
+        ConstValue::Str(text) => text.len(),
+        _ => return Err(NOT_CONST),
+      };
+      ConstValue::Op(Operand::Int(len as i128, IntTy::I64))
     }
+    Rvalue::Repeat(op, n) => ConstValue::Repeat(ty.clone(), Box::new(const_get(op, env)?), *n),
+    Rvalue::Read(place) => const_place(place, env)?.clone(),
     Rvalue::Bin(op @ (BinOp::Eq | BinOp::Ne), a, b, Ty::Str) => {
       match (const_get(a, env)?, const_get(b, env)?) {
         (ConstValue::Str(a), ConstValue::Str(b)) => {
@@ -451,6 +476,26 @@ pub(super) fn const_rvalue(
     }
     _ => ConstValue::Op(const_scalar_rvalue(rv, env)?),
   })
+}
+
+/// The part of a constant that a place names.
+fn const_place<'e>(place: &Place, env: &'e ConstEnv) -> Result<&'e ConstValue, &'static str> {
+  let mut value = env.get(&place.local).ok_or(NOT_CONST)?;
+  for step in &place.proj {
+    value = match (step, value) {
+      (Proj::Field(i), ConstValue::Struct(_, fields)) => &fields[*i],
+      (Proj::Index(i), ConstValue::Array(_, items) | ConstValue::Vec(_, items)) => {
+        let i = const_index(i, items.len() as u64, env)?;
+        &items[i as usize]
+      }
+      (Proj::Index(i), ConstValue::Repeat(_, item, n)) => {
+        const_index(i, *n, env)?;
+        item
+      }
+      _ => return Err(NOT_CONST),
+    };
+  }
+  Ok(value)
 }
 
 /// An index into an array of `len` elements.

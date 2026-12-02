@@ -1,26 +1,12 @@
-// Vector arithmetic on raylib's `Vector2`, and random numbers.
+// Vectors made from numbers and angles, and random numbers. The arithmetic
+// on `Vector2` is in `rl`, the package of the type, so that it can be called
+// as `a.plus(b)`.
 
 import "math"
 import "drift/rl" { Vector2 }
 
 fn v2(x: f32, y: f32): Vector2 {
   return Vector2 { x: x, y: y }
-}
-
-fn plus(a: Vector2, b: Vector2): Vector2 {
-  return v2(a.x + b.x, a.y + b.y)
-}
-
-fn minus(a: Vector2, b: Vector2): Vector2 {
-  return v2(a.x - b.x, a.y - b.y)
-}
-
-fn times(a: Vector2, k: f32): Vector2 {
-  return v2(a.x * k, a.y * k)
-}
-
-fn length(a: Vector2): f32 {
-  return math.hypot(a.x, a.y)
 }
 
 // The unit vector at `angle` radians clockwise from the x axis, since y

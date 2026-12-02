@@ -1,0 +1,20 @@
+// Arithmetic on `Vector2`. It is in this package, the type's, so that every
+// package can call it as a method: `a.plus(b)`, `v.times(2)`.
+
+import "math"
+
+pub fn plus(a: Vector2, b: Vector2): Vector2 {
+  return Vector2 { x: a.x + b.x, y: a.y + b.y }
+}
+
+pub fn minus(a: Vector2, b: Vector2): Vector2 {
+  return Vector2 { x: a.x - b.x, y: a.y - b.y }
+}
+
+pub fn times(a: Vector2, k: f32): Vector2 {
+  return Vector2 { x: a.x * k, y: a.y * k }
+}
+
+pub fn length(a: Vector2): f32 {
+  return math.hypot(a.x, a.y)
+}

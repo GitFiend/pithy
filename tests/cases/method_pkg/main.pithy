@@ -1,0 +1,17 @@
+// `x.f()` finds `f` in the package of the type of `x` and nowhere else, so
+// it means the same in every package. `f(x)` finds this package's `f`.
+import "methods/shapes"
+
+fn area(s: shapes.Square): i64 { return -1 }
+
+struct Tile { side: i64 }
+
+fn area(t: Tile): i64 { return t.side * 10 }
+
+fn main() {
+  let s = shapes.Square { side: 3 }
+  print(s.area())                // expect: 9
+  print(area(s))                 // expect: -1
+  print(shapes.area(s))          // expect: 9
+  print(Tile { side: 2 }.area()) // expect: 20
+}

@@ -5,3 +5,4 @@ const FULL: u8 = 255
 // can use that package's private names.
 pub const WHITE = Color { r: FULL, g: FULL, b: FULL }
 pub const NAME = "colors"
+pub const PALETTE = [WHITE, Color { r: 0, g: 0, b: FULL }]

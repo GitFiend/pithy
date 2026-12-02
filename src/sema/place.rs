@@ -397,7 +397,7 @@ impl<'a> FnCx<'a> {
           Ty::Struct(sid, args) => {
             let def = &g.tt.structs[*sid];
             let Some(idx) = def.fields.iter().position(|(n, _)| *n == field.name) else {
-              let hint = self.method_hint(&pi.ty, &field.name, field.span);
+              let hint = self.method_hint(&pi.ty, &field.name);
               let msg = format!("struct `{}` has no field `{}`{hint}", def.name, field.name);
               self.err(field.span, msg);
               return None;
@@ -440,7 +440,7 @@ impl<'a> FnCx<'a> {
             self.temp_place(len, len_ty, e.span, out)
           }
           other => {
-            let hint = self.method_hint(other, &field.name, field.span);
+            let hint = self.method_hint(other, &field.name);
             let msg = format!(
               "type `{}` has no field `{}`{hint}",
               self.name(other),
@@ -547,9 +547,8 @@ impl<'a> FnCx<'a> {
 
   /// The end of a message about a missing field, for when a function of
   /// that name could be called on the value instead.
-  fn method_hint(&self, ty: &Ty, name: &str, span: Span) -> String {
-    let here = self.g.pkg_at(span);
-    match find_fn(self.g, self.bounds, name, ty, Reach::Method(here)) {
+  fn method_hint(&self, ty: &Ty, name: &str) -> String {
+    match find_fn(self.g, self.bounds, name, ty, Reach::Type) {
       Some(Found::Func(_) | Found::Required(_)) => {
         format!("; `{name}` is a function, called as `x.{name}(...)`")
       }

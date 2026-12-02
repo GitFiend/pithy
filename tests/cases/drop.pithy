@@ -86,7 +86,7 @@ fn main() {
   let popped = files.pop()
   files = []                      // expect: close e
   print("cleared")                // expect: cleared
-  let name = fn(): String { return popped.unwrap_or(f).value.name }
+  let name = fn(): String { return unwrap_or(popped, f).value.name }
   print(name())                   // expect: f
 
   // A long chain is dropped without a call per box on the C stack.
@@ -110,9 +110,9 @@ fn main() {
   live[Key { id: 1, res: shared(Texture { id: 1 }) }] = 10
   live[Key { id: 2, res: shared(Texture { id: 2 }) }] = 20
   let probe = Key { id: 1, res: shared(Texture { id: 0 }) }
-  print(live.remove(probe).unwrap_or(0)) // expect: 10
-  print(dropped)                         // expect: 1
-  print(live.len)                        // expect: 1
+  print(unwrap_or(live.remove(probe), 0)) // expect: 10
+  print(dropped)                          // expect: 1
+  print(live.len)                         // expect: 1
 
   kept = Option.Some(open(7, "kept"))
   print("end of main")            // expect: end of main

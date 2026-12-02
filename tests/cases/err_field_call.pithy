@@ -12,5 +12,5 @@ fn main() {
   print(click(b, 1))
   b.grow()                    // a field that is not a function does not clash
   let size = fn(b: Button): i32 { return b.size }
-  print(b.size(1))            // error: `size` takes 1 argument(s), but 2 were given
+  print(b.size())             // error: there is no function `size` for a first argument of type `Button`; `size` is a variable that holds a function: call it as `size(x, ...)`
 }

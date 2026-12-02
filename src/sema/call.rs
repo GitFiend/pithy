@@ -4,17 +4,26 @@
 use super::*;
 
 impl<'a> FnCx<'a> {
-  /// For a method with no function in its type's package: another
-  /// package's public function of that name whose first parameter has the
-  /// type, which can be called by the package's name.
+  /// For a method with no function in its type's package: a function of
+  /// that name in this package, which a plain call reaches, or another
+  /// package's public one whose first parameter has the type, which can be
+  /// called by the package's name.
   fn elsewhere_hint(&self, span: Span, name: &str, ty: &Ty) -> Option<String> {
     let g = self.g;
+    let takes = |id: &usize| g.sigs[*id].params.first().is_some_and(|q| q.ty == *ty);
+    let here = g.pkg_at(span);
+    if g.overloads.find(&key(here, name), ty).is_some() {
+      return Some(format!(
+        "a method is found only in the package of its type, so this package's `{name}` is called as `{name}(x, ...)`"
+      ));
+    }
     let mut pkgs = g.fn_name_pkgs.get(name)?.to_vec();
     pkgs.sort();
     let p = pkgs.into_iter().find(|&p| {
-      g.overloads.named(&key(p, name)).iter().any(|(_, id)| {
-        g.pub_fns.contains(id) && g.sigs[*id].params.first().is_some_and(|q| q.ty == *ty)
-      })
+      g.overloads
+        .named(&key(p, name))
+        .iter()
+        .any(|(_, id)| g.pub_fns.contains(id) && takes(id))
     })?;
     let pkg = &g.pkgs.names[p];
     let write = match g.alias_of(span, p) {
@@ -95,12 +104,13 @@ impl<'a> FnCx<'a> {
       return bad();
     }
 
-    // `pkg.f` is in that package. `f` is in this one or the prelude, and
-    // `x.f` may also be in the package of the type of `x`.
+    // `pkg.f` is in that package, and `f` in this one or the prelude.
+    // `x.f` is in the package of the type of `x`, or the prelude, which
+    // only the type of `x` can tell, so it is found by that type.
     let here = g.pkg_at(callee.span);
     let (reach, short) = match name.split_once('.') {
       Some((alias, rest)) => (Reach::In(g.scope(callee.span).imports[alias]), rest),
-      None if recv.is_some() => (Reach::Method(here), name),
+      None if recv.is_some() => (Reach::Type, name),
       // `f(x)`, with `f` imported by name: the package's `f`.
       None => match g.named(callee.span, name) {
         Some(named) if g.fns_named(callee.span, name).is_empty() => {
@@ -109,19 +119,16 @@ impl<'a> FnCx<'a> {
         _ => (Reach::Plain(here), name),
       },
     };
+    let method = matches!(reach, Reach::Type);
     let fns: Vec<(Option<Head>, usize)> = match reach {
       Reach::In(pkg) | Reach::Named(pkg) => g.overloads.named(&key(pkg, short)).to_vec(),
+      Reach::Type => Vec::new(),
       _ => g.fns_named(callee.span, name),
     };
-    let elsewhere = matches!(reach, Reach::Method(_))
-      && g
-        .fn_name_pkgs
-        .get(name)
-        .is_some_and(|pkgs| pkgs.iter().any(|&p| p != here));
-    let by_first_arg = fns.len() > 1 || g.required.contains(short) || elsewhere;
-    // A function-typed variable of this name is what the call reaches.
-    // Failing that, and any function of the name, `x.f(a)` calls the
-    // function stored in field `f` of `x`.
+    let by_first_arg = fns.len() > 1 || g.required.contains(short) || method;
+    // A function-typed variable of this name is what `f(x)` reaches.
+    // `x.f(a)` calls the function stored in field `f` of `x`, unless the
+    // type of `x` has a function `f` too, which is an error.
     let later_calls = args.iter().any(|a| has_call(&a.expr));
     let mut recv = recv;
     let mut value: Option<(Place, Rc<FnTy>)> = None;
@@ -129,7 +136,8 @@ impl<'a> FnCx<'a> {
     let mut lowered_recv: Option<PlaceInfo> = None;
     // The function is stored in a `Shared`, where it can replace itself.
     let mut value_shared = false;
-    if let Some(local) = self.lookup(name)
+    if !method
+      && let Some(local) = self.lookup(name)
       && let Ty::Fn(f) = &self.locals[local].ty
     {
       self.note_local(callee.span, local);
@@ -140,7 +148,8 @@ impl<'a> FnCx<'a> {
         },
         f.clone(),
       ));
-    } else if !self.visible(name)
+    } else if !method
+      && !self.visible(name)
       && let Some(id) = g.find(&g.global_ids, callee.span, name)
       && let Ty::Fn(f) = &g.globals[id].ty
     {
@@ -151,8 +160,7 @@ impl<'a> FnCx<'a> {
       value_shared = true;
       value = Some((pi.place, f.clone()));
     } else if let Some(base) = recv
-      && fns.is_empty()
-      && (!by_first_arg || (elsewhere && !g.required.contains(short)))
+      && method
     {
       let Some(mut pi) = self.lower_place(base, later_calls, out) else {
         return bad();
@@ -175,6 +183,11 @@ impl<'a> FnCx<'a> {
         _ => None,
       };
       if let Some((sid, idx, f)) = field {
+        if let Some(Found::Func(_) | Found::Required(_)) =
+          find_fn(g, self.bounds, short, &pi.ty, Reach::Type)
+        {
+          self.field_call_clash(&pi.ty, callee);
+        }
         unbox(&mut pi);
         let def = &g.tt.structs[sid];
         if def.pkg != here && def.pkg != PRELUDE_PKG && !def.field_pubs[idx] {
@@ -188,21 +201,9 @@ impl<'a> FnCx<'a> {
         value_shared = pi.shared;
         value = Some((pi.place, f));
         recv = None;
-      } else if elsewhere {
+      } else {
         // A function in the package of the receiver's type may fit.
         lowered_recv = Some(pi);
-      } else {
-        let msg = match ty {
-          Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Array(..) if name == "len" => {
-            "`len` is a field, not a function: write it without `()`".to_string()
-          }
-          _ => match self.helper_hint(ty, name) {
-            Some(hint) => format!("unknown function `{name}`; {hint}"),
-            None => format!("unknown function `{name}`"),
-          },
-        };
-        self.err(callee.span, msg);
-        return bad();
       }
     }
 
@@ -316,11 +317,23 @@ impl<'a> FnCx<'a> {
             self.name(&pi.ty)
           )
         } else {
+          let ty = &pi.ty;
           let mut msg = format!(
             "there is no function `{name}` for a first argument of type `{}`",
-            self.name(&pi.ty)
+            self.name(ty)
           );
-          if let Some(hint) = self.elsewhere_hint(callee.span, name, &pi.ty) {
+          if matches!(ty, Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Array(..)) && name == "len" {
+            msg = "`len` is a field, not a function: write it without `()`".to_string();
+          } else if self.lookup(name).is_some()
+            || g.find(&g.global_ids, callee.span, name).is_some()
+          {
+            msg = format!(
+              "{msg}; `{name}` is a variable that holds a function: call it as `{name}(x, ...)`"
+            );
+          } else if let Some(hint) = self
+            .elsewhere_hint(callee.span, name, ty)
+            .or_else(|| self.helper_hint(ty, name))
+          {
             msg = format!("{msg}; {hint}");
           }
           msg
@@ -492,9 +505,6 @@ impl<'a> FnCx<'a> {
         } else {
           self.unify(&mut inf, &param.ty, &ty, arg.span);
         }
-        if i == 0 && recv.is_some() {
-          self.check_field_call(&ty, callee);
-        }
         // An immutable argument is lent to the callee without a copy.
         // A variable that this call also borrows mutably is copied
         // first, so `push(mut v, v)` passes the value `v` had before.
@@ -531,9 +541,6 @@ impl<'a> FnCx<'a> {
                     arg.span,
                     "a field of a `@packed` struct may be misaligned, so it cannot be a `mut` argument; copy it to a variable and assign it back",
                 );
-      }
-      if i == 0 && recv.is_some() {
-        self.check_field_call(&pi.ty, callee);
       }
       if is_extern && let Ty::Ptr(_) = param.ty {
         self.check_lend(&pi.ty, &param.ty, true, arg.span);
@@ -641,28 +648,20 @@ impl<'a> FnCx<'a> {
     }
   }
 
-  /// `x.f(a)` reached a function `f`, or a variable `f` that holds one.
-  /// If `x` also has a field `f` that holds a function, which one the call
-  /// reaches would change when a function is added or removed elsewhere.
-  pub(super) fn check_field_call(&mut self, recv: &Ty, callee: &Ident) {
+  /// `x.f(a)` where the type of `x` has a function `f` and `x` has a field
+  /// `f` that holds a function: which one the call meant cannot be told.
+  fn field_call_clash(&mut self, recv: &Ty, callee: &Ident) {
     let mut ty = recv;
     while let Ty::Rc(inner) = ty {
       ty = inner;
     }
     let Ty::Struct(sid, _) = ty else { return };
-    let def = &self.g.tt.structs[*sid];
-    if def
-      .fields
-      .iter()
-      .any(|(n, t)| *n == callee.name && matches!(t, Ty::Fn(_)))
-    {
-      let name = &callee.name;
-      let msg = format!(
-        "`.{name}(...)` could call the function `{name}` or the function in field `{name}` of `{}`; write `{name}(x, ...)` for the first, or `let f = x.{name}` and then `f(...)` for the second",
-        def.name
-      );
-      self.err(callee.span, msg);
-    }
+    let name = &callee.name;
+    let msg = format!(
+      "`.{name}(...)` could call the function `{name}` or the function in field `{name}` of `{}`; write `{name}(x, ...)` for the first, or `let f = x.{name}` and then `f(...)` for the second",
+      self.g.tt.structs[*sid].name
+    );
+    self.err(callee.span, msg);
   }
 
   /// Lowers the argument for a function-typed parameter. `want` is the

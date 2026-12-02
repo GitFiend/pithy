@@ -59,17 +59,17 @@ fn main() {
   print(ring.len)                             // expect: 3
   pour(mut ring, mut list)
   let Option.Some(top) = list.pop() else { return }
-  print(top)                                  // expect: 3
-  print(ring.pop().or(0))                     // expect: 10
-  print(ring.pop().or(0))                     // expect: 0
+  print(top)               // expect: 3
+  print(or(ring.pop(), 0)) // expect: 10
+  print(or(ring.pop(), 0)) // expect: 0
 
   // The elements pushed and popped through a bound keep their owners.
   var names: Vec[String] = []
   names.push("a" + "b")
   let kept = names
   names.push(kept[0])
-  print(names.pop().or("") + names.pop().or("") + names.pop().or("-")) // expect: abab-
-  print(kept.len)                                                      // expect: 1
+  print(or(names.pop(), "") + or(names.pop(), "") + or(names.pop(), "-")) // expect: abab-
+  print(kept.len)                                                         // expect: 1
 
   print(count(Flags { bits: [true, false, true] }, 5)) // expect: 2
   print(count([1: "a", 4: "b", 9: "c"], 5))            // expect: 2
