@@ -173,6 +173,7 @@ Globals and constants
 ================================================================================
 
 var count: i64 = 0
+var frames = 0
 pub const LIMIT: i64 = 1 << 10
 
 --------------------------------------------------------------------------------
@@ -181,6 +182,9 @@ pub const LIMIT: i64 = 1 << 10
   (global_declaration
     (identifier)
     (type_identifier)
+    (integer_literal))
+  (global_declaration
+    (identifier)
     (integer_literal))
   (const_declaration
     (visibility_modifier)

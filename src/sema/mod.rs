@@ -1197,13 +1197,18 @@ fn check_with<'a>(
     }
   }
 
-  // Global variables. Each states its type, so functions can use them in
-  // any order.
+  // Global variables. Their types are known before any function is
+  // checked, so functions can use them in any order. A global with no type
+  // written has the type of its first value, which is a constant, and so
+  // is worked out here as a `let`'s would be.
   let mut global_decls: Vec<&GlobalDecl> = Vec::new();
   for item in &module.items {
     let Item::Global(d) = item else { continue };
     let name = &d.name.name;
-    let ty = resolve_type(&g, &[], &d.ty, &mut diags);
+    let ty = match &d.ty {
+      Some(t) => resolve_type(&g, &[], t, &mut diags),
+      None => global_type(&g, d, &mut diags),
+    };
     let clash = if g.taken(&g.global_ids, &d.name) || g.taken(&g.const_ids, &d.name) {
       Some("defined")
     } else if !g.fns_named(d.name.span, name).is_empty() {
@@ -1219,8 +1224,9 @@ fn check_with<'a>(
       continue;
     }
     if let Some(found) = g.loose_drop(&ty) {
+      let span = d.ty.as_ref().map_or(d.init.span, |t| t.span());
       diags.push(Diag::new(
-        d.ty.span(),
+        span,
         g.loose_drop_msg("this global would hold", &found),
       ));
     }
@@ -1500,6 +1506,31 @@ fn check_func(
     boxed: false,
     extern_sym: None,
   }
+}
+
+/// The type of a global with none written: that of its first value. A
+/// closure's type would depend on its body, which can use the other
+/// globals, so a closure needs its type written. A first value that is not
+/// a constant gets `Ty::Error` here, and `check_globals` reports it.
+fn global_type(g: &Globals, d: &GlobalDecl, diags: &mut Vec<Diag>) -> Ty {
+  if let ExprKind::Closure { .. } = &d.init.kind {
+    diags.push(Diag::new(
+      d.name.span,
+      format!(
+        "a global that holds a closure states its type: `var {}: fn(...) = ...`",
+        d.name.name
+      ),
+    ));
+    return Ty::Error;
+  }
+  if constant(g, &d.init).is_err() {
+    return Ty::Error;
+  }
+  let mut closures = Vec::new();
+  let mut cx = FnCx::new(g, diags, "globals", 0, &mut closures, &[], &[], Ty::Unit);
+  let mut body = Vec::new();
+  let (_, ty) = cx.expr(&d.init, None, &mut body);
+  ty
 }
 
 /// The function that gives every global its first value, in the order they

@@ -1,2 +1,0 @@
-var count = 0                       // error: a global variable states its type
-fn main() {}

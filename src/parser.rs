@@ -606,13 +606,11 @@ impl Parser {
       Tok::Var => {
         self.bump();
         let name = self.ident("a variable name")?;
-        if !self.eat(&Tok::Colon) {
-          return Err(Diag::new(
-            self.span(),
-            "a global variable states its type: `var name: Type = value`",
-          ));
-        }
-        let ty = self.type_expr()?;
+        let ty = if self.eat(&Tok::Colon) {
+          Some(self.type_expr()?)
+        } else {
+          None
+        };
         self.expect(Tok::Eq)?;
         let init = self.expr()?;
         if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {

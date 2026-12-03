@@ -1,0 +1,48 @@
+// A global with no type written has the type of its first value, as a
+// `let` does, and functions above its declaration can still use it.
+const BASE = 10
+
+struct Point { x: f64, y: f64 }
+
+enum Mode {
+  Idle
+  Running(i64)
+}
+
+fn tick() {
+  frames += 1
+  names.push("cy")
+  origin.x += 1.5
+  small += 1
+}
+
+var frames = 0
+var ratio = -2.5
+var names = ["ann", "bo"]
+var origin = Point { x: 0.0, y: 1.0 }
+var limit = BASE * 2
+var small = 3 as u8
+var best = Option.Some(4)
+var mode = Mode.Running(2)
+var title = "pithy"
+var grid = [7; 3]
+
+fn main() {
+  tick()
+  tick()
+  print(frames)       // expect: 2
+  print(ratio)        // expect: -2.5
+  print(names)        // expect: [ann, bo, cy, cy]
+  print(origin.x)     // expect: 3
+  print(limit)        // expect: 20
+  print(small)        // expect: 5
+  print(best)         // expect: Option.Some(4)
+  print(title)        // expect: pithy
+  print(grid.len)     // expect: 3
+  match mode {
+    Mode.Running(n) => print(n) // expect: 2
+    Mode.Idle => {}
+  }
+  frames = 9_000_000_000 // an i64, as a `var` from an integer literal is
+  print(frames)          // expect: 9000000000
+}

@@ -14,6 +14,10 @@ var f: i32 = "text"                 // error: expected `i32`, found `String`
 var g: Vec[Missing] = []            // error: unknown type `Missing`
 var h: bool = 1 == 1                // error: 15:15: error: a global starts as a constant
 var i: Shared[i32] = shared(1)      // error: 16:22: error: a global starts as a constant
+var j = []                          // error: cannot tell what type this empty `[]` is
+var k = Option.None                 // error: cannot infer the type parameter `T` of `Option.None`
+var l = fn() {}                     // error: a global that holds a closure states its type
+var m = seven()                     // error: 20:9: error: a global starts as a constant
 
 fn main() {
   let a = 3

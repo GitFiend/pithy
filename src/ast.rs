@@ -76,12 +76,12 @@ pub struct ConstDecl {
 }
 
 /// `var name: Type = init` outside any function: a variable that every
-/// function can use.
+/// function can use. With no type, it has the type of `init`.
 #[derive(Debug)]
 pub struct GlobalDecl {
   pub is_pub: bool,
   pub name: Ident,
-  pub ty: TypeExpr,
+  pub ty: Option<TypeExpr>,
   pub init: Expr,
 }
 

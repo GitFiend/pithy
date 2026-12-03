@@ -17,8 +17,8 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **`_` discards.** `let _ = try check(x)` evaluates the value and releases it, and can be written any number of times; `_` is never a variable.
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
 - **Nothing needs to follow a line that always leaves.** `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, and a `while true` with no `break` all leave, so `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
-- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. `Option` and `Result` have no helper functions such as `unwrap`.
-- **`for i of 0..n`** is `of`, not `in`, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
+- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. `Option` and `Result` have no helper functions such as `unwrap` yet.
+- **`for i of 0..n`** is `of`, not `in`, for now, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` on any type with `eq` (including `Option`, `Result`, `String` and `Vec`), `<` on any type with `compare` (including `String` and `Vec`, but not `Option` or `Result`), `& | ^ << >>` on integers, and `+% -% *%`, which wrap around instead of trapping on overflow, for hashes and random numbers.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
 - **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `b.utf8()`; `s.bytes()` goes the other way. `as` converts only numbers and pointers. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), `\x41` up to `\x7f`, and `\u{e9}` for any character.
@@ -42,7 +42,7 @@ enum Shape {
   Empty
 }
 
-var calls: i64 = 0 // a global needs its type written
+var calls = 0 // a global; `var calls: i32 = 0` gives it another type
 ```
 
 Declarations can come in any order. A statement ends at the end of its line.
@@ -194,7 +194,7 @@ fn parse(text: String): Result[i64, ParseError] {
 }
 
 fn sum(a: String, b: String): Result[i64, ParseError] {
-  let x = try parse(a) // gives back the Err; the error types must be the same
+  let x = try parse(a) // gives back the Err; `from` converts it when the types differ
   let y = try parse(b)
   return Result.Ok(x + y)
 }
@@ -401,7 +401,7 @@ shop/inventory/inventory_test.pithy
 
 - A package is a directory, and its name is the directory's. Imports come before the other declarations of a file.
 - `pithy.mod` at the project's root is one line, `module shop`. The package in `shop/inventory` is imported as `import "shop/inventory"` and used as `inventory.Name`.
-- **Each file has its own imports.** A package imported in `main.pithy` must be imported again in any other file that uses it. Inside a package, its own names are written alone: `Inventory`, not `inventory.Inventory`.
+- **Each file has its own imports,** as in Go, so a file's dependencies are listed at its top, and it can be read, moved or deleted without editing another file. A package imported in `main.pithy` must be imported again in any other file that uses it. Inside a package, its own names are written alone: `Inventory`, not `inventory.Inventory`.
 - `pub` makes a declaration visible to other packages. A struct's fields are each `pub` on their own: `pub struct Sale { pub units: i64, price: i64 }` shows `units` and hides `price`.
 - A `*_test.pithy` file is part of its directory's package, so it needs no import of it and can call private functions.
 - `pithy run shop` runs the program. `pithy build` inside `shop` writes the executable `./shop`, named by the module in `pithy.mod`, whatever the directory is called; a package below the root is named by the last part of its import path, and a directory outside a project by its own name. `-o path` names it, and is needed when a subdirectory already has that name. A directory with no `main` is a library package: it is built only as part of a program that imports it.
