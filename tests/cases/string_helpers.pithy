@@ -1,4 +1,4 @@
-// The prelude's functions for `String`, which count in bytes.
+// The functions of `string`, which count in bytes.
 
 fn show(v: Vec[String]): String {
   return "[" + v.join("|") + "]"

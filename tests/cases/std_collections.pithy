@@ -5,8 +5,7 @@ import "vec"
 import "string" { split }
 import "map" as m
 
-// A function of the program's own may take these types under a name their
-// packages do not use, and is called the same ways.
+// A function of the program's own for these types is called by its name.
 fn total(v: Vec[i64]): i64 {
   var sum = 0
   for x of v {

@@ -1,4 +1,4 @@
-// The prelude's functions for `Vec`.
+// The functions of `vec`.
 
 struct Person { name: String, age: i64 }
 

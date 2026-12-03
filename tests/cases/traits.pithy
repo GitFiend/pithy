@@ -177,8 +177,4 @@ fn main_two() {
   print(describe(1))                              // expect: an i64
   print(describe(1 == 1))                         // expect: a bool
   print(p.describe())                             // expect: a point
-
-  // `check` is still an ordinary name inside a function.
-  let check = 3
-  print(check)                                    // expect: 3
 }

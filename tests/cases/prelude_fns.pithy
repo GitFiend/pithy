@@ -1,6 +1,6 @@
-// `push`, `pop`, `get`, `has` and `remove` are declared in the prelude like
-// any other function, so other types can have their own and traits can
-// require them.
+// `push`, `pop` and `has` are ordinary functions of the packages `vec` and
+// `map`, so other types can have their own, traits can require them, and
+// `Vec` and `Map` meet those traits.
 struct Ring { slots: [i64; 4], next: i64, len: i64 }
 struct Flags { bits: Vec[bool] }
 
