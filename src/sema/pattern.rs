@@ -145,12 +145,7 @@ impl<'a> FnCx<'a> {
     match &p.kind {
       PatKind::Wildcard => Pat::Any(None),
       PatKind::Bind(name) => {
-        if !self.visible(&name.name)
-          && self
-            .g
-            .find(&self.g.const_ids, name.span, &name.name)
-            .is_some()
-        {
+        if let Meaning::Const = self.meaning(&name.name, name.span) {
           let msg = format!(
             "`{n}` is a constant, but inside a variant's parentheses a name binds a new variable. To compare with the constant, use a guard: `if x == {n}`",
             n = name.name
@@ -286,12 +281,12 @@ impl<'a> FnCx<'a> {
     // A name alone is a constant. It never binds, as it would in Rust,
     // where a misspelt constant becomes an arm that matches everything.
     if let ExprKind::Name(n) = &e.kind
-      && (self.visible(n) || self.g.find(&self.g.const_ids, e.span, n).is_none())
+      && let meaning = self.meaning(n, e.span)
+      && !matches!(meaning, Meaning::Const)
     {
-      let what = if self.visible(n) {
-        "a variable"
-      } else {
-        "not a constant"
+      let what = match meaning {
+        Meaning::Local => "a variable",
+        _ => "not a constant",
       };
       self.err(
                 e.span,

@@ -555,6 +555,20 @@ impl<'a> FnCx<'a> {
     id
   }
 
+  /// What a name written alone here means: a variable first, and then
+  /// what `Globals::meaning` finds, with this function's type parameters
+  /// as types. Nothing is captured, noted or reported.
+  pub(super) fn meaning(&self, name: &str, span: Span) -> Meaning {
+    if self.visible(name) {
+      return Meaning::Local;
+    }
+    match self.g.meaning(span, name) {
+      m @ (Meaning::Global | Meaning::Const | Meaning::Type) => m,
+      _ if self.type_params.iter().any(|t| t == name) => Meaning::Type,
+      m => m,
+    }
+  }
+
   /// Whether the name is a variable here or in a function around a closure.
   pub(super) fn visible(&self, name: &str) -> bool {
     let has = |scopes: &[HashMap<String, LocalId>]| scopes.iter().any(|s| s.contains_key(name));
@@ -794,7 +808,7 @@ impl<'a> FnCx<'a> {
     let ExprKind::Name(n) = &e.kind else {
       return None;
     };
-    if self.visible(n) {
+    if !matches!(self.meaning(n, e.span), Meaning::Type) {
       return None;
     }
     match self.g.find(&self.g.types, e.span, n) {

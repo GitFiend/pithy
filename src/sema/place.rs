@@ -275,35 +275,23 @@ impl<'a> FnCx<'a> {
     let g = self.g;
     match &e.kind {
       ExprKind::Name(n) => {
-        let Some(local) = self.lookup(n) else {
-          if let Some(id) = g.find(&g.global_ids, e.span, n) {
+        let local = match self.meaning(n, e.span) {
+          Meaning::Local => self.lookup(n).expect("a variable in scope"),
+          Meaning::Global => {
+            let id = g.find(&g.global_ids, e.span, n).expect("a global");
             return self.global_place(id, e.span, out);
           }
-          if g.find(&g.const_ids, e.span, n).is_some() {
+          Meaning::Const => {
             let (op, ty) = self.const_operand(n, e.span, out);
             let mut pi = self.temp_place(op, ty, e.span, out)?;
             pi.var = Some((VarKind::Const, n.clone()));
             return Some(pi);
           }
-          let is_type = g
-            .keys(e.span, n)
-            .iter()
-            .any(|(k, _)| g.types.contains_key(k))
-            || Ty::primitive(n).is_some()
-            || self.type_params.contains(n);
-          let msg = if is_type {
-            format!("`{n}` is a type, not a value")
-          } else if g.scope(e.span).imports.contains_key(n.as_str()) {
-            format!("`{n}` is a package, not a value; write `{n}.name` for one of its names")
-          } else if let Some(why) = g.not_imported(e.span, n, None) {
-            format!("unknown variable `{n}`; {why}")
-          } else if let Some(&(_, fid)) = g.fns_named(e.span, n).first() {
-            fn_as_value(n, &g.sigs[fid])
-          } else {
-            format!("unknown variable `{n}`")
-          };
-          self.err(e.span, msg);
-          return None;
+          other => {
+            let msg = not_a_variable(g, n, e.span, other);
+            self.err(e.span, msg);
+            return None;
+          }
         };
         self.note_local(e.span, local);
         let ty = self.locals[local].ty.clone();
@@ -628,9 +616,26 @@ impl<'a> FnCx<'a> {
   }
 }
 
-/// The error for a function's name where a variable is wanted, as in
-/// `f = x` or `f.x`.
-fn fn_as_value(name: &str, sig: &Sig) -> String {
-  let args = if sig.params.is_empty() { "" } else { "..." };
-  format!("`{name}` is a function, not a variable; to call it, write `{name}({args})`")
+/// The error for a name that is not a variable, global or constant, used
+/// where one is wanted.
+fn not_a_variable(g: &Globals, n: &str, span: Span, meaning: Meaning) -> String {
+  match meaning {
+    Meaning::Type => format!("`{n}` is a type, not a value"),
+    Meaning::Package => {
+      format!("`{n}` is a package, not a value; write `{n}.name` for one of its names")
+    }
+    // As in `f = x` or `f.x`.
+    Meaning::Fns(fids) => {
+      let args = if g.sigs[fids[0]].params.is_empty() {
+        ""
+      } else {
+        "..."
+      };
+      format!("`{n}` is a function, not a variable; to call it, write `{n}({args})`")
+    }
+    _ => match g.not_imported(span, n, None) {
+      Some(why) => format!("unknown variable `{n}`; {why}"),
+      None => format!("unknown variable `{n}`"),
+    },
+  }
 }

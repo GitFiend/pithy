@@ -334,18 +334,6 @@ impl<'a> FnCx<'a> {
 }
 
 impl<'a> FnCx<'a> {
-  /// Whether `name` here is a function's name, used as a value, rather
-  /// than a variable, global or constant.
-  pub(super) fn names_fn(&self, name: &str, span: Span) -> bool {
-    let g = self.g;
-    !self.visible(name)
-      && g
-        .keys(span, name)
-        .iter()
-        .all(|(k, _)| !g.global_ids.contains_key(k) && !g.const_ids.contains_key(k))
-      && !g.callee_fns(span, name).is_empty()
-  }
-
   /// A function's name used as a value, which becomes a closure that calls
   /// the function. It has the function's type, or for a generic function,
   /// or a name several functions share, the one the context wants.
@@ -353,11 +341,11 @@ impl<'a> FnCx<'a> {
     &mut self,
     e: &Expr,
     name: &str,
+    fids: &[ir::FuncId],
     hint: Option<&Ty>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     let g = self.g;
-    let fids = g.callee_fns(e.span, name);
     // A value is wanted, so the call is likely what was meant.
     if let Some(t) = hint
       && !matches!(t, Ty::Fn(_) | Ty::Param(..))
@@ -375,8 +363,7 @@ impl<'a> FnCx<'a> {
     // A `cstr` parameter, or a `mut` one of an `extern fn`, takes what a
     // direct call writes in its place, which no value of a function type can.
     let lends = |f: usize| {
-      (g.sigs[f].params.iter())
-        .any(|p| p.ty == Ty::CStr || (p.is_mut && g.extern_fns.contains(&f)))
+      (g.sigs[f].params.iter()).any(|p| p.ty == Ty::CStr || (p.is_mut && g.extern_fns.contains(&f)))
     };
     if fids.iter().any(|&f| lends(f)) {
       let cstr = (fids.iter()).any(|&f| g.sigs[f].params.iter().any(|p| p.ty == Ty::CStr));
@@ -385,8 +372,9 @@ impl<'a> FnCx<'a> {
       } else {
         "a `mut` parameter of an `extern fn`"
       };
-      let msg =
-        format!("`{name}` has {what}, which only a direct call can fill; pass a closure that calls it");
+      let msg = format!(
+        "`{name}` has {what}, which only a direct call can fill; pass a closure that calls it"
+      );
       self.err(e.span, msg);
       return bad();
     }
@@ -400,11 +388,15 @@ impl<'a> FnCx<'a> {
       Some(Ty::Fn(w)) if w.params.iter().all(|(t, _)| !t.has_error()) => Some(w),
       _ => None,
     };
-    let want = match (&fids[..], wanted) {
+    let want = match (fids, wanted) {
       (&[fid], _) if g.sigs[fid].type_params.is_empty() => {
         let sig = &g.sigs[fid];
         FnTy {
-          params: sig.params.iter().map(|p| (p.ty.clone(), p.is_mut)).collect(),
+          params: sig
+            .params
+            .iter()
+            .map(|p| (p.ty.clone(), p.is_mut))
+            .collect(),
           ret: sig.ret.clone(),
           escaping: true,
         }
@@ -508,7 +500,16 @@ impl<'a> FnCx<'a> {
     // The parameters are not names the program wrote, so tools are not
     // told of them; the call is, as a use of the function.
     let noted = g.defs.uses.as_ref().map(|u| u.borrow().len());
-    let lowered = self.closure(e, &params, None, &body, Some(&want), true, &mut Vec::new(), out);
+    let lowered = self.closure(
+      e,
+      &params,
+      None,
+      &body,
+      Some(&want),
+      true,
+      &mut Vec::new(),
+      out,
+    );
     if let (Some(uses), Some(from)) = (&g.defs.uses, noted) {
       let mut uses = uses.borrow_mut();
       let added = uses.split_off(from);

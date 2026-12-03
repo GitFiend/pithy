@@ -16,9 +16,8 @@ pub(super) fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
     | ExprKind::Bool(_)
     | ExprKind::Str(_)
     | ExprKind::Closure { .. } => Ok(()),
-    ExprKind::Name(n) if g.find(&g.const_ids, e.span, n).is_some() => Ok(()),
-    // A function's name is a closure that calls it.
-    ExprKind::Name(n) if !g.callee_fns(e.span, n).is_empty() => Ok(()),
+    // A constant, or a function's name, which is a closure that calls it.
+    ExprKind::Name(n) if matches!(g.meaning(e.span, n), Meaning::Const | Meaning::Fns(_)) => Ok(()),
     ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => constant(g, a),
     ExprKind::ArrayRepeat(a, n) => {
       constant(g, a)?;
@@ -259,7 +258,7 @@ pub(super) fn const_form(g: &Globals, e: &Expr) -> Result<(), Span> {
     | ExprKind::Float(_)
     | ExprKind::Bool(_)
     | ExprKind::Str(_) => Ok(()),
-    ExprKind::Name(n) if g.find(&g.const_ids, e.span, n).is_some() => Ok(()),
+    ExprKind::Name(n) if matches!(g.meaning(e.span, n), Meaning::Const) => Ok(()),
     ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => const_form(g, a),
     ExprKind::Binary(_, a, b) => {
       const_form(g, a)?;

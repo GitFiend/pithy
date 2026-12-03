@@ -26,6 +26,14 @@ impl<'a> FnCx<'a> {
     (op, ty)
   }
 
+  /// Reads the value of a variable, a field or an element.
+  fn read_place(&mut self, e: &Expr, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
+    let Some(pi) = self.lower_place(e, false, out) else {
+      return bad();
+    };
+    self.read(pi, e.span, out)
+  }
+
   pub(super) fn expr_inner(
     &mut self,
     e: &Expr,
@@ -76,18 +84,12 @@ impl<'a> FnCx<'a> {
         let eid = self.enum_named(base).unwrap();
         self.variant(eid, variant, &[], hint, e.span, out)
       }
-      ExprKind::Name(n)
-        if !self.visible(n) && self.g.find(&self.g.const_ids, e.span, n).is_some() =>
-      {
-        self.const_operand(n, e.span, out)
-      }
-      ExprKind::Name(n) if self.names_fn(n, e.span) => self.fn_value(e, n, hint, out),
-      ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
-        let Some(pi) = self.lower_place(e, false, out) else {
-          return bad();
-        };
-        self.read(pi, e.span, out)
-      }
+      ExprKind::Name(n) => match self.meaning(n, e.span) {
+        Meaning::Const => self.const_operand(n, e.span, out),
+        Meaning::Fns(fids) => self.fn_value(e, n, &fids, hint, out),
+        _ => self.read_place(e, out),
+      },
+      ExprKind::Field(..) | ExprKind::Index(..) => self.read_place(e, out),
       ExprKind::MapLit(entries) => self.map_literal(entries, hint, e.span, out),
       ExprKind::Unary(UnOp::Neg, inner) => {
         if let ExprKind::Int(v) = inner.kind {
@@ -1125,9 +1127,9 @@ impl<'a> FnCx<'a> {
       _ => None,
     };
     if let ExprKind::Name(n) = &inner.kind
-      && self.names_fn(n, inner.span)
+      && let Meaning::Fns(fids) = self.meaning(n, inner.span)
     {
-      let takes = (g.callee_fns(inner.span, n).iter()).any(|&f| !g.sigs[f].params.is_empty());
+      let takes = fids.iter().any(|&f| !g.sigs[f].params.is_empty());
       let args = if takes { "..." } else { "" };
       let msg = format!("`{n}` is a function; to call it, write `{n}({args})`");
       self.err(inner.span, msg);

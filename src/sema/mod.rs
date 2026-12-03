@@ -54,6 +54,23 @@ struct Sig {
   ret: Ty,
 }
 
+/// What a name written alone means where it is written. It is looked up
+/// in this order, so that a name means the same wherever it is used.
+#[derive(Debug)]
+pub(super) enum Meaning {
+  /// A variable or parameter, of this function or one around a closure.
+  Local,
+  Global,
+  Const,
+  /// A type, or a type parameter.
+  Type,
+  /// A package the file imports.
+  Package,
+  /// The functions a call of the name may reach.
+  Fns(Vec<ir::FuncId>),
+  Unknown,
+}
+
 /// A function that a trait requires. Its signature has one type parameter,
 /// `Self`, which is also the type of its first parameter.
 struct Requirement {
@@ -426,27 +443,69 @@ impl Globals<'_> {
     self.pkgs.std_base + i
   }
 
-  /// The functions a call written `name(...)` at a span may reach, as
-  /// `call` finds them: `pkg.f` in the package, a name the file imports by
-  /// name in its package, and otherwise what `fns_named` gives.
-  fn callee_fns(&self, span: Span, name: &str) -> Vec<ir::FuncId> {
-    let fns = match name.split_once('.') {
+  /// What a name written alone at a span means, outside any function:
+  /// the first of a global, a constant, a type, a package and functions
+  /// that it names. A name inside a function goes through
+  /// `FnCx::meaning`, which looks at its variables first. Nothing is noted
+  /// or reported here.
+  fn meaning(&self, span: Span, name: &str) -> Meaning {
+    let keys = self.keys(span, name);
+    let has = |found: &dyn Fn(&str) -> bool| keys.iter().any(|(k, _)| found(k));
+    if has(&|k| self.global_ids.contains_key(k)) {
+      Meaning::Global
+    } else if has(&|k| self.const_ids.contains_key(k)) {
+      Meaning::Const
+    } else if has(&|k| self.types.contains_key(k)) || Ty::primitive(name).is_some() {
+      Meaning::Type
+    } else if self.scope(span).imports.contains_key(name) {
+      Meaning::Package
+    } else {
+      match self.callee_fns(span, name) {
+        fns if fns.is_empty() => Meaning::Unknown,
+        fns => Meaning::Fns(fns),
+      }
+    }
+  }
+
+  /// The functions a call written `name(...)` at a span may reach, with
+  /// where they are looked for and their name there: `pkg.f` in the
+  /// package, and `f` in the span's package and the prelude, or else in
+  /// the package the file imports it from by name. A call `x.f(...)` is
+  /// not this, as the type of `x` decides it.
+  fn fns_at<'s>(
+    &'s self,
+    span: Span,
+    name: &'s str,
+  ) -> (Reach, &'s str, Vec<(Option<Head>, usize)>) {
+    let here = self.pkg_at(span);
+    let (reach, short) = match name.split_once('.') {
       Some((alias, rest)) => match self.scope(span).imports.get(alias) {
-        Some(&pkg) => self.overloads.named(&key(pkg, rest)).to_vec(),
-        None => Vec::new(),
+        Some(&pkg) => (Reach::In(pkg), rest),
+        None => return (Reach::Plain(here), name, Vec::new()),
       },
       None => match self.named(span, name) {
-        Some(n) if self.fns_named(span, name).is_empty() => {
-          self.overloads.named(&key(n.pkg, &n.name.name)).to_vec()
+        Some(named) if self.fns_named(span, name).is_empty() => {
+          (Reach::Named(named.pkg), named.name.name.as_str())
         }
-        _ => self.fns_named(span, name),
+        _ => (Reach::Plain(here), name),
       },
     };
+    let fns = match reach {
+      Reach::In(pkg) | Reach::Named(pkg) => self.overloads.named(&key(pkg, short)).to_vec(),
+      _ => self.fns_named(span, name),
+    };
+    (reach, short, fns)
+  }
+
+  /// The ids of the functions `fns_at` finds.
+  fn callee_fns(&self, span: Span, name: &str) -> Vec<ir::FuncId> {
+    let (_, _, fns) = self.fns_at(span, name);
     fns.into_iter().map(|(_, f)| f).collect()
   }
 
   /// The functions of a name, declared in the package of a span or the
-  /// prelude, that a plain call there may reach.
+  /// prelude, that a plain call there may reach. A declaration that would
+  /// clash with one looks here; a use of a name looks through `fns_at`.
   fn fns_named(&self, span: Span, name: &str) -> Vec<(Option<Head>, usize)> {
     let here = self.pkg_at(span);
     self

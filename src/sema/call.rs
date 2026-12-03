@@ -88,9 +88,10 @@ impl<'a> FnCx<'a> {
       span: recv_span,
       ..
     }) = recv
-      && !self.visible(n)
-      && g.find(&g.global_ids, *recv_span, n).is_none()
-      && g.find(&g.const_ids, *recv_span, n).is_none()
+      && !matches!(
+        self.meaning(n, *recv_span),
+        Meaning::Local | Meaning::Global | Meaning::Const
+      )
       && let Some(why) = g.not_imported(*recv_span, n, Some(&format!("{name}(...)")))
     {
       self.err(*recv_span, format!("unknown variable `{n}`; {why}"));
@@ -108,23 +109,11 @@ impl<'a> FnCx<'a> {
     // `x.f` is in the package of the type of `x`, or the prelude, which
     // only the type of `x` can tell, so it is found by that type.
     let here = g.pkg_at(callee.span);
-    let (reach, short) = match name.split_once('.') {
-      Some((alias, rest)) => (Reach::In(g.scope(callee.span).imports[alias]), rest),
-      None if recv.is_some() => (Reach::Type, name),
-      // `f(x)`, with `f` imported by name: the package's `f`.
-      None => match g.named(callee.span, name) {
-        Some(named) if g.fns_named(callee.span, name).is_empty() => {
-          (Reach::Named(named.pkg), named.name.name.as_str())
-        }
-        _ => (Reach::Plain(here), name),
-      },
+    let (reach, short, fns) = match recv {
+      Some(_) if !name.contains('.') => (Reach::Type, name, Vec::new()),
+      _ => g.fns_at(callee.span, name),
     };
     let method = matches!(reach, Reach::Type);
-    let fns: Vec<(Option<Head>, usize)> = match reach {
-      Reach::In(pkg) | Reach::Named(pkg) => g.overloads.named(&key(pkg, short)).to_vec(),
-      Reach::Type => Vec::new(),
-      _ => g.fns_named(callee.span, name),
-    };
     let by_first_arg = fns.len() > 1 || g.required.contains(short) || method;
     // A function-typed variable of this name is what `f(x)` reaches.
     // `x.f(a)` calls the function stored in field `f` of `x`, unless the
@@ -136,7 +125,8 @@ impl<'a> FnCx<'a> {
     let mut lowered_recv: Option<PlaceInfo> = None;
     // The function is stored in a `Shared`, where it can replace itself.
     let mut value_shared = false;
-    if !method
+    let meaning = (!method).then(|| self.meaning(name, callee.span));
+    if let Some(Meaning::Local) = meaning
       && let Some(local) = self.lookup(name)
       && let Ty::Fn(f) = &self.locals[local].ty
     {
@@ -148,8 +138,7 @@ impl<'a> FnCx<'a> {
         },
         f.clone(),
       ));
-    } else if !method
-      && !self.visible(name)
+    } else if let Some(Meaning::Global) = meaning
       && let Some(id) = g.find(&g.global_ids, callee.span, name)
       && let Ty::Fn(f) = &g.globals[id].ty
     {
@@ -324,9 +313,10 @@ impl<'a> FnCx<'a> {
           );
           if matches!(ty, Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Array(..)) && name == "len" {
             msg = "`len` is a field, not a function: write it without `()`".to_string();
-          } else if self.lookup(name).is_some()
-            || g.find(&g.global_ids, callee.span, name).is_some()
-          {
+          } else if matches!(
+            self.meaning(name, callee.span),
+            Meaning::Local | Meaning::Global
+          ) {
             msg = format!(
               "{msg}; `{name}` is a variable that holds a function: call it as `{name}(x, ...)`"
             );

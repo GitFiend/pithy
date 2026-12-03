@@ -1,4 +1,5 @@
 // A function's name used as a value that does not fit where it is used.
+import "math"
 
 fn bump(mut x: i64) { x += 1 }
 fn pair(a: i64, b: i64): i64 { return a }
@@ -23,4 +24,5 @@ fn main() {
   let d = risky                       // error: using the `unsafe fn` `risky` as a value needs `unsafe`
   let p = puts                        // error: `puts` has a `cstr` parameter, which only a direct call can fill
   double = make                       // error: `double` is a function, not a variable; to call it, write `double(...)`
+  math.sqrt = double                  // error: `math.sqrt` is a function, not a variable; to call it, write `math.sqrt(...)`
 }

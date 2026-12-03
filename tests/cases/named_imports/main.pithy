@@ -28,6 +28,11 @@ fn main() {
   print(count(w))                     // expect: 3
   print(w.size())                     // expect: 3
   print(size(text("one")))            // expect: 1
+  // Functions as values, by an imported name and by the package's.
+  let make: fn(String): Widget = text
+  print(describe(make("two")))        // expect: label two
+  let rare = gui.rarely_used
+  print(rare())                       // expect: 7
   let label = "a local of the name"
   print(label)                        // expect: a local of the name
 }
