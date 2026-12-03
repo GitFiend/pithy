@@ -293,28 +293,9 @@ impl VarKind {
   }
 }
 
-pub(super) struct FnCx<'a> {
-  pub(super) g: &'a Globals<'a>,
-  pub(super) diags: &'a mut Vec<Diag>,
-  /// The name of the declared function, which its closures are named after.
-  pub(super) fn_name: &'a str,
-  /// The id of the first function in `closures`.
-  pub(super) closure_base: usize,
-  /// The function each closure body became, for the whole program.
-  pub(super) closures: &'a mut Vec<ir::Func>,
-  /// While a closure body is checked: the functions around it, outermost
-  /// first. The fields below then describe the closure.
-  pub(super) enclosing: Vec<Enclosing>,
-  /// In a closure: each captured variable, as its local in the function
-  /// around the closure and the `by_ref` local that stands for it here.
-  pub(super) captures: Vec<(LocalId, LocalId)>,
-  /// In a closure with no stated return type: the first `return` decides it.
-  pub(super) infer_ret: bool,
-  /// In a closure that can be stored: it holds copies of its captures.
-  pub(super) boxed: bool,
-  pub(super) type_params: &'a [String],
-  /// The traits that bound each type parameter.
-  pub(super) bounds: &'a [Vec<usize>],
+/// What is known about one function while it is checked: a declared
+/// function, or a closure, whose body is checked as a function of its own.
+pub(super) struct FnState {
   pub(super) locals: Vec<ir::Local>,
   /// Kind of each local that is a source variable, parallel to `locals`.
   pub(super) vars: Vec<Option<VarKind>>,
@@ -327,33 +308,84 @@ pub(super) struct FnCx<'a> {
   /// Places borrowed mutably by an enclosing `for mut` loop or `match mut`
   /// arm, with what to call it in a diagnostic. Any use is rejected.
   pub(super) locked: Vec<(Path, &'static str)>,
-  pub(super) loop_depth: u32,
+  /// For each loop around the code being checked, whether a `break` has
+  /// been seen in it. A closure starts with none: `break` cannot leave it.
+  pub(super) breaks: Vec<bool>,
   pub(super) ret: Ty,
   /// The key type of every `Map` the function looks a key up in.
   pub(super) map_keys: Vec<Ty>,
+  /// In a closure: each captured variable, as its local in the function
+  /// around the closure and the `by_ref` local that stands for it here.
+  pub(super) captures: Vec<(LocalId, LocalId)>,
+  /// In a closure with no stated return type: the first `return` decides it.
+  pub(super) infer_ret: bool,
+  /// In a closure that can be stored: it holds copies of its captures.
+  pub(super) boxed: bool,
+  /// Whether the function returns `never`. A closure inside it may return.
+  pub(super) never: bool,
+  /// The variables whose number type came from the literal they were
+  /// declared with, as `var status = 1` is an `i64`, by name, with the
+  /// word that declared them. For hints.
+  pub(super) from_literal: HashMap<String, &'static str>,
+}
+
+impl FnState {
+  pub(super) fn new(ret: Ty) -> FnState {
+    FnState {
+      locals: Vec::new(),
+      vars: Vec::new(),
+      local_spans: Vec::new(),
+      scopes: vec![HashMap::new()],
+      frozen: Vec::new(),
+      locked: Vec::new(),
+      breaks: Vec::new(),
+      ret,
+      map_keys: Vec::new(),
+      captures: Vec::new(),
+      infer_ret: false,
+      boxed: false,
+      never: false,
+      from_literal: HashMap::new(),
+    }
+  }
+}
+
+/// Checks the body of a function and lowers it. Its own state is in `f`;
+/// what it keeps beside that is shared by the closures written in it,
+/// which are checked with the same `FnCx`.
+pub(super) struct FnCx<'a> {
+  pub(super) g: &'a Globals<'a>,
+  pub(super) diags: &'a mut Vec<Diag>,
+  /// The name of the declared function, which its closures are named after.
+  pub(super) fn_name: &'a str,
+  /// The id of the first function in `closures`.
+  pub(super) closure_base: usize,
+  /// The function each closure body became, for the whole program.
+  pub(super) closures: &'a mut Vec<ir::Func>,
+  pub(super) type_params: &'a [String],
+  /// The traits that bound each type parameter.
+  pub(super) bounds: &'a [Vec<usize>],
+  /// The function being checked: the declared one, or a closure in it.
+  pub(super) f: FnState,
+  /// While a closure body is checked: the functions around it, outermost
+  /// first.
+  pub(super) enclosing: Vec<FnState>,
   /// Set while the argument of `shared(...)` is checked: a struct literal
-  /// or variant there may be of a type with a `drop`.
+  /// or variant there may be of a type with a `drop`. The literal takes it
+  /// at once, so a closure inside never sees it.
   pub(super) into_shared: bool,
   /// How many `unsafe` blocks enclose the code being checked, counting
-  /// the body of an `unsafe fn` as one.
+  /// the body of an `unsafe fn` as one. A closure written inside `unsafe`
+  /// is inside it too.
   pub(super) unsafe_depth: u32,
   /// The last line of each function or closure body that must give a
   /// value, when it is an expression. A missing `return` is reported
   /// there, instead of the expression as unused.
   pub(super) value_tails: Vec<Span>,
-  /// Whether the function returns `never`. A closure inside it may return.
-  pub(super) never: bool,
   /// The statements, and expressions that are statements, that leave
   /// although they are not `return`, `break` or `continue`: calls of
   /// `never` functions, `assert(false)`, and loops with no way out.
   pub(super) leaving: HashSet<Span>,
-  /// For each loop around the code being checked, whether a `break` has
-  /// been seen in it.
-  pub(super) breaks: Vec<bool>,
-  /// The variables whose number type came from the literal they were
-  /// declared with, as `var status = 1` is an `i64`, by name, with the
-  /// word that declared them. For hints.
-  pub(super) from_literal: HashMap<String, &'static str>,
 }
 
 pub(super) fn bad() -> (Operand, Ty) {
@@ -378,28 +410,14 @@ impl<'a> FnCx<'a> {
       fn_name,
       closure_base,
       closures,
-      enclosing: Vec::new(),
-      captures: Vec::new(),
-      infer_ret: false,
-      boxed: false,
       type_params,
       bounds,
-      locals: Vec::new(),
-      vars: Vec::new(),
-      local_spans: Vec::new(),
-      scopes: vec![HashMap::new()],
-      frozen: Vec::new(),
-      locked: Vec::new(),
-      loop_depth: 0,
-      ret,
-      map_keys: Vec::new(),
+      f: FnState::new(ret),
+      enclosing: Vec::new(),
       into_shared: false,
       unsafe_depth: 0,
       value_tails: Vec::new(),
-      never: false,
       leaving: HashSet::new(),
-      breaks: Vec::new(),
-      from_literal: HashMap::new(),
     }
   }
 
@@ -507,20 +525,20 @@ impl<'a> FnCx<'a> {
   }
 
   pub(super) fn new_local(&mut self, name: Option<&str>, ty: Ty, var: Option<VarKind>) -> LocalId {
-    self.locals.push(ir::Local {
+    self.f.locals.push(ir::Local {
       name: name.map(str::to_string),
       ty,
       by_ref: var.is_some_and(VarKind::by_ref),
       guard: false,
       global: false,
     });
-    self.vars.push(var);
-    self.local_spans.push(Span { start: 0, end: 0 });
-    self.locals.len() - 1
+    self.f.vars.push(var);
+    self.f.local_spans.push(Span { start: 0, end: 0 });
+    self.f.locals.len() - 1
   }
 
   pub(super) fn declare(&mut self, name: &Ident, ty: Ty, kind: VarKind) -> LocalId {
-    self.from_literal.remove(&name.name);
+    self.f.from_literal.remove(&name.name);
     // `pkg.x` would mean the package's `x`, never this variable's field.
     if self.g.scope(name.span).imports.contains_key(&name.name) {
       self.err(
@@ -528,7 +546,7 @@ impl<'a> FnCx<'a> {
         format!("`{}` is the name of an imported package", name.name),
       );
     }
-    if self.scopes.last().unwrap().contains_key(&name.name) {
+    if self.f.scopes.last().unwrap().contains_key(&name.name) {
       self.err(
         name.span,
         format!("`{}` is already declared in this scope", name.name),
@@ -546,8 +564,9 @@ impl<'a> FnCx<'a> {
     }
     self.g.note_def(name, NameKind::Local, Some(&ty));
     let id = self.new_local(Some(&name.name), ty, Some(kind));
-    self.local_spans[id] = name.span;
+    self.f.local_spans[id] = name.span;
     self
+      .f
       .scopes
       .last_mut()
       .unwrap()
@@ -572,7 +591,7 @@ impl<'a> FnCx<'a> {
   /// Whether the name is a variable here or in a function around a closure.
   pub(super) fn visible(&self, name: &str) -> bool {
     let has = |scopes: &[HashMap<String, LocalId>]| scopes.iter().any(|s| s.contains_key(name));
-    has(&self.scopes) || self.enclosing.iter().any(|f| has(&f.scopes))
+    has(&self.f.scopes) || self.enclosing.iter().any(|f| has(&f.scopes))
   }
 
   /// The local for a variable name. In a closure, a variable of a function
@@ -580,7 +599,7 @@ impl<'a> FnCx<'a> {
   pub(super) fn lookup(&mut self, name: &str) -> Option<LocalId> {
     let find =
       |scopes: &[HashMap<String, LocalId>]| scopes.iter().rev().find_map(|s| s.get(name).copied());
-    if let Some(id) = find(&self.scopes) {
+    if let Some(id) = find(&self.f.scopes) {
       return Some(id);
     }
     let (owner, mut id) = self
@@ -606,10 +625,10 @@ impl<'a> FnCx<'a> {
 
   /// Notes that the name at `span` is the variable `id`.
   pub(super) fn note_local(&self, span: Span, id: LocalId) {
-    let ty = &self.locals[id].ty;
+    let ty = &self.f.locals[id].ty;
     self
       .g
-      .note(span, self.local_spans[id], NameKind::Local, Some(ty));
+      .note(span, self.f.local_spans[id], NameKind::Local, Some(ty));
   }
 
   /// Stores an rvalue in a fresh temporary.
@@ -716,8 +735,8 @@ impl<'a> FnCx<'a> {
         return false;
       }
     }
-    if !self.map_keys.contains(key) {
-      self.map_keys.push(key.clone());
+    if !self.f.map_keys.contains(key) {
+      self.f.map_keys.push(key.clone());
     }
     true
   }
@@ -737,11 +756,15 @@ impl<'a> FnCx<'a> {
       )
     } else {
       let mut msg = format!("expected `{}`, found `{}`", self.name(want), self.name(got));
-      // A variable that took its type from a literal can be given one.
+      // A variable that took its type from a literal can be given one. It
+      // may be one a closure uses from a function around it.
       let text = self.g.sm.text(span);
+      let declared_in = std::iter::once(&self.f)
+        .chain(self.enclosing.iter().rev())
+        .find(|f| f.scopes.iter().any(|s| s.contains_key(text)));
       if want.is_numeric()
         && got.is_numeric()
-        && let Some(word) = self.from_literal.get(text)
+        && let Some(word) = declared_in.and_then(|f| f.from_literal.get(text))
       {
         msg += &format!(
           "; `{text}` is {} `{}` because it was declared from a literal: write its type, as in `{word} {text}: {} = ...`",

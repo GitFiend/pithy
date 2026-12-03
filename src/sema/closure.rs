@@ -3,42 +3,10 @@
 
 use super::*;
 
-/// The state of a function whose body is set aside while a closure written
-/// in it is checked.
-pub(super) struct Enclosing {
-  pub(super) locals: Vec<ir::Local>,
-  pub(super) vars: Vec<Option<VarKind>>,
-  pub(super) local_spans: Vec<Span>,
-  pub(super) scopes: Vec<HashMap<String, LocalId>>,
-  pub(super) frozen: Vec<(Path, &'static str)>,
-  pub(super) locked: Vec<(Path, &'static str)>,
-  pub(super) loop_depth: u32,
-  pub(super) ret: Ty,
-  pub(super) map_keys: Vec<Ty>,
-  pub(super) captures: Vec<(LocalId, LocalId)>,
-  pub(super) infer_ret: bool,
-  pub(super) boxed: bool,
-  pub(super) never: bool,
-}
-
 impl<'a> FnCx<'a> {
   /// Exchanges the function being checked with one set aside in `enclosing`.
   pub(super) fn swap_state(&mut self, level: usize) {
-    use std::mem::swap;
-    let f = &mut self.enclosing[level];
-    swap(&mut self.locals, &mut f.locals);
-    swap(&mut self.vars, &mut f.vars);
-    swap(&mut self.local_spans, &mut f.local_spans);
-    swap(&mut self.scopes, &mut f.scopes);
-    swap(&mut self.frozen, &mut f.frozen);
-    swap(&mut self.locked, &mut f.locked);
-    swap(&mut self.loop_depth, &mut f.loop_depth);
-    swap(&mut self.ret, &mut f.ret);
-    swap(&mut self.map_keys, &mut f.map_keys);
-    swap(&mut self.captures, &mut f.captures);
-    swap(&mut self.infer_ret, &mut f.infer_ret);
-    swap(&mut self.boxed, &mut f.boxed);
-    swap(&mut self.never, &mut f.never);
+    std::mem::swap(&mut self.f, &mut self.enclosing[level]);
   }
 
   /// The local of the current function that stands for local `outer` of the
@@ -46,7 +14,7 @@ impl<'a> FnCx<'a> {
   /// the variable: it can be written if the variable can, and the borrows
   /// that `for` and `match` hold on the variable apply to it.
   pub(super) fn capture(&mut self, parent: usize, outer: LocalId, name: &str) -> LocalId {
-    if let Some((_, id)) = self.captures.iter().find(|(o, _)| *o == outer) {
+    if let Some((_, id)) = self.f.captures.iter().find(|(o, _)| *o == outer) {
       return *id;
     }
     let p = &self.enclosing[parent];
@@ -65,26 +33,26 @@ impl<'a> FnCx<'a> {
     let (mut frozen, mut locked) = (held(&p.frozen), held(&p.locked));
     // A closure that can be stored has a copy, which it cannot change
     // and which no borrow of the variable concerns.
-    let kind = if self.boxed {
+    let kind = if self.f.boxed {
       kind.map(|_| VarKind::Captured)
     } else {
       kind
     };
-    if self.boxed {
+    if self.f.boxed {
       frozen.clear();
       locked.clear();
     }
     let id = self.new_local(Some(name), ty, kind);
-    self.local_spans[id] = def;
-    self.locals[id].by_ref = true;
-    self.captures.push((outer, id));
+    self.f.local_spans[id] = def;
+    self.f.locals[id].by_ref = true;
+    self.f.captures.push((outer, id));
     for (path, _) in frozen.iter_mut().chain(&mut locked) {
       path.root = id;
     }
     // At the front, so that the borrows of this function's own loops
     // are still the last ones.
-    self.frozen.splice(0..0, frozen);
-    self.locked.splice(0..0, locked);
+    self.f.frozen.splice(0..0, frozen);
+    self.f.locked.splice(0..0, locked);
     id
   }
 
@@ -109,7 +77,6 @@ impl<'a> FnCx<'a> {
     captured: &mut Vec<LocalId>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    use std::mem::{replace, take};
     let mut ok = true;
     if let Some(want) = want
       && params.len() != want.params.len()
@@ -174,21 +141,13 @@ impl<'a> FnCx<'a> {
     // Set the function around the closure aside and check the body as a
     // function of its own.
     let ret = known.clone().unwrap_or(wanted_ret);
-    let outer = Enclosing {
-      locals: take(&mut self.locals),
-      vars: take(&mut self.vars),
-      local_spans: take(&mut self.local_spans),
-      scopes: replace(&mut self.scopes, vec![HashMap::new()]),
-      frozen: take(&mut self.frozen),
-      locked: take(&mut self.locked),
-      loop_depth: replace(&mut self.loop_depth, 0),
-      ret: replace(&mut self.ret, ret),
-      map_keys: take(&mut self.map_keys),
-      captures: take(&mut self.captures),
-      infer_ret: replace(&mut self.infer_ret, known.is_none()),
-      boxed: replace(&mut self.boxed, boxed),
-      never: replace(&mut self.never, false),
+    let state = FnState {
+      ret,
+      infer_ret: known.is_none(),
+      boxed,
+      ..FnState::new(Ty::Unit)
     };
+    let outer = std::mem::replace(&mut self.f, state);
     self.enclosing.push(outer);
     for (p, (ty, is_mut)) in params.iter().zip(&sig) {
       let kind = if *is_mut {
@@ -203,22 +162,22 @@ impl<'a> FnCx<'a> {
     // A last line that is an expression is meant as the value, unless
     // it is a call in a closure that may give none.
     let tail = tail_expr(body).filter(|t| {
-      if self.infer_ret {
+      if self.f.infer_ret {
         !matches!(
           t.kind,
           ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_)
         )
       } else {
-        self.ret != Ty::Unit && self.ret != Ty::Error
+        self.f.ret != Ty::Unit && self.f.ret != Ty::Error
       }
     });
     if let Some(t) = tail {
       self.value_tails.push(t.span);
     }
     self.block(body, &mut body_ir);
-    if self.infer_ret {
+    if self.f.infer_ret {
       // The body has no `return`.
-      self.ret = Ty::Unit;
+      self.f.ret = Ty::Unit;
       if let Some(t) = tail {
         self.err(
           t.span,
@@ -226,10 +185,10 @@ impl<'a> FnCx<'a> {
         );
       }
     }
-    if self.ret != Ty::Unit && self.ret != Ty::Error && !self.exits(body, false) {
+    if self.f.ret != Ty::Unit && self.f.ret != Ty::Error && !self.exits(body, false) {
       let msg = format!(
         "this closure must return a value of type `{}` on every path",
-        self.name(&self.ret)
+        self.name(&self.f.ret)
       );
       match tail {
         Some(t) => self.err(
@@ -239,17 +198,19 @@ impl<'a> FnCx<'a> {
         None => self.err(e.span, msg),
       }
     }
-    let last = self.enclosing.len() - 1;
-    self.swap_state(last);
-    let done = self.enclosing.pop().unwrap();
+    let outer = self
+      .enclosing
+      .pop()
+      .expect("the function around the closure");
+    let done = std::mem::replace(&mut self.f, outer);
 
     // What the closure captured, as locals of this function.
     let mut outer_ids: Vec<LocalId> = done.captures.iter().map(|(outer, _)| *outer).collect();
     if boxed {
       for outer in &mut outer_ids {
         let (ty, name) = (
-          self.locals[*outer].ty.clone(),
-          self.locals[*outer].name.clone().unwrap_or_default(),
+          self.f.locals[*outer].ty.clone(),
+          self.f.locals[*outer].name.clone().unwrap_or_default(),
         );
         if let Ty::Fn(f) = &ty
           && !f.escaping
@@ -277,7 +238,7 @@ impl<'a> FnCx<'a> {
             proj: Vec::new(),
           },
           ty,
-          var: self.vars[*outer].map(|kind| (kind, name)),
+          var: self.f.vars[*outer].map(|kind| (kind, name)),
           path: Path {
             root: *outer,
             steps: Vec::new(),

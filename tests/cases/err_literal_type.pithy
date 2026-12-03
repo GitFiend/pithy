@@ -11,6 +11,17 @@ fn half(x: f32): f32 {
   return x / 2.0
 }
 
+fn take(x: i32) {}
+fn each(v: Vec[i64], f: fn(i64)) {}
+
+// Inside a closure, and after one with a parameter of the same name.
+fn later() {
+  var count = 1
+  each([1], fn(n) { take(count) }) // error: `count` is an `i64` because it was declared from a literal
+  each([1], fn(count) {})
+  take(count)                      // error: 22:8: error: expected `i32`, found `i64`; `count` is an `i64` because it was declared from a literal
+}
+
 fn main() {
   let r = -0.5
   print(half(r)) // error: expected `f32`, found `f64`; `r` is an `f64` because it was declared from a literal: write its type, as in `let r: f32 = ...`

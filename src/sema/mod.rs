@@ -29,7 +29,6 @@ mod place;
 mod stmt;
 mod traits;
 
-use closure::*;
 use consts::*;
 use decls::*;
 use fncx::*;
@@ -1526,9 +1525,9 @@ fn check_func(
   if let Some(t) = tail {
     cx.value_tails.push(t.span);
   }
-  cx.never = g.never_fns.contains(&id);
+  cx.f.never = g.never_fns.contains(&id);
   cx.block(block, &mut body);
-  if cx.never && !cx.exits(block, false) {
+  if cx.f.never && !cx.exits(block, false) {
     let msg = format!(
       "function `{}` returns `never`, so it must not reach the end of its body; end it with a call of another `never` function, such as `os.exit`, or a loop with no way out",
       f.name.name
@@ -1558,9 +1557,9 @@ fn check_func(
     type_args: Vec::new(),
     params: f.params.len(),
     ret: sig.ret.clone(),
-    locals: cx.locals,
+    locals: cx.f.locals,
     body,
-    map_keys: cx.map_keys,
+    map_keys: cx.f.map_keys,
     captures: None,
     boxed: false,
     extern_sym: None,
@@ -1637,9 +1636,9 @@ fn check_globals(
     type_args: Vec::new(),
     params: 0,
     ret: Ty::Unit,
-    locals: cx.locals,
+    locals: cx.f.locals,
     body,
-    map_keys: cx.map_keys,
+    map_keys: cx.f.map_keys,
     captures: None,
     boxed: false,
     extern_sym: None,

@@ -118,7 +118,7 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> Operand {
     match op {
-      Operand::Local(id) if needed && self.vars[id].is_some_and(VarKind::writable) => {
+      Operand::Local(id) if needed && self.f.vars[id].is_some_and(VarKind::writable) => {
         self.temp(out, ty.clone(), Rvalue::Use(op), span)
       }
       _ => op,
@@ -135,7 +135,7 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> Place {
     let local = self.new_local(None, ty, None);
-    self.locals[local].by_ref = true;
+    self.f.locals[local].by_ref = true;
     self.push(out, span, ir::StmtKind::Borrow(local, place));
     Place {
       local,
@@ -149,7 +149,7 @@ impl<'a> FnCx<'a> {
   /// other code runs.
   pub(super) fn lock(&mut self, pi: &PlaceInfo, span: Span, out: &mut Vec<ir::Stmt>) {
     if pi.shared {
-      self.locals[pi.place.local].guard = true;
+      self.f.locals[pi.place.local].guard = true;
       self.push(out, span, ir::StmtKind::Lock(pi.place.local));
     }
   }
@@ -211,7 +211,7 @@ impl<'a> FnCx<'a> {
     if !kind.writable() {
       let why = kind.why_read_only(name);
       self.err(span, format!("cannot {action} this place: {why}"));
-    } else if let Some((_, by)) = self.frozen.iter().find(|(f, _)| overlaps(f, &pi.path)) {
+    } else if let Some((_, by)) = self.f.frozen.iter().find(|(f, _)| overlaps(f, &pi.path)) {
       self.err(
         span,
         format!("cannot {action} this place: `{name}` is borrowed by the enclosing `{by}`"),
@@ -226,7 +226,7 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    if pi.place.proj.is_empty() && !self.locals[pi.place.local].by_ref {
+    if pi.place.proj.is_empty() && !self.f.locals[pi.place.local].by_ref {
       (Operand::Local(pi.place.local), pi.ty)
     } else {
       (
@@ -257,7 +257,7 @@ impl<'a> FnCx<'a> {
   /// Reports an error if an enclosing `for mut` loop or `match mut` arm has the place borrowed.
   pub(super) fn check_unlocked(&mut self, pi: &PlaceInfo, span: Span) -> bool {
     if let Some((_, name)) = &pi.var
-      && let Some((_, by)) = self.locked.iter().find(|(l, _)| overlaps(l, &pi.path))
+      && let Some((_, by)) = self.f.locked.iter().find(|(l, _)| overlaps(l, &pi.path))
     {
       let msg = format!("`{name}` cannot be used here: the enclosing {by} is changing it");
       self.err(span, msg);
@@ -294,7 +294,7 @@ impl<'a> FnCx<'a> {
           }
         };
         self.note_local(e.span, local);
-        let ty = self.locals[local].ty.clone();
+        let ty = self.f.locals[local].ty.clone();
         if ty == Ty::Error {
           return None;
         }
@@ -304,7 +304,7 @@ impl<'a> FnCx<'a> {
             proj: Vec::new(),
           },
           ty,
-          var: self.vars[local].map(|kind| (kind, n.clone())),
+          var: self.f.vars[local].map(|kind| (kind, n.clone())),
           path: Path {
             root: local,
             steps: Vec::new(),
@@ -559,7 +559,7 @@ impl<'a> FnCx<'a> {
       return None;
     }
     let handle = self.new_local(None, Ty::Shared(Rc::new(def.ty.clone())), None);
-    self.locals[handle].global = true;
+    self.f.locals[handle].global = true;
     self.push(out, span, ir::StmtKind::Let(handle, Rvalue::Global(id)));
     Some(PlaceInfo {
       place: Place {

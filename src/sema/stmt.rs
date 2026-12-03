@@ -13,9 +13,9 @@ pub(super) struct ValueTarget {
 
 impl<'a> FnCx<'a> {
   pub(super) fn block(&mut self, b: &Block, out: &mut Vec<ir::Stmt>) {
-    self.scopes.push(HashMap::new());
+    self.f.scopes.push(HashMap::new());
     self.stmts(&b.stmts, out);
-    self.scopes.pop();
+    self.f.scopes.pop();
   }
 
   /// Checks statements in order. A line after one that always leaves is
@@ -27,7 +27,7 @@ impl<'a> FnCx<'a> {
     let mut left = false;
     for s in stmts {
       self.stmt(s, if left { &mut dead } else { &mut *out });
-      left = left || self.stmt_exits(s, self.loop_depth > 0);
+      left = left || self.stmt_exits(s, !self.f.breaks.is_empty());
     }
   }
 
@@ -85,7 +85,7 @@ impl<'a> FnCx<'a> {
         let id = self.declare(name, ty, kind);
         if from_literal {
           let word = if *mutable { "var" } else { "let" };
-          self.from_literal.insert(name.name.clone(), word);
+          self.f.from_literal.insert(name.name.clone(), word);
         }
         self.push(out, s.span, ir::StmtKind::Let(id, Rvalue::Use(op)));
       }
@@ -138,11 +138,9 @@ impl<'a> FnCx<'a> {
           cond.span,
           ir::StmtKind::If(c, Vec::new(), stop),
         );
-        self.loop_depth += 1;
-        self.breaks.push(false);
+        self.f.breaks.push(false);
         self.block(body, &mut body_ir);
-        let broke = self.breaks.pop() == Some(true);
-        self.loop_depth -= 1;
+        let broke = self.f.breaks.pop() == Some(true);
         self.push(out, s.span, ir::StmtKind::Loop(body_ir));
         // `while true` with no `break` only ends by leaving the function.
         if matches!(cond.kind, ExprKind::Bool(true)) && !broke {
@@ -170,15 +168,13 @@ impl<'a> FnCx<'a> {
         };
         // The end is evaluated once, so the body cannot move it.
         let hi = self.pin(hi, &hi_ty, true, end.span, out);
-        self.scopes.push(HashMap::new());
+        self.f.scopes.push(HashMap::new());
         let id = self.declare(var, ty, VarKind::LoopVar);
         let mut body_ir = Vec::new();
-        self.loop_depth += 1;
-        self.breaks.push(false);
+        self.f.breaks.push(false);
         self.block(body, &mut body_ir);
-        self.breaks.pop();
-        self.loop_depth -= 1;
-        self.scopes.pop();
+        self.f.breaks.pop();
+        self.f.scopes.pop();
         let kind = ir::StmtKind::ForRange {
           var: id,
           start: lo,
@@ -206,33 +202,33 @@ impl<'a> FnCx<'a> {
         arms,
       } => self.match_stmt(scrutinee, *is_mut, arms, None, s.span, out),
       StmtKind::Return(value) => {
-        if self.never && self.enclosing.is_empty() {
+        if self.f.never && self.enclosing.is_empty() {
           let msg = format!(
             "function `{}` returns `never`, so it cannot `return`",
             self.fn_name
           );
           self.err(s.span, msg);
         }
-        let ret = self.ret.clone();
+        let ret = self.f.ret.clone();
         let op = match value {
           // The first `return` of a closure with no stated return
           // type decides it. `ret` holds what is known of it.
-          Some(e) if self.infer_ret => {
+          Some(e) if self.f.infer_ret => {
             let (op, ty) = self.expr(e, if ret == Ty::Error { None } else { Some(&ret) }, out);
-            self.infer_ret = false;
+            self.f.infer_ret = false;
             if ty == Ty::Unit {
               // `return f()` with an `f` that returns nothing returns
               // nothing too, after the call.
-              self.ret = Ty::Unit;
+              self.f.ret = Ty::Unit;
               None
             } else {
-              self.ret = ty;
+              self.f.ret = ty;
               Some(op)
             }
           }
-          None if self.infer_ret => {
-            self.infer_ret = false;
-            self.ret = Ty::Unit;
+          None if self.f.infer_ret => {
+            self.f.infer_ret = false;
+            self.f.ret = Ty::Unit;
             None
           }
           Some(e) if ret == Ty::Unit => {
@@ -264,10 +260,10 @@ impl<'a> FnCx<'a> {
       }
       StmtKind::Break | StmtKind::Continue => {
         let is_break = matches!(s.kind, StmtKind::Break);
-        if self.loop_depth == 0 {
+        if self.f.breaks.is_empty() {
           let word = if is_break { "break" } else { "continue" };
           self.err(s.span, format!("`{word}` outside of a loop"));
-        } else if is_break && let Some(b) = self.breaks.last_mut() {
+        } else if is_break && let Some(b) = self.f.breaks.last_mut() {
           *b = true;
         }
         let kind = if is_break {
@@ -334,16 +330,16 @@ impl<'a> FnCx<'a> {
     }
     let borrowed = pi.var.is_some();
     if borrowed && is_mut {
-      self.locked.push((pi.path.clone(), "`for mut` loop"));
+      self.f.locked.push((pi.path.clone(), "`for mut` loop"));
     } else if borrowed {
-      self.frozen.push((pi.path.clone(), "for"));
+      self.f.frozen.push((pi.path.clone(), "for"));
     }
 
     let index = self.new_local(None, usize_ty, None);
     let mut elem_place = place;
     elem_place.proj.push(Proj::Index(Operand::Local(index)));
     let mut body_ir = Vec::new();
-    self.scopes.push(HashMap::new());
+    self.f.scopes.push(HashMap::new());
     if is_mut {
       let id = self.declare(var, elem, VarKind::ForMut);
       self.push(&mut body_ir, var.span, ir::StmtKind::Borrow(id, elem_place));
@@ -355,17 +351,15 @@ impl<'a> FnCx<'a> {
         ir::StmtKind::Let(id, Rvalue::Read(elem_place)),
       );
     }
-    self.loop_depth += 1;
-    self.breaks.push(false);
+    self.f.breaks.push(false);
     self.block(body, &mut body_ir);
-    self.breaks.pop();
-    self.loop_depth -= 1;
-    self.scopes.pop();
+    self.f.breaks.pop();
+    self.f.scopes.pop();
 
     if borrowed && is_mut {
-      self.locked.pop();
+      self.f.locked.pop();
     } else if borrowed {
-      self.frozen.pop();
+      self.f.frozen.pop();
     }
     let start = Operand::Int(0, IntTy::Usize);
     self.push(
@@ -412,9 +406,9 @@ impl<'a> FnCx<'a> {
     }
     let borrowed = pi.var.is_some();
     if borrowed && is_mut {
-      self.locked.push((pi.path.clone(), "`for mut` loop"));
+      self.f.locked.push((pi.path.clone(), "`for mut` loop"));
     } else if borrowed {
-      self.frozen.push((pi.path.clone(), "for"));
+      self.f.frozen.push((pi.path.clone(), "for"));
     }
 
     // The loop goes through the slots of the table and skips the empty ones.
@@ -440,7 +434,7 @@ impl<'a> FnCx<'a> {
       line: self.g.sm.loc(span.start),
     }];
     self.push(&mut body_ir, span, ir::StmtKind::If(live, Vec::new(), skip));
-    self.scopes.push(HashMap::new());
+    self.f.scopes.push(HashMap::new());
     if key.name != "_" {
       let id = self.declare(key, key_ty, VarKind::LoopVar);
       let read = Rvalue::Read(slot(Proj::SlotKey(Operand::Local(index))));
@@ -462,17 +456,15 @@ impl<'a> FnCx<'a> {
         ir::StmtKind::Let(id, Rvalue::Read(value_place)),
       );
     }
-    self.loop_depth += 1;
-    self.breaks.push(false);
+    self.f.breaks.push(false);
     self.block(body, &mut body_ir);
-    self.breaks.pop();
-    self.loop_depth -= 1;
-    self.scopes.pop();
+    self.f.breaks.pop();
+    self.f.scopes.pop();
 
     if borrowed && is_mut {
-      self.locked.pop();
+      self.f.locked.pop();
     } else if borrowed {
-      self.frozen.pop();
+      self.f.frozen.pop();
     }
     let start = Operand::Int(0, IntTy::Usize);
     self.push(
@@ -695,13 +687,13 @@ impl<'a> FnCx<'a> {
     target: &mut ValueTarget,
     out: &mut Vec<ir::Stmt>,
   ) {
-    self.scopes.push(HashMap::new());
+    self.f.scopes.push(HashMap::new());
     let Some((last, rest)) = b.stmts.split_last() else {
       self.err(
         b.span,
         "this branch is empty; its last line must be the value it gives",
       );
-      self.scopes.pop();
+      self.f.scopes.pop();
       return;
     };
     self.stmts(rest, out);
@@ -752,7 +744,7 @@ impl<'a> FnCx<'a> {
     if let Some((op, ty)) = given {
       self.give(target, op, ty, last.span, out);
     }
-    self.scopes.pop();
+    self.f.scopes.pop();
   }
 
   /// Stores the value of one branch in the result.
@@ -855,18 +847,18 @@ impl<'a> FnCx<'a> {
         // The guard sees copies of the bindings, and cannot change
         // the scrutinee.
         let mut guard_ir = Vec::new();
-        self.scopes.push(HashMap::new());
+        self.f.scopes.push(HashMap::new());
         self.pattern_bind(pat, &place, &pi.ty, VarKind::MatchBinding, &mut guard_ir);
         let freezes_guard = is_mut && pi.var.is_some();
         if freezes_guard {
-          self.frozen.push((pi.path.clone(), "match"));
+          self.f.frozen.push((pi.path.clone(), "match"));
         }
         let (g, gty) = self.expr(guard, Some(&Ty::Bool), &mut guard_ir);
         self.expect(&gty, &Ty::Bool, guard.span);
         if freezes_guard {
-          self.frozen.pop();
+          self.f.frozen.pop();
         }
-        self.scopes.pop();
+        self.f.scopes.pop();
         let r = match cond {
           Some(r) => r,
           None => {
@@ -892,27 +884,27 @@ impl<'a> FnCx<'a> {
         cond = Some(r);
       }
       let mut body = Vec::new();
-      self.scopes.push(HashMap::new());
+      self.f.scopes.push(HashMap::new());
       self.pattern_bind(pat, &place, &pi.ty, kind, &mut body);
       // Arm bindings borrow the scrutinee, so it may not change inside
       // an arm that has them.
       let locks = is_mut && pi.var.is_some() && pat.binds();
       let freezes = !is_mut && pi.var.is_some() && pat.binds();
       if locks {
-        self.locked.push((pi.path.clone(), "`match mut` arm"));
+        self.f.locked.push((pi.path.clone(), "`match mut` arm"));
       } else if freezes {
-        self.frozen.push((pi.path.clone(), "match"));
+        self.f.frozen.push((pi.path.clone(), "match"));
       }
       match value.as_deref_mut() {
         Some(target) => self.value_block(&arm.body, target, &mut body),
         None => self.block(&arm.body, &mut body),
       }
       if locks {
-        self.locked.pop();
+        self.f.locked.pop();
       } else if freezes {
-        self.frozen.pop();
+        self.f.frozen.pop();
       }
-      self.scopes.pop();
+      self.f.scopes.pop();
       tested.push((cond_ir, cond, body));
     }
 

@@ -218,7 +218,7 @@ pub(super) fn const_eval_value(
     return None;
   }
   let mut env = HashMap::new();
-  let locals = &cx.locals;
+  let locals = &cx.f.locals;
   match const_run(&body, locals, &mut env).and_then(|()| const_get(&op, &env)) {
     Ok(value) => Some(value),
     Err(why) => {

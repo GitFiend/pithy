@@ -324,7 +324,7 @@ impl<'a> FnCx<'a> {
         if as_vec {
           // A constant's own `Vec` is worked out from its elements.
           let static_data = self.fn_name != CONST_FN;
-          let rv = match vec_consts(self.g, &elem_ty, &ops, &out[start..], &self.locals)
+          let rv = match vec_consts(self.g, &elem_ty, &ops, &out[start..], &self.f.locals)
             .filter(|_| static_data)
           {
             Some(values) => {
@@ -1118,8 +1118,8 @@ impl<'a> FnCx<'a> {
     let (option, result) = (enum_named("Option"), enum_named("Result"));
     // The operand has the type the function returns, but holding the value
     // wanted here, which is unknown without a hint.
-    let want = match &self.ret {
-      Ty::Enum(id, rargs) if !self.infer_ret && (*id == option || *id == result) => {
+    let want = match &self.f.ret {
+      Ty::Enum(id, rargs) if !self.f.infer_ret && (*id == option || *id == result) => {
         let mut wargs = rargs.clone();
         wargs[0] = hint.cloned().unwrap_or(Ty::Error);
         Some(Ty::Enum(*id, wargs))
@@ -1165,10 +1165,10 @@ impl<'a> FnCx<'a> {
     };
     // What the function returns on failure: the same kind of enum, and
     // for a `Result`, the same error type.
-    let ret = self.ret.clone();
+    let ret = self.f.ret.clone();
     let mut convert = None;
     let fits = match &ret {
-      _ if self.infer_ret => {
+      _ if self.f.infer_ret => {
         self.err(
                     span,
                     "`try` returns from this closure, so write its return type: `fn(...): Result[T, E] { ... }`",

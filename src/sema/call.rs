@@ -128,7 +128,7 @@ impl<'a> FnCx<'a> {
     let meaning = (!method).then(|| self.meaning(name, callee.span));
     if let Some(Meaning::Local) = meaning
       && let Some(local) = self.lookup(name)
-      && let Ty::Fn(f) = &self.locals[local].ty
+      && let Ty::Fn(f) = &self.f.locals[local].ty
     {
       self.note_local(callee.span, local);
       value = Some((
@@ -559,7 +559,7 @@ impl<'a> FnCx<'a> {
       if captured.contains(&root) {
         let msg = format!(
           "this `mut` argument is borrowed by the closure passed in the same call, which uses `{}`",
-          self.locals[root].name.as_deref().unwrap_or("it")
+          self.f.locals[root].name.as_deref().unwrap_or("it")
         );
         self.err(arg_span, msg);
       }
@@ -576,7 +576,7 @@ impl<'a> FnCx<'a> {
     // A borrow starts once every argument is evaluated. Two into one
     // box trap here, even if they name different fields.
     for (handle, arg_span) in locks {
-      self.locals[handle].guard = true;
+      self.f.locals[handle].guard = true;
       self.push(out, arg_span, ir::StmtKind::Lock(handle));
     }
     let never = matches!(target, Callee::User(fid) if g.never_fns.contains(&fid));
