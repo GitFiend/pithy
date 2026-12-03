@@ -628,36 +628,9 @@ impl<'a> FnCx<'a> {
   }
 }
 
-/// The error for a function's name used as a value, which it cannot be
-/// yet, with a closure that calls it to write instead.
+/// The error for a function's name where a variable is wanted, as in
+/// `f = x` or `f.x`.
 fn fn_as_value(name: &str, sig: &Sig) -> String {
-  let params: Vec<String> = sig
-    .params
-    .iter()
-    .enumerate()
-    .map(|(i, p)| {
-      let letter = (b'a' + (i % 26) as u8) as char;
-      if p.is_mut {
-        format!("mut {letter}")
-      } else {
-        letter.to_string()
-      }
-    })
-    .collect();
-  let call = format!("{name}({})", params.join(", "));
-  let body = if sig.ret == Ty::Unit {
-    call
-  } else {
-    format!("return {call}")
-  };
-  if params.is_empty() {
-    format!(
-      "`{name}` is a function; to call it, write `{name}()`. A function's name cannot be used as a value yet: to pass it, wrap it in a closure, `fn() {{ {body} }}`"
-    )
-  } else {
-    format!(
-      "`{name}` is a function, and a function's name cannot be used as a value yet; pass a closure that calls it: `fn({}) {{ {body} }}`",
-      params.join(", ")
-    )
-  }
+  let args = if sig.params.is_empty() { "" } else { "..." };
+  format!("`{name}` is a function, not a variable; to call it, write `{name}({args})`")
 }

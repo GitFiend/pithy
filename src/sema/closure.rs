@@ -332,3 +332,188 @@ impl<'a> FnCx<'a> {
     (self.temp(out, ty.clone(), rv, e.span), ty)
   }
 }
+
+impl<'a> FnCx<'a> {
+  /// Whether `name` here is a function's name, used as a value, rather
+  /// than a variable, global or constant.
+  pub(super) fn names_fn(&self, name: &str, span: Span) -> bool {
+    let g = self.g;
+    !self.visible(name)
+      && g
+        .keys(span, name)
+        .iter()
+        .all(|(k, _)| !g.global_ids.contains_key(k) && !g.const_ids.contains_key(k))
+      && !g.callee_fns(span, name).is_empty()
+  }
+
+  /// A function's name used as a value, which becomes a closure that calls
+  /// the function. It has the function's type, or for a generic function,
+  /// or a name several functions share, the one the context wants.
+  pub(super) fn fn_value(
+    &mut self,
+    e: &Expr,
+    name: &str,
+    hint: Option<&Ty>,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let g = self.g;
+    let fids = g.callee_fns(e.span, name);
+    // A value is wanted, so the call is likely what was meant.
+    if let Some(t) = hint
+      && !matches!(t, Ty::Fn(_) | Ty::Param(..))
+      && !t.has_error()
+    {
+      let takes = fids.iter().any(|&f| !g.sigs[f].params.is_empty());
+      let msg = format!(
+        "`{name}` is a function, and a value of type `{}` is wanted here; to call it, write `{name}({})`",
+        self.name(t),
+        if takes { "..." } else { "" }
+      );
+      self.err(e.span, msg);
+      return bad();
+    }
+    // A `cstr` parameter, or a `mut` one of an `extern fn`, takes what a
+    // direct call writes in its place, which no value of a function type can.
+    let lends = |f: usize| {
+      (g.sigs[f].params.iter())
+        .any(|p| p.ty == Ty::CStr || (p.is_mut && g.extern_fns.contains(&f)))
+    };
+    if fids.iter().any(|&f| lends(f)) {
+      let cstr = (fids.iter()).any(|&f| g.sigs[f].params.iter().any(|p| p.ty == Ty::CStr));
+      let what = if cstr {
+        "a `cstr` parameter"
+      } else {
+        "a `mut` parameter of an `extern fn`"
+      };
+      let msg =
+        format!("`{name}` has {what}, which only a direct call can fill; pass a closure that calls it");
+      self.err(e.span, msg);
+      return bad();
+    }
+    // Its value is called without `unsafe`.
+    if fids.iter().any(|f| g.unsafe_fns.contains(f)) && self.unsafe_depth == 0 {
+      let what = format!("using the `unsafe fn` `{name}` as a value");
+      self.require_unsafe(e.span, &what);
+      return bad();
+    }
+    let wanted = match hint {
+      Some(Ty::Fn(w)) if w.params.iter().all(|(t, _)| !t.has_error()) => Some(w),
+      _ => None,
+    };
+    let want = match (&fids[..], wanted) {
+      (&[fid], _) if g.sigs[fid].type_params.is_empty() => {
+        let sig = &g.sigs[fid];
+        FnTy {
+          params: sig.params.iter().map(|p| (p.ty.clone(), p.is_mut)).collect(),
+          ret: sig.ret.clone(),
+          escaping: true,
+        }
+      }
+      (&[fid], Some(w)) => {
+        // The types are the context's, and whether each is `mut` is the
+        // function's, so a difference shows as one of type.
+        let sig = &g.sigs[fid];
+        if sig.params.len() != w.params.len() {
+          let msg = format!(
+            "`{name}` takes {} argument(s), but a function that takes {} is wanted here",
+            sig.params.len(),
+            w.params.len()
+          );
+          self.err(e.span, msg);
+          return bad();
+        }
+        FnTy {
+          params: w
+            .params
+            .iter()
+            .zip(&sig.params)
+            .map(|((t, _), p)| (t.clone(), p.is_mut))
+            .collect(),
+          ret: if sig.ret == Ty::Unit {
+            Ty::Unit
+          } else {
+            w.ret.clone()
+          },
+          escaping: true,
+        }
+      }
+      (_, Some(w)) => FnTy {
+        escaping: true,
+        ret: if fids.iter().all(|&f| g.sigs[f].ret == Ty::Unit) {
+          Ty::Unit
+        } else {
+          w.ret.clone()
+        },
+        ..(**w).clone()
+      },
+      (&[_], None) => {
+        let msg = format!(
+          "`{name}` is generic, and nothing here says which types it is used with; give the variable a type, as in `let f: fn(i64): i64 = {name}`"
+        );
+        self.err(e.span, msg);
+        return bad();
+      }
+      (_, None) => {
+        let msg = format!(
+          "several functions are named `{name}`, and nothing here says which is meant; give the variable a type, as in `let f: fn(i64): String = {name}`"
+        );
+        self.err(e.span, msg);
+        return bad();
+      }
+    };
+
+    // `fn(name0, mut name1) { return name(name0, mut name1) }`, whose
+    // parameters cannot have the function's name.
+    let span = e.span;
+    let short = name.rsplit('.').next().unwrap_or(name);
+    let id = |i: usize| Ident {
+      name: format!("{short}{i}"),
+      span,
+    };
+    let params: Vec<ClosureParam> = (want.params.iter().enumerate())
+      .map(|(i, (_, is_mut))| ClosureParam {
+        name: id(i),
+        is_mut: *is_mut,
+        ty: None,
+      })
+      .collect();
+    let args: Vec<Arg> = (want.params.iter().enumerate())
+      .map(|(i, (_, is_mut))| Arg {
+        is_mut: *is_mut,
+        expr: Expr {
+          kind: ExprKind::Name(id(i).name),
+          span,
+        },
+      })
+      .collect();
+    let call = Expr {
+      kind: ExprKind::Call {
+        callee: Ident {
+          name: name.to_string(),
+          span,
+        },
+        args,
+      },
+      span,
+    };
+    let stmt = if want.ret == Ty::Unit {
+      StmtKind::Expr(call)
+    } else {
+      StmtKind::Return(Some(call))
+    };
+    let body = Block {
+      stmts: vec![Stmt { kind: stmt, span }],
+      span,
+    };
+    // The parameters are not names the program wrote, so tools are not
+    // told of them; the call is, as a use of the function.
+    let noted = g.defs.uses.as_ref().map(|u| u.borrow().len());
+    let lowered = self.closure(e, &params, None, &body, Some(&want), true, &mut Vec::new(), out);
+    if let (Some(uses), Some(from)) = (&g.defs.uses, noted) {
+      let mut uses = uses.borrow_mut();
+      let added = uses.split_off(from);
+      uses.extend(added.into_iter().filter(|u| u.kind != NameKind::Local));
+    }
+    lowered
+  }
+}

@@ -17,6 +17,8 @@ pub(super) fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
     | ExprKind::Str(_)
     | ExprKind::Closure { .. } => Ok(()),
     ExprKind::Name(n) if g.find(&g.const_ids, e.span, n).is_some() => Ok(()),
+    // A function's name is a closure that calls it.
+    ExprKind::Name(n) if !g.callee_fns(e.span, n).is_empty() => Ok(()),
     ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => constant(g, a),
     ExprKind::ArrayRepeat(a, n) => {
       constant(g, a)?;

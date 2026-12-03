@@ -176,6 +176,7 @@ fn main() {
   let start = geom.Point { x: 1, y: 2 }
   let moved = geom.shift(start, 3)
   print(str(moved.x))
+  let step: fn(geom.Point, i64): geom.Point = geom.shift
 }
 ";
 
@@ -251,6 +252,12 @@ fn hover_shows_types_and_declarations() {
     json!({ "start": { "line": 5, "character": 12 }, "end": { "line": 5, "character": 17 } })
   );
   let hover = s.at("textDocument/hover", &main, MAIN, "shift", 0);
+  assert_eq!(
+    hover["contents"]["value"],
+    "```pithy\npub fn shift(p: Point, by: i64): Point\n```\n\nMoves a point right."
+  );
+  // A function's name used as a value.
+  let hover = s.at("textDocument/hover", &main, MAIN, "shift", 1);
   assert_eq!(
     hover["contents"]["value"],
     "```pithy\npub fn shift(p: Point, by: i64): Point\n```\n\nMoves a point right."

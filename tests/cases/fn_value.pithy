@@ -1,0 +1,50 @@
+// A function's name is a value: a function that calls it.
+import "math"
+
+fn rank(a: i64, b: i64): Order { return b.compare(a) }
+fn bump(mut x: i64) { x += 1 }
+fn double(x: i64): i64 { return x * 2 }
+fn hello() { print("hello") }
+fn same[T](x: T): T { return x }
+unsafe fn risky(x: i64): i64 { return x + 100 }
+
+fn each(mut v: Vec[i64], f: fn(mut i64)) {
+  for mut x of v { f(mut x) }
+}
+fn apply(f: escaping fn(i64): i64, x: i64): i64 { return f(x) }
+fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
+  var out: Vec[U] = []
+  for x of v { out.push(f(x)) }
+  return out
+}
+
+var on_start: fn() = hello
+var twice = double // its type is `double`'s
+
+fn main() {
+  var v = [3, 1, 2]
+  v.sort_by(rank)
+  print(v)                 // expect: [3, 2, 1]
+  each(mut v, bump)        // a `mut` parameter
+  print(v)                 // expect: [4, 3, 2]
+  print(apply(double, 4))  // expect: 8
+  print(map(v, double))    // expect: [8, 6, 4]
+  // A generic function, or one of several of a name, takes the types the
+  // context wants.
+  print(map(v, str))       // expect: [4, 3, 2]
+  let same_int: fn(i64): i64 = same
+  print(same_int(7))       // expect: 7
+  // A function of another package.
+  let root: fn(f64): f64 = math.sqrt
+  print(root(16.0))        // expect: 4
+  let f = double
+  print(f(5))              // expect: 10
+  var fs: Vec[fn(i64): i64] = [double]
+  fs.push(same)
+  let g = fs[1]
+  print(g(6))              // expect: 6
+  on_start()               // expect: hello
+  print(twice(21))         // expect: 42
+  let r = unsafe { risky }
+  print(r(1))              // expect: 101
+}

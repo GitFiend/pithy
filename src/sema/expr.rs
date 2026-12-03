@@ -81,6 +81,7 @@ impl<'a> FnCx<'a> {
       {
         self.const_operand(n, e.span, out)
       }
+      ExprKind::Name(n) if self.names_fn(n, e.span) => self.fn_value(e, n, hint, out),
       ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
         let Some(pi) = self.lower_place(e, false, out) else {
           return bad();
@@ -1123,6 +1124,15 @@ impl<'a> FnCx<'a> {
       }
       _ => None,
     };
+    if let ExprKind::Name(n) = &inner.kind
+      && self.names_fn(n, inner.span)
+    {
+      let takes = (g.callee_fns(inner.span, n).iter()).any(|&f| !g.sigs[f].params.is_empty());
+      let args = if takes { "..." } else { "" };
+      let msg = format!("`{n}` is a function; to call it, write `{n}({args})`");
+      self.err(inner.span, msg);
+      return bad();
+    }
     let (op, ty) = self.expr(inner, want.as_ref(), out);
     if ty == Ty::Error {
       return bad();

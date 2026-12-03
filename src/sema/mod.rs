@@ -1557,7 +1557,7 @@ fn check_globals(
     if let Err(span) = constant(g, &d.init) {
       cx.err(
                 span,
-                "a global starts as a constant: a literal, a `const`, a closure, `null()`, a struct, an enum, an array or a `Vec` of constants, or an empty `Map`; set anything else from a function",
+                "a global starts as a constant: a literal, a `const`, a closure or a function's name, `null()`, a struct, an enum, an array or a `Vec` of constants, or an empty `Map`; set anything else from a function",
             );
       continue;
     }
