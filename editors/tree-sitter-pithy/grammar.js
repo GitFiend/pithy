@@ -366,6 +366,7 @@ module.exports = grammar({
       $.match_expression,
       $.unsafe_block,
       $.closure_expression,
+      $.layout_expression,
     ),
 
     // `pkg.Name`, which only appears here as the name of a struct literal.
@@ -373,6 +374,16 @@ module.exports = grammar({
       field('package', $.identifier),
       '.',
       field('name', $.identifier),
+    ),
+
+    // `@size_of(T)`, `@align_of(T)` and `@offset_of(T, a.b)`.
+    layout_expression: $ => seq(
+      '@',
+      field('name', $.identifier),
+      '(',
+      field('type', $._type),
+      optional(seq(',', field('field', $.identifier), repeat(seq('.', field('field', $.identifier))))),
+      ')',
     ),
 
     unit_expression: _ => seq('(', ')'),

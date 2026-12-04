@@ -61,6 +61,11 @@
   "@" @attribute
   name: (identifier) @attribute)
 
+(layout_expression
+  "@" @function.builtin
+  name: (identifier) @function.builtin
+  field: (identifier) @variable.member)
+
 ; ---- calls ----
 
 (call_expression

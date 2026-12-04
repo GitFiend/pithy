@@ -1,8 +1,0 @@
-{
-  "name": "tree-sitter-pithy",
-  "private": true,
-  "description": "The tree-sitter CLI that generates src/, pinned: run `npm install` here, then `npx tree-sitter ...`",
-  "devDependencies": {
-    "tree-sitter-cli": "0.26.13"
-  }
-}

@@ -233,3 +233,28 @@ fn f() { // trailing
         (call_expression
           (identifier)
           (arguments))))))
+
+================================================================================
+Layout
+================================================================================
+
+const X = @size_of([f32; 4]) + @offset_of(geom.Rect, max.y)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_declaration
+    (identifier)
+    (binary_expression
+      (layout_expression
+        (identifier)
+        (array_type
+          (type_identifier)
+          (integer_literal)))
+      (layout_expression
+        (identifier)
+        (scoped_type_identifier
+          (identifier)
+          (type_identifier))
+        (identifier)
+        (identifier)))))

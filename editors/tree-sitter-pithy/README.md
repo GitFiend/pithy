@@ -14,18 +14,20 @@ A statement ends at a newline, and the compiler's lexer emits a newline token on
 
 `src/` is generated. Regenerate it after changing `grammar.js`, and commit it with the grammar, since editors build the parser from `src/parser.c`.
 
-The CLI is pinned in `package.json`, because another version generates a different parser: Homebrew's 0.24, for one, makes an older ABI. Install it here with `npm install`, and run it as `npx tree-sitter`:
+The CLI is pinned in `cli-version`, because another version generates a different parser: Homebrew's 0.24, for one, makes an older ABI. Build it with cargo into `.cli` here, which git ignores; it evaluates `grammar.js` with its own JavaScript engine, so it needs neither Node nor npm:
 
 ```sh
-npm install
-npx tree-sitter generate     # grammar.js -> src/
-git checkout src/tree_sitter # generate rewrites these headers
-npx tree-sitter test         # test/corpus/*.txt
-npx tree-sitter parse ../../examples/calc/main.pithy
-npx tree-sitter highlight --grammar-path . ../../examples/calc/main.pithy
+cargo install tree-sitter-cli --locked --version "$(cat cli-version)" --root .cli
+.cli/bin/tree-sitter generate     # grammar.js -> src/
+git checkout src/tree_sitter      # generate rewrites these headers
+.cli/bin/tree-sitter test         # test/corpus/*.txt
+.cli/bin/tree-sitter parse ../../examples/calc/main.pithy
+.cli/bin/tree-sitter highlight --grammar-path . ../../examples/calc/main.pithy
 ```
 
-`cargo test --test grammar`, at the root, checks that `src/` is what `grammar.js` generates, that `tree-sitter test` passes, and that every Pithy file in the repo that the compiler parses parses here too. Without the CLI installed, it passes and says it skipped them.
+To move to a new version, change `cli-version`, install again, and regenerate.
+
+`cargo test --test grammar`, at the root, checks that `src/` is what `grammar.js` generates, that `tree-sitter test` passes, and that every Pithy file in the repo that the compiler parses parses here too. It runs the CLI in `.cli`, or the one `TREE_SITTER` names; without one, it passes and says it skipped them.
 
 ## Queries
 

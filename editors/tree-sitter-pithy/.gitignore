@@ -1,2 +1,3 @@
 parser.so
 *.wasm
+/.cli/
