@@ -4,6 +4,24 @@
 
 use super::*;
 
+/// Where an operator is written: `span` is the whole expression, which
+/// messages point at, and `op` is the operator itself, where the editor
+/// notes the function it calls. A call the compiler writes for something
+/// that is not an operator, such as the `str` that `print` calls, has no
+/// `op`.
+#[derive(Clone, Copy)]
+pub(super) struct OpAt {
+  pub(super) span: Span,
+  pub(super) op: Option<Span>,
+}
+
+impl OpAt {
+  /// The call written for the expression at `span`, which has no operator.
+  pub(super) fn whole(span: Span) -> OpAt {
+    OpAt { span, op: None }
+  }
+}
+
 /// Whether an operator on a value of this type calls a function of its
 /// package rather than working on it directly.
 pub(super) fn calls_fn(ty: &Ty) -> bool {
@@ -12,23 +30,23 @@ pub(super) fn calls_fn(ty: &Ty) -> bool {
 
 impl<'a> FnCx<'a> {
   /// The call that `l op rhs` means, or `op l` when `rhs` is `None`, with
-  /// `l` already lowered. The operator is `symbol`, written at `op_span`,
-  /// where the function it calls is noted for the editor. `name` is the function, `add` for `+`. The
+  /// `l` already lowered. The operator is `symbol`, written at `at`. `name` is the function, `add` for `+`. The
   /// function's second parameter gives `rhs` its type, so `v * 2.0` passes
   /// an `f32` when `mul` takes one, and its return type is the result's.
   #[allow(clippy::too_many_arguments)]
   pub(super) fn operator_fn_call(
     &mut self,
-    (symbol, op_span): (&str, Span),
+    symbol: &str,
     name: &str,
     l: Operand,
     lty: &Ty,
     rhs: Option<&Expr>,
     hint: Option<&Ty>,
-    span: Span,
+    at: OpAt,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     let g = self.g;
+    let span = at.span;
     let what = format!("`{symbol}`");
     if self.refuse_call_in_constant(&what, name, lty, span) {
       return bad();
@@ -43,7 +61,9 @@ impl<'a> FnCx<'a> {
     let (callee, sig) = match found {
       Some(Found::Func(fid)) => {
         g.check_fn_visible(span, name, fid);
-        g.note_func(op_span, fid);
+        if let Some(op) = at.op {
+          g.note_func(op, fid);
+        }
         if g.unsafe_fns.contains(&fid) {
           let msg = format!(
             "{what} cannot call `{name}`, which is an `unsafe fn`: an operator writes no `unsafe`; call `{name}(...)` inside `unsafe` instead"

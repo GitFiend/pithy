@@ -113,7 +113,11 @@ impl<'a> FnCx<'a> {
               start: e.span.start,
               end: e.span.start + 1,
             };
-            self.operator_fn_call(("-", op_span), "neg", op, &ty, None, hint, e.span, out)
+            let at = OpAt {
+              span: e.span,
+              op: Some(op_span),
+            };
+            self.operator_fn_call("-", "neg", op, &ty, None, hint, at, out)
           }
           _ => {
             let msg = format!("cannot negate a value of type `{}`", self.name(&ty));
@@ -169,19 +173,22 @@ impl<'a> FnCx<'a> {
         };
         // On a struct, an enum or a type parameter, arithmetic calls a
         // function of its package, which gives the right side its type.
+        let at = OpAt {
+          span: e.span,
+          op: Some(*op_span),
+        };
         if let Some(name) = op.operator_fn()
-          && !is_untyped(lhs)
+          && untyped(lhs).is_none()
         {
           let (l, lty) = self.expr(lhs, hint, out);
           if operator::calls_fn(&lty) {
-            let symbol = (op.symbol(), *op_span);
-            return self.operator_fn_call(symbol, name, l, &lty, Some(rhs), hint, e.span, out);
+            return self.operator_fn_call(op.symbol(), name, l, &lty, Some(rhs), hint, at, out);
           }
           let ((l, lty), (r, rty)) = self.pair_right(l, lty, lhs.span, rhs, hint, out);
-          return self.bin_result(*op, l, &lty, r, &rty, e.span, Some(*op_span), out);
+          return self.bin_result(*op, l, &lty, r, &rty, at, out);
         }
         let ((l, lty), (r, rty)) = self.pair(lhs, rhs, hint, out);
-        self.bin_result(*op, l, &lty, r, &rty, e.span, Some(*op_span), out)
+        self.bin_result(*op, l, &lty, r, &rty, at, out)
       }
       ExprKind::Cast(inner, ty) => {
         let to = self.resolve(ty);
@@ -532,7 +539,7 @@ impl<'a> FnCx<'a> {
         Some(ty.clone())
       }
     };
-    if is_untyped(lhs) && !is_untyped(rhs) {
+    if untyped(lhs).is_some() && untyped(rhs).is_none() {
       // Type the right side first, but keep its code after the left side's.
       let mut rhs_ir = Vec::new();
       let r = self.expr(rhs, hint, &mut rhs_ir);
@@ -574,10 +581,10 @@ impl<'a> FnCx<'a> {
     lty: &Ty,
     r: Operand,
     rty: &Ty,
-    span: Span,
-    op_span: Option<Span>,
+    at: OpAt,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
+    let span = at.span;
     if *lty == Ty::Error || *rty == Ty::Error {
       return bad();
     }
@@ -604,10 +611,10 @@ impl<'a> FnCx<'a> {
     }
     let compared_here = lty.is_numeric() || matches!(lty, Ty::Bool | Ty::Str);
     if matches!(op, BinOp::Eq | BinOp::Ne) && !compared_here {
-      return self.eq_call(op, l, r, lty, span, op_span, out);
+      return self.eq_call(op, l, r, lty, at, out);
     }
     if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) && !lty.is_numeric() {
-      return self.compare_call(op, l, r, lty, span, op_span, out);
+      return self.compare_call(op, l, r, lty, at, out);
     }
     let ok = match op {
       BinOp::Rem => matches!(lty, Ty::Int(_)),
@@ -733,8 +740,7 @@ impl<'a> FnCx<'a> {
           Ty::Str,
           vec![op],
           &ty,
-          arg.span,
-          None,
+          OpAt::whole(arg.span),
           out,
         ) {
           self.push(out, span, ir::StmtKind::Print(text, Ty::Str));
@@ -793,7 +799,15 @@ impl<'a> FnCx<'a> {
       }
     }
     let ((l, lty), (r, rty)) = self.pair(a, b, None, out);
-    let (equal, ty) = self.bin_result(BinOp::Eq, l.clone(), &lty, r.clone(), &rty, span, None, out);
+    let (equal, ty) = self.bin_result(
+      BinOp::Eq,
+      l.clone(),
+      &lty,
+      r.clone(),
+      &rty,
+      OpAt::whole(span),
+      out,
+    );
     if ty == Ty::Error {
       return (Operand::Bool(false), Ty::Unit);
     }
@@ -810,8 +824,7 @@ impl<'a> FnCx<'a> {
           Ty::Str,
           vec![l],
           &lty,
-          span,
-          None,
+          OpAt::whole(span),
           &mut fail,
         );
         let rt = self.operator_call(
@@ -820,8 +833,7 @@ impl<'a> FnCx<'a> {
           Ty::Str,
           vec![r],
           &lty,
-          span,
-          None,
+          OpAt::whole(span),
           &mut fail,
         );
         lt.zip(rt).map(|(lt, rt)| (lt, rt, false))
@@ -858,20 +870,18 @@ impl<'a> FnCx<'a> {
 
   /// `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. For a type
   /// the compiler does not compare itself, this is the call.
-  #[allow(clippy::too_many_arguments)]
   pub(super) fn eq_call(
     &mut self,
     op: BinOp,
     l: Operand,
     r: Operand,
     ty: &Ty,
-    span: Span,
-    op_span: Option<Span>,
+    at: OpAt,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
+    let span = at.span;
     let what = format!("`{}`", op.symbol());
-    let Some(equal) = self.operator_call(&what, "eq", Ty::Bool, vec![l, r], ty, span, op_span, out)
-    else {
+    let Some(equal) = self.operator_call(&what, "eq", Ty::Bool, vec![l, r], ty, at, out) else {
       return bad();
     };
     if op == BinOp::Ne {
@@ -883,29 +893,20 @@ impl<'a> FnCx<'a> {
 
   /// `a < b` means `compare(a, b) == Order.Less`, and `<=`, `>` and `>=`
   /// likewise, for a type that is not a number.
-  #[allow(clippy::too_many_arguments)]
   pub(super) fn compare_call(
     &mut self,
     op: BinOp,
     l: Operand,
     r: Operand,
     ty: &Ty,
-    span: Span,
-    op_span: Option<Span>,
+    at: OpAt,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
+    let span = at.span;
     let order = Ty::Enum(self.g.order, Vec::new());
     let what = format!("`{}`", op.symbol());
-    let Some(result) = self.operator_call(
-      &what,
-      "compare",
-      order.clone(),
-      vec![l, r],
-      ty,
-      span,
-      op_span,
-      out,
-    ) else {
+    let Some(result) = self.operator_call(&what, "compare", order.clone(), vec![l, r], ty, at, out)
+    else {
       return bad();
     };
     let Operand::Local(local) = result else {
@@ -935,8 +936,7 @@ impl<'a> FnCx<'a> {
   /// The call to the function `name` that an operator on `ty` means:
   /// `eq` for `==`, `compare` for `<` and `str` for `print`. Each of the
   /// arguments has the type `ty`. Reports why there is none, naming the
-  /// operator as `what`. A function of the program is noted for the editor
-  /// at `op_span`, where the operator is written, if it is.
+  /// operator as `what`.
   #[allow(clippy::too_many_arguments)]
   fn operator_call(
     &mut self,
@@ -945,11 +945,11 @@ impl<'a> FnCx<'a> {
     ret: Ty,
     args: Vec<Operand>,
     ty: &Ty,
-    span: Span,
-    op_span: Option<Span>,
+    at: OpAt,
     out: &mut Vec<ir::Stmt>,
   ) -> Option<Operand> {
     let g = self.g;
+    let span = at.span;
     if self.refuse_call_in_constant(what, name, ty, span) {
       return None;
     }
@@ -980,8 +980,8 @@ impl<'a> FnCx<'a> {
         fits.then(|| required(args))
       }
       Some(Found::Func(fid)) => {
-        if let Some(at) = op_span {
-          g.note_func(at, fid);
+        if let Some(op) = at.op {
+          g.note_func(op, fid);
         }
         let sig = &g.sigs[fid];
         let type_args = instantiate(
@@ -1393,8 +1393,7 @@ impl<'a> FnCx<'a> {
             Ty::Str,
             vec![err],
             &err_ty,
-            span,
-            None,
+            OpAt::whole(span),
             &mut fail,
           ),
         _ => None,

@@ -26,6 +26,7 @@ mod fncx;
 mod layout;
 mod names;
 mod operator;
+use operator::OpAt;
 mod pattern;
 mod place;
 mod stmt;
@@ -206,6 +207,38 @@ const MAIN_PKG: usize = 1;
 /// declare another of the name, since it would never be called.
 const IN_PLACE: [&str; 3] = ["print", "assert", "assert_eq"];
 
+/// A `@builtin fn` of the standard library that a call does where it is
+/// written, rather than calling a function: so that a trap in it reports the
+/// line of the call, and so that `bytes` and `utf8` share the buffer they
+/// are given rather than copy it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InPlace {
+  Null,
+  IsNull,
+  Offset,
+  CopyToVec,
+  FromCStr,
+  Bytes,
+  Utf8,
+  Unwrap,
+}
+
+impl InPlace {
+  fn named(name: &str) -> Option<InPlace> {
+    Some(match name {
+      "null" => InPlace::Null,
+      "is_null" => InPlace::IsNull,
+      "offset" => InPlace::Offset,
+      "copy_to_vec" => InPlace::CopyToVec,
+      "from_cstr" => InPlace::FromCStr,
+      "bytes" => InPlace::Bytes,
+      "utf8" => InPlace::Utf8,
+      "unwrap" => InPlace::Unwrap,
+      _ => return None,
+    })
+  }
+}
+
 /// The types the compiler supplies that the prelude declares, with
 /// `@builtin struct`, so that they have a place in the source.
 const BUILTIN_TYPES: [&str; 7] = ["Vec", "String", "Map", "Shared", "Weak", "ptr", "cstr"];
@@ -267,18 +300,8 @@ struct Globals<'a> {
   unsafe_fns: HashSet<ir::FuncId>,
   /// The functions whose return type is `never`: a call of one leaves.
   never_fns: HashSet<ir::FuncId>,
-  /// `offset` and `copy_to_vec`, which count in elements, so the size of
-  /// the element must be known.
-  sized_ptr_fns: HashSet<ir::FuncId>,
-  /// The prelude's functions for pointers, which a call does in place, so
-  /// that a trap in one reports the line of the call.
-  ptr_builtins: HashSet<ir::FuncId>,
-  /// The prelude's `unwrap`s, which trap at the line of their call.
-  unwrap_fns: HashSet<ir::FuncId>,
-  /// `bytes` and `utf8`, which hand a `String`'s buffer to a `Vec[u8]` and
-  /// back. A call does them in place, so the buffer is shared and not
-  /// copied, and a trap in `utf8` reports the line of the call.
-  byte_builtins: HashSet<ir::FuncId>,
+  /// The `@builtin fn`s that a call does in place.
+  in_place_fns: HashMap<ir::FuncId, InPlace>,
   /// The `extern fn`s, whose `ptr` and `cstr` parameters take lends.
   extern_fns: HashSet<ir::FuncId>,
   /// Where declarations are, and the names that refer to them, for tools.
@@ -676,10 +699,7 @@ fn check_with<'a>(
     boxing_fns: HashSet::new(),
     unsafe_fns: HashSet::new(),
     never_fns: HashSet::new(),
-    sized_ptr_fns: HashSet::new(),
-    ptr_builtins: HashSet::new(),
-    unwrap_fns: HashSet::new(),
-    byte_builtins: HashSet::new(),
+    in_place_fns: HashMap::new(),
     extern_fns: HashSet::new(),
     defs: Defs {
       uses: names.then(|| RefCell::new(Vec::new())),
@@ -1207,22 +1227,11 @@ fn check_with<'a>(
     if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
       g.boxing_fns.insert(g.sigs.len());
     }
-    if f.body.is_none() && f.extern_sym.is_none() {
-      if matches!(name.as_str(), "offset" | "copy_to_vec") {
-        g.sized_ptr_fns.insert(g.sigs.len());
-      }
-      if matches!(
-        name.as_str(),
-        "null" | "is_null" | "offset" | "copy_to_vec" | "from_cstr"
-      ) {
-        g.ptr_builtins.insert(g.sigs.len());
-      }
-      if matches!(name.as_str(), "bytes" | "utf8") {
-        g.byte_builtins.insert(g.sigs.len());
-      }
-      if f.in_prelude && name == "unwrap" {
-        g.unwrap_fns.insert(g.sigs.len());
-      }
+    if f.body.is_none()
+      && f.extern_sym.is_none()
+      && let Some(kind) = InPlace::named(name)
+    {
+      g.in_place_fns.insert(g.sigs.len(), kind);
     }
     if f.is_unsafe {
       g.unsafe_fns.insert(g.sigs.len());

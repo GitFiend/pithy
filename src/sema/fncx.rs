@@ -12,27 +12,29 @@ pub(super) fn tail_expr(b: &Block) -> Option<&Expr> {
   }
 }
 
-/// A numeric literal expression, which has no type of its own until its
-/// context supplies one.
-pub(super) fn is_untyped(e: &Expr) -> bool {
-  match &e.kind {
-    ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Float(_) => true,
-    ExprKind::Unary(UnOp::Neg, inner) => is_untyped(inner),
-    ExprKind::Binary(op, _, l, r) => {
-      (op.is_arithmetic() || op.is_bitwise()) && is_untyped(l) && is_untyped(r)
-    }
-    _ => false,
-  }
+/// What a number literal can be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Untyped {
+  /// An integer or a float, as the context wants: `1`, `'a'`, `-1 << 4`.
+  Int,
+  /// Only a float, as it holds a float literal: `0.5`, `1 + 0.5`.
+  Float,
 }
 
-/// Whether an untyped expression holds a float literal, so that it can
-/// only be a float.
-pub(super) fn has_float(e: &Expr) -> bool {
+/// A number literal expression, which has no type of its own until its
+/// context supplies one: what it can be, or `None` for any other.
+pub(super) fn untyped(e: &Expr) -> Option<Untyped> {
   match &e.kind {
-    ExprKind::Float(_) => true,
-    ExprKind::Unary(_, inner) => has_float(inner),
-    ExprKind::Binary(_, _, l, r) => has_float(l) || has_float(r),
-    _ => false,
+    ExprKind::Int(_) | ExprKind::Char(_) => Some(Untyped::Int),
+    ExprKind::Float(_) => Some(Untyped::Float),
+    ExprKind::Unary(UnOp::Neg, inner) => untyped(inner),
+    ExprKind::Binary(op, _, l, r) if op.is_arithmetic() || op.is_bitwise() => {
+      match (untyped(l)?, untyped(r)?) {
+        (Untyped::Int, Untyped::Int) => Some(Untyped::Int),
+        _ => Some(Untyped::Float),
+      }
+    }
+    _ => None,
   }
 }
 

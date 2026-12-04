@@ -565,18 +565,22 @@ impl<'a> FnCx<'a> {
           pi.place
         };
         let current = self.temp(out, pi.ty.clone(), Rvalue::Read(place.clone()), span);
+        let at = OpAt {
+          span,
+          op: Some(op_span),
+        };
         let result = match op.operator_fn() {
           // `v *= k` is `v = mul(v, k)`, which must give back a `v`.
           Some(name) if operator::calls_fn(&pi.ty) => {
             let symbol = format!("{}=", op.symbol());
             let (result, rty) = self.operator_fn_call(
-              (&symbol, op_span),
+              &symbol,
               name,
               current,
               &pi.ty,
               Some(value),
               Some(&pi.ty),
-              span,
+              at,
               out,
             );
             if rty != Ty::Error && rty != pi.ty {
@@ -592,9 +596,7 @@ impl<'a> FnCx<'a> {
           }
           _ => {
             let (v, vty) = self.expr(value, Some(&pi.ty), out);
-            self
-              .bin_result(op, current, &pi.ty, v, &vty, span, Some(op_span), out)
-              .0
+            self.bin_result(op, current, &pi.ty, v, &vty, at, out).0
           }
         };
         self.push(out, span, ir::StmtKind::Assign(place, result));

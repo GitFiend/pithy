@@ -241,7 +241,8 @@ pub(super) fn const_form(g: &Globals, e: &Expr, usage: ConstUse) -> Result<(), S
     ExprKind::Call { callee, args }
       if usage == Global
         && args.is_empty()
-        && (g.callee_fns(callee.span, &callee.name).iter()).any(|f| g.ptr_builtins.contains(f)) =>
+        && (g.callee_fns(callee.span, &callee.name).iter())
+          .any(|f| g.in_place_fns.get(f) == Some(&InPlace::Null)) =>
     {
       Ok(())
     }

@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// An argument lowered before the ones in front of it, to give a literal
+/// among them its type. Its code goes in its place among the arguments, so
+/// the order they run in is unchanged.
+struct EarlyArg {
+  index: usize,
+  op: Operand,
+  ty: Ty,
+  code: Vec<ir::Stmt>,
+}
+
 impl<'a> FnCx<'a> {
   /// For a method with no function in its type's package: a function of
   /// that name in this package, which a plain call reaches, or another
@@ -65,20 +75,20 @@ impl<'a> FnCx<'a> {
   /// the `0.0` of `math.max(0.0, x)`, when functions of the name take
   /// different numbers first: that of the next argument with a type of its
   /// own, as the other side of `1 + x` gives the `1` its type, provided a
-  /// function takes it first. That argument is lowered now, into
-  /// `typed_later`, and its code is put in its place among the arguments.
+  /// function takes it first. That argument is lowered now, and returned
+  /// with whether the literal takes its type.
   fn literal_first_arg(
     &mut self,
     all: &[(Option<bool>, &Expr)],
     fns: &[(Option<Head>, ir::FuncId)],
-    typed_later: &mut Option<(usize, Operand, Ty, Vec<ir::Stmt>)>,
-  ) -> Option<Ty> {
+  ) -> Option<(EarlyArg, bool)> {
     let (_, first) = all.first()?;
     let numbers = fns
       .iter()
       .filter(|(h, _)| matches!(h, Some(Head::Int(_) | Head::Float(_))))
       .count();
-    if !is_untyped(first) || numbers < 2 {
+    let literal = untyped(first)?;
+    if numbers < 2 {
       return None;
     }
     let k = (1..all.len()).find(|&k| all[k].0 != Some(true) && self.self_typed(all[k].1))?;
@@ -86,12 +96,17 @@ impl<'a> FnCx<'a> {
     let (op, ty) = self.expr(all[k].1, None, &mut code);
     let fits = match &ty {
       Ty::Float(_) => true,
-      Ty::Int(_) => !has_float(first),
+      Ty::Int(_) => literal == Untyped::Int,
       _ => false,
     };
     let taken = fits && fns.iter().any(|(h, _)| *h == ty.head());
-    *typed_later = Some((k, op, ty.clone(), code));
-    taken.then_some(ty)
+    let early = EarlyArg {
+      index: k,
+      op,
+      ty,
+      code,
+    };
+    Some((early, taken))
   }
 
   /// Whether an expression has a type of its own, which no context could
@@ -260,8 +275,8 @@ impl<'a> FnCx<'a> {
     // The first argument, when it had to be lowered to choose the function.
     let mut first: Option<PlaceInfo> = None;
     // A later argument lowered before the first, to give a literal there
-    // its type: its index, and its value with the code that makes it.
-    let mut typed_later: Option<(usize, Operand, Ty, Vec<ir::Stmt>)> = None;
+    // its type.
+    let mut early: Option<EarlyArg> = None;
     let derived_sig: Sig;
     let local_sig: Sig;
     let (target, sig) = if let Some((mut place, f)) = value {
@@ -347,7 +362,11 @@ impl<'a> FnCx<'a> {
         return bad();
       };
       let later_calls = all[1..].iter().any(|(_, e)| has_call(e));
-      let literal_ty = self.literal_first_arg(&all, &fns, &mut typed_later);
+      let mut literal_ty = None;
+      if let Some((arg, taken)) = self.literal_first_arg(&all, &fns) {
+        literal_ty = taken.then(|| arg.ty.clone());
+        early = Some(arg);
+      }
       let pi = match (lowered_recv.take(), literal_ty) {
         (Some(pi), _) => pi,
         (None, Some(ty)) => {
@@ -479,10 +498,10 @@ impl<'a> FnCx<'a> {
     let mut locks: Vec<(LocalId, Span)> = Vec::new();
     for (i, ((marker, arg), param)) in all.iter().zip(&sig.params).enumerate() {
       let later_calls = all[i + 1..].iter().any(|(_, e)| has_call(e));
-      let lowered = match typed_later.take_if(|(k, ..)| *k == i) {
-        Some((_, op, ty, mut code)) => {
-          out.append(&mut code);
-          self.temp_place(op, ty, arg.span, out)
+      let lowered = match early.take_if(|e| e.index == i) {
+        Some(mut e) => {
+          out.append(&mut e.code);
+          self.temp_place(e.op, e.ty, arg.span, out)
         }
         None if i == 0 => first.take(),
         None => None,
@@ -650,7 +669,9 @@ impl<'a> FnCx<'a> {
           let what = format!("calling the `unsafe fn` `{name}`");
           self.require_unsafe(span, &what);
         }
-        if g.sized_ptr_fns.contains(&fid)
+        let in_place = g.in_place_fns.get(&fid).copied();
+        // These count in elements, so the size of the element must be known.
+        if matches!(in_place, Some(InPlace::Offset | InPlace::CopyToVec))
           && let Some(Ty::Extern(eid)) = type_args.first()
         {
           let msg = format!(
@@ -668,28 +689,26 @@ impl<'a> FnCx<'a> {
         }
         let value = |i: usize| match &ir_args[i] {
           ir::Arg::Value(op) => op.clone(),
-          ir::Arg::Mut(_) => unreachable!("pointer and byte builtins borrow"),
+          ir::Arg::Mut(_) => unreachable!("the builtins done in place borrow"),
         };
-        if g.unwrap_fns.contains(&fid) {
-          let arg_ty = sig.params[0].ty.subst(&type_args);
-          self.unwrap(value(0), arg_ty, span, out)
-        } else if g.byte_builtins.contains(&fid) {
+        match in_place {
+          None => Rvalue::Call(fid, type_args, ir_args),
+          Some(InPlace::Null) => Rvalue::PtrNull,
+          Some(InPlace::IsNull) => Rvalue::PtrIsNull(value(0)),
+          Some(InPlace::Offset) => Rvalue::PtrOffset(value(0), value(1)),
+          Some(InPlace::CopyToVec) => Rvalue::PtrToVec(value(0), value(1)),
+          Some(InPlace::FromCStr) => Rvalue::FromCStr(value(0)),
           // Both types share one representation, so the buffer is handed
           // over or shared, never copied.
-          if short == "utf8" {
+          Some(InPlace::Bytes) => Rvalue::Use(value(0)),
+          Some(InPlace::Utf8) => {
             self.push(out, span, ir::StmtKind::CheckUtf8(value(0)));
+            Rvalue::Use(value(0))
           }
-          Rvalue::Use(value(0))
-        } else if g.ptr_builtins.contains(&fid) {
-          match short {
-            "null" => Rvalue::PtrNull,
-            "is_null" => Rvalue::PtrIsNull(value(0)),
-            "offset" => Rvalue::PtrOffset(value(0), value(1)),
-            "copy_to_vec" => Rvalue::PtrToVec(value(0), value(1)),
-            _ => Rvalue::FromCStr(value(0)),
+          Some(InPlace::Unwrap) => {
+            let arg_ty = sig.params[0].ty.subst(&type_args);
+            self.unwrap(value(0), arg_ty, span, out)
           }
-        } else {
-          Rvalue::Call(fid, type_args, ir_args)
         }
       }
       Callee::Value(place) => Rvalue::CallValue(place, ir_args),
