@@ -45,6 +45,69 @@ impl<'a> FnCx<'a> {
     ))
   }
 
+  /// For a call whose first argument has a type that no function of the
+  /// name takes first, which is often a call with its arguments out of
+  /// order: which parameter takes that type, or else what goes first.
+  fn order_hint(&self, span: Span, name: &str, ty: &Ty, reach: Reach) -> Option<String> {
+    let g = self.g;
+    let mut pkgs = match reach {
+      Reach::Type => vec![g.tt.pkg_of(ty), g.pkg_at(span)],
+      Reach::Plain(p) | Reach::In(p) | Reach::Named(p) => vec![p],
+    };
+    pkgs.dedup();
+    let fns: Vec<usize> = pkgs
+      .iter()
+      .flat_map(|&p| g.overloads.named(&key(p, name)))
+      .map(|&(_, id)| id)
+      .collect();
+    let shown = |id: usize| {
+      let sig = &g.sigs[id];
+      let params: Vec<String> = sig
+        .params
+        .iter()
+        .map(|p| format!("{}{}", if p.is_mut { "mut " } else { "" }, self.name(&p.ty)))
+        .collect();
+      let ret = match &sig.ret {
+        Ty::Unit => String::new(),
+        ret => format!(": {}", self.name(ret)),
+      };
+      format!("`{name}({}){ret}`", params.join(", "))
+    };
+    let later: Vec<(usize, usize)> = fns
+      .iter()
+      .filter_map(|&id| {
+        let at = g.sigs[id].params.iter().skip(1).position(|p| p.ty == *ty)?;
+        Some((id, at + 2))
+      })
+      .collect();
+    if let Some(&(_, at)) = later.first() {
+      let place = if later.iter().all(|&(_, a)| a == at) {
+        format!("as its {} argument", ordinal(at))
+      } else {
+        "after its first argument".to_string()
+      };
+      let sigs: Vec<String> = later.iter().map(|&(id, _)| shown(id)).collect();
+      return Some(format!(
+        "`{name}` takes `{}` {place}: {}",
+        self.name(ty),
+        sigs.join(", ")
+      ));
+    }
+    let mut firsts: Vec<String> = Vec::new();
+    for &id in &fns {
+      if let Some(p) = g.sigs[id].params.first() {
+        let first = format!("`{}`", self.name(&p.ty));
+        if !firsts.contains(&first) {
+          firsts.push(first);
+        }
+      }
+    }
+    if firsts.is_empty() {
+      return None;
+    }
+    Some(format!("`{name}` takes {} first", firsts.join(" or ")))
+  }
+
   /// For a method such as `map` called on an `Option` or a `Result`, which
   /// have only a few: the Pithy way to do what it would.
   fn helper_hint(&self, ty: &Ty, name: &str) -> Option<String> {
@@ -413,6 +476,7 @@ impl<'a> FnCx<'a> {
           } else if let Some(hint) = self
             .elsewhere_hint(callee.span, name, ty)
             .or_else(|| self.helper_hint(ty, name))
+            .or_else(|| self.order_hint(callee.span, short, ty, reach))
           {
             msg = format!("{msg}; {hint}");
           }
@@ -791,5 +855,16 @@ impl<'a> FnCx<'a> {
       ),
       ty => (op, ty),
     }
+  }
+}
+
+/// "second" for 2, as in "its second argument".
+fn ordinal(n: usize) -> String {
+  const WORDS: [&str; 9] = [
+    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+  ];
+  match WORDS.get(n.wrapping_sub(1)) {
+    Some(w) => w.to_string(),
+    None => format!("{n}th"),
   }
 }

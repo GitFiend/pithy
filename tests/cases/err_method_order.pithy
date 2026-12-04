@@ -1,0 +1,23 @@
+// A method call on a value that the function of that name takes later,
+// which is often a call with its arguments out of order.
+
+enum Id { A }
+
+fn path(dir: String, id: Id, ext: String): String {
+  return dir + ext
+}
+
+fn size(w: i64, s: String): i64 {
+  return w
+}
+
+fn size(w: f64, s: String): i64 {
+  return 1
+}
+
+fn main() {
+  let id = Id.A
+  print(id.path("d", ".json")) // error: there is no function `path` for a first argument of type `Id`; `path` takes `Id` as its second argument: `path(String, Id, String): String`
+  print("x".size(3)) // error: `size` takes `String` as its second argument: `size(i64, String): i64`, `size(f64, String): i64`
+  print(true.size(1)) // error: there is no function `size` for a first argument of type `bool`; `size` takes `i64` or `f64` first
+}
