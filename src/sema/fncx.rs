@@ -85,7 +85,9 @@ pub(super) fn block_names(b: &Block, out: &mut Vec<String>) {
         expr_names(value, out);
       }
       StmtKind::Expr(e) => expr_names(e, out),
-      StmtKind::If { cond, then, els } => {
+      StmtKind::If {
+        cond, then, els, ..
+      } => {
         expr_names(cond, out);
         block_names(then, out);
         if let Some(els) = els {
@@ -165,7 +167,9 @@ pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
       expr_names(v, out);
     }),
     ExprKind::Closure { body, .. } | ExprKind::Unsafe(body) => block_names(body, out),
-    ExprKind::If { cond, then, els } => {
+    ExprKind::If {
+      cond, then, els, ..
+    } => {
       expr_names(cond, out);
       block_names(then, out);
       block_names(els, out);

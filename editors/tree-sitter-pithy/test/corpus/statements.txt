@@ -205,6 +205,54 @@ fn f() {
               (return_statement))))))))
 
 ================================================================================
+If let
+================================================================================
+
+fn f() {
+  if let Option.Some(v) = find() {
+    use(v)
+  } else if var Shape.Rect(w, h) = s {
+    w += h
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (if_expression
+          (variant_pattern
+            (identifier)
+            (identifier)
+            (identifier))
+          (call_expression
+            (identifier)
+            (arguments))
+          (block
+            (expression_statement
+              (call_expression
+                (identifier)
+                (arguments
+                  (argument
+                    (identifier))))))
+          (else_clause
+            (if_expression
+              (variant_pattern
+                (identifier)
+                (identifier)
+                (identifier)
+                (identifier))
+              (identifier)
+              (block
+                (assignment
+                  (identifier)
+                  (identifier))))))))))
+
+================================================================================
 Let else
 ================================================================================
 

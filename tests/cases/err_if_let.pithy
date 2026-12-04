@@ -1,0 +1,13 @@
+// The names an `if let` binds are only in its first branch.
+
+fn main() {
+  let o = Option.Some(3)
+  if let Option.Some(n) = o {
+    print(n)
+  } else {
+    print(n)                    // error: unknown variable `n`
+  }
+  print(n)                      // error: unknown variable `n`
+  if let Option.Some(m) = 5 {   // error: this pattern is for an enum, but the value is an `i64`
+  }
+}

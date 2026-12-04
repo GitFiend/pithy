@@ -1,0 +1,86 @@
+// `if let Pattern = value` runs its branch when the value matches, with the
+// pattern's names bound there, as copies, as `let ... else` binds them.
+
+enum Shape {
+  Circle(f64)
+  Rect(f64, f64)
+}
+
+enum One {
+  Only(i64)
+}
+
+struct Res { name: String }
+
+fn drop(mut r: Res) {
+  print("drop " + r.name)
+}
+
+fn area(s: Shape): f64 {
+  if let Shape.Circle(r) = s {
+    return 3.0 * r * r
+  } else if let Shape.Rect(w, h) = s {
+    return w * h
+  }
+  return 0.0
+}
+
+// Both branches leave, so the function needs no `return` after them.
+fn lookup(m: Map[String, i64], key: String): i64 {
+  if let Option.Some(x) = m.get(key) {
+    return x
+  } else {
+    return -1
+  }
+}
+
+fn main() {
+  print(area(Shape.Circle(1.0)))          // expect: 3
+  print(area(Shape.Rect(2.0, 3.0)))       // expect: 6
+  print(lookup(["a": 4], "a"))            // expect: 4
+  print(lookup(["a": 4], "b"))            // expect: -1
+
+  // The bindings are copies, so the value may change in the branch.
+  var o = Option.Some([1, 2])
+  if let Option.Some(v) = o {
+    o = Option.None
+    print(v.len)                          // expect: 2
+  }
+  print(o.is_none())                      // expect: true
+
+  // With `var`, the bindings can change.
+  if var Option.Some(n) = Option.Some(10) {
+    n += 1
+    print(n)                              // expect: 11
+  }
+
+  // As a value, with an `else`.
+  let label = if let Option.Some(n) = "42".parse_int() { n.str() } else { "none" }
+  print(label)                            // expect: 42
+
+  // A pattern that always matches is allowed, as in `let ... else`.
+  if let One.Only(k) = One.Only(7) {
+    print(k)                              // expect: 7
+  }
+
+  // expect: skip a
+  // expect: 7
+  // expect: skip b
+  for s of ["a", "7", "b", "9"] {
+    if let Option.Some(n) = s.parse_int() {
+      if n > 8 {
+        break
+      }
+      print(n)
+      continue
+    }
+    print("skip " + s)
+  }
+
+  let r = Option.Some(shared(Res { name: "x" }))
+  if let Option.Some(inner) = r {
+    print("got " + inner.value.name)      // expect: got x
+  }
+  print("end")                            // expect: end
+                                          // expect: drop x
+}

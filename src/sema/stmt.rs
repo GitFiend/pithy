@@ -118,11 +118,17 @@ impl<'a> FnCx<'a> {
           );
         }
       }
-      StmtKind::If { cond, then, els } => {
-        let (c, ty) = self.expr(cond, Some(&Ty::Bool), out);
-        self.expect(&ty, &Ty::Bool, cond.span);
+      StmtKind::If {
+        binds,
+        cond,
+        then,
+        els,
+      } => {
         let mut then_ir = Vec::new();
+        self.f.scopes.push(HashMap::new());
+        let c = self.if_head(binds.as_deref(), cond, s.span, out, &mut then_ir);
         self.block(then, &mut then_ir);
+        self.f.scopes.pop();
         let mut else_ir = Vec::new();
         if let Some(els) = els {
           self.block(els, &mut else_ir);
@@ -629,7 +635,7 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) {
-    let (op, ty) = self.expr(init, None, out);
+    let m = self.match_value(pat, init, span, out);
     let mut else_ir = Vec::new();
     self.block(else_block, &mut else_ir);
     if !self.exits(else_block, true) {
@@ -638,36 +644,75 @@ impl<'a> FnCx<'a> {
         "the `else` block of a pattern binding must leave: end it with `return`, `break`, `continue`, or a call of a `never` function",
       );
     }
-    let kind = if mutable { VarKind::Var } else { VarKind::Let };
-    let Some(mut pi) = self.temp_place(op, ty, init.span, out) else {
-      let p = self.check_pattern(pat, &Ty::Error);
-      self.pattern_bind(
-        &p,
-        &Place {
-          local: 0,
-          proj: Vec::new(),
-        },
-        &Ty::Error,
-        kind,
-        out,
-      );
-      return;
-    };
-    unbox(&mut pi);
-    let p = self.check_pattern(pat, &pi.ty);
-    if let Some(hit) = self.pattern_test(&p, &pi.place, &pi.ty, span, out) {
+    if let Some(hit) = m.hit {
       self.push(
         out,
         span,
         ir::StmtKind::If(Operand::Local(hit), Vec::new(), else_ir),
       );
     }
-    self.pattern_bind(&p, &pi.place, &pi.ty, kind, out);
+    self.pattern_bind(&m.pat, &m.place, &m.ty, binding_kind(mutable), out);
+  }
+
+  /// What an `if` branches on: its `bool`, or for `if let`, whether the
+  /// value matches the pattern. The pattern's names are then declared in
+  /// the current scope, which the caller opens for the branch, as copies
+  /// made at the start of `then`, as `let ... else` makes them.
+  fn if_head(
+    &mut self,
+    binds: Option<&IfLet>,
+    cond: &Expr,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+    then: &mut Vec<ir::Stmt>,
+  ) -> Operand {
+    let Some(binds) = binds else {
+      let (c, ty) = self.expr(cond, Some(&Ty::Bool), out);
+      self.expect(&ty, &Ty::Bool, cond.span);
+      return c;
+    };
+    let m = self.match_value(&binds.pat, cond, span, out);
+    self.pattern_bind(&m.pat, &m.place, &m.ty, binding_kind(binds.mutable), then);
+    m.hit.map_or(Operand::Bool(true), Operand::Local)
+  }
+
+  /// Checks a value against the pattern of a `let ... else` or an
+  /// `if let`, adding the tests.
+  fn match_value(
+    &mut self,
+    pat: &Pattern,
+    value: &Expr,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> Matched {
+    let (op, ty) = self.expr(value, None, out);
+    let Some(mut pi) = self.temp_place(op, ty, value.span, out) else {
+      return Matched {
+        hit: None,
+        pat: self.check_pattern(pat, &Ty::Error),
+        place: Place {
+          local: 0,
+          proj: Vec::new(),
+        },
+        ty: Ty::Error,
+      };
+    };
+    unbox(&mut pi);
+    let pat = self.check_pattern(pat, &pi.ty);
+    let hit = self.pattern_test(&pat, &pi.place, &pi.ty, span, out);
+    Matched {
+      hit,
+      pat,
+      place: pi.place,
+      ty: pi.ty,
+    }
   }
 
   /// `if c { a } else { b }` used as a value.
+  #[allow(clippy::too_many_arguments)]
   pub(super) fn if_value(
     &mut self,
+    binds: Option<&IfLet>,
     cond: &Expr,
     then: &Block,
     els: &Block,
@@ -675,14 +720,15 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    let (c, ty) = self.expr(cond, Some(&Ty::Bool), out);
-    self.expect(&ty, &Ty::Bool, cond.span);
     let mut target = ValueTarget {
       hint: hint.cloned(),
       result: None,
     };
     let mut then_ir = Vec::new();
+    self.f.scopes.push(HashMap::new());
+    let c = self.if_head(binds, cond, span, out, &mut then_ir);
     self.value_block(then, &mut target, &mut then_ir);
+    self.f.scopes.pop();
     let mut else_ir = Vec::new();
     self.value_block(els, &mut target, &mut else_ir);
     let line = self.g.sm.loc(span.start);
@@ -746,10 +792,19 @@ impl<'a> FnCx<'a> {
         (!self.leaving.contains(&e.span)).then_some(given)
       }
       StmtKind::If {
+        binds,
         cond,
         then,
         els: Some(els),
-      } => Some(self.if_value(cond, then, els, hint.as_ref(), last.span, out)),
+      } => Some(self.if_value(
+        binds.as_deref(),
+        cond,
+        then,
+        els,
+        hint.as_ref(),
+        last.span,
+        out,
+      )),
       StmtKind::Match {
         scrutinee,
         is_mut,
@@ -983,4 +1038,19 @@ impl<'a> FnCx<'a> {
   }
 
   // ---- expressions ----
+}
+
+/// A value checked against a pattern: the local that holds whether it
+/// matched, or `None` when it always does, and the checked pattern with
+/// the place and type it binds from.
+struct Matched {
+  hit: Option<LocalId>,
+  pat: Pat,
+  place: Place,
+  ty: Ty,
+}
+
+/// How a `let` or `var` pattern binds its names: as copies.
+fn binding_kind(mutable: bool) -> VarKind {
+  if mutable { VarKind::Var } else { VarKind::Let }
 }

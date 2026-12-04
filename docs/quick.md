@@ -16,7 +16,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **`_` discards.** `let _ = try check(x)` evaluates the value and releases it, and can be written any number of times; `_` is never a variable.
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
 - **Nothing needs to follow a line that always leaves.** `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, and a `while true` with no `break` all leave, so `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
-- **No `null`, exceptions, `if let`, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `match` and `try e`. Their only helpers are `is_some` and `is_none`, `is_ok` and `is_err`, `unwrap_or(x)`, and `unwrap()`, which traps at its line; there is no `map` or `expect`.
+- **No `null`, exceptions, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `if let Pattern = value { ... }`, `match` and `try e`. Their only helpers are `is_some` and `is_none`, `is_ok` and `is_err`, `unwrap_or(x)`, and `unwrap()`, which traps at its line; there is no `map` or `expect`.
 - **`for i of 0..n`** is `of`, not `in`, for now, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` on any type with `eq` (including `Option`, `Result`, `String` and `Vec`), `<` on any type with `compare` (including `String` and `Vec`, but not `Option` or `Result`), `& | ^ << >>` on integers, and `+% -% *%`, which wrap around instead of trapping on overflow, for hashes and random numbers. `+ - * / %` and unary `-` on a struct or an enum call `add`, `sub`, `mul`, `div`, `rem` and `neg` from its type's package: `fn mul(v: Vec2, k: f32): Vec2` makes `v * 2.0` work, and `v *= 2.0` with it.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit an integer type, and rounds between `f32` and `f64`. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
@@ -109,6 +109,9 @@ fn demo_control(n: i64) {
   match mut s {
     Shape.Circle(_, r) => r *= 2.0 // `match mut`: bindings are the values themselves
     _ => s = Shape.Empty
+  }
+  if let Shape.Circle(_, r) = s { // runs only when it matches; `r` is bound here
+    print(r)
   }
   let Shape.Circle(centre, r) = s else { return } // the else must leave
   print(centre.x + r)

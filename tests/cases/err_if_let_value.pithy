@@ -1,0 +1,4 @@
+fn main() {
+  let o = Option.Some(3)
+  let v = if let Option.Some(n) = o { n }   // error: an `if` that gives a value needs an `else`, for the value when the value does not match the pattern
+}

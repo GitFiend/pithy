@@ -1053,12 +1053,14 @@ impl Parser {
 
   fn if_stmt(&mut self) -> PResult<StmtKind> {
     self.expect(Tok::If)?;
-    if *self.peek() == Tok::Let {
-      return Err(Diag::new(
-        self.span(),
-        "there is no `if let`; write `let Pattern = value else { ... }`, or a `match` with a `_ => {}` arm",
-      ));
-    }
+    let binds = if matches!(self.peek(), Tok::Let | Tok::Var) {
+      let mutable = self.bump().tok == Tok::Var;
+      let pat = self.pattern()?;
+      self.expect(Tok::Eq)?;
+      Some(Box::new(IfLet { pat, mutable }))
+    } else {
+      None
+    };
     let cond = self.head_expr()?;
     let then = self.block()?;
     // Allow `else` on the line after the closing brace.
@@ -1082,7 +1084,12 @@ impl Parser {
     } else {
       None
     };
-    Ok(StmtKind::If { cond, then, els })
+    Ok(StmtKind::If {
+      binds,
+      cond,
+      then,
+      els,
+    })
   }
 
   /// `match mut? scrutinee { pattern => body ... }`. An arm's body is a
@@ -1137,16 +1144,27 @@ impl Parser {
   /// `if c { a } else { b }` as a value, which needs the `else`.
   fn if_expr(&mut self) -> PResult<ExprKind> {
     let start = self.span();
-    let StmtKind::If { cond, then, els } = self.if_stmt()? else {
+    let StmtKind::If {
+      binds,
+      cond,
+      then,
+      els,
+    } = self.if_stmt()?
+    else {
       unreachable!()
     };
     let Some(els) = els else {
+      let when = match binds {
+        Some(_) => "the value does not match the pattern",
+        None => "the condition is false",
+      };
       return Err(Diag::new(
         self.span_from(start),
-        "an `if` that gives a value needs an `else`, for the value when the condition is false",
+        format!("an `if` that gives a value needs an `else`, for the value when {when}"),
       ));
     };
     Ok(ExprKind::If {
+      binds,
       cond: Box::new(cond),
       then,
       els,

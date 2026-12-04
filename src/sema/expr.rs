@@ -258,7 +258,12 @@ impl<'a> FnCx<'a> {
           (self.temp(out, to.clone(), rv, e.span), to)
         }
       }
-      ExprKind::If { cond, then, els } => self.if_value(cond, then, els, hint, e.span, out),
+      ExprKind::If {
+        binds,
+        cond,
+        then,
+        els,
+      } => self.if_value(binds.as_deref(), cond, then, els, hint, e.span, out),
       ExprKind::Try(inner) => self.try_expr(inner, hint, e.span, out),
       ExprKind::Unsafe(b) => {
         let mut target = ValueTarget {
