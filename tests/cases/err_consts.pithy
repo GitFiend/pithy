@@ -38,6 +38,7 @@ fn main() {
   let b: u64 = A           // error: expected `u64`, found `i64`
   LEVELS_VEC[0] = 2        // error: cannot assign to this place: `LEVELS_VEC` is a constant
   LEVELS_VEC.push(3)       // error: `LEVELS_VEC` is a constant
+  let c = [0; LEVELS[2]]   // error: 41:15: error: index out of bounds in a constant
 }
 
 const LEVELS_VEC = [1, 2]

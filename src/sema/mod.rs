@@ -1581,7 +1581,7 @@ fn global_type(g: &Globals, d: &GlobalDecl, diags: &mut Vec<Diag>) -> Ty {
     ));
     return Ty::Error;
   }
-  if constant(g, &d.init).is_err() {
+  if const_form(g, &d.init, ConstUse::Global).is_err() {
     return Ty::Error;
   }
   let mut closures = Vec::new();
@@ -1612,7 +1612,7 @@ fn check_globals(
   );
   let mut body = Vec::new();
   for (id, d) in decls.iter().enumerate() {
-    if let Err(span) = constant(g, &d.init) {
+    if let Err(span) = const_form(g, &d.init, ConstUse::Global) {
       cx.err(
                 span,
                 "a global starts as a constant: a literal, a `const`, a closure or a function's name, `null()`, a struct, an enum, an array or a `Vec` of constants, or an empty `Map`; set anything else from a function",

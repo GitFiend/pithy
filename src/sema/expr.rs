@@ -352,7 +352,7 @@ impl<'a> FnCx<'a> {
         };
         // A `Vec`'s length can be worked out when the program runs. A
         // constant one is still checked when it is compiled.
-        if as_vec && constant(self.g, len).is_err() {
+        if as_vec && const_form(self.g, len, ConstUse::Compiled).is_err() {
           let (op, elem_ty) = self.expr(value, elem_hint.as_ref(), out);
           let op = self.pin(op, &elem_ty, has_call(len), value.span, out);
           let (n, n_ty) = self.expr(len, Some(&Ty::Int(IntTy::I64)), out);

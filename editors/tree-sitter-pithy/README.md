@@ -14,19 +14,18 @@ A statement ends at a newline, and the compiler's lexer emits a newline token on
 
 `src/` is generated. Regenerate it after changing `grammar.js`, and commit it with the grammar, since editors build the parser from `src/parser.c`.
 
-```sh
-tree-sitter generate   # grammar.js -> src/
-tree-sitter test       # test/corpus/*.txt
-tree-sitter parse ../../examples/calc/main.pithy
-tree-sitter highlight --grammar-path . ../../examples/calc/main.pithy
-```
-
-To check that every Pithy file in the repo parses:
+The CLI is pinned in `package.json`, because another version generates a different parser: Homebrew's 0.24, for one, makes an older ABI. Install it here with `npm install`, and run it as `npx tree-sitter`:
 
 ```sh
-find ../.. -name '*.pithy' -not -path '*/target/*' -not -path '*/err_*' \
-  | xargs tree-sitter parse --quiet --stat
+npm install
+npx tree-sitter generate     # grammar.js -> src/
+git checkout src/tree_sitter # generate rewrites these headers
+npx tree-sitter test         # test/corpus/*.txt
+npx tree-sitter parse ../../examples/calc/main.pithy
+npx tree-sitter highlight --grammar-path . ../../examples/calc/main.pithy
 ```
+
+`cargo test --test grammar`, at the root, checks that `src/` is what `grammar.js` generates, that `tree-sitter test` passes, and that every Pithy file in the repo that the compiler parses parses here too. Without the CLI installed, it passes and says it skipped them.
 
 ## Queries
 

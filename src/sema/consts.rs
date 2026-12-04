@@ -3,52 +3,6 @@
 
 use super::*;
 
-/// Checks that the first value of a global runs none of the program's code,
-/// which could use a global that has no value yet. A `Map` with entries
-/// would run the `hash` of its keys. On failure, gives the part at fault.
-pub(super) fn constant(g: &Globals, e: &Expr) -> Result<(), Span> {
-  let is_enum = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if matches!(g.find(&g.types, e.span, n), Some(TypeDef::Enum(_))));
-  match &e.kind {
-    // A closure has nothing to capture here, and making one calls nothing.
-    ExprKind::Int(_)
-    | ExprKind::Char(_)
-    | ExprKind::Float(_)
-    | ExprKind::Bool(_)
-    | ExprKind::Str(_)
-    | ExprKind::Closure { .. } => Ok(()),
-    // A constant, or a function's name, which is a closure that calls it.
-    ExprKind::Name(n) if matches!(g.meaning(e.span, n), Meaning::Const | Meaning::Fns(_)) => Ok(()),
-    ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => constant(g, a),
-    ExprKind::ArrayRepeat(a, n) => {
-      constant(g, a)?;
-      constant(g, n)
-    }
-    ExprKind::Binary(op, a, b) if op.is_arithmetic() || op.is_bitwise() => {
-      constant(g, a)?;
-      constant(g, b)
-    }
-    ExprKind::ArrayLit(items) => items.iter().try_for_each(|item| constant(g, item)),
-    ExprKind::StructLit { fields, .. } => {
-      fields.iter().try_for_each(|(_, value)| constant(g, value))
-    }
-    ExprKind::Field(base, _) if is_enum(base) => Ok(()),
-    // `c.null()`, the only pointer builtin that takes no arguments.
-    ExprKind::Call { callee, args }
-      if args.is_empty()
-        && g
-          .callee_fns(callee.span, &callee.name)
-          .iter()
-          .any(|f| g.ptr_builtins.contains(f)) =>
-    {
-      Ok(())
-    }
-    ExprKind::MethodCall { recv, args, .. } if is_enum(recv) => {
-      args.iter().try_for_each(|arg| constant(g, &arg.expr))
-    }
-    _ => Err(e.span),
-  }
-}
-
 /// The name of the function a constant expression is checked in.
 pub(super) const CONST_FN: &str = "const";
 
@@ -195,7 +149,7 @@ pub(super) fn const_eval_value(
   exact: bool,
   diags: &mut Vec<Diag>,
 ) -> Option<ConstValue> {
-  if let Err(span) = const_form(g, e) {
+  if let Err(span) = const_form(g, e, ConstUse::Compiled) {
     diags.push(Diag::new(
             span,
             "this must be known when the program is compiled: it can use numbers, `true` and `false`, strings, constants, operators, `as`, and structs, enums, fixed arrays and `Vec`s of these",
@@ -248,40 +202,67 @@ fn const_type_problem(g: &Globals, ty: &Ty) -> Option<String> {
   }
 }
 
-/// Whether an expression is one that can be worked out here. On failure,
-/// gives the part that is not.
-pub(super) fn const_form(g: &Globals, e: &Expr) -> Result<(), Span> {
+/// What a constant expression is for, which decides what it may hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConstUse {
+  /// A `const` or a length: worked out while the program is compiled.
+  Compiled,
+  /// The first value of a global, made before `main` runs. It runs none of
+  /// the program's code, which could use a global that has no value yet.
+  Global,
+}
+
+/// Checks that an expression is constant, for `usage`. On failure, gives
+/// the part at fault.
+pub(super) fn const_form(g: &Globals, e: &Expr, usage: ConstUse) -> Result<(), Span> {
+  use ConstUse::*;
   let is_enum = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if matches!(g.find(&g.types, e.span, n), Some(TypeDef::Enum(_))));
+  fn all<'e>(
+    g: &Globals,
+    items: impl IntoIterator<Item = &'e Expr>,
+    usage: ConstUse,
+  ) -> Result<(), Span> {
+    items.into_iter().try_for_each(|e| const_form(g, e, usage))
+  }
   match &e.kind {
     ExprKind::Int(_)
     | ExprKind::Char(_)
     | ExprKind::Float(_)
     | ExprKind::Bool(_)
     | ExprKind::Str(_) => Ok(()),
-    ExprKind::Name(n) if matches!(g.meaning(e.span, n), Meaning::Const) => Ok(()),
-    ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => const_form(g, a),
-    ExprKind::Binary(_, a, b) => {
-      const_form(g, a)?;
-      const_form(g, b)
+    ExprKind::Name(n) => match g.meaning(e.span, n) {
+      Meaning::Const => Ok(()),
+      // A function's name is a closure that calls it.
+      Meaning::Fns(_) if usage == Global => Ok(()),
+      _ => Err(e.span),
+    },
+    // A closure has nothing to capture outside a function, and making one
+    // calls nothing. The compiler has no value for one, or for a pointer.
+    ExprKind::Closure { .. } if usage == Global => Ok(()),
+    // `c.null()`, the only pointer builtin that takes no arguments.
+    ExprKind::Call { callee, args }
+      if usage == Global
+        && args.is_empty()
+        && (g.callee_fns(callee.span, &callee.name).iter()).any(|f| g.ptr_builtins.contains(f)) =>
+    {
+      Ok(())
     }
-    ExprKind::ArrayRepeat(a, n) => {
-      const_form(g, a)?;
-      const_form(g, n)
+    ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => const_form(g, a, usage),
+    // A comparison can call the program's `eq` or `compare`, which only
+    // the compiler's working out of a `const` keeps from running.
+    ExprKind::Binary(op, a, b) if usage == Compiled || op.is_arithmetic() || op.is_bitwise() => {
+      all(g, [&**a, &**b], usage)
     }
-    ExprKind::ArrayLit(items) => items.iter().try_for_each(|item| const_form(g, item)),
-    ExprKind::StructLit { fields, .. } => fields
-      .iter()
-      .try_for_each(|(_, value)| const_form(g, value)),
+    ExprKind::ArrayRepeat(a, n) => all(g, [&**a, &**n], usage),
+    ExprKind::ArrayLit(items) => all(g, items, usage),
+    ExprKind::StructLit { fields, .. } => all(g, fields.iter().map(|(_, value)| value), usage),
     ExprKind::Field(base, _) if is_enum(base) => Ok(()),
     ExprKind::MethodCall { recv, args, .. } if is_enum(recv) => {
-      args.iter().try_for_each(|arg| const_form(g, &arg.expr))
+      all(g, args.iter().map(|arg| &arg.expr), usage)
     }
     // A part of another constant, such as `WHITE.r` or `LEVELS[2]`.
-    ExprKind::Field(base, _) => const_form(g, base),
-    ExprKind::Index(base, index, None) => {
-      const_form(g, base)?;
-      const_form(g, index)
-    }
+    ExprKind::Field(base, _) if usage == Compiled => const_form(g, base, usage),
+    ExprKind::Index(base, index, None) if usage == Compiled => all(g, [&**base, &**index], usage),
     _ => Err(e.span),
   }
 }
