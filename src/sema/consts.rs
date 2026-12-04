@@ -247,6 +247,7 @@ pub(super) fn const_form(g: &Globals, e: &Expr, usage: ConstUse) -> Result<(), S
     {
       Ok(())
     }
+    ExprKind::Layout(..) => Ok(()),
     ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => const_form(g, a, usage),
     // A comparison can call the program's `eq` or `compare`, which only
     // the compiler's working out of a `const` keeps from running.

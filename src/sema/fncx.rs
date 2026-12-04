@@ -35,7 +35,8 @@ pub(super) fn has_call(e: &Expr) -> bool {
     | ExprKind::Float(_)
     | ExprKind::Bool(_)
     | ExprKind::Str(_)
-    | ExprKind::Name(_) => false,
+    | ExprKind::Name(_)
+    | ExprKind::Layout(..) => false,
     ExprKind::Field(base, _)
     | ExprKind::Unary(_, base)
     | ExprKind::Try(base)
@@ -116,7 +117,8 @@ pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
     | ExprKind::Char(_)
     | ExprKind::Float(_)
     | ExprKind::Bool(_)
-    | ExprKind::Str(_) => {}
+    | ExprKind::Str(_)
+    | ExprKind::Layout(..) => {}
     ExprKind::Name(n) => out.push(n.clone()),
     ExprKind::Field(base, _)
     | ExprKind::Unary(_, base)

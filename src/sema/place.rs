@@ -61,6 +61,20 @@ pub(super) fn boxed_field(ty: &Ty) -> (&Ty, bool) {
 }
 
 impl<'a> FnCx<'a> {
+  /// Reports a use, at `span`, of a field that is not `pub` outside the
+  /// package of its struct.
+  pub(super) fn check_field_pub(&mut self, sid: usize, idx: usize, span: Span) {
+    let g = self.g;
+    let def = &g.tt.structs[sid];
+    if def.pkg != g.pkg_at(span) && def.pkg != PRELUDE_PKG && !def.field_pubs[idx] {
+      let msg = format!(
+        "field `{}` of `{}` is not `pub`, so only package `{}` can use it",
+        def.fields[idx].0, def.name, g.pkgs.names[def.pkg]
+      );
+      self.err(span, msg);
+    }
+  }
+
   /// The start of a place reached through a pointer: a temporary holding
   /// the pointer, whose `Deref` or `Index` the caller adds. The place can
   /// be written whatever variable the pointer came from, like the value of
@@ -390,13 +404,7 @@ impl<'a> FnCx<'a> {
               self.err(field.span, msg);
               return None;
             };
-            if def.pkg != g.pkg_at(field.span) && def.pkg != PRELUDE_PKG && !def.field_pubs[idx] {
-              let msg = format!(
-                "field `{}` of `{}` is not `pub`, so only package `{}` can use it",
-                field.name, def.name, g.pkgs.names[def.pkg]
-              );
-              self.err(field.span, msg);
-            }
+            self.check_field_pub(*sid, idx, field.span);
             let field_ty = def.fields[idx].1.subst(args);
             g.note(
               field.span,

@@ -178,14 +178,7 @@ impl<'a> FnCx<'a> {
           self.field_call_clash(&pi.ty, callee);
         }
         unbox(&mut pi);
-        let def = &g.tt.structs[sid];
-        if def.pkg != here && def.pkg != PRELUDE_PKG && !def.field_pubs[idx] {
-          let msg = format!(
-            "field `{name}` of `{}` is not `pub`, so only package `{}` can use it",
-            def.name, g.pkgs.names[def.pkg]
-          );
-          self.err(callee.span, msg);
-        }
+        self.check_field_pub(sid, idx, callee.span);
         pi.place.proj.push(Proj::Field(idx));
         value_shared = pi.shared;
         value = Some((pi.place, f));

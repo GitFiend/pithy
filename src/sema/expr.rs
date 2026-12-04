@@ -59,6 +59,7 @@ impl<'a> FnCx<'a> {
         )
       }
       ExprKind::Int(v) => self.int_literal(*v as i128, hint, e.span),
+      ExprKind::Layout(which, ty, fields) => self.layout(*which, ty, fields, hint, e.span),
       // A character is a byte: it takes an integer type from the
       // context, and is a `u8` otherwise, never a float.
       ExprKind::Char(v) => {

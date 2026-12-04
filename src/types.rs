@@ -448,6 +448,13 @@ pub struct EnumDef {
   pub variants: Vec<VariantDef>,
 }
 
+/// Where C puts values of a type: its size and alignment in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+  pub size: u64,
+  pub align: u64,
+}
+
 #[derive(Default)]
 pub struct TypeTable {
   pub structs: Vec<StructDef>,
@@ -556,6 +563,65 @@ impl TypeTable {
       Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),
       _ => false,
     }
+  }
+
+  /// The size and alignment in bytes of plain data, as C lays it out on the
+  /// 64-bit targets the compiler supports, with what `@packed` and
+  /// `@align(n)` ask of the C compiler. `None` for a type C cannot see,
+  /// whose layout belongs to the compiler.
+  pub fn layout(&self, ty: &Ty) -> Option<Layout> {
+    let scalar = |n: u64| Some(Layout { size: n, align: n });
+    match ty {
+      Ty::Int(t) => scalar(u64::from(t.bits() / 8)),
+      Ty::Float(FloatTy::F32) => scalar(4),
+      Ty::Float(FloatTy::F64) => scalar(8),
+      Ty::Bool => scalar(1),
+      Ty::Ptr(_) => scalar(8),
+      Ty::Array(elem, n) => {
+        let e = self.layout(elem)?;
+        Some(Layout {
+          size: e.size * n,
+          align: e.align,
+        })
+      }
+      Ty::Struct(..) => self.struct_layout(ty).map(|(_, layout)| layout),
+      _ => None,
+    }
+  }
+
+  /// The offset of each field of a struct of plain data, and its layout.
+  /// A field is aligned to its type's alignment, or to 1 in a `@packed`
+  /// struct, raised to its `@align(n)`; the struct to the largest of these
+  /// and its own `@align(n)`, with its size rounded up to that, as GCC and
+  /// Clang do.
+  pub fn struct_layout(&self, ty: &Ty) -> Option<(Vec<u64>, Layout)> {
+    let Ty::Struct(id, args) = ty else {
+      return None;
+    };
+    let def = &self.structs[*id];
+    // C has no struct without fields.
+    if def.fields.is_empty() {
+      return None;
+    }
+    let mut offsets = Vec::new();
+    let mut end: u64 = 0;
+    let mut align = def.align.unwrap_or(1);
+    for ((_, fty), field_align) in def.fields.iter().zip(&def.field_aligns) {
+      let f = self.layout(&fty.subst(args))?;
+      let base = if def.packed { 1 } else { f.align };
+      let a = base.max(field_align.unwrap_or(1));
+      let offset = end.next_multiple_of(a);
+      offsets.push(offset);
+      end = offset + f.size;
+      align = align.max(a);
+    }
+    Some((
+      offsets,
+      Layout {
+        size: end.next_multiple_of(align),
+        align,
+      },
+    ))
   }
 
   /// The types stored inline in a struct or enum type. A `Vec`, a `String`,

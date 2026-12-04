@@ -1,0 +1,59 @@
+// `@size_of`, `@align_of` and `@offset_of` give the layout C gives.
+// link: layout.c
+// expect: [28, 4, 8, 24, 24, 8, 8, 16, 24, 8, 8, 16, 7, 1, 1, 5, 64, 64, 16, 20, 4, 16, 1, 24, 8, 8, 1]
+// expect: 36
+// expect: 8
+// expect: 28
+// expect: 16
+
+struct Vertex { pos: [f32; 2], uv: [f32; 2], normal: [f32; 2], brightness: f32 }
+struct Padded { a: u8, b: f64, c: u16 }
+struct Mixed { on: bool, p: ptr[u8], n: i32 }
+
+@packed
+struct Header {
+  kind: u8
+  size: u32
+  flags: u16
+}
+
+@align(64)
+struct Block {
+  tag: u8
+  @align(16) v: [f32; 4]
+}
+
+struct Vec2 { x: f32, y: f32 }
+struct Rect { min: Vec2, max: Vec2 }
+struct Shape { id: u8, bounds: Rect }
+struct Box[T] { item: T }
+struct Pair[A, B] { a: A, b: B }
+
+extern fn layout_count(): i64
+extern fn layout_at(i: i64): i64
+
+const STRIDE = @size_of(Vertex)
+const UV: i32 = @offset_of(Vertex, uv) // the type the context wants, as a literal
+
+fn main() {
+  let ours = [
+    @size_of(Vertex), @align_of(Vertex), @offset_of(Vertex, uv), @offset_of(Vertex, brightness),
+    @size_of(Padded), @align_of(Padded), @offset_of(Padded, b), @offset_of(Padded, c),
+    @size_of(Mixed), @align_of(Mixed), @offset_of(Mixed, p), @offset_of(Mixed, n),
+    @size_of(Header), @align_of(Header), @offset_of(Header, size), @offset_of(Header, flags),
+    @size_of(Block), @align_of(Block), @offset_of(Block, v),
+    @size_of(Shape), @offset_of(Shape, bounds), @offset_of(Shape, bounds.max.y),
+    @size_of(Box[u8]), @size_of([[f32; 2]; 3]), @align_of([f64; 2]), @size_of(ptr[u8]), @size_of(bool),
+  ]
+  assert_eq(ours.len, layout_count())
+  for i of 0..ours.len {
+    assert_eq(ours[i], layout_at(i))
+  }
+  print(ours)
+  print(STRIDE + UV as i64)
+  let bytes: [u8; @size_of(Vec2)] = [0; @size_of(Vec2)] // a length too
+  print(bytes.len)
+  let verts = [Vertex { pos: [0, 0], uv: [0, 0], normal: [0, 0], brightness: 1 }]
+  print(verts.len * @size_of(Vertex))
+  print(@size_of(Pair[u8, f64]))
+}

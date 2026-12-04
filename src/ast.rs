@@ -365,6 +365,30 @@ pub enum ExprKind {
   },
   /// `unsafe { ... }` used as a value: its last line is the value.
   Unsafe(Block),
+  /// `@size_of(T)`, `@align_of(T)` or `@offset_of(T, a.b)`: the layout C
+  /// gives a type, which the compiler works out. The fields are the path
+  /// of `@offset_of`, and empty for the others.
+  Layout(LayoutOf, TypeExpr, Vec<Ident>),
+}
+
+/// Which part of a type's layout an `ExprKind::Layout` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutOf {
+  Size,
+  Align,
+  Offset,
+}
+
+impl LayoutOf {
+  pub const ALL: [(&str, LayoutOf); 3] = [
+    ("size_of", LayoutOf::Size),
+    ("align_of", LayoutOf::Align),
+    ("offset_of", LayoutOf::Offset),
+  ];
+
+  pub fn name(self) -> &'static str {
+    LayoutOf::ALL.iter().find(|(_, l)| *l == self).unwrap().0
+  }
 }
 
 #[derive(Debug)]

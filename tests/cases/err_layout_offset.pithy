@@ -1,0 +1,7 @@
+// `@offset_of` takes a type and a field.
+
+struct Vertex { pos: [f32; 2], uv: [f32; 2] }
+
+fn main() {
+  print(@offset_of(Vertex))               // error: expected `,`
+}

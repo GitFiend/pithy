@@ -47,7 +47,7 @@ var frames: i64 = 0
 
 Type parameters and arguments are written in square brackets: `fn first[T](v: Vec[T]): Option[T]`.
 
-Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps. `as` binds looser than a method call or an index, so the result of one is used in parentheses: `(n as u8).str()`. `as` converts only numbers and pointers (see [Calling C](#calling-c)); a `String` and its bytes convert with functions, `s.bytes()` and `b.utf8()`.
+Conversions between numeric types are written with `as` and trap when the value does not fit: `300 as u8` traps, and so does a float that is out of an integer type's range or is `NaN`. A float becomes an integer by dropping its fraction, so `2.7 as i32` is `2`. Between `f32` and `f64`, `as` rounds to the nearest value and never traps, as float arithmetic does not: a value too large for an `f32` becomes infinite. `as` binds looser than a method call or an index, so the result of one is used in parentheses: `(n as u8).str()`. `as` converts only numbers and pointers (see [Calling C](#calling-c)); a `String` and its bytes convert with functions, `s.bytes()` and `b.utf8()`.
 
 ## Variables
 
@@ -916,6 +916,23 @@ struct Block {
 - `@packed` removes the padding between fields. A field can then sit at any address, so it can only be a number, a `bool` or a fixed array of `u8`, `i8` or `bool`, and it cannot be a `mut` argument. It can still be read and assigned.
 - `@align(n)` on a struct or a field raises its alignment to `n` bytes, a power of two up to 4096. A smaller `n` than the type needs has no effect. The alignment holds everywhere a value lives, including in a `Vec`, a `Map` and a `Shared`.
 
+`@size_of`, `@align_of` and `@offset_of` give the layout C gives a type, in bytes, for the sizes and offsets C asks for, such as those of a vertex buffer:
+
+```
+struct Vertex { pos: [f32; 2], uv: [f32; 2] }
+
+const STRIDE = @size_of(Vertex)       // 16, C's sizeof(Vertex)
+
+upload(verts, verts.len * @size_of(Vertex))
+attribute(1, 2, STRIDE, @offset_of(Vertex, uv))   // C's offsetof(Vertex, uv)
+```
+
+- `@size_of(T)` and `@align_of(T)` take a type, written as in a declaration, such as `ptr[u8]`, `Pair[u8, f64]` or `[f32; 4]`. `@offset_of(T, field)` takes a type and one of its fields, and a field of a field is written `bounds.max.y`.
+- The type must be plain data: a number, `bool`, `ptr`, or a struct or fixed array of these. A type parameter has no layout until the function is used with a type, so it is not accepted.
+- Each is worked out when the program is compiled, so it can be used in a `const` and as an array length. Like a literal, it has the integer type the context wants, such as an `i32` parameter of an `extern fn`, and is an `i64` otherwise, so it multiplies with `.len` without `as`.
+- The size includes the padding at the end, so `n * @size_of(T)` is the size of `n` elements of a `Vec[T]` or a `[T; n]`.
+- `@` in front of a name means the compiler does something itself, as it does in front of an attribute such as `@packed`. These three are the only ones used in expressions, and they need no import.
+
 ## Type inference
 
 Inference flows from the context into an expression and never from later code:
@@ -956,7 +973,7 @@ Inference flows from the context into an expression and never from later code:
 | `division by zero` | Integer `/` or `%` by zero |
 | `index out of bounds` | Indexing an array, `Vec` or `String` outside its length |
 | `missing key` | `m[key]` on a `Map` that does not have the key |
-| `conversion out of range` | `as` on a value the target type cannot hold |
+| `conversion out of range` | `as` to an integer type, from a value it cannot hold or from `NaN` |
 | `invalid UTF-8` | `b.utf8()` on bytes that are not UTF-8 |
 | `shift out of range` | `<<` or `>>` by less than 0, or by at least the number of bits in the type |
 | `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |

@@ -1,0 +1,22 @@
+// What `@size_of`, `@align_of` and `@offset_of` reject.
+
+struct Vertex { pos: [f32; 2], uv: [f32; 2] }
+struct Named { name: String }
+struct Empty {}
+
+fn generic[T](x: T): i64 {
+  return @size_of(T)                      // error: `@size_of` needs a type whose layout is known here, but `T` is a type parameter
+}
+
+fn main() {
+  let v = Vertex { pos: [0, 0], uv: [0, 0] }
+  let a = @size_of(v)                     // error: `@size_of` takes a type, and `v` is a value; write its type instead
+  let b = @size_of(Named)                 // error: the layout of a `Named` belongs to the compiler
+  let d = @size_of(Vec[f32])              // error: the layout of a `Vec[f32]` belongs to the compiler
+  let e = @align_of(Empty)                // error: the layout of a `Empty` belongs to the compiler
+  let g = @size_of(Nope)                  // error: unknown type `Nope`
+  let j = @offset_of(Vertex, normal)      // error: struct `Vertex` has no field `normal`
+  let k = @offset_of(Vertex, pos.x)       // error: `[f32; 2]` is not a struct, so it has no field `x`
+  let m: u8 = @size_of([u8; 300])         // error: `@size_of` is 300 here, which does not fit in `u8`
+  print(generic(1) + a + b + d + e + g + j + k + m as i64)
+}

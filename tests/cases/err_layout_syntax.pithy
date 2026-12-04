@@ -1,0 +1,5 @@
+// `@` in an expression is followed by one of the layout builtins.
+
+fn main() {
+  print(@sizeof(i32))                     // error: unknown builtin `@sizeof`; in an expression, `@` is followed by `size_of`, `align_of` or `offset_of`
+}

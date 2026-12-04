@@ -161,18 +161,10 @@ pub(super) fn not_plain(tt: &TypeTable, ty: &Ty, verb: &str) -> Option<String> {
   }
 }
 
-/// Plain data: laid out as in C, with no handle the compiler counts.
+/// Plain data: laid out as in C, with no handle the compiler counts. It is
+/// the data whose layout the compiler knows, as `@size_of` gives it.
 pub(super) fn is_plain(tt: &TypeTable, ty: &Ty) -> bool {
-  match ty {
-    Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_) => true,
-    Ty::Array(elem, _) => is_plain(tt, elem),
-    // C has no struct without fields.
-    Ty::Struct(id, args) => {
-      let def = &tt.structs[*id];
-      !def.fields.is_empty() && def.fields.iter().all(|(_, t)| is_plain(tt, &t.subst(args)))
-    }
-    _ => false,
-  }
+  tt.layout(ty).is_some()
 }
 
 /// Whether a type can be a field of a `@packed` struct: a number or `bool`,

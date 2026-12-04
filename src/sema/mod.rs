@@ -23,6 +23,7 @@ mod consts;
 mod decls;
 mod expr;
 mod fncx;
+mod layout;
 mod names;
 mod pattern;
 mod place;

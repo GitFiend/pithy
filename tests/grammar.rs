@@ -2,9 +2,9 @@
 //! compiler: its generated parser is up to date, its own tests pass, and it
 //! parses every Pithy file in the repository that the compiler parses.
 //!
-//! These need the tree-sitter CLI that `package.json` there pins: run
-//! `npm install` in that directory, or set `TREE_SITTER` to one of the same
-//! version. Without one they pass, saying so.
+//! These need the tree-sitter CLI at the version `cli-version` there pins,
+//! installed into `.cli` there with `cargo install` (see its README), or
+//! named by `TREE_SITTER`. Without one they pass, saying so.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,24 +19,23 @@ fn grammar_dir() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join("editors/tree-sitter-pithy")
 }
 
-/// The version `package.json` pins.
+/// The version `cli-version` pins.
 fn pinned() -> String {
-  let json = fs::read_to_string(grammar_dir().join("package.json")).unwrap();
-  let at = json
-    .find("\"tree-sitter-cli\":")
-    .expect("package.json pins tree-sitter-cli");
-  json[at..].split('"').nth(3).unwrap().to_string()
+  fs::read_to_string(grammar_dir().join("cli-version"))
+    .unwrap()
+    .trim()
+    .to_string()
 }
 
 /// The pinned CLI, or `None` when it is not installed.
 fn cli() -> Option<PathBuf> {
   let path = match std::env::var_os("TREE_SITTER") {
     Some(p) => PathBuf::from(p),
-    None => grammar_dir().join("node_modules/.bin/tree-sitter"),
+    None => grammar_dir().join(".cli/bin/tree-sitter"),
   };
   if !path.exists() {
     eprintln!(
-      "skipped: no tree-sitter CLI at {}; run `npm install` in editors/tree-sitter-pithy",
+      "skipped: no tree-sitter CLI at {}; install it as editors/tree-sitter-pithy/README.md says",
       path.display()
     );
     return None;
@@ -46,7 +45,7 @@ fn cli() -> Option<PathBuf> {
   let want = pinned();
   assert!(
     version.split_whitespace().nth(1) == Some(want.as_str()),
-    "{} is {}, but package.json pins {want}: another version generates a different parser",
+    "{} is {}, but cli-version pins {want}: another version generates a different parser",
     path.display(),
     version.trim()
   );
@@ -91,7 +90,7 @@ fn the_generated_parser_is_up_to_date() {
     let generated = fs::read(out_dir.join(file)).unwrap();
     assert!(
       committed == generated,
-      "src/{file} is not what grammar.js generates; run `npx tree-sitter generate` in editors/tree-sitter-pithy, then `git checkout src/tree_sitter`"
+      "src/{file} is not what grammar.js generates; run `.cli/bin/tree-sitter generate` in editors/tree-sitter-pithy, then `git checkout src/tree_sitter`"
     );
   }
 }

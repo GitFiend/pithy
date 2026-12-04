@@ -1424,9 +1424,37 @@ impl Parser {
     Ok(args)
   }
 
+  /// `@size_of(T)`, `@align_of(T)` or `@offset_of(T, field.field)`.
+  fn layout(&mut self) -> PResult<ExprKind> {
+    self.bump();
+    let name = self.ident("`size_of`, `align_of` or `offset_of` after `@`")?;
+    let Some(&(_, which)) = LayoutOf::ALL.iter().find(|(n, _)| *n == name.name) else {
+      return Err(Diag::new(
+        name.span,
+        format!(
+          "unknown builtin `@{}`; in an expression, `@` is followed by `size_of`, `align_of` or `offset_of`",
+          name.name
+        ),
+      ));
+    };
+    self.expect(Tok::LParen)?;
+    let ty = self.type_expr()?;
+    let mut fields = Vec::new();
+    if which == LayoutOf::Offset {
+      self.expect(Tok::Comma)?;
+      fields.push(self.ident("a field name")?);
+      while self.eat(&Tok::Dot) {
+        fields.push(self.ident("a field name")?);
+      }
+    }
+    self.expect(Tok::RParen)?;
+    Ok(ExprKind::Layout(which, ty, fields))
+  }
+
   fn primary(&mut self) -> PResult<Expr> {
     let start = self.span();
     let kind = match self.peek().clone() {
+      Tok::At => self.layout()?,
       Tok::Int(v) => {
         self.bump();
         ExprKind::Int(v)
