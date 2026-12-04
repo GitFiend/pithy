@@ -25,6 +25,7 @@ mod expr;
 mod fncx;
 mod layout;
 mod names;
+mod operator;
 mod pattern;
 mod place;
 mod stmt;
@@ -219,6 +220,9 @@ struct Globals<'a> {
   /// is not a number, and its `Order` enum, which `compare` returns.
   ord_trait: usize,
   order: usize,
+  /// The prelude's `Str` trait, which `assert_eq` checks before showing
+  /// the values it compares.
+  str_trait: usize,
   /// Names that some trait requires. A call to one is always chosen by the
   /// type of its first argument.
   required: HashSet<String>,
@@ -606,6 +610,7 @@ fn check_with<'a>(
     eq_trait: 0,
     hash_trait: 0,
     ord_trait: 0,
+    str_trait: 0,
     order: 0,
     required: HashSet::new(),
     globals: Vec::new(),
@@ -973,6 +978,7 @@ fn check_with<'a>(
   g.eq_trait = prelude_trait("Eq", "eq");
   g.hash_trait = prelude_trait("Hash", "hash");
   g.ord_trait = prelude_trait("Ord", "compare");
+  g.str_trait = prelude_trait("Str", "str");
   g.order = match g.types.get("Order") {
     Some(&TypeDef::Enum(id))
       if g.tt.enums[id]
@@ -1587,6 +1593,7 @@ fn global_type(g: &Globals, d: &GlobalDecl, diags: &mut Vec<Diag>) -> Ty {
   }
   let mut closures = Vec::new();
   let mut cx = FnCx::new(g, diags, "globals", 0, &mut closures, &[], &[], Ty::Unit);
+  cx.constant = Some(ConstUse::Global);
   let mut body = Vec::new();
   let (_, ty) = cx.expr(&d.init, None, &mut body);
   ty
@@ -1611,6 +1618,7 @@ fn check_globals(
     &[],
     Ty::Unit,
   );
+  cx.constant = Some(ConstUse::Global);
   let mut body = Vec::new();
   for (id, d) in decls.iter().enumerate() {
     if let Err(span) = const_form(g, &d.init, ConstUse::Global) {

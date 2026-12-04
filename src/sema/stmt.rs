@@ -560,8 +560,36 @@ impl<'a> FnCx<'a> {
           pi.place
         };
         let current = self.temp(out, pi.ty.clone(), Rvalue::Read(place.clone()), span);
-        let (v, vty) = self.expr(value, Some(&pi.ty), out);
-        let (result, _) = self.bin_result(op, current, &pi.ty, v, &vty, span, out);
+        let result = match op.operator_fn() {
+          // `v *= k` is `v = mul(v, k)`, which must give back a `v`.
+          Some(name) if operator::calls_fn(&pi.ty) => {
+            let symbol = format!("{}=", op.symbol());
+            let (result, rty) = self.operator_fn_call(
+              &symbol,
+              name,
+              current,
+              &pi.ty,
+              Some(value),
+              Some(&pi.ty),
+              span,
+              out,
+            );
+            if rty != Ty::Error && rty != pi.ty {
+              let msg = format!(
+                "`{symbol}` stores what `{name}` returns, a `{}`, in a `{}`",
+                self.name(&rty),
+                self.name(&pi.ty)
+              );
+              self.err(span, msg);
+              return;
+            }
+            result
+          }
+          _ => {
+            let (v, vty) = self.expr(value, Some(&pi.ty), out);
+            self.bin_result(op, current, &pi.ty, v, &vty, span, out).0
+          }
+        };
         self.push(out, span, ir::StmtKind::Assign(place, result));
       }
     }

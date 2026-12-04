@@ -388,6 +388,9 @@ pub(super) struct FnCx<'a> {
   /// although they are not `return`, `break` or `continue`: calls of
   /// `never` functions, `assert(false)`, and loops with no way out.
   pub(super) leaving: HashSet<Span>,
+  /// Set while a constant or a global's first value is checked, which
+  /// runs none of the program's functions.
+  pub(super) constant: Option<ConstUse>,
 }
 
 pub(super) fn bad() -> (Operand, Ty) {
@@ -420,6 +423,7 @@ impl<'a> FnCx<'a> {
       unsafe_depth: 0,
       value_tails: Vec::new(),
       leaving: HashSet::new(),
+      constant: None,
     }
   }
 

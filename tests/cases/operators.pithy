@@ -1,0 +1,96 @@
+// `+`, `-`, `*`, `/` and `%` on a struct, an enum or a type parameter call
+// `add`, `sub`, `mul`, `div` and `rem`, and `-x` calls `neg`, found in the
+// package of the left side's type. The second parameter gives the right
+// side its type, and the return type is the result's.
+
+struct Vec2 { x: f32, y: f32 }
+
+fn add(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x + b.x, y: a.y + b.y } }
+fn sub(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x - b.x, y: a.y - b.y } }
+fn mul(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x * k, y: a.y * k } }
+fn div(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x / k, y: a.y / k } }
+fn neg(a: Vec2): Vec2 { return Vec2 { x: -a.x, y: -a.y } }
+fn str(v: Vec2): String { return "(" + v.x.str() + ", " + v.y.str() + ")" }
+
+// The result can be another type.
+struct Cents { n: i64 }
+
+fn div(a: Cents, b: Cents): i64 { return a.n / b.n }
+fn rem(a: Cents, b: Cents): Cents { return Cents { n: a.n % b.n } }
+
+// An enum, and a generic struct with a generic `add`.
+enum Sign {
+  Plus
+  Minus
+}
+
+fn mul(a: Sign, b: Sign): Sign {
+  return if a == b { Sign.Plus } else { Sign.Minus }
+}
+
+struct Pair[T] { a: T, b: T }
+
+fn add[T: Add](p: Pair[T], q: Pair[T]): Pair[T] {
+  return Pair { a: p.a + q.a, b: p.b + q.b }
+}
+
+// A bound whose function an operator calls.
+trait Add {
+  fn add(a: Self, b: Self): Self
+}
+
+fn total[T: Add](items: Vec[T], zero: T): T {
+  var sum = zero
+  for item of items {
+    sum += item
+  }
+  return sum
+}
+
+// Evaluated left to right, as a call is.
+fn noisy(v: Vec2, label: String): Vec2 {
+  print(label)
+  return v
+}
+
+fn main() {
+  let a = Vec2 { x: 1, y: 2 }
+  let b = Vec2 { x: 3, y: 5 }
+  print(a + b)                   // expect: (4, 7)
+  print(b - a)                   // expect: (2, 3)
+  print(a * 2.5)                 // expect: (2.5, 5)
+  print(a * 3)                   // expect: (3, 6)
+  print(b / 2)                   // expect: (1.5, 2.5)
+  print(-a)                      // expect: (-1, -2)
+  print(a + b * 2 - -a)          // expect: (8, 14)
+  print((a + b) * 0.5)           // expect: (2, 3.5)
+
+  var v = a
+  v += b
+  v -= Vec2 { x: 1, y: 1 }
+  v *= 2
+  v /= 4
+  print(v)                       // expect: (1.5, 3)
+
+  var vs = [a, b]
+  vs[1] += a
+  print(vs[1])                   // expect: (4, 7)
+
+  print(Cents { n: 250 } / Cents { n: 100 })     // expect: 2
+  print((Cents { n: 250 } % Cents { n: 100 }).n) // expect: 50
+
+  print(Sign.Minus * Sign.Minus == Sign.Plus)    // expect: true
+
+  let p = Pair { a: a, b: b } + Pair { a: b, b: b }
+  print(p.b)                     // expect: (6, 10)
+
+  print(total([a, b, a], Vec2 { x: 0, y: 0 }))   // expect: (5, 9)
+  let zero = Vec2 { x: 0, y: 0 }
+  let q = total([p, p], Pair { a: zero, b: zero })
+  print(q.a)                     // expect: (8, 14)
+
+  let w = noisy(a, "left") + noisy(b, "right")
+  // expect: left
+  // expect: right
+  print(w)                       // expect: (4, 7)
+}

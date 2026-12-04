@@ -107,6 +107,9 @@ impl<'a> FnCx<'a> {
             ty,
           ),
           Ty::Error => bad(),
+          _ if operator::calls_fn(&ty) => {
+            self.operator_fn_call("-", "neg", op, &ty, None, hint, e.span, out)
+          }
           _ => {
             let msg = format!("cannot negate a value of type `{}`", self.name(&ty));
             self.err(e.span, msg);
@@ -159,6 +162,18 @@ impl<'a> FnCx<'a> {
         } else {
           None
         };
+        // On a struct, an enum or a type parameter, arithmetic calls a
+        // function of its package, which gives the right side its type.
+        if let Some(name) = op.operator_fn()
+          && !is_untyped(lhs)
+        {
+          let (l, lty) = self.expr(lhs, hint, out);
+          if operator::calls_fn(&lty) {
+            return self.operator_fn_call(op.symbol(), name, l, &lty, Some(rhs), hint, e.span, out);
+          }
+          let ((l, lty), (r, rty)) = self.pair_right(l, lty, lhs.span, rhs, hint, out);
+          return self.bin_result(*op, l, &lty, r, &rty, e.span, out);
+        }
         let ((l, lty), (r, rty)) = self.pair(lhs, rhs, hint, out);
         self.bin_result(*op, l, &lty, r, &rty, e.span, out)
       }
@@ -518,10 +533,29 @@ impl<'a> FnCx<'a> {
       (l, r)
     } else {
       let (l, lty) = self.expr(lhs, hint, out);
-      let l = self.pin(l, &lty, has_call(rhs), lhs.span, out);
-      let r = self.expr(rhs, or_hint(&lty).as_ref(), out);
-      ((l, lty), r)
+      self.pair_right(l, lty, lhs.span, rhs, hint, out)
     }
+  }
+
+  /// The rest of `pair` once the left side is lowered: the right side
+  /// takes its type.
+  pub(super) fn pair_right(
+    &mut self,
+    l: Operand,
+    lty: Ty,
+    lhs_span: Span,
+    rhs: &Expr,
+    hint: Option<&Ty>,
+    out: &mut Vec<ir::Stmt>,
+  ) -> ((Operand, Ty), (Operand, Ty)) {
+    let l = self.pin(l, &lty, has_call(rhs), lhs_span, out);
+    let want = if lty == Ty::Error {
+      hint.cloned()
+    } else {
+      Some(lty.clone())
+    };
+    let r = self.expr(rhs, want.as_ref(), out);
+    ((l, lty), r)
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -539,12 +573,23 @@ impl<'a> FnCx<'a> {
       return bad();
     }
     if lty != rty {
-      let msg = format!(
+      let mut msg = format!(
         "`{}` needs operands of the same type, found `{}` and `{}`",
         op.symbol(),
         self.name(lty),
         self.name(rty)
       );
+      // `2.0 * v` would need a `mul` for the number.
+      if let Some(name) = op.operator_fn()
+        && operator::calls_fn(rty)
+        && !operator::calls_fn(lty)
+      {
+        msg = format!(
+          "{msg}; `{}` calls the `{name}` of its left side's type, so put the `{}` on the left",
+          op.symbol(),
+          self.name(rty)
+        );
+      }
       self.err(span, msg);
       return bad();
     }
@@ -740,11 +785,9 @@ impl<'a> FnCx<'a> {
     let mut fail = Vec::new();
     let shown = match &lty {
       Ty::Str => Some((l, r, true)),
-      _ if matches!(
-        find_fn(self.g, self.bounds, "str", &lty, Reach::Type),
-        Some(Found::Func(_) | Found::Required(_))
-      ) =>
-      {
+      // A `Vec[T]` has a `str` only when `T` does, so the whole trait is
+      // checked, not just that a function is there.
+      _ if satisfies(self.g, self.bounds, &lty, self.g.str_trait, &mut Vec::new()).is_ok() => {
         let lt = self.operator_call(
           "`assert_eq`",
           "str",
@@ -875,6 +918,9 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> Option<Operand> {
     let g = self.g;
+    if self.refuse_call_in_constant(what, name, ty, span) {
+      return None;
+    }
     let shown = self.name(ty);
     let shown_ret = self.name(&ret);
     let arity = args.len();
@@ -932,20 +978,7 @@ impl<'a> FnCx<'a> {
         Some(required(args))
       }
       None => {
-        let fix = if matches!(ty, Ty::Param(..)) {
-          let bound = match name {
-            "eq" => "Eq",
-            "str" => "Str",
-            _ => "Ord",
-          };
-          format!("give `{shown}` a bound that requires `{name}`, such as `{shown}: {bound}`")
-        } else if !ty.is_declared() || g.tt.pkg_of(ty) == PRELUDE_PKG {
-          // A program cannot give a built-in type a function the
-          // compiler calls.
-          format!("it has no `{name}`")
-        } else {
-          format!("define `{wanted}` to allow it")
-        };
+        let fix = self.missing_fn_fix(name, ty, &wanted);
         self.err(
           span,
           format!("{what} cannot be applied to `{shown}`; {fix}"),

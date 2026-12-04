@@ -1,0 +1,8 @@
+// A `Vec` of a type with no `str` has no `str` either, so only the line is
+// shown, as for the type alone.
+
+struct Bag { n: i64 }
+
+fn main() {
+  assert_eq([Bag { n: 1 }], [Bag { n: 2 }])     // trap: assertion failed: the values differ at
+}

@@ -159,6 +159,7 @@ pub(super) fn const_eval_value(
   let errors = diags.len();
   let mut closures = Vec::new();
   let mut cx = FnCx::new(g, diags, CONST_FN, 0, &mut closures, &[], &[], Ty::Unit);
+  cx.constant = Some(ConstUse::Compiled);
   let mut body = Vec::new();
   let (op, ty) = cx.expr(e, hint, &mut body);
   if exact && let Some(want) = hint {

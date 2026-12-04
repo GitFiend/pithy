@@ -1,0 +1,7 @@
+// The function an operator calls in another package must be `pub` there.
+import "ops/geom"
+
+fn main() {
+  let v = geom.Vec2 { x: 1, y: 2 } + geom.Vec2 { x: 3, y: 4 } // error: `add` is not `pub` in package `geom`
+  print(v.x)
+}

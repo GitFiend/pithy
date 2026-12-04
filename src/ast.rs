@@ -479,6 +479,19 @@ impl BinOp {
     )
   }
 
+  /// The function that the operator calls on a struct, an enum or a type
+  /// parameter: `a + b` is `add(a, b)`.
+  pub fn operator_fn(self) -> Option<&'static str> {
+    Some(match self {
+      BinOp::Add => "add",
+      BinOp::Sub => "sub",
+      BinOp::Mul => "mul",
+      BinOp::Div => "div",
+      BinOp::Rem => "rem",
+      _ => return None,
+    })
+  }
+
   pub fn is_arithmetic(self) -> bool {
     matches!(
       self,

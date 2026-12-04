@@ -112,7 +112,7 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 
 | Operators | Work on | Notes |
 | --- | --- | --- |
-| `*` `/` `%` `+` `-` | Numbers; `+` also joins strings | Integer overflow and division by zero trap. |
+| `*` `/` `%` `+` `-` | Numbers; `+` also joins strings; any struct or enum with the function the operator calls | Integer overflow and division by zero trap. See [Arithmetic on your own types](#arithmetic-on-your-own-types). |
 | `+%` `-%` `*%` | Integers | Wrap around instead of trapping: `250 as u8 +% 10` is `4`. |
 | `&` `\|` `^` `<<` `>>` | Integers | `>>` keeps the sign of a signed integer. A shift by less than 0 or by the number of bits or more traps, or is a compile error when the amount is a constant. |
 | `!` | `bool` and integers | Flips every bit of an integer. |
@@ -120,11 +120,32 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 | `&&` `\|\|` | `bool` | The right side runs only if the left side does not decide. |
 
 - Integer `/` and `%` round toward zero, as in C: `-7 / 2` is `-3` and `-7 % 3` is `-1`.
-- Both operands have the same type, and so does the result, apart from a comparison's `bool`. Shifts are no exception: `x << n` needs `n` to have the type of `x`.
+- Both operands have the same type, and so does the result, apart from a comparison's `bool`. Shifts are no exception: `x << n` needs `n` to have the type of `x`. Arithmetic on a struct or an enum is the exception, below.
 - Precedence is as in Go, from tightest: `*` `/` `%` `*%` `&` `<<` `>>`, then `+` `-` `+%` `-%` `\|` `^`, then comparisons, then `&&`, then `\|\|`. So `flags & MASK == 0` needs no parentheses.
 - Each has an assignment form, such as `+=`, `+%=`, `\|=` and `>>=`.
 - Integers can be written in decimal, hexadecimal (`0xFF`) or binary (`0b1010`), with `_` between digits.
 - A character literal such as `'a'` is one ASCII byte, written as an integer literal: it takes the integer type its context requires, and is a `u8` otherwise, so `b == ' '` works on the bytes of a `String`. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\'`, and `\x` with two hex digits up to `\x7f`, such as `'\x1b'` for ESC.
+
+### Arithmetic on your own types
+
+```
+struct Vec2 { x: f32, y: f32 }
+
+fn add(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x + b.x, y: a.y + b.y } }
+fn mul(v: Vec2, k: f32): Vec2 { return Vec2 { x: v.x * k, y: v.y * k } }
+fn neg(v: Vec2): Vec2 { return Vec2 { x: -v.x, y: -v.y } }
+
+var p = Vec2 { x: 1, y: 2 }
+p += -p * 2 + Vec2 { x: 0, y: 1 }   // add(p, add(mul(neg(p), 2), ...))
+```
+
+- On a struct, an enum or a type parameter, `a + b`, `a - b`, `a * b`, `a / b` and `a % b` mean `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `div(a, b)` and `rem(a, b)`, and `-a` means `neg(a)`. The function is found as `a.add(b)` finds it: in the package of the type of `a`, where it must be `pub` for another package to use it.
+- The function takes the operands, neither `mut`, and returns a value. Its second parameter gives the right side its type, and its return type is the result's, so `v * 2` passes an `f32` when `mul` takes one, and a `div` of two amounts can return a number. Since functions share a name only when their first parameters differ, a type has one `mul`: `Vec2 * f32` or `Vec2 * Vec2`, not both.
+- The left side picks the function, so `2.0 * v` is an error: write `v * 2.0`.
+- `a += b` is `a = add(a, b)`, and so on, and the function must return the type of `a`.
+- A type parameter has the operator when one of its bounds requires the function, as in `trait Add { fn add(a: Self, b: Self): Self }`. The numbers have their arithmetic built in and no such functions, so they do not meet that bound.
+- The operator runs the program's code, so a constant cannot use it, and neither can a global's first value.
+- The wrapping and bitwise operators and `!` work on numbers only.
 
 ## Control flow
 
