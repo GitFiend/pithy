@@ -19,7 +19,8 @@ by_session = collections.defaultdict(list)
 for l in lines:
     by_session[l["session"]].append(l)
 
-compiling = {"build", "run", "test", "emit-c"}
+# `check` stops before C, so its stage is "check" whether it worked or not.
+compiling = {"build", "run", "test", "emit-c", "check"}
 ids = collections.Counter()
 id_sessions = collections.defaultdict(set)
 id_examples = collections.defaultdict(list)
@@ -31,7 +32,8 @@ for s, ls in by_session.items():
     docs = [l for l in ls if l["args"] and l["args"][0] == "doc"]
     # A build ends at `cc` when it works too, so there only its exit says.
     fails = [l for l in comp
-             if l["stage"] in ("load", "compile") or (l["stage"] == "cc" and l["exit"] != 0)]
+             if l["stage"] in ("load", "compile")
+             or (l["stage"] in ("cc", "check") and l["exit"] != 0)]
     ok = any(l["stage"] == "run" and l["exit"] == 0 for l in comp)
     test_runs = [l for l in ls if l.get("tests")]
     test_fails = sum(not t["ok"] for l in test_runs for t in l["tests"])

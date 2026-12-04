@@ -186,18 +186,32 @@ static inline size_t pithy_idx(uint64_t i, uint64_t len, int line) {
 }
 
 // The shortest text that reads back as the same float, for `print` and
-// `str`: `%.{p}g` for the least precision `p` that round-trips. A whole
-// number below 1e17 keeps all its digits, so 30 is "30" and not "3e+01".
+// `str`: `%.{p}g` for the least precision `p` that round-trips, judged as an
+// `f32` when `single`. `%g` gives an exponent once there are more places
+// before the point than digits; a whole number below 1e17 is written out in
+// full instead, its digits followed by zeros, so 30 is "30" and not "3e+01".
 // `buf` holds at least 32 bytes; returns the length.
 static int pithy_float_text(char *buf, double v, bool single) {
     if (v != v) return snprintf(buf, 32, "nan");
-    int digits = 1;
-    for (double a = v < 0 ? -v : v; a >= 10 && digits < 17; a /= 10) digits++;
-    for (int p = digits; p < 17; p++) {
-        int n = snprintf(buf, 32, "%.*g", p, v);
-        if (single ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v) return n;
+    int n = 0;
+    for (int p = 1; p <= 17; p++) {
+        n = snprintf(buf, 32, "%.*g", p, v);
+        if (single ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v) break;
     }
-    return snprintf(buf, 32, "%.17g", v);
+    char *e = strchr(buf, 'e');
+    if (e == NULL || e[1] != '+' || atoi(e + 2) >= 17) return n;
+    int places = atoi(e + 2) + 1;
+    char digits[24];
+    int count = 0;
+    for (char *c = buf; c < e; c++) {
+        if (*c >= '0' && *c <= '9') digits[count++] = *c;
+    }
+    n = v < 0 ? 1 : 0;
+    memcpy(buf + n, digits, count);
+    memset(buf + n + count, '0', places - count);
+    n += places;
+    buf[n] = 0;
+    return n;
 }
 
 // An optional `-` and decimal digits, the whole text, as an `i64`. False
