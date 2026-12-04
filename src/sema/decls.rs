@@ -27,8 +27,9 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
   };
   let second = Operand::Local(1);
   let mut map_keys = Vec::new();
-  let body = if IN_PLACE.contains(&f.name.name.as_str()) {
-    // Never called: each call is written where it is.
+  let body = if IN_PLACE.contains(&f.name.name.as_str()) || f.name.name == "unwrap" {
+    // Never called: each call is written where it is, even through a
+    // function value, whose closure makes the call.
     vec![stmt(ir::StmtKind::Unreachable)]
   } else if let "push" | "reserve" = f.name.name.as_str() {
     let kind = if f.name.name == "push" {

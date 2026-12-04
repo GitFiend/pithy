@@ -153,6 +153,12 @@ pub enum StmtKind {
     differ: bool,
     shown: Option<(Operand, Operand, bool)>,
   },
+  /// Traps with the message `what`, showing `error`, a `String`, under it
+  /// when there is one: for `unwrap`.
+  Trap {
+    what: &'static str,
+    error: Option<Operand>,
+  },
   /// Appends the value to the `Vec` at the place.
   Push(Place, Operand),
   /// Makes room in the `Vec` at the place for the operand's number of

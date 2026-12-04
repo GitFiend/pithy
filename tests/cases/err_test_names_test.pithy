@@ -1,0 +1,16 @@
+// A test's name is not one of the package's, so a test can have the name
+// of the function it tests, but two tests cannot share one, and nothing
+// can call a test.
+
+fn delete(n: i64): i64 { return n - 1 }
+
+@test fn delete() {
+  assert_eq(delete(3), 2)
+}
+
+@test fn once() {}
+@test fn once() {} // error: function `once` is already defined; another test has this name
+
+fn main() {
+  once() // error: `once` is a test, which only `pithy test` calls
+}

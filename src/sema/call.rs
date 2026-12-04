@@ -35,26 +35,87 @@ impl<'a> FnCx<'a> {
     ))
   }
 
-  /// For a method such as `unwrap` called on an `Option` or a `Result`,
-  /// which have none: the Pithy way to do what it would.
+  /// For a method such as `map` called on an `Option` or a `Result`, which
+  /// have only a few: the Pithy way to do what it would.
   fn helper_hint(&self, ty: &Ty, name: &str) -> Option<String> {
     let Ty::Enum(eid, _) = ty else {
       return None;
     };
     let is =
       |enum_name: &str| matches!(self.g.types.get(enum_name), Some(TypeDef::Enum(id)) if id == eid);
+    let expect = if name == "expect" {
+      "; `unwrap` traps at the line of its call, so it needs no message"
+    } else {
+      ""
+    };
     if is("Option") {
-      return Some(match name {
-        "is_some" | "is_none" => "`Option` has no helper functions; compare with `Option.None`, as in `v != Option.None`, or use a `match`".to_string(),
-        _ => "`Option` has no helper functions; take the value out with `let Option.Some(x) = v else { ... }` or a `match`".to_string(),
-      });
+      return Some(format!(
+        "`Option` has `is_some`, `is_none`, `unwrap` and `unwrap_or`{expect}; for the rest, take the value out with `let Option.Some(x) = v else {{ ... }}`, a `match`, or `try v`"
+      ));
     }
     if is("Result") {
-      return Some(
-        "`Result` has no helper functions; take it apart with a `match` or `let Result.Ok(x) = r else { ... }`, or pass the error on with `try r`".to_string(),
-      );
+      return Some(format!(
+        "`Result` has `is_ok`, `is_err`, `unwrap` and `unwrap_or`{expect}; for the rest, take it apart with `let Result.Ok(x) = r else {{ ... }}` or a `match`, or pass the error on with `try r`"
+      ));
     }
     None
+  }
+
+  /// The type of a literal that is the first argument of a call, such as
+  /// the `0.0` of `math.max(0.0, x)`, when functions of the name take
+  /// different numbers first: that of the next argument with a type of its
+  /// own, as the other side of `1 + x` gives the `1` its type, provided a
+  /// function takes it first. That argument is lowered now, into
+  /// `typed_later`, and its code is put in its place among the arguments.
+  fn literal_first_arg(
+    &mut self,
+    all: &[(Option<bool>, &Expr)],
+    fns: &[(Option<Head>, ir::FuncId)],
+    typed_later: &mut Option<(usize, Operand, Ty, Vec<ir::Stmt>)>,
+  ) -> Option<Ty> {
+    let (_, first) = all.first()?;
+    let numbers = fns
+      .iter()
+      .filter(|(h, _)| matches!(h, Some(Head::Int(_) | Head::Float(_))))
+      .count();
+    if !is_untyped(first) || numbers < 2 {
+      return None;
+    }
+    let k = (1..all.len()).find(|&k| all[k].0 != Some(true) && self.self_typed(all[k].1))?;
+    let mut code = Vec::new();
+    let (op, ty) = self.expr(all[k].1, None, &mut code);
+    let fits = match &ty {
+      Ty::Float(_) => true,
+      Ty::Int(_) => !has_float(first),
+      _ => false,
+    };
+    let taken = fits && fns.iter().any(|(h, _)| *h == ty.head());
+    *typed_later = Some((k, op, ty.clone(), code));
+    taken.then_some(ty)
+  }
+
+  /// Whether an expression has a type of its own, which no context could
+  /// change: a variable, its fields and elements, a method of one, an
+  /// `as`, a call of a function whose return type is not generic, and
+  /// arithmetic on these. Not `[]` or `Option.None`, say, which need one.
+  fn self_typed(&self, e: &Expr) -> bool {
+    match &e.kind {
+      ExprKind::Name(n) => matches!(
+        self.meaning(n, e.span),
+        Meaning::Local | Meaning::Global | Meaning::Const
+      ),
+      ExprKind::Field(base, _)
+      | ExprKind::Index(base, ..)
+      | ExprKind::Unary(_, base)
+      | ExprKind::MethodCall { recv: base, .. } => self.self_typed(base),
+      ExprKind::Binary(_, _, l, r) => self.self_typed(l) || self.self_typed(r),
+      ExprKind::Cast(..) => true,
+      ExprKind::Call { callee, .. } => {
+        let fns = self.g.callee_fns(callee.span, &callee.name);
+        !fns.is_empty() && fns.iter().all(|&f| !self.g.sigs[f].ret.has_params())
+      }
+      _ => false,
+    }
   }
 
   /// Reports each type argument that does not satisfy a bound of its type parameter.
@@ -198,6 +259,9 @@ impl<'a> FnCx<'a> {
 
     // The first argument, when it had to be lowered to choose the function.
     let mut first: Option<PlaceInfo> = None;
+    // A later argument lowered before the first, to give a literal there
+    // its type: its index, and its value with the code that makes it.
+    let mut typed_later: Option<(usize, Operand, Ty, Vec<ir::Stmt>)> = None;
     let derived_sig: Sig;
     let local_sig: Sig;
     let (target, sig) = if let Some((mut place, f)) = value {
@@ -264,7 +328,13 @@ impl<'a> FnCx<'a> {
           "unknown function `{name}`; package `{}` has one, which `x.{name}(...)` reaches through the type of `x`",
           g.pkgs.names[p],
         ),
-        _ => format!("unknown function `{name}`"),
+        _ if g.test_keys.contains(&key(here, name)) => {
+          format!("`{name}` is a test, which only `pithy test` calls")
+        }
+        _ => match g.named_elsewhere(callee.span, name) {
+          Some(why) => format!("unknown function `{name}`; {why}"),
+          None => format!("unknown function `{name}`"),
+        },
       };
       self.err(callee.span, msg);
       return bad();
@@ -277,9 +347,17 @@ impl<'a> FnCx<'a> {
         return bad();
       };
       let later_calls = all[1..].iter().any(|(_, e)| has_call(e));
-      let pi = match lowered_recv.take() {
-        Some(pi) => pi,
-        None => match self.lower_place(arg, later_calls, out) {
+      let literal_ty = self.literal_first_arg(&all, &fns, &mut typed_later);
+      let pi = match (lowered_recv.take(), literal_ty) {
+        (Some(pi), _) => pi,
+        (None, Some(ty)) => {
+          let (op, ty) = self.expr(arg, Some(&ty), out);
+          match self.temp_place(op, ty, arg.span, out) {
+            Some(pi) => pi,
+            None => return bad(),
+          }
+        }
+        (None, None) => match self.lower_place(arg, later_calls, out) {
           Some(pi) => pi,
           None => return bad(),
         },
@@ -340,21 +418,7 @@ impl<'a> FnCx<'a> {
             return bad();
           }
           // Mono writes the function, reached like one a bound requires.
-          let self_arg = [pi.ty.clone()];
-          derived_sig = Sig {
-            type_params: Vec::new(),
-            bounds: Vec::new(),
-            params: req
-              .sig
-              .params
-              .iter()
-              .map(|p| ParamSig {
-                ty: p.ty.subst(&self_arg),
-                is_mut: false,
-              })
-              .collect(),
-            ret: req.sig.ret.subst(&self_arg),
-          };
+          derived_sig = req.sig_for(&pi.ty);
           (Callee::Required, &derived_sig)
         }
       };
@@ -415,7 +479,14 @@ impl<'a> FnCx<'a> {
     let mut locks: Vec<(LocalId, Span)> = Vec::new();
     for (i, ((marker, arg), param)) in all.iter().zip(&sig.params).enumerate() {
       let later_calls = all[i + 1..].iter().any(|(_, e)| has_call(e));
-      let lowered = if i == 0 { first.take() } else { None };
+      let lowered = match typed_later.take_if(|(k, ..)| *k == i) {
+        Some((_, op, ty, mut code)) => {
+          out.append(&mut code);
+          self.temp_place(op, ty, arg.span, out)
+        }
+        None if i == 0 => first.take(),
+        None => None,
+      };
       if !param.is_mut {
         if *marker == Some(true) {
           let msg = format!(
@@ -599,7 +670,10 @@ impl<'a> FnCx<'a> {
           ir::Arg::Value(op) => op.clone(),
           ir::Arg::Mut(_) => unreachable!("pointer and byte builtins borrow"),
         };
-        if g.byte_builtins.contains(&fid) {
+        if g.unwrap_fns.contains(&fid) {
+          let arg_ty = sig.params[0].ty.subst(&type_args);
+          self.unwrap(value(0), arg_ty, span, out)
+        } else if g.byte_builtins.contains(&fid) {
           // Both types share one representation, so the buffer is handed
           // over or shared, never copied.
           if short == "utf8" {

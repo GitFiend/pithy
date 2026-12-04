@@ -1,4 +1,5 @@
-// Helper functions of `Option` and `Result` in other languages.
+// Helper functions of `Option` and `Result` in other languages that Pithy
+// does without.
 
 fn parse(s: String): Result[i64, String] {
   let Option.Some(n) = s.parse_int() else { return Result.Err(s) }
@@ -7,9 +8,8 @@ fn parse(s: String): Result[i64, String] {
 
 fn main() {
   let o = "7".parse_int()
-  if o.is_some() {     // error: there is no function `is_some` for a first argument of type `Option[i64]`; `Option` has no helper functions; compare with `Option.None`, as in `v != Option.None`, or use a `match`
-    print(o.unwrap())  // error: there is no function `unwrap` for a first argument of type `Option[i64]`; `Option` has no helper functions; take the value out with `let Option.Some(x) = v else { ... }` or a `match`
-  }
+  print(o.map(fn(n: i64): i64 { return n + 1 })) // error: there is no function `map` for a first argument of type `Option[i64]`; `Option` has `is_some`, `is_none`, `unwrap` and `unwrap_or`; for the rest, take the value out with `let Option.Some(x) = v else { ... }`, a `match`, or `try v`
+  print(o.expect("a number"))                    // error: there is no function `expect` for a first argument of type `Option[i64]`; `Option` has `is_some`, `is_none`, `unwrap` and `unwrap_or`; `unwrap` traps at the line of its call, so it needs no message
   let r = parse("x")
-  print(r.is_err())    // error: there is no function `is_err` for a first argument of type `Result[i64, String]`; `Result` has no helper functions; take it apart with a `match` or `let Result.Ok(x) = r else { ... }`, or pass the error on with `try r`
+  print(r.ok())                                  // error: there is no function `ok` for a first argument of type `Result[i64, String]`; `Result` has `is_ok`, `is_err`, `unwrap` and `unwrap_or`; for the rest
 }

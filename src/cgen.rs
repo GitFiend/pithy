@@ -2423,6 +2423,20 @@ static {n} {cstr}({n} s, int line) {{
         let text = format!("return {};", operand(f, value));
         self.line(indent, &text);
       }
+      StmtKind::Trap { what, error: None } => {
+        self.line(indent, &format!("pithy_trap(\"{what}\", {});", s.line));
+      }
+      StmtKind::Trap {
+        what,
+        error: Some(e),
+      } => {
+        let e = operand(f, e);
+        let text = format!(
+          "pithy_trap_error(\"{what}\", {e} ? {e}->data : NULL, {e} ? {e}->len : 0, {});",
+          s.line
+        );
+        self.line(indent, &text);
+      }
       StmtKind::AssertFail {
         differ,
         shown: None,

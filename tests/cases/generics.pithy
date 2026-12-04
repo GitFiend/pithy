@@ -8,12 +8,12 @@ struct Pair[A, B] { first: A, second: B }
 struct Option_i32 { value: i64 }
 fn twice__i32(x: i64): i64 { return x * 2 }
 
-fn unwrap_or[T](o: Option[T], fallback: T): T {
+fn value_or[T](o: Option[T], fallback: T): T {
   let Option.Some(value) = o else { return fallback }
   return value
 }
 
-fn is_some[T](o: Option[T]): bool {
+fn holds_value[T](o: Option[T]): bool {
   match o {
     Option.Some(_) => { return true }
     Option.None => { return false }
@@ -44,7 +44,7 @@ fn none[T](): Option[T] {
 
 fn or_first[T](o: Option[T], xs: [T; 3]): T {
   // A generic function can call others with its own parameter.
-  return unwrap_or(o, unwrap_or(first(xs), xs[1]))
+  return value_or(o, value_or(first(xs), xs[1]))
 }
 
 fn find(xs: [i64; 4], wanted: i64): Option[i64] {
@@ -56,16 +56,16 @@ fn find(xs: [i64; 4], wanted: i64): Option[i64] {
 
 fn main() {
   let some = Option.Some(5)
-  print(unwrap_or(some, 0))                   // expect: 5
+  print(value_or(some, 0))                   // expect: 5
   let nothing: Option[i64] = Option.None
-  print(unwrap_or(nothing, 7)) // expect: 7
-  print(is_some(nothing))      // expect: false
+  print(value_or(nothing, 7)) // expect: 7
+  print(holds_value(nothing)) // expect: false
 
   // The required type reaches the constructor and the literal inside it.
   let wide: Option[i64] = Option.Some(5000000000)
-  print(unwrap_or(wide, 0))                   // expect: 5000000000
+  print(value_or(wide, 0))                   // expect: 5000000000
   // An earlier argument fixes `T` for a later literal.
-  print(unwrap_or(Option.Some(2.5), 1))       // expect: 2.5
+  print(value_or(Option.Some(2.5), 1))       // expect: 2.5
 
   var a = 1
   var b = 2
@@ -79,14 +79,14 @@ fn main() {
   print(p.first)                              // expect: 2
 
   let nested = Option.Some(Option.Some(3))
-  print(unwrap_or(unwrap_or(nested, Option.None), 0))     // expect: 3
+  print(value_or(value_or(nested, Option.None), 0))     // expect: 3
   var slot: Option[Option[i64]] = Option.Some(Option.None)
-  print(is_some(unwrap_or(slot, Option.Some(1))))         // expect: false
+  print(holds_value(value_or(slot, Option.Some(1))))         // expect: false
   slot = Option.None
-  print(is_some(slot))                                    // expect: false
+  print(holds_value(slot))                                    // expect: false
 
-  print(unwrap_or(find([4, 5, 6, 7], 6), 99))  // expect: 2
-  print(is_some(find([4, 5, 6, 7], 1)))        // expect: false
+  print(value_or(find([4, 5, 6, 7], 6), 99)) // expect: 2
+  print(holds_value(find([4, 5, 6, 7], 1)))  // expect: false
 
   let no: Option[i64] = none()
   print(or_first(no, [7, 8, 9]))              // expect: 7
@@ -95,8 +95,8 @@ fn main() {
   let pairs = [twice(1), twice(2)]
   print(pairs[1].second)                      // expect: 2
   let mixed: Pair[[i64; 2], Option[f32]] = Pair { first: [1, 2], second: Option.Some(1) }
-  print(mixed.first[1])                       // expect: 2
-  print(unwrap_or(mixed.second, 0) / 2)       // expect: 0.5
+  print(mixed.first[1])                // expect: 2
+  print(value_or(mixed.second, 0) / 2) // expect: 0.5
 
   let plain = Option_i32 { value: 4 }
   print(twice__i32(plain.value))              // expect: 8

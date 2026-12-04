@@ -155,7 +155,6 @@ pub(super) fn missing_requirement(
   trait_id: usize,
   open: &mut Vec<(Ty, usize)>,
 ) -> Option<String> {
-  let self_arg = [ty.clone()];
   for req in &g.traits[trait_id].reqs {
     let shown = req.show(&g.tt, ty);
     let fid = match find_fn(g, bounds, &req.name, ty, Reach::Type) {
@@ -222,13 +221,9 @@ pub(super) fn missing_requirement(
       }
     };
     let sig = &g.sigs[fid];
-    let want: Vec<Ty> = req
-      .sig
-      .params
-      .iter()
-      .map(|p| p.ty.subst(&self_arg))
-      .collect();
-    let want_ret = req.sig.ret.subst(&self_arg);
+    let wanted = req.sig_for(ty);
+    let want: Vec<Ty> = wanted.params.iter().map(|p| p.ty.clone()).collect();
+    let want_ret = wanted.ret;
     let same_marks = sig
       .params
       .iter()

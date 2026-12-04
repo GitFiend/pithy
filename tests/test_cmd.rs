@@ -45,7 +45,7 @@ ok    checks
 #[test]
 fn every_package_below_a_directory() {
   let expected = format!(
-    ".\nok    twice_works\n1 passed, 0 failed\n\ncalc\n{CALC}\ntext\nok    joins\n1 passed, 0 failed\n"
+    ".\nok    twice\n1 passed, 0 failed\n\ncalc\n{CALC}\ntext\nok    joins\n1 passed, 0 failed\n"
   );
   check(&["test", "."], 1, &expected);
   // With no path, the current directory.

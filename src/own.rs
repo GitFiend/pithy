@@ -558,10 +558,13 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
       count_operand(l, c);
       count_operand(r, c);
     }
-    StmtKind::AssertFail { shown: None, .. } => {}
+    StmtKind::AssertFail { shown: None, .. } | StmtKind::Trap { error: None, .. } => {}
     StmtKind::Return(Some(op))
     | StmtKind::Print(op, _)
     | StmtKind::CheckUtf8(op)
+    | StmtKind::Trap {
+      error: Some(op), ..
+    }
     | StmtKind::GlobalInit(_, op) => count_operand(op, c),
     StmtKind::Borrow(_, place) => count_place(place, c),
     StmtKind::Retain(id) | StmtKind::Drop(id) | StmtKind::Lock(id) | StmtKind::Declare(id) => {

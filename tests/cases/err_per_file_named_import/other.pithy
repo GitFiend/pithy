@@ -1,0 +1,8 @@
+// Names imported by name in main.pithy are not imported here. The empty
+// `[]` of a type already reported gives no second error.
+
+fn rolls(): Vec[Rng] { // error: unknown type `Rng`; `main.pithy` imports it by name, but each file has its own imports: write `import "game/rng" { Rng }` at the top of this one
+  let r = seeded(2)       // error: unknown function `seeded`; `main.pithy` imports it by name, but each file has its own imports: write `import "game/rng" { new as seeded }` at the top of this one
+  let none: Vec[Rng] = [] // error: unknown type `Rng`; `main.pithy` imports it by name
+  return none
+}

@@ -77,10 +77,10 @@ fn count_kinds(shapes: Vec[Shape]): Map[String, i64] {
   return counts
 }
 
-fn unwrap_or[T](o: Option[T], fallback: T): T {
+fn describe_largest(shapes: Vec[Shape]): String {
   // A pattern that might not match needs an `else` that leaves the block.
-  let Option.Some(value) = o else { return fallback }
-  return value
+  let Option.Some(i) = largest(shapes) else { return "nothing" }
+  return describe(shapes[i])
 }
 
 // The bound `T: Eq` lets the function compare values of type `T`. A type
@@ -112,8 +112,9 @@ fn main() {
     Shape.Rect(origin, corner),
   ]
   shapes.push(Shape.Circle(corner, 0.5))
-  print(shapes[1].area())               // expect: 6
-  print(unwrap_or(largest(shapes), 99)) // expect: 1
+  print(shapes[1].area())              // expect: 6
+  print(largest(shapes).unwrap_or(99)) // expect: 1
+  print(describe_largest(shapes))      // expect: a rectangle
 
   print(total_area(shapes) > 9)   // expect: true
 
@@ -128,9 +129,9 @@ fn main() {
   print(corners.len)              // expect: 1
 
   // `index_of` works for any type with an `eq`, and so does `==`.
-  print(origin == corner)                         // expect: false
-  print(unwrap_or(index_of(before, corner), 99))  // expect: 1
-  print(unwrap_or(index_of(["a", "b"], "c"), 99)) // expect: 99
+  print(origin == corner)                        // expect: false
+  print(index_of(before, corner).unwrap_or(99))  // expect: 1
+  print(index_of(["a", "b"], "c").unwrap_or(99)) // expect: 99
 
   // A `String` behaves the same way, and `+=` appends to it in place.
   var list = "shapes:"
@@ -147,8 +148,8 @@ fn main() {
   var kinds = count_kinds(shapes)
   let counted = kinds
   kinds["a square"] = 1
-  print(kinds["a circle"])                     // expect: 2
-  print(unwrap_or(counted.get("a square"), 0)) // expect: 0
+  print(kinds["a circle"])                    // expect: 2
+  print(counted.get("a square").unwrap_or(0)) // expect: 0
   var total = 0
   for kind, n of kinds {
     total += n

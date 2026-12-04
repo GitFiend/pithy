@@ -1,0 +1,3 @@
+pub struct Rng { pub s: u64 }
+
+pub fn new(seed: u64): Rng { return Rng { s: seed } }

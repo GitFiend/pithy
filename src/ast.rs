@@ -213,10 +213,12 @@ pub enum StmtKind {
     init: Expr,
     else_block: Block,
   },
-  /// `target = value`, or `target op= value` when `op` is set.
+  /// `target = value`, or `target op= value` when `op` is set. `op_span`
+  /// is where the `=` or `op=` is written.
   Assign {
     target: Expr,
     op: Option<BinOp>,
+    op_span: Span,
     value: Expr,
   },
   Expr(Expr),
@@ -341,7 +343,8 @@ pub enum ExprKind {
   /// `try e`: the value inside an `Ok` or `Some`, or else a return of the
   /// `Err` or `None` from the function.
   Try(Box<Expr>),
-  Binary(BinOp, Box<Expr>, Box<Expr>),
+  /// The operator, where it is written, and the operands.
+  Binary(BinOp, Span, Box<Expr>, Box<Expr>),
   Cast(Box<Expr>, TypeExpr),
   /// `if c { a } else { b }` used as a value: the last line of each branch
   /// is the value it gives.

@@ -77,6 +77,17 @@ static _Noreturn void pithy_trap(const char *what, int loc) {
     _Exit(101);
 }
 
+// A trap that shows the error that caused it, such as the `Err` of a
+// `Result` that `unwrap` was given.
+static _Noreturn void pithy_trap_error(const char *what, const uint8_t *e, size_t en, int loc) {
+    fflush(stdout);
+    pithy_run_trap_hooks();
+    pithy_trap_print(what, loc);
+    fprintf(stderr, "  error: %.*s\n", (int)en, e ? (const char *)e : "");
+    fflush(stderr);
+    _Exit(101);
+}
+
 // The trap of an `assert_eq` whose values differ: the message, then each
 // value as its `str` gives it, quoted when it was a `String`.
 static _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, const uint8_t *r, size_t rn, bool quote, int loc) {

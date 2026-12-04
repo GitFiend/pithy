@@ -231,6 +231,11 @@ impl Ty {
     self.contains(&|t| *t == Ty::Error)
   }
 
+  /// Whether the type mentions any type parameter.
+  pub fn has_params(&self) -> bool {
+    self.contains(&|t| matches!(t, Ty::Param(..)))
+  }
+
   /// Whether the type mentions type parameter `i`.
   pub fn has_param(&self, i: usize) -> bool {
     self.contains(&|t| matches!(t, Ty::Param(p, _) if *p == i))

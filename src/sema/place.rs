@@ -641,7 +641,10 @@ fn not_a_variable(g: &Globals, n: &str, span: Span, meaning: Meaning) -> String 
       };
       format!("`{n}` is a function, not a variable; to call it, write `{n}({args})`")
     }
-    _ => match g.not_imported(span, n, None) {
+    _ => match g
+      .not_imported(span, n, None)
+      .or_else(|| g.named_elsewhere(span, n))
+    {
       Some(why) => format!("unknown variable `{n}`; {why}"),
       None => format!("unknown variable `{n}`"),
     },

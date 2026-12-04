@@ -1,5 +1,6 @@
-// The main package's tests run instead of its `main`.
+// The main package's tests run instead of its `main`. A test can have
+// the name of the function it tests.
 
-@test fn twice_works() {
+@test fn twice() {
   assert_eq(twice(4), 8)
 }

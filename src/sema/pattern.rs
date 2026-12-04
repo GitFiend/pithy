@@ -371,7 +371,7 @@ impl<'a> FnCx<'a> {
             unreachable!("an integer pattern on a value that is not one")
           }
         };
-        let (hit, _) = self.bin_result(BinOp::Eq, value, ty, want, ty, span, out);
+        let (hit, _) = self.bin_result(BinOp::Eq, value, ty, want, ty, span, None, out);
         let r = self.new_local(None, Ty::Bool, None);
         self.push(out, span, ir::StmtKind::Let(r, Rvalue::Use(hit)));
         Some(r)

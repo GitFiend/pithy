@@ -252,6 +252,51 @@ fn str[T: Str, E: Str](r: Result[T, E]): String {
   }
 }
 
+// Helpers on `Option` and `Result`. `unwrap` traps on the line that calls
+// it, so it is the compiler's; `try`, `let ... else` and `match` cover what
+// other languages chain with `map` and `and_then`.
+
+fn is_some[T](o: Option[T]): bool {
+  return match o {
+    Option.Some(_) => true
+    Option.None => false
+  }
+}
+
+fn is_none[T](o: Option[T]): bool {
+  return !o.is_some()
+}
+
+// The value, or a trap at the call when there is none.
+@builtin fn unwrap[T](o: Option[T]): T
+
+// The value, or `fallback` when there is none.
+fn unwrap_or[T](o: Option[T], fallback: T): T {
+  let Option.Some(value) = o else { return fallback }
+  return value
+}
+
+fn is_ok[T, E](r: Result[T, E]): bool {
+  return match r {
+    Result.Ok(_) => true
+    Result.Err(_) => false
+  }
+}
+
+fn is_err[T, E](r: Result[T, E]): bool {
+  return !r.is_ok()
+}
+
+// The value, or a trap at the call that shows the error, by its `str` when
+// it has one.
+@builtin fn unwrap[T, E](r: Result[T, E]): T
+
+// The value, or `fallback` when there is an error.
+fn unwrap_or[T, E](r: Result[T, E], fallback: T): T {
+  let Result.Ok(value) = r else { return fallback }
+  return value
+}
+
 // A `@builtin fn` is one the compiler implements. The functions of `Vec`,
 // `String` and `Map` are in the packages `vec`, `string` and `map`.
 

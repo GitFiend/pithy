@@ -997,9 +997,14 @@ impl Parser {
         };
         match op {
           Some(op) => {
-            self.bump();
+            let op_span = self.bump().span;
             let value = self.expr()?;
-            StmtKind::Assign { target, op, value }
+            StmtKind::Assign {
+              target,
+              op,
+              op_span,
+              value,
+            }
           }
           None => StmtKind::Expr(target),
         }
@@ -1312,7 +1317,7 @@ impl Parser {
       let rhs = self.binary(prec + 1)?;
       let span = lhs.span.to(rhs.span);
       lhs = Expr {
-        kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
+        kind: ExprKind::Binary(op, op_span, Box::new(lhs), Box::new(rhs)),
         span,
       };
       if op.is_comparison()

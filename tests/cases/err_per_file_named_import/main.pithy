@@ -1,0 +1,7 @@
+import "game/rng" { Rng, new as seeded }
+
+fn main() {
+  let r: Rng = seeded(1)
+  print(r.s)
+  print(rolls().len)
+}

@@ -541,20 +541,20 @@ fn tick() {
 ```
 struct Pair[A, B] { first: A, second: B }
 
-fn unwrap_or[T](o: Option[T], fallback: T): T {
+fn value_or[T](o: Option[T], fallback: T): T {
   let Option.Some(value) = o else { return fallback }
   return value
 }
 
 let found = Option.Some(5)                  // Option[i64]
 let nothing: Option[i64] = Option.None      // the annotation supplies T
-print(unwrap_or(nothing, 7))
+print(value_or(nothing, 7))
 ```
 
 - Structs, enums and functions can take type parameters. Each use is compiled as its own copy.
 - Type arguments are never written at a call or constructor. They come from the arguments, read left to right, or from the type the context requires. So a function's type parameter must be in the type of a parameter or in the return type.
 - Without a bound, a function can only copy, pass and return a value of type `T`. A bound lets it call functions on one; see [Traits and bounds](#traits-and-bounds).
-- `Option[T]`, with variants `Some(T)` and `None`, is declared for every program.
+- `Option[T]`, with variants `Some(T)` and `None`, is declared for every program, with a few helpers; see [Errors and `try`](#errors-and-try).
 
 ## Errors and `try`
 
@@ -594,6 +594,14 @@ fn last_word(text: String): Option[String] {
 - `try f(x)` can stand alone as a statement, which checks the call and drops what it gave back.
 - In a closure, `try` returns from the closure, whose return type must then be written.
 - To handle an error rather than pass it on, use `match` or `let ... else`.
+- The prelude has a few helpers. `o.is_some()` and `o.is_none()` test an `Option`, and `r.is_ok()` and `r.is_err()` a `Result`. `x.unwrap_or(fallback)` gives the value, or `fallback` for a `None` or an `Err`. `x.unwrap()` gives the value, or traps at the line of the call, for a `Result` with the error under the message, by its `str` if it has one:
+
+  ```
+  trap: `unwrap` of a `Result.Err` at main.pithy:12
+    error: no such file
+  ```
+
+  There is no `map`, `and_then` or `expect`: `try`, `let ... else` and `match` do what they would, and a trap already names its line.
 
 ## Traits and bounds
 
@@ -630,6 +638,7 @@ Functions can share a name when their first parameters have different types:
 - There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option[T]`, covers all its type arguments, so `show` for `Option[i64]` cannot be added beside it.
 - A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
 - When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a `Vec`.
+- A number literal there takes the type of the next argument that has one of its own, such as a variable, a field, an `as` or a call of a function that is not generic, when one of the functions takes that type first, as the other side of `1 + x` gives the `1` its type. So `math.max(0.0, x)` with an `f32` `x` calls the `f32` `max`. Otherwise the literal is an `i64` or an `f64`.
 
 ## Equality and hashing
 
@@ -811,6 +820,7 @@ FAIL  origin_is_inside
 ```
 
 - **A test is a function marked `@test`** that takes nothing and returns nothing. It passes if it returns, and fails if it traps.
+- **A test's name is not one of the package's names,** since nothing calls a test. `@test fn delete` can test the package's `delete`. Two tests of one package cannot share a name.
 - **Tests go in files whose names end in `_test.pithy`.** Such a file is part of its directory's package, so its tests can call the package's private functions, but only `pithy test` compiles it: `build`, `run` and the packages that import it leave it out. `@test` anywhere else is an error.
 - **`pithy test <dir>`** runs the tests of the package in the directory and of every package below it, leaving out hidden directories. A package's `main`, if it has one, does not run. `pithy test <file>` runs the tests of one file. `--filter`, as in `pithy test game --filter length`, runs only the tests whose names contain the word.
 - **Each test runs in a process of its own,** so one that traps fails alone and leaves nothing behind for the next: each starts with every global at its first value. What a test prints is shown only if it fails.
@@ -980,7 +990,8 @@ Inference flows from the context into an expression and never from later code:
   The `str` is found as `==` finds `eq`: in the package of the type, or through a bound. The prelude's trait `Str` requires `fn str(x: Self): String`, which the numbers, `bool` and `String` meet, so `T: Str` allows `print` on a `T`. A `Vec`, a `Map`, an `Option` or a `Result` has one when what it holds does, and gives the text as a literal is written, each value by its own `str`: `[1, 2]`, `[a: 1]`, `Option.Some(3)`, `Result.Err(bad)`. A `String` inside one is not quoted. `Shared`, `Weak`, fixed arrays and functions have none.
 - `assert(cond)` and `assert_eq(a, b)` trap when the condition is false or the values differ; see [Tests](#tests).
 - `print`, `assert` and `assert_eq` are declared in the prelude, as `@builtin fn print[T: Str](x: T)`, `@builtin fn assert(cond: bool)` and `@builtin fn assert_eq[T: Eq](a: T, b: T)`, and can be called as methods, as in `x.print()`. The compiler writes each call in place instead of calling a function: that is how `print` takes a number as it is, how a failed `assert` names the line of its call, and how `assert(false)` leaves like `return`. No program can declare another function with their names, and none of them can be used as a value.
-- `str(x)` gives the text of a number or a `bool`, and of an `Option` or a `Result` as above; see [String](#string). It is in the prelude, with `shared`, `weak` and `upgrade`.
+- `str(x)` gives the text of a number or a `bool`, and of an `Option` or a `Result` as above; see [String](#string). It is in the prelude, with `shared`, `weak` and `upgrade`, and the helpers of `Option` and `Result`.
+- `unwrap` is a `@builtin fn` that the compiler also writes in place, so that its trap names the line of the call.
 - The functions of `Vec`, `String` and `Map` are in the packages `vec`, `string` and `map`; see [Vec](#vec), [String](#string) and [Map](#map). Most are written in Pithy. A `@builtin fn`, such as `push`, `pop`, `get`, `has`, `remove` and `parse_int`, is declared without a body, and the compiler implements it. A program can define functions with these names for its own types, and a trait can require them.
 - `eq` and `hash` exist for most types, and `compare` for many; see [Equality and hashing](#equality-and-hashing) and [Ordering](#ordering).
 - The prelude declares the types the compiler supplies, `Vec`, `String`, `Map`, `Shared`, `Weak`, `ptr` and `cstr`, with `@builtin struct`, so that each has a place in the source with what it is and the fields the compiler gives it: `len` of a `Vec`, a `String` and a `Map`, which cannot be assigned, and `value` of a `Shared` and a `ptr`. `pithy doc Vec` shows the declaration and then the package `vec`. The numbers, `bool`, `never` and fixed arrays are not declared. No program can declare a type with any of these names.
@@ -1002,6 +1013,8 @@ Inference flows from the context into an expression and never from later code:
 | `zero byte in C string` | A `String` that contains a zero byte, passed as a `cstr` |
 | `out of memory` | An allocation failed |
 | `assertion failed` | An `assert` whose condition is false, or an `assert_eq` whose values differ |
+| `` `unwrap` of `Option.None` `` | `unwrap` on a `None` |
+| `` `unwrap` of a `Result.Err` `` | `unwrap` on an `Err`, which is shown under the message |
 
 ## Not implemented yet
 

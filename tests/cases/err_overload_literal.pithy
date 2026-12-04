@@ -1,0 +1,8 @@
+// A literal first argument takes the type of a later argument only when
+// it can be one and a function takes it first.
+import "math"
+
+fn main() {
+  let n: i32 = 7
+  print(math.max(0.5, n)) // error: expected `f64`, found `i32`
+}

@@ -95,7 +95,12 @@ impl<'a> FnCx<'a> {
         init,
         else_block,
       } => self.let_else(pat, *mutable, init, else_block, s.span, out),
-      StmtKind::Assign { target, op, value } => self.assign(target, *op, value, s.span, out),
+      StmtKind::Assign {
+        target,
+        op,
+        op_span,
+        value,
+      } => self.assign(target, op.map(|op| (op, *op_span)), value, s.span, out),
       StmtKind::Expr(e) => {
         // `try f(x)` alone checks a call for failure and drops what
         // it gave back, such as the `()` of a `Result[(), E]`.
@@ -482,7 +487,7 @@ impl<'a> FnCx<'a> {
   pub(super) fn assign(
     &mut self,
     target: &Expr,
-    op: Option<BinOp>,
+    op: Option<(BinOp, Span)>,
     value: &Expr,
     span: Span,
     out: &mut Vec<ir::Stmt>,
@@ -534,7 +539,7 @@ impl<'a> FnCx<'a> {
       // global or a `Shared` without naming it. Otherwise the general form
       // below reads `s` first, as the order requires, at the cost of a
       // copy of the buffer.
-      Some(BinOp::Add)
+      Some((BinOp::Add, _))
         if pi.ty == Ty::Str && (!has_call(value) || self.cannot_change(&pi, value)) =>
       {
         let (v, vty) = self.expr(value, Some(&pi.ty), out);
@@ -543,7 +548,7 @@ impl<'a> FnCx<'a> {
           self.push(out, span, ir::StmtKind::Append(pi.place, v));
         }
       }
-      Some(op) => {
+      Some((op, op_span)) => {
         // A key is looked up once for both the read and the write.
         // If the value calls a function, the map may change before
         // the write, so the key is looked up again then.
@@ -565,7 +570,7 @@ impl<'a> FnCx<'a> {
           Some(name) if operator::calls_fn(&pi.ty) => {
             let symbol = format!("{}=", op.symbol());
             let (result, rty) = self.operator_fn_call(
-              &symbol,
+              (&symbol, op_span),
               name,
               current,
               &pi.ty,
@@ -587,7 +592,9 @@ impl<'a> FnCx<'a> {
           }
           _ => {
             let (v, vty) = self.expr(value, Some(&pi.ty), out);
-            self.bin_result(op, current, &pi.ty, v, &vty, span, out).0
+            self
+              .bin_result(op, current, &pi.ty, v, &vty, span, Some(op_span), out)
+              .0
           }
         };
         self.push(out, span, ir::StmtKind::Assign(place, result));

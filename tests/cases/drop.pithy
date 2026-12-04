@@ -47,11 +47,6 @@ fn drop(mut t: Tracked) {
 fn eq(a: Key, b: Key): bool { return a.id == b.id }
 fn hash(k: Key): u64 { return hash(k.id) }
 
-fn unwrap_or[T](o: Option[T], fallback: T): T {
-  let Option.Some(value) = o else { return fallback }
-  return value
-}
-
 fn open(fd: i64, name: String): Shared[File] {
   return shared(File { fd: fd, name: name })
 }

@@ -18,9 +18,20 @@ pub(super) fn is_untyped(e: &Expr) -> bool {
   match &e.kind {
     ExprKind::Int(_) | ExprKind::Char(_) | ExprKind::Float(_) => true,
     ExprKind::Unary(UnOp::Neg, inner) => is_untyped(inner),
-    ExprKind::Binary(op, l, r) => {
+    ExprKind::Binary(op, _, l, r) => {
       (op.is_arithmetic() || op.is_bitwise()) && is_untyped(l) && is_untyped(r)
     }
+    _ => false,
+  }
+}
+
+/// Whether an untyped expression holds a float literal, so that it can
+/// only be a float.
+pub(super) fn has_float(e: &Expr) -> bool {
+  match &e.kind {
+    ExprKind::Float(_) => true,
+    ExprKind::Unary(_, inner) => has_float(inner),
+    ExprKind::Binary(_, _, l, r) => has_float(l) || has_float(r),
     _ => false,
   }
 }
@@ -42,7 +53,7 @@ pub(super) fn has_call(e: &Expr) -> bool {
     | ExprKind::Try(base)
     | ExprKind::Cast(base, _) => has_call(base),
     ExprKind::ArrayRepeat(value, _) => has_call(value),
-    ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
+    ExprKind::Binary(_, _, a, b) => has_call(a) || has_call(b),
     ExprKind::Index(a, b, fallback) => {
       has_call(a) || has_call(b) || fallback.as_deref().is_some_and(has_call)
     }
@@ -125,7 +136,7 @@ pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
     | ExprKind::Try(base)
     | ExprKind::Cast(base, _) => expr_names(base, out),
     ExprKind::ArrayRepeat(value, _) => expr_names(value, out),
-    ExprKind::Binary(_, a, b) => {
+    ExprKind::Binary(_, _, a, b) => {
       expr_names(a, out);
       expr_names(b, out);
     }
@@ -478,7 +489,7 @@ impl<'a> FnCx<'a> {
       return bad();
     };
     let ty = value.ty();
-    if !value.holds_vec() || self.fn_name == CONST_FN {
+    if !value.holds_vec() || self.constant == Some(ConstUse::Compiled) {
       return (self.const_build(&value, span, out), ty);
     }
     let g = self.g;

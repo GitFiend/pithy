@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// The name of the function a constant expression is checked in.
-pub(super) const CONST_FN: &str = "const";
-
 /// The value of a constant: a number or a `bool`, which is an operand, or
 /// a `String`, a struct, an enum, a fixed array or a `Vec` built from them.
 /// Each use builds one without a `Vec` again from literals; one with a
@@ -158,7 +155,7 @@ pub(super) fn const_eval_value(
   }
   let errors = diags.len();
   let mut closures = Vec::new();
-  let mut cx = FnCx::new(g, diags, CONST_FN, 0, &mut closures, &[], &[], Ty::Unit);
+  let mut cx = FnCx::new(g, diags, "const", 0, &mut closures, &[], &[], Ty::Unit);
   cx.constant = Some(ConstUse::Compiled);
   let mut body = Vec::new();
   let (op, ty) = cx.expr(e, hint, &mut body);
@@ -252,7 +249,7 @@ pub(super) fn const_form(g: &Globals, e: &Expr, usage: ConstUse) -> Result<(), S
     ExprKind::Unary(_, a) | ExprKind::Cast(a, _) => const_form(g, a, usage),
     // A comparison can call the program's `eq` or `compare`, which only
     // the compiler's working out of a `const` keeps from running.
-    ExprKind::Binary(op, a, b) if usage == Compiled || op.is_arithmetic() || op.is_bitwise() => {
+    ExprKind::Binary(op, _, a, b) if usage == Compiled || op.is_arithmetic() || op.is_bitwise() => {
       all(g, [&**a, &**b], usage)
     }
     ExprKind::ArrayRepeat(a, n) => all(g, [&**a, &**n], usage),

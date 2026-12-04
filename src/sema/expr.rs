@@ -108,7 +108,12 @@ impl<'a> FnCx<'a> {
           ),
           Ty::Error => bad(),
           _ if operator::calls_fn(&ty) => {
-            self.operator_fn_call("-", "neg", op, &ty, None, hint, e.span, out)
+            // The `-` is the first character.
+            let op_span = Span {
+              start: e.span.start,
+              end: e.span.start + 1,
+            };
+            self.operator_fn_call(("-", op_span), "neg", op, &ty, None, hint, e.span, out)
           }
           _ => {
             let msg = format!("cannot negate a value of type `{}`", self.name(&ty));
@@ -134,7 +139,7 @@ impl<'a> FnCx<'a> {
           }
         }
       }
-      ExprKind::Binary(op @ (BinOp::And | BinOp::Or), lhs, rhs) => {
+      ExprKind::Binary(op @ (BinOp::And | BinOp::Or), _, lhs, rhs) => {
         // Short-circuit: the right side runs only when the left side does not decide.
         let (l, lty) = self.expr(lhs, Some(&Ty::Bool), out);
         self.expect(&lty, &Ty::Bool, lhs.span);
@@ -156,7 +161,7 @@ impl<'a> FnCx<'a> {
         self.push(out, e.span, kind);
         (Operand::Local(result), Ty::Bool)
       }
-      ExprKind::Binary(op, lhs, rhs) => {
+      ExprKind::Binary(op, op_span, lhs, rhs) => {
         let hint = if op.is_arithmetic() || op.is_bitwise() {
           hint
         } else {
@@ -169,13 +174,14 @@ impl<'a> FnCx<'a> {
         {
           let (l, lty) = self.expr(lhs, hint, out);
           if operator::calls_fn(&lty) {
-            return self.operator_fn_call(op.symbol(), name, l, &lty, Some(rhs), hint, e.span, out);
+            let symbol = (op.symbol(), *op_span);
+            return self.operator_fn_call(symbol, name, l, &lty, Some(rhs), hint, e.span, out);
           }
           let ((l, lty), (r, rty)) = self.pair_right(l, lty, lhs.span, rhs, hint, out);
-          return self.bin_result(*op, l, &lty, r, &rty, e.span, out);
+          return self.bin_result(*op, l, &lty, r, &rty, e.span, Some(*op_span), out);
         }
         let ((l, lty), (r, rty)) = self.pair(lhs, rhs, hint, out);
-        self.bin_result(*op, l, &lty, r, &rty, e.span, out)
+        self.bin_result(*op, l, &lty, r, &rty, e.span, Some(*op_span), out)
       }
       ExprKind::Cast(inner, ty) => {
         let to = self.resolve(ty);
@@ -320,6 +326,8 @@ impl<'a> FnCx<'a> {
                 ty,
               )
             }
+            // The type it was given is already reported.
+            _ if hint.is_some_and(Ty::has_error) => bad(),
             _ => {
               self.err(
                                 e.span,
@@ -339,7 +347,7 @@ impl<'a> FnCx<'a> {
         }
         if as_vec {
           // A constant's own `Vec` is worked out from its elements.
-          let static_data = self.fn_name != CONST_FN;
+          let static_data = self.constant != Some(ConstUse::Compiled);
           let rv = match vec_consts(self.g, &elem_ty, &ops, &out[start..], &self.f.locals)
             .filter(|_| static_data)
           {
@@ -567,6 +575,7 @@ impl<'a> FnCx<'a> {
     r: Operand,
     rty: &Ty,
     span: Span,
+    op_span: Option<Span>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     if *lty == Ty::Error || *rty == Ty::Error {
@@ -595,10 +604,10 @@ impl<'a> FnCx<'a> {
     }
     let compared_here = lty.is_numeric() || matches!(lty, Ty::Bool | Ty::Str);
     if matches!(op, BinOp::Eq | BinOp::Ne) && !compared_here {
-      return self.eq_call(op, l, r, lty, span, out);
+      return self.eq_call(op, l, r, lty, span, op_span, out);
     }
     if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) && !lty.is_numeric() {
-      return self.compare_call(op, l, r, lty, span, out);
+      return self.compare_call(op, l, r, lty, span, op_span, out);
     }
     let ok = match op {
       BinOp::Rem => matches!(lty, Ty::Int(_)),
@@ -718,9 +727,16 @@ impl<'a> FnCx<'a> {
       // Anything else is printed as its `str` gives it, found as `==`
       // finds `eq`.
       _ => {
-        if let Some(text) =
-          self.operator_call("`print`", "str", Ty::Str, vec![op], &ty, arg.span, out)
-        {
+        if let Some(text) = self.operator_call(
+          "`print`",
+          "str",
+          Ty::Str,
+          vec![op],
+          &ty,
+          arg.span,
+          None,
+          out,
+        ) {
           self.push(out, span, ir::StmtKind::Print(text, Ty::Str));
         }
       }
@@ -777,7 +793,7 @@ impl<'a> FnCx<'a> {
       }
     }
     let ((l, lty), (r, rty)) = self.pair(a, b, None, out);
-    let (equal, ty) = self.bin_result(BinOp::Eq, l.clone(), &lty, r.clone(), &rty, span, out);
+    let (equal, ty) = self.bin_result(BinOp::Eq, l.clone(), &lty, r.clone(), &rty, span, None, out);
     if ty == Ty::Error {
       return (Operand::Bool(false), Ty::Unit);
     }
@@ -795,6 +811,7 @@ impl<'a> FnCx<'a> {
           vec![l],
           &lty,
           span,
+          None,
           &mut fail,
         );
         let rt = self.operator_call(
@@ -804,6 +821,7 @@ impl<'a> FnCx<'a> {
           vec![r],
           &lty,
           span,
+          None,
           &mut fail,
         );
         lt.zip(rt).map(|(lt, rt)| (lt, rt, false))
@@ -840,6 +858,7 @@ impl<'a> FnCx<'a> {
 
   /// `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. For a type
   /// the compiler does not compare itself, this is the call.
+  #[allow(clippy::too_many_arguments)]
   pub(super) fn eq_call(
     &mut self,
     op: BinOp,
@@ -847,10 +866,12 @@ impl<'a> FnCx<'a> {
     r: Operand,
     ty: &Ty,
     span: Span,
+    op_span: Option<Span>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     let what = format!("`{}`", op.symbol());
-    let Some(equal) = self.operator_call(&what, "eq", Ty::Bool, vec![l, r], ty, span, out) else {
+    let Some(equal) = self.operator_call(&what, "eq", Ty::Bool, vec![l, r], ty, span, op_span, out)
+    else {
       return bad();
     };
     if op == BinOp::Ne {
@@ -862,6 +883,7 @@ impl<'a> FnCx<'a> {
 
   /// `a < b` means `compare(a, b) == Order.Less`, and `<=`, `>` and `>=`
   /// likewise, for a type that is not a number.
+  #[allow(clippy::too_many_arguments)]
   pub(super) fn compare_call(
     &mut self,
     op: BinOp,
@@ -869,13 +891,21 @@ impl<'a> FnCx<'a> {
     r: Operand,
     ty: &Ty,
     span: Span,
+    op_span: Option<Span>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     let order = Ty::Enum(self.g.order, Vec::new());
     let what = format!("`{}`", op.symbol());
-    let Some(result) =
-      self.operator_call(&what, "compare", order.clone(), vec![l, r], ty, span, out)
-    else {
+    let Some(result) = self.operator_call(
+      &what,
+      "compare",
+      order.clone(),
+      vec![l, r],
+      ty,
+      span,
+      op_span,
+      out,
+    ) else {
       return bad();
     };
     let Operand::Local(local) = result else {
@@ -905,7 +935,8 @@ impl<'a> FnCx<'a> {
   /// The call to the function `name` that an operator on `ty` means:
   /// `eq` for `==`, `compare` for `<` and `str` for `print`. Each of the
   /// arguments has the type `ty`. Reports why there is none, naming the
-  /// operator as `what`.
+  /// operator as `what`. A function of the program is noted for the editor
+  /// at `op_span`, where the operator is written, if it is.
   #[allow(clippy::too_many_arguments)]
   fn operator_call(
     &mut self,
@@ -915,6 +946,7 @@ impl<'a> FnCx<'a> {
     args: Vec<Operand>,
     ty: &Ty,
     span: Span,
+    op_span: Option<Span>,
     out: &mut Vec<ir::Stmt>,
   ) -> Option<Operand> {
     let g = self.g;
@@ -941,16 +973,16 @@ impl<'a> FnCx<'a> {
     };
     let rv = match find_fn(g, self.bounds, name, ty, Reach::Type) {
       Some(Found::Required(req)) => {
-        let self_arg = [ty.clone()];
-        let params = &req.sig.params;
-        let fits = params.len() == arity
-          && params
-            .iter()
-            .all(|p| !p.is_mut && p.ty.subst(&self_arg) == *ty)
-          && req.sig.ret == ret;
+        let sig = req.sig_for(ty);
+        let fits = sig.params.len() == arity
+          && sig.params.iter().all(|p| !p.is_mut && p.ty == *ty)
+          && sig.ret == ret;
         fits.then(|| required(args))
       }
       Some(Found::Func(fid)) => {
+        if let Some(at) = op_span {
+          g.note_func(at, fid);
+        }
         let sig = &g.sigs[fid];
         let type_args = instantiate(
           sig.type_params.len(),
@@ -1272,19 +1304,9 @@ impl<'a> FnCx<'a> {
     let Ty::Enum(_, args) = &ty else {
       unreachable!()
     };
-    // Reads the payload of a variant of the value, looking through a box.
     let payload = |this: &mut Self, variant: usize, out: &mut Vec<ir::Stmt>| {
-      let mut src = place.clone();
-      src.proj.push(Proj::Payload { variant, field: 0 });
-      let ty = match g.tt.enums[eid].variants[variant].payload[0].subst(args) {
-        Ty::Rc(inner) => {
-          src.proj.push(Proj::Deref);
-          (*inner).clone()
-        }
-        ty => ty,
-      };
-      let op = this.temp(out, ty.clone(), Rvalue::Read(src), span);
-      (op, ty)
+      let (rv, ty) = this.payload(&place, eid, args, variant);
+      (this.temp(out, ty.clone(), rv, span), ty)
     };
     let tag_ty = Ty::Int(IntTy::U32);
     let tag = self.temp(out, tag_ty.clone(), Rvalue::Tag(place.clone()), span);
@@ -1317,6 +1339,81 @@ impl<'a> FnCx<'a> {
     }
     self.push(out, span, ir::StmtKind::If(differs, leave, Vec::new()));
     payload(self, ok, out)
+  }
+
+  /// Reads the payload of a variant of the enum at `place`, looking
+  /// through its box.
+  fn payload(&self, place: &Place, eid: usize, args: &[Ty], variant: usize) -> (Rvalue, Ty) {
+    let mut src = place.clone();
+    src.proj.push(Proj::Payload { variant, field: 0 });
+    let ty = match self.g.tt.enums[eid].variants[variant].payload[0].subst(args) {
+      Ty::Rc(inner) => {
+        src.proj.push(Proj::Deref);
+        (*inner).clone()
+      }
+      ty => ty,
+    };
+    (Rvalue::Read(src), ty)
+  }
+
+  /// `o.unwrap()` on an `Option` or a `Result`: the value, read in place,
+  /// after a check that traps at the call, showing a `Result`'s error.
+  pub(super) fn unwrap(
+    &mut self,
+    op: Operand,
+    ty: Ty,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> Rvalue {
+    let g = self.g;
+    let mut pi = self
+      .temp_place(op, ty, span, out)
+      .expect("the argument has a type");
+    unbox(&mut pi);
+    let place = pi.place;
+    let Ty::Enum(eid, args) = &pi.ty else {
+      unreachable!("`unwrap` takes an `Option` or a `Result`")
+    };
+    let variant = |name: &str| {
+      let variants = &g.tt.enums[*eid].variants;
+      variants.iter().position(|v| v.name == name).unwrap()
+    };
+    let is_result = g.tt.enums[*eid].name == "Result";
+    let ok = variant(if is_result { "Ok" } else { "Some" });
+    let mut fail = Vec::new();
+    let (what, error) = if is_result {
+      let (rv, err_ty) = self.payload(&place, *eid, args, variant("Err"));
+      let err = self.temp(&mut fail, err_ty.clone(), rv, span);
+      let text = match &err_ty {
+        Ty::Str => Some(err),
+        _ if satisfies(g, self.bounds, &err_ty, g.str_trait, &mut Vec::new()).is_ok() => self
+          .operator_call(
+            "`unwrap`",
+            "str",
+            Ty::Str,
+            vec![err],
+            &err_ty,
+            span,
+            None,
+            &mut fail,
+          ),
+        _ => None,
+      };
+      ("`unwrap` of a `Result.Err`", text)
+    } else {
+      ("`unwrap` of `Option.None`", None)
+    };
+    self.push(&mut fail, span, ir::StmtKind::Trap { what, error });
+    let tag_ty = Ty::Int(IntTy::U32);
+    let tag = self.temp(out, tag_ty.clone(), Rvalue::Tag(place.clone()), span);
+    let differs = self.temp(
+      out,
+      Ty::Bool,
+      Rvalue::Bin(BinOp::Ne, tag, Operand::Int(ok as i128, IntTy::U32), tag_ty),
+      span,
+    );
+    self.push(out, span, ir::StmtKind::If(differs, fail, Vec::new()));
+    self.payload(&place, *eid, args, ok).0
   }
 
   pub(super) fn struct_literal(

@@ -12,13 +12,14 @@ pub(super) fn calls_fn(ty: &Ty) -> bool {
 
 impl<'a> FnCx<'a> {
   /// The call that `l op rhs` means, or `op l` when `rhs` is `None`, with
-  /// `l` already lowered. `name` is the function, `add` for `+`. The
+  /// `l` already lowered. The operator is `symbol`, written at `op_span`,
+  /// where the function it calls is noted for the editor. `name` is the function, `add` for `+`. The
   /// function's second parameter gives `rhs` its type, so `v * 2.0` passes
   /// an `f32` when `mul` takes one, and its return type is the result's.
   #[allow(clippy::too_many_arguments)]
   pub(super) fn operator_fn_call(
     &mut self,
-    symbol: &str,
+    (symbol, op_span): (&str, Span),
     name: &str,
     l: Operand,
     lty: &Ty,
@@ -42,6 +43,7 @@ impl<'a> FnCx<'a> {
     let (callee, sig) = match found {
       Some(Found::Func(fid)) => {
         g.check_fn_visible(span, name, fid);
+        g.note_func(op_span, fid);
         if g.unsafe_fns.contains(&fid) {
           let msg = format!(
             "{what} cannot call `{name}`, which is an `unsafe fn`: an operator writes no `unsafe`; call `{name}(...)` inside `unsafe` instead"
@@ -52,21 +54,7 @@ impl<'a> FnCx<'a> {
         (Some(fid), &g.sigs[fid])
       }
       Some(Found::Required(req)) => {
-        let self_arg = [lty.clone()];
-        required = Sig {
-          type_params: Vec::new(),
-          bounds: Vec::new(),
-          params: req
-            .sig
-            .params
-            .iter()
-            .map(|p| ParamSig {
-              ty: p.ty.subst(&self_arg),
-              is_mut: p.is_mut,
-            })
-            .collect(),
-          ret: req.sig.ret.subst(&self_arg),
-        };
+        required = req.sig_for(lty);
         (None, &required)
       }
       // The compiler writes only `eq`, `hash` and `compare`.

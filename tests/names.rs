@@ -51,13 +51,19 @@ fn analyse(src: &str) -> Analysis {
 /// what each refers to: the text at its declaration's line, its kind and
 /// its type.
 fn at(a: &Analysis, word: &str, n: usize) -> (String, NameKind, Option<String>) {
-  let offset = SRC
+  at_in(a, SRC, word, n)
+}
+
+/// `at` in the source `src`. A word that is not a name, such as `+`, is
+/// found wherever it is.
+fn at_in(a: &Analysis, src: &str, word: &str, n: usize) -> (String, NameKind, Option<String>) {
+  let offset = src
     .match_indices(word)
     .filter(|(i, _)| {
-      let before = SRC[..*i].chars().last();
-      let after = SRC[i + word.len()..].chars().next();
+      let before = src[..*i].chars().last();
+      let after = src[i + word.len()..].chars().next();
       let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-      !ident(before) && !ident(after)
+      !word.starts_with(|c: char| c.is_alphanumeric()) || (!ident(before) && !ident(after))
     })
     .nth(n)
     .unwrap_or_else(|| panic!("no {word} number {n}"))
@@ -169,4 +175,37 @@ fn no_names_when_a_file_does_not_parse() {
   let a = analyse("fn main( {");
   assert!(!a.diags.is_empty());
   assert!(a.names.is_empty());
+}
+
+#[test]
+fn operators_refer_to_the_functions_they_call() {
+  let src = "\
+struct V { x: i64 }
+
+fn add(a: V, b: V): V { return V { x: a.x + b.x } }
+fn neg(a: V): V { return V { x: -a.x } }
+fn eq(a: V, b: V): bool { return a.x == b.x }
+
+fn main() {
+  var v = V { x: 1 }
+  v = v + -v
+  v += v
+  print(v == v)
+}
+";
+  let a = analyse(src);
+  assert!(a.diags.is_empty(), "{:?}", a.diags);
+  let func = |line: &str| (s(line), NameKind::Func, None);
+  let add = "fn add(a: V, b: V): V { return V { x: a.x + b.x } }";
+  // The `+` of `i64`s calls nothing; the second `+` is of `V`s.
+  assert_eq!(at_in(&a, src, "+", 1), func(add));
+  assert_eq!(
+    at_in(&a, src, "-", 1),
+    func("fn neg(a: V): V { return V { x: -a.x } }")
+  );
+  assert_eq!(at_in(&a, src, "+=", 0), func(add));
+  assert_eq!(
+    at_in(&a, src, "==", 1),
+    func("fn eq(a: V, b: V): bool { return a.x == b.x }")
+  );
 }

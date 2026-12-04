@@ -81,24 +81,44 @@ struct Requirement {
 }
 
 impl Requirement {
+  /// The signature the requirement asks of `ty`: its own, with `ty` for
+  /// `Self`.
+  fn sig_for(&self, ty: &Ty) -> Sig {
+    let self_arg = [ty.clone()];
+    Sig {
+      type_params: Vec::new(),
+      bounds: Vec::new(),
+      params: self
+        .sig
+        .params
+        .iter()
+        .map(|p| ParamSig {
+          ty: p.ty.subst(&self_arg),
+          is_mut: p.is_mut,
+        })
+        .collect(),
+      ret: self.sig.ret.subst(&self_arg),
+    }
+  }
+
   /// The function a type needs in order to meet the requirement, as source.
   fn show(&self, tt: &TypeTable, ty: &Ty) -> String {
-    let self_arg = [ty.clone()];
+    let sig = self.sig_for(ty);
     let params: Vec<String> = self
       .param_names
       .iter()
-      .zip(&self.sig.params)
+      .zip(&sig.params)
       .map(|(name, p)| {
         format!(
           "{}{name}: {}",
           if p.is_mut { "mut " } else { "" },
-          tt.name(&p.ty.subst(&self_arg))
+          tt.name(&p.ty)
         )
       })
       .collect();
-    let ret = match &self.sig.ret {
+    let ret = match &sig.ret {
       Ty::Unit => String::new(),
-      ret => format!(": {}", tt.name(&ret.subst(&self_arg))),
+      ret => format!(": {}", tt.name(ret)),
     };
     format!("fn {}({}){ret}", self.name, params.join(", "))
   }
@@ -199,6 +219,9 @@ struct Globals<'a> {
   /// `pub` ones.
   fn_pkgs: HashMap<ir::FuncId, usize>,
   pub_fns: HashSet<ir::FuncId>,
+  /// The keys of the tests' names. Nothing calls a test, so its name is
+  /// not one of the package's: `@test fn delete` can test `delete`.
+  test_keys: HashSet<String>,
   /// For each function name, the packages other than the prelude that
   /// declare one. `x.f()` may reach the one in the package of `x`'s type.
   fn_name_pkgs: HashMap<String, Vec<usize>>,
@@ -250,6 +273,8 @@ struct Globals<'a> {
   /// The prelude's functions for pointers, which a call does in place, so
   /// that a trap in one reports the line of the call.
   ptr_builtins: HashSet<ir::FuncId>,
+  /// The prelude's `unwrap`s, which trap at the line of their call.
+  unwrap_fns: HashSet<ir::FuncId>,
   /// `bytes` and `utf8`, which hand a `String`'s buffer to a `Vec[u8]` and
   /// back. A call does them in place, so the buffer is shared and not
   /// copied, and a trap in `utf8` reports the line of the call.
@@ -349,6 +374,7 @@ impl Globals<'_> {
   /// caller's.
   fn unknown_type(&self, span: Span, name: &str, otherwise: Option<String>) -> String {
     let there = self.imported(&self.types, span, name);
+    let otherwise = otherwise.or_else(|| self.named_elsewhere(span, name));
     match (&there[..], otherwise) {
       ([], Some(why)) => format!("unknown type `{name}`; {why}"),
       ([], None) => format!("unknown type `{name}`"),
@@ -382,6 +408,32 @@ impl Globals<'_> {
     }
     Some(format!(
       "this file does not import package `{path}`; each file has its own imports, so write `import \"{path}\"` at the top of this one"
+    ))
+  }
+
+  /// The import to add when another file of the package imports `name` by
+  /// name and the file a span is in does not, since each file has imports
+  /// of its own. For hints.
+  fn named_elsewhere(&self, span: Span, name: &str) -> Option<String> {
+    let here = self.sm.file_index(span.start);
+    let pkg = self.pkgs.files[here].pkg;
+    let (i, named) = self
+      .pkgs
+      .files
+      .iter()
+      .enumerate()
+      .filter(|&(i, f)| i != here && f.pkg == pkg)
+      .find_map(|(i, f)| Some((i, f.named.get(name)?)))?;
+    let file = self.sm.names().nth(i)?;
+    let file = file.rsplit('/').next().unwrap_or(file);
+    let listed = if named.name.name == name {
+      name.to_string()
+    } else {
+      format!("{} as {name}", named.name.name)
+    };
+    let path = &self.pkgs.paths[named.pkg];
+    Some(format!(
+      "`{file}` imports it by name, but each file has its own imports: write `import \"{path}\" {{ {listed} }}` at the top of this one"
     ))
   }
 
@@ -599,6 +651,7 @@ fn check_with<'a>(
     pub_keys: HashSet::new(),
     fn_pkgs: HashMap::new(),
     pub_fns: HashSet::new(),
+    test_keys: HashSet::new(),
     fn_name_pkgs: HashMap::new(),
     private_uses: RefCell::new(Vec::new()),
     types: HashMap::new(),
@@ -625,6 +678,7 @@ fn check_with<'a>(
     never_fns: HashSet::new(),
     sized_ptr_fns: HashSet::new(),
     ptr_builtins: HashSet::new(),
+    unwrap_fns: HashSet::new(),
     byte_builtins: HashSet::new(),
     extern_fns: HashSet::new(),
     defs: Defs {
@@ -1090,10 +1144,15 @@ fn check_with<'a>(
     let first = params.first().map(|p| &p.ty);
     let head = first.and_then(Ty::head);
     let others = g.fns_named(f.name.span, name);
-    let clash = if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
+    let is_test = f.test.is_some();
+    let clash = if is_test {
+      (!g.test_keys.insert(g.decl_key(&f.name))).then(|| "; another test has this name".to_string())
+    } else if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
       Some(String::new())
-    } else if head.is_some() && others.iter().any(|(h, _)| *h == head) {
-      Some(format!(" for `{}`", head_name(&g.tt, head.unwrap())))
+    } else if let Some(h) = head
+      && others.iter().any(|(other, _)| *other == head)
+    {
+      Some(format!(" for `{}`", head_name(&g.tt, h)))
     } else if !others.is_empty()
       && first != Some(&Ty::Error)
       && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
@@ -1107,7 +1166,8 @@ fn check_with<'a>(
     };
     if let Some(detail) = clash {
       // The prelude's names are every package's.
-      let by_prelude = !f.in_prelude && others.iter().all(|(_, id)| !g.fn_pkgs.contains_key(id));
+      let by_prelude =
+        !f.in_prelude && !is_test && others.iter().all(|(_, id)| !g.fn_pkgs.contains_key(id));
       let by = if by_prelude { " by the prelude" } else { "" };
       diags.push(Diag::new(
         f.name.span,
@@ -1160,6 +1220,9 @@ fn check_with<'a>(
       if matches!(name.as_str(), "bytes" | "utf8") {
         g.byte_builtins.insert(g.sigs.len());
       }
+      if f.in_prelude && name == "unwrap" {
+        g.unwrap_fns.insert(g.sigs.len());
+      }
     }
     if f.is_unsafe {
       g.unsafe_fns.insert(g.sigs.len());
@@ -1171,9 +1234,13 @@ fn check_with<'a>(
       g.extern_fns.insert(g.sigs.len());
     }
     let pkg = g.pkg_at(f.name.span);
-    g.overloads.add(&key(pkg, name), head, g.sigs.len());
+    if !is_test {
+      g.overloads.add(&key(pkg, name), head, g.sigs.len());
+    }
     if pkg != PRELUDE_PKG {
       g.fn_pkgs.insert(g.sigs.len(), pkg);
+    }
+    if pkg != PRELUDE_PKG && !is_test {
       let pkgs = g.fn_name_pkgs.entry(name.clone()).or_default();
       if !pkgs.contains(&pkg) {
         pkgs.push(pkg);
