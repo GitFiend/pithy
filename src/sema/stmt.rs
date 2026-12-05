@@ -698,9 +698,10 @@ impl<'a> FnCx<'a> {
     (hit.map_or(Operand::Bool(true), Operand::Local), held)
   }
 
-  /// The place a `match` works on, found once. With `is_mut`, for `match
-  /// mut` or `if mut` (named by `what`), it must be an enum that can be
-  /// written; anything else is reported, and is matched as by `match`.
+  /// The place a `match`, `if let` or `let ... else` works on, found once.
+  /// With `is_mut`, for `match mut` or `if mut` (named by `what`), it must
+  /// be an enum that can be written; anything else is reported, and is
+  /// matched as by `match`.
   fn scrutinee(
     &mut self,
     scrutinee: &Expr,
@@ -755,7 +756,9 @@ impl<'a> FnCx<'a> {
   }
 
   /// Checks a value against the pattern of a `let ... else` or an
-  /// `if let`, adding the tests.
+  /// `if let`, adding the tests. A place is tested where it is, as by
+  /// `match`, and only the parts the pattern binds are copied; nothing runs
+  /// between the tests and the bindings that could change it.
   fn match_value(
     &mut self,
     pat: &Pattern,
@@ -763,8 +766,7 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> Matched {
-    let (op, ty) = self.expr(value, None, out);
-    let Some(mut pi) = self.temp_place(op, ty, value.span, out) else {
+    let Some((pi, place)) = self.scrutinee(value, false, "", out) else {
       return Matched {
         hit: None,
         pat: self.check_pattern(pat, &Ty::Error),
@@ -775,13 +777,12 @@ impl<'a> FnCx<'a> {
         ty: Ty::Error,
       };
     };
-    unbox(&mut pi);
     let pat = self.check_pattern(pat, &pi.ty);
-    let hit = self.pattern_test(&pat, &pi.place, &pi.ty, span, out);
+    let hit = self.pattern_test(&pat, &place, &pi.ty, span, out);
     Matched {
       hit,
       pat,
-      place: pi.place,
+      place,
       ty: pi.ty,
     }
   }

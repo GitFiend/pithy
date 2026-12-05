@@ -13,6 +13,17 @@ enum One {
 
 struct Res { name: String }
 
+struct Node {
+  value: i64
+  next: Option[Node]
+}
+
+var current: Option[Vec[i64]] = Option.None
+
+fn words(): Option[Vec[String]] {
+  return Option.Some(["a", "b"])
+}
+
 struct Player {
   hp: i64
   items: Vec[i64]
@@ -83,6 +94,41 @@ fn main() {
     c = Shape.Circle(1.0)
   }
   print(area(c))                          // expect: 3
+
+  // The value is tested where it is, and only the bound parts are copied,
+  // whatever it is held in.
+  if let Option.Some(w) = words() {
+    print(w.len)                          // expect: 2
+  }
+  var m = ["k": Option.Some([1, 2, 3])]
+  if let Option.Some(v) = m["k"] {
+    m["k"] = Option.None
+    print(v.len)                          // expect: 3
+  }
+  current = Option.Some([4])
+  if let Option.Some(v) = current {
+    current = Option.None
+    print(v[0])                           // expect: 4
+  }
+  var list = Node { value: 1, next: Option.Some(Node { value: 2, next: Option.None }) }
+  if let Option.Some(n) = list.next {
+    list.next = Option.None
+    print(n.value)                        // expect: 2
+  }
+  let held = shared(Option.Some([5, 6]))
+  if let Option.Some(v) = held.value {
+    held.value = Option.None
+    print(v.len)                          // expect: 2
+  }
+  var opts = [Option.Some([7]), Option.None]
+  if let Option.Some(v) = opts[0] {
+    opts.push(Option.Some([8]))
+    opts[0] = Option.None
+    print(v[0])                           // expect: 7
+  }
+  let Option.Some(last) = opts[2] else { return }
+  opts[2] = Option.None
+  print(last[0])                          // expect: 8
 
   // Through a `Shared`, the box is locked for the branch.
   let box = shared(Option.Some(1))
