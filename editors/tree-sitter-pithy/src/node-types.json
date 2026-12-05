@@ -1796,6 +1796,11 @@
     }
   },
   {
+    "type": "mutable_specifier",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "negative_literal",
     "named": true,
     "fields": {},
@@ -2679,8 +2684,8 @@
     "named": false
   },
   {
-    "type": "mutable_specifier",
-    "named": true
+    "type": "mut",
+    "named": false
   },
   {
     "type": "of",

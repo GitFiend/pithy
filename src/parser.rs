@@ -1053,11 +1053,11 @@ impl Parser {
 
   fn if_stmt(&mut self) -> PResult<StmtKind> {
     self.expect(Tok::If)?;
-    let binds = if matches!(self.peek(), Tok::Let | Tok::Var) {
-      let mutable = self.bump().tok == Tok::Var;
+    let binds = if matches!(self.peek(), Tok::Let | Tok::Mut) {
+      let is_mut = self.bump().tok == Tok::Mut;
       let pat = self.pattern()?;
       self.expect(Tok::Eq)?;
-      Some(Box::new(IfLet { pat, mutable }))
+      Some(Box::new(IfLet { pat, is_mut }))
     } else {
       None
     };

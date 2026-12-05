@@ -1,5 +1,6 @@
 // `if let Pattern = value` runs its branch when the value matches, with the
 // pattern's names bound there, as copies, as `let ... else` binds them.
+// `if mut` binds the values themselves, as `match mut` does.
 
 enum Shape {
   Circle(f64)
@@ -11,6 +12,17 @@ enum One {
 }
 
 struct Res { name: String }
+
+struct Player {
+  hp: i64
+  items: Vec[i64]
+}
+
+fn heal(mut p: Option[Player]) {
+  if mut Option.Some(q) = p {
+    q.hp += 1
+  }
+}
 
 fn drop(mut r: Res) {
   print("drop " + r.name)
@@ -48,11 +60,36 @@ fn main() {
   }
   print(o.is_none())                      // expect: true
 
-  // With `var`, the bindings can change.
-  if var Option.Some(n) = Option.Some(10) {
-    n += 1
-    print(n)                              // expect: 11
+  // With `mut`, the bindings are the values themselves, as in `match mut`.
+  var p = Option.Some(Player { hp: 3, items: [1] })
+  if mut Option.Some(q) = p {
+    q.hp -= 1
+    q.items.push(2)
   }
+  print(p.unwrap().hp)                    // expect: 2
+  print(p.unwrap().items.len)             // expect: 2
+  heal(mut p)
+  print(p.unwrap().hp)                    // expect: 3
+
+  // It chains, and a branch that binds nothing may change the value.
+  var c = Shape.Rect(2.0, 3.0)
+  if mut Shape.Circle(r) = c {
+    r *= 2.0
+  } else if mut Shape.Rect(w, _) = c {
+    w = 5.0
+  }
+  print(area(c))                          // expect: 15
+  if mut Shape.Rect(_, _) = c {
+    c = Shape.Circle(1.0)
+  }
+  print(area(c))                          // expect: 3
+
+  // Through a `Shared`, the box is locked for the branch.
+  let box = shared(Option.Some(1))
+  if mut Option.Some(n) = box.value {
+    n += 10
+  }
+  print(box.value.unwrap())               // expect: 11
 
   // As a value, with an `else`.
   let label = if let Option.Some(n) = "42".parse_int() { n.str() } else { "none" }

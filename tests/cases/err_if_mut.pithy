@@ -1,0 +1,28 @@
+// `if mut` has the rules of `match mut`, and `if let` bindings are copies.
+
+struct S {
+  o: Option[i64]
+  n: i64
+}
+
+fn read_only(s: S) {
+  if mut Option.Some(x) = s.o { x += 1 }      // error: `s` is an immutable parameter
+}
+
+fn main() {
+  let a = Option.Some(1)
+  if mut Option.Some(x) = a { x += 1 }        // error: `a` is declared with `let`
+  if mut Option.Some(x) = "1".parse_int() {   // error: cannot mutably borrow a temporary value
+    x += 1
+  }
+  var s = S { o: Option.Some(1), n: 0 }
+  if mut Option.Some(x) = s.o {
+    x += s.n
+    let copy = s.o                            // error: `s` cannot be used here: the enclosing `if mut` branch is changing it
+  }
+  if let Option.Some(x) = s.o {
+    x = 2                                     // error: `x` is a copy bound by an `if let` pattern; use `if mut` to change the value itself
+  }
+  var n = 3
+  if mut _ = n {}                             // error: `if mut` needs an enum value, found `i64`
+}

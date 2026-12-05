@@ -205,13 +205,13 @@ fn f() {
               (return_statement))))))))
 
 ================================================================================
-If let
+If let and if mut
 ================================================================================
 
 fn f() {
   if let Option.Some(v) = find() {
     use(v)
-  } else if var Shape.Rect(w, h) = s {
+  } else if mut Shape.Rect(w, h) = s {
     w += h
   }
 }

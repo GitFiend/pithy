@@ -126,8 +126,9 @@ impl<'a> FnCx<'a> {
       } => {
         let mut then_ir = Vec::new();
         self.f.scopes.push(HashMap::new());
-        let c = self.if_head(binds.as_deref(), cond, s.span, out, &mut then_ir);
+        let (c, held) = self.if_head(binds.as_deref(), cond, s.span, out, &mut then_ir);
         self.block(then, &mut then_ir);
+        self.release(held);
         self.f.scopes.pop();
         let mut else_ir = Vec::new();
         if let Some(els) = els {
@@ -656,8 +657,10 @@ impl<'a> FnCx<'a> {
 
   /// What an `if` branches on: its `bool`, or for `if let`, whether the
   /// value matches the pattern. The pattern's names are then declared in
-  /// the current scope, which the caller opens for the branch, as copies
-  /// made at the start of `then`, as `let ... else` makes them.
+  /// the current scope, which the caller opens for the branch, at the start
+  /// of `then`: as copies for `if let`, as `let ... else` makes them, and
+  /// as the values themselves for `if mut`, as `match mut` makes them. The
+  /// caller releases the borrow an `if mut` holds when the branch ends.
   fn if_head(
     &mut self,
     binds: Option<&IfLet>,
@@ -665,15 +668,90 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
     then: &mut Vec<ir::Stmt>,
-  ) -> Operand {
+  ) -> (Operand, Held) {
     let Some(binds) = binds else {
       let (c, ty) = self.expr(cond, Some(&Ty::Bool), out);
       self.expect(&ty, &Ty::Bool, cond.span);
-      return c;
+      return (c, Held::Nothing);
     };
-    let m = self.match_value(&binds.pat, cond, span, out);
-    self.pattern_bind(&m.pat, &m.place, &m.ty, binding_kind(binds.mutable), then);
-    m.hit.map_or(Operand::Bool(true), Operand::Local)
+    if !binds.is_mut {
+      let m = self.match_value(&binds.pat, cond, span, out);
+      self.pattern_bind(&m.pat, &m.place, &m.ty, VarKind::IfLetBinding, then);
+      return (
+        m.hit.map_or(Operand::Bool(true), Operand::Local),
+        Held::Nothing,
+      );
+    }
+    let Some((pi, place)) = self.scrutinee(cond, true, "if mut", out) else {
+      let pat = self.check_pattern(&binds.pat, &Ty::Error);
+      let none = Place {
+        local: 0,
+        proj: Vec::new(),
+      };
+      self.pattern_bind(&pat, &none, &Ty::Error, VarKind::MatchMut, then);
+      return (Operand::Bool(false), Held::Nothing);
+    };
+    let pat = self.check_pattern(&binds.pat, &pi.ty);
+    let hit = self.pattern_test(&pat, &place, &pi.ty, span, out);
+    self.pattern_bind(&pat, &place, &pi.ty, VarKind::MatchMut, then);
+    let held = self.hold(&pi, true, &pat, "`if mut` branch");
+    (hit.map_or(Operand::Bool(true), Operand::Local), held)
+  }
+
+  /// The place a `match` works on, found once. With `is_mut`, for `match
+  /// mut` or `if mut` (named by `what`), it must be an enum that can be
+  /// written; anything else is reported, and is matched as by `match`.
+  fn scrutinee(
+    &mut self,
+    scrutinee: &Expr,
+    is_mut: bool,
+    what: &str,
+    out: &mut Vec<ir::Stmt>,
+  ) -> Option<(PlaceInfo, Place)> {
+    let mut pi = self.lower_place(scrutinee, false, out)?;
+    unbox(&mut pi);
+    if is_mut && !matches!(pi.ty, Ty::Enum(..) | Ty::Error) {
+      let msg = format!(
+        "`{what}` needs an enum value, found `{}`",
+        self.name(&pi.ty)
+      );
+      self.err(scrutinee.span, msg);
+    }
+    let is_mut = is_mut && matches!(pi.ty, Ty::Enum(..));
+    if is_mut {
+      self.check_writable(&pi, scrutinee.span, "mutably borrow");
+    }
+    let place = self.steady(&pi, is_mut, scrutinee.span, out);
+    Some((pi, place))
+  }
+
+  /// The borrow of the scrutinee held by a branch whose pattern binds
+  /// names: `match mut` and `if mut` (`by` names which) lock it, so it
+  /// cannot be used in any other way, and `match` freezes it, so it cannot
+  /// change. A pattern that binds nothing holds nothing.
+  fn hold(&mut self, pi: &PlaceInfo, is_mut: bool, pat: &Pat, by: &'static str) -> Held {
+    if pi.var.is_none() || !pat.binds() {
+      return Held::Nothing;
+    }
+    if is_mut && matches!(pi.ty, Ty::Enum(..)) {
+      self.f.locked.push((pi.path.clone(), by));
+      Held::Locked
+    } else {
+      self.f.frozen.push((pi.path.clone(), "match"));
+      Held::Frozen
+    }
+  }
+
+  fn release(&mut self, held: Held) {
+    match held {
+      Held::Nothing => {}
+      Held::Locked => {
+        self.f.locked.pop();
+      }
+      Held::Frozen => {
+        self.f.frozen.pop();
+      }
+    }
   }
 
   /// Checks a value against the pattern of a `let ... else` or an
@@ -726,8 +804,9 @@ impl<'a> FnCx<'a> {
     };
     let mut then_ir = Vec::new();
     self.f.scopes.push(HashMap::new());
-    let c = self.if_head(binds, cond, span, out, &mut then_ir);
+    let (c, held) = self.if_head(binds, cond, span, out, &mut then_ir);
     self.value_block(then, &mut target, &mut then_ir);
+    self.release(held);
     self.f.scopes.pop();
     let mut else_ir = Vec::new();
     self.value_block(els, &mut target, &mut else_ir);
@@ -885,17 +964,9 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) {
-    let Some(mut pi) = self.lower_place(scrutinee, false, out) else {
+    let Some((pi, place)) = self.scrutinee(scrutinee, is_mut, "match mut", out) else {
       return;
     };
-    unbox(&mut pi);
-    if is_mut && !matches!(pi.ty, Ty::Enum(..) | Ty::Error) {
-      let msg = format!(
-        "`match mut` needs an enum value, found `{}`",
-        self.name(&pi.ty)
-      );
-      self.err(scrutinee.span, msg);
-    }
     let is_mut = is_mut && matches!(pi.ty, Ty::Enum(..));
     let pats: Vec<Pat> = arms
       .iter()
@@ -908,10 +979,6 @@ impl<'a> FnCx<'a> {
       .collect();
     self.check_coverage(&coverage, &pi.ty, false, span);
 
-    if is_mut {
-      self.check_writable(&pi, scrutinee.span, "mutably borrow");
-    }
-    let place = self.steady(&pi, is_mut, scrutinee.span, out);
     let kind = if is_mut {
       VarKind::MatchMut
     } else {
@@ -980,22 +1047,12 @@ impl<'a> FnCx<'a> {
       self.pattern_bind(pat, &place, &pi.ty, kind, &mut body);
       // Arm bindings borrow the scrutinee, so it may not change inside
       // an arm that has them.
-      let locks = is_mut && pi.var.is_some() && pat.binds();
-      let freezes = !is_mut && pi.var.is_some() && pat.binds();
-      if locks {
-        self.f.locked.push((pi.path.clone(), "`match mut` arm"));
-      } else if freezes {
-        self.f.frozen.push((pi.path.clone(), "match"));
-      }
+      let held = self.hold(&pi, is_mut, pat, "`match mut` arm");
       match value.as_deref_mut() {
         Some(target) => self.value_block(&arm.body, target, &mut body),
         None => self.block(&arm.body, &mut body),
       }
-      if locks {
-        self.f.locked.pop();
-      } else if freezes {
-        self.f.frozen.pop();
-      }
+      self.release(held);
       self.f.scopes.pop();
       tested.push((cond_ir, cond, body));
     }
@@ -1053,4 +1110,11 @@ struct Matched {
 /// How a `let` or `var` pattern binds its names: as copies.
 fn binding_kind(mutable: bool) -> VarKind {
   if mutable { VarKind::Var } else { VarKind::Let }
+}
+
+/// The borrow a branch holds on its scrutinee, released when it ends.
+enum Held {
+  Nothing,
+  Locked,
+  Frozen,
 }

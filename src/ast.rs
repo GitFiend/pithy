@@ -191,12 +191,12 @@ pub struct Block {
   pub span: Span,
 }
 
-/// The `let Pattern =` of `if let Pattern = value`; `var` makes the
-/// bindings mutable.
+/// The `let Pattern =` of `if let Pattern = value`, or with `is_mut`, the
+/// `mut Pattern =` of `if mut`, whose bindings are the values themselves.
 #[derive(Debug)]
 pub struct IfLet {
   pub pat: Pattern,
-  pub mutable: bool,
+  pub is_mut: bool,
 }
 
 #[derive(Debug)]
@@ -230,8 +230,8 @@ pub enum StmtKind {
     value: Expr,
   },
   Expr(Expr),
-  /// `if cond { ... }`, or with `binds`, `if let Pattern = cond { ... }`,
-  /// whose `cond` is the value matched rather than a `bool`.
+  /// `if cond { ... }`, or with `binds`, `if let Pattern = cond { ... }`
+  /// or `if mut`, whose `cond` is the value matched rather than a `bool`.
   If {
     binds: Option<Box<IfLet>>,
     cond: Expr,

@@ -475,7 +475,7 @@ module.exports = grammar({
 
     if_expression: $ => seq(
       'if',
-      optional(seq(choice('let', 'var'), field('pattern', $._pattern), '=')),
+      optional(seq(choice('let', 'mut'), field('pattern', $._pattern), '=')),
       field('condition', $._expression),
       field('consequence', $.block),
       optional(seq(repeat('\n'), field('alternative', $.else_clause))),

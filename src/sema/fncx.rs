@@ -260,6 +260,8 @@ pub(super) enum VarKind {
   Param,
   MutParam,
   MatchBinding,
+  /// Bound by an `if let` pattern: a copy, like a `match` binding.
+  IfLetBinding,
   LoopVar,
   /// The variable of a `for mut` loop: the element itself, not a copy.
   ForMut,
@@ -298,6 +300,11 @@ impl VarKind {
       VarKind::MatchBinding => {
         format!(
           "`{name}` is a copy bound by a `match` pattern; use `match mut` to change the value itself"
+        )
+      }
+      VarKind::IfLetBinding => {
+        format!(
+          "`{name}` is a copy bound by an `if let` pattern; use `if mut` to change the value itself"
         )
       }
       VarKind::Captured => format!(
@@ -577,7 +584,11 @@ impl<'a> FnCx<'a> {
     }
     if matches!(
       kind,
-      VarKind::Let | VarKind::Var | VarKind::MatchBinding | VarKind::LoopVar
+      VarKind::Let
+        | VarKind::Var
+        | VarKind::MatchBinding
+        | VarKind::IfLetBinding
+        | VarKind::LoopVar
     ) && let Some(found) = self.g.loose_drop(&ty)
     {
       let msg = self
