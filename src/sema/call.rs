@@ -616,6 +616,17 @@ impl<'a> FnCx<'a> {
             let want = match &param.ty {
               // A `try` may give the pointer itself, or a value to lend.
               Ty::Ptr(_) if is_extern && matches!(arg.kind, ExprKind::Try(_)) => Ty::Error,
+              // So may a call, and a generic one, such as `c.null()`,
+              // takes its type from the pointer.
+              Ty::Ptr(_)
+                if is_extern
+                  && matches!(
+                    arg.kind,
+                    ExprKind::Call { .. } | ExprKind::MethodCall { .. }
+                  ) =>
+              {
+                param.ty.clone()
+              }
               Ty::Ptr(elem) if is_extern => (**elem).clone(),
               Ty::CStr => Ty::Str,
               _ if concrete => param.ty.clone(),
