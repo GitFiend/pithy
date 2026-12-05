@@ -220,6 +220,12 @@ impl<'a> FnCx<'a> {
   ) -> (Operand, Ty) {
     let g = self.g;
     let name = callee.name.as_str();
+    // A loop's body, for this call if it is the loop's, but never for a
+    // call inside it.
+    let for_body = self
+      .for_call
+      .take_if(|(at, _)| *at == span)
+      .map(|(_, body)| body);
     // `pkg.f(x)` with `pkg` not imported here reads as a method call on a
     // value named `pkg`; say what it is instead.
     if let Some(Expr {
@@ -509,8 +515,27 @@ impl<'a> FnCx<'a> {
       target
     };
 
-    if all.len() != sig.params.len() {
+    // A loop over a function: its last parameter takes the body.
+    let body_param = match sig.params.last() {
+      Some(ParamSig {
+        ty: Ty::Fn(f),
+        is_mut: false,
+      }) if f.ret == Ty::Bool => Some(f.clone()),
+      _ => None,
+    };
+    let looped = for_body.is_some() && body_param.is_some() && all.len() + 1 == sig.params.len();
+    if looped && body_param.as_ref().is_some_and(|f| f.escaping) {
       let msg = format!(
+        "`{name}` could keep the loop's body, as its parameter for it is `escaping`; a body is lent only for the call"
+      );
+      self.err(span, msg);
+      return bad();
+    }
+    if looped && let Some(body) = &for_body {
+      all.push((Some(false), body));
+    }
+    if all.len() != sig.params.len() {
+      let mut msg = format!(
         "`{}` takes {} argument(s), but {} were given{}",
         callee.name,
         sig.params.len(),
@@ -521,6 +546,9 @@ impl<'a> FnCx<'a> {
           ""
         }
       );
+      if for_body.is_some() && all.len() + 1 == sig.params.len() {
+        msg += "; to loop with `for`, its last parameter takes the body, a function such as `fn(T): bool` that returns `false` to stop";
+      }
       self.err(span, msg);
       return bad();
     }
@@ -560,9 +588,12 @@ impl<'a> FnCx<'a> {
     let mut mut_paths: Vec<Path> = Vec::new();
     // The handles of the `Shared` boxes that `mut` arguments point into.
     let mut locks: Vec<(LocalId, Span)> = Vec::new();
+    // The collection of a loop over a function, which its body borrows,
+    // and whether mutably.
+    let mut held: Option<(Path, bool)> = None;
     for (i, ((marker, arg), param)) in all.iter().zip(&sig.params).enumerate() {
       let later_calls = all[i + 1..].iter().any(|(_, e)| has_call(e));
-      let lowered = match early.take_if(|e| e.index == i) {
+      let mut lowered = match early.take_if(|e| e.index == i) {
         Some(mut e) => {
           out.append(&mut e.code);
           self.temp_place(e.op, e.ty, arg.span, out)
@@ -570,6 +601,30 @@ impl<'a> FnCx<'a> {
         None if i == 0 => first.take(),
         None => None,
       };
+      if looped && i == 0 && i + 1 < all.len() {
+        if lowered.is_none() {
+          lowered = self.lower_place(arg, later_calls, out);
+          if lowered.is_none() {
+            inf.tainted = true;
+            continue;
+          }
+        }
+        held = (lowered.as_ref())
+          .filter(|pi| pi.var.is_some())
+          .map(|pi| (pi.path.clone(), param.is_mut));
+      }
+      if looped && i + 1 == all.len() {
+        let (ret, infer_ret) = self.ret();
+        self.next_body = Some(LoopBody {
+          ret,
+          infer_ret,
+          never: self.in_never(),
+          held: held.clone(),
+          state: None,
+          slot: None,
+          returns: false,
+        });
+      }
       if !param.is_mut {
         if *marker == Some(true) {
           let msg = format!(
@@ -712,9 +767,11 @@ impl<'a> FnCx<'a> {
       }
       ir_args.push(ir::Arg::Mut(pi.place));
     }
-    // A closure borrows what it captures for the length of the call.
+    // A closure borrows what it captures for the length of the call. A
+    // loop's body cannot use its collection, which says so.
+    let receiver = held.as_ref().map(|(path, _)| path.root);
     for (root, arg_span) in mut_args {
-      if captured.contains(&root) {
+      if captured.contains(&root) && Some(root) != receiver {
         let msg = format!(
           "this `mut` argument is borrowed by the closure passed in the same call, which uses `{}`",
           self.f.locals[root].name.as_deref().unwrap_or("it")
@@ -723,6 +780,19 @@ impl<'a> FnCx<'a> {
       }
     }
 
+    // The code after the call needs to know it was the loop's, even if
+    // the body could not be checked.
+    if looped && self.for_done.is_none() {
+      self.for_done = Some(LoopBody {
+        ret: Ty::Error,
+        infer_ret: false,
+        never: false,
+        held: None,
+        state: None,
+        slot: None,
+        returns: false,
+      });
+    }
     let Some(type_args) = self.type_args(inf, &sig.type_params, &callee.name, span) else {
       return bad();
     };

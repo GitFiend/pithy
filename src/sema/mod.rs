@@ -24,6 +24,7 @@ mod decls;
 mod expr;
 mod fncx;
 mod layout;
+mod loops;
 mod names;
 mod operator;
 use operator::OpAt;

@@ -124,6 +124,12 @@ const KEYWORDS: &[(&str, Tok)] = &[
   ("import", Tok::Import),
 ];
 
+/// The reserved words, for tools that keep their own list, such as the
+/// Sublime syntax in `editors/sublime`.
+pub fn keywords() -> impl Iterator<Item = &'static str> {
+  KEYWORDS.iter().map(|(k, _)| *k)
+}
+
 /// Longest first, so `==` wins over `=`.
 const PUNCT: &[(&str, Tok)] = &[
   ("<<=", Tok::ShlEq),

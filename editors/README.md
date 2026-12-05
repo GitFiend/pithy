@@ -4,6 +4,7 @@
 - `zed/`: a Zed extension that uses the grammar and starts the language server.
 - `nvim/`: a lazy.nvim spec for nvim-treesitter's main branch, which also starts the language server.
 - `claude/`: a Claude Code plugin that starts the language server.
+- `sublime/`: a Sublime syntax for highlighting, for Sublime Text and for tools built on syntect, such as `bat` and gitfiend.
 
 The language server is `pithy-lsp`, which each editor finds on the `PATH`. Install it from the repo's root, and again after changing the compiler or the server:
 
@@ -19,6 +20,7 @@ What needs redoing after a change:
 | --- | --- |
 | The compiler or the server: anything under `src/` or `lsp/` | `cargo install --path lsp`, and restart the server in each editor. No editor's extension or plugin needs rebuilding, since each finds `pithy-lsp` on the `PATH`. |
 | The grammar or its queries, in `tree-sitter-pithy/` | For Zed, commit, run `zed/configure.sh` and rebuild the extension. For Neovim, see below. |
+| The highlighting: `tree-sitter-pithy/queries/highlights.scm`, or a keyword in `src/lexer.rs` | Make the same change in `sublime/Pithy.sublime-syntax`; `cargo test --test sublime_syntax` checks its keywords against the lexer's. Then copy it to gitfiend's `crates/core/assets/syntaxes/`, which keeps its own copy. |
 | The Zed extension itself: `zed/src/lib.rs`, or what `configure.sh` writes into `extension.toml` | Run `zed/configure.sh` and rebuild the extension. |
 
 ## Zed
@@ -53,3 +55,9 @@ claude plugin install pithy@pithy --scope user
 ```
 
 This enables `pithy@pithy` in `~/.claude/settings.json` for every project. Claude Code reads the plugin from this directory rather than a copy, so a change to `.lsp.json` needs only `/reload-plugins` or a new session.
+
+## Sublime Text, bat and gitfiend
+
+`sublime/Pithy.sublime-syntax` is a regular-expression grammar that follows the Tree-sitter queries. It can match them closely because nothing in Pithy spans lines: comments are `//` only, and a string or character ends on its line. Where the queries go by the parse tree, it goes by what is around a name instead: a name before `(` is a call, a name before `:` in the parameters of a `fn` is a parameter, and each name in an `enum`'s braces is a variant.
+
+For Sublime Text, copy or link the file into your `Packages/User` folder. For `bat`, copy it into `$(bat --config-dir)/syntaxes` and run `bat cache --build`. gitfiend builds in its own copy, so it needs copying there after a change, as in the table above.

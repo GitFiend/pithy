@@ -1,0 +1,55 @@
+struct Bag { items: Vec[i64] }
+
+fn each(b: Bag, body: fn(i64): bool) {
+  for x of b.items {
+    if !body(x) { return }
+  }
+}
+
+fn each_mut(mut b: Bag, body: fn(mut i64): bool) {
+  for mut x of b.items {
+    if !body(mut x) { return }
+  }
+}
+
+fn visit(b: Bag, body: fn(i64)) {
+  for x of b.items { body(x) }
+}
+
+fn keep(b: Bag, body: escaping fn(i64): bool) {}
+
+fn pairs(b: Bag, body: fn(i64, i64): bool) {}
+
+fn stops(b: Bag): never {
+  for x of b.each() {
+    return                                // error: function `stops` returns `never`, so it cannot `return`
+  }
+  assert(false)
+}
+
+fn main() {
+  var b = Bag { items: [1, 2, 3] }
+  var n = 0
+  for x of b.each() {
+    b.items.push(x)                       // error: cannot mutably borrow this place: `b` is borrowed by the enclosing `for`
+    n += x
+  }
+  for mut x of b.each_mut() {
+    n += b.items.len                      // error: `b` cannot be used here: the enclosing `for mut` loop is changing it
+  }
+  for x of b.visit() {}                   // error: `visit` takes 2 argument(s), but 1 were given (counting the receiver); to loop with `for`
+  for x of b.keep() {}                    // error: `keep` could keep the loop's body
+  for x of b.pairs() {}                   // error: this loop has 1 variable(s), but its function gives 2
+  for mut x of b.each() {}                // error: the loop's function gives each element as a copy
+  for x of b.each_mut() {}                // error: the loop's function lends each element to be changed; write `mut x`
+  let f = fn() {
+    for x of b.each() { break }
+    break                                 // error: `break` outside of a loop
+  }
+  for x of b.each() {
+    let g = fn() { continue }             // error: `continue` outside of a loop
+  }
+  for x of b.each() {
+    return 1                              // error: this function has no return type, so it cannot return a value
+  }
+}

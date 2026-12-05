@@ -1,0 +1,313 @@
+%YAML 1.2
+---
+# Pithy for Sublime Text and for tools built on syntect, such as bat and
+# gitfiend. It follows tree-sitter-pithy/queries/highlights.scm as far as
+# regular expressions can: see ../README.md.
+name: Pithy
+file_extensions: [pithy]
+scope: source.pithy
+
+variables:
+  ident: '[A-Za-z_][A-Za-z0-9_]*'
+  # The compiler's keywords, `KEYWORDS` in src/lexer.rs. tests/sublime_syntax.rs
+  # checks that the two lists match.
+  reserved: 'fn|struct|enum|trait|let|var|const|mut|if|else|while|for|of|match|return|break|continue|true|false|as|extern|unsafe|try|pub|import'
+  primitive: 'i8|i16|i32|i64|u8|u16|u32|u64|usize|f32|f64|bool|Self'
+  escape: '\\(?:[ntr0\\"'']|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\})'
+
+contexts:
+  prototype:
+    - include: comments
+
+  main:
+    - include: declarations
+    - include: keywords
+    - include: literals
+    - include: attributes
+    - include: names
+    - include: operators
+    - include: punctuation
+
+  comments:
+    - match: '(//).*$\n?'
+      scope: comment.line.double-slash.pithy
+      captures:
+        1: punctuation.definition.comment.pithy
+
+  # ---- declarations ----
+
+  declarations:
+    - match: '\b(fn)\s+({{ident}})'
+      captures:
+        1: storage.type.function.pithy
+        2: entity.name.function.pithy
+      push: function-signature
+    # A closure, `fn(n: i64): i64 { ... }`, or a function type, `fn(i64)`.
+    - match: '\b(fn)\s*(?=\()'
+      captures:
+        1: storage.type.function.pithy
+      push: function-signature
+    - match: '\b(escaping)\s+(?=fn\b)'
+      captures:
+        1: storage.modifier.pithy
+    - match: '\b(struct)\s+({{ident}})'
+      captures:
+        1: storage.type.struct.pithy
+        2: entity.name.type.struct.pithy
+    - match: '\b(enum)\s+({{ident}})'
+      captures:
+        1: storage.type.enum.pithy
+        2: entity.name.type.enum.pithy
+      push: enum-head
+    - match: '\b(trait)\s+({{ident}})'
+      captures:
+        1: storage.type.trait.pithy
+        2: entity.name.type.trait.pithy
+    - match: '\b(extern)\s+(type)\s+({{ident}})'
+      captures:
+        1: storage.modifier.pithy
+        2: storage.type.pithy
+        3: entity.name.type.pithy
+    - match: '^\s*(link)\b(?=\s*")'
+      captures:
+        1: keyword.control.import.pithy
+
+  # After `fn` and its name: type parameters, then the parameters.
+  function-signature:
+    - match: '\['
+      scope: punctuation.section.brackets.begin.pithy
+      push: type-parameters
+    - match: '\('
+      scope: punctuation.section.parens.begin.pithy
+      set: parameters
+    - match: '(?=\S)'
+      pop: true
+
+  type-parameters:
+    - match: '\]'
+      scope: punctuation.section.brackets.end.pithy
+      pop: true
+    - include: main
+
+  parameters:
+    - match: '\)'
+      scope: punctuation.section.parens.end.pithy
+      pop: true
+    - match: '\('
+      scope: punctuation.section.parens.begin.pithy
+      push: parens
+    - match: '\b(mut)\s+({{ident}})\s*(?=:)'
+      captures:
+        1: storage.modifier.pithy
+        2: variable.parameter.pithy
+    - match: '\b(?!(?:{{reserved}})\b)({{ident}})\s*(?=:)'
+      captures:
+        1: variable.parameter.pithy
+    - include: main
+
+  parens:
+    - match: '\)'
+      scope: punctuation.section.parens.end.pithy
+      pop: true
+    - match: '\('
+      scope: punctuation.section.parens.begin.pithy
+      push: parens
+    - include: main
+
+  enum-head:
+    - match: '\['
+      scope: punctuation.section.brackets.begin.pithy
+      push: type-parameters
+    - match: '\{'
+      scope: punctuation.section.braces.begin.pithy
+      set: enum-body
+    - match: '(?=\S)'
+      pop: true
+
+  # Each name here is a variant; a variant's types are in parentheses.
+  enum-body:
+    - match: '\}'
+      scope: punctuation.section.braces.end.pithy
+      pop: true
+    - match: '\('
+      scope: punctuation.section.parens.begin.pithy
+      push: parens
+    - match: '\b{{ident}}\b'
+      scope: constant.other.enum.pithy
+    - match: ','
+      scope: punctuation.separator.pithy
+
+  # ---- keywords ----
+
+  keywords:
+    - match: '\b(?:if|else|match)\b'
+      scope: keyword.control.conditional.pithy
+    - match: '\b(?:for|of|while|break|continue)\b'
+      scope: keyword.control.loop.pithy
+    - match: '\breturn\b'
+      scope: keyword.control.flow.return.pithy
+    - match: '\btry\b'
+      scope: keyword.control.exception.pithy
+    - match: '\bimport\b'
+      scope: keyword.control.import.pithy
+    - match: '\b(?:let|var|const)\b'
+      scope: storage.type.pithy
+    - match: '\b(?:fn|struct|enum|trait)\b'
+      scope: storage.type.pithy
+    - match: '\b(?:pub|mut|unsafe|extern)\b'
+      scope: storage.modifier.pithy
+    - match: '\bas\b'
+      scope: keyword.operator.word.pithy
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.boolean.pithy
+    # Any keyword not given a scope above.
+    - match: '\b(?:{{reserved}})\b'
+      scope: keyword.other.pithy
+
+  # ---- literals ----
+
+  literals:
+    - match: '\b[0-9][0-9_]*\.[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?\b'
+      scope: constant.numeric.float.pithy
+    - match: '\b[0-9][0-9_]*[eE][+-]?[0-9]+\b'
+      scope: constant.numeric.float.pithy
+    - match: '\b0[xX][0-9a-fA-F_]+\b'
+      scope: constant.numeric.integer.hexadecimal.pithy
+    - match: '\b0[bB][01_]+\b'
+      scope: constant.numeric.integer.binary.pithy
+    - match: '\b[0-9][0-9_]*\b'
+      scope: constant.numeric.integer.decimal.pithy
+    - match: '"'
+      scope: punctuation.definition.string.begin.pithy
+      push: string
+    - match: '('')({{escape}})('')'
+      scope: string.quoted.single.pithy
+      captures:
+        1: punctuation.definition.string.begin.pithy
+        2: constant.character.escape.pithy
+        3: punctuation.definition.string.end.pithy
+    - match: '('')[^''\\\n]('')'
+      scope: string.quoted.single.pithy
+      captures:
+        1: punctuation.definition.string.begin.pithy
+        2: punctuation.definition.string.end.pithy
+
+  # A string ends on its line.
+  string:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.double.pithy
+    - match: '"'
+      scope: punctuation.definition.string.end.pithy
+      pop: true
+    - match: '{{escape}}'
+      scope: constant.character.escape.pithy
+    - match: '\\.'
+      scope: invalid.illegal.escape.pithy
+    - match: '$\n?'
+      pop: true
+
+  # ---- attributes and layout ----
+
+  attributes:
+    # `@size_of(T)`, `@align_of(T)`, `@offset_of(T, a.b)`.
+    - match: '(@)(size_of|align_of|offset_of)\b'
+      captures:
+        1: punctuation.definition.function.pithy
+        2: support.function.builtin.pithy
+    - match: '(@)({{ident}})'
+      captures:
+        1: punctuation.definition.annotation.pithy
+        2: variable.annotation.pithy
+
+  # ---- names ----
+
+  # When two rules match at the same place the first wins, so the order here
+  # matters: a variant or constant before a type, a type before a call.
+  names:
+    - match: '\b_\b'
+      scope: variable.language.pithy
+    - match: '\b(?:{{primitive}})\b'
+      scope: storage.type.primitive.pithy
+    - match: '\bptr(?=\[)'
+      scope: storage.type.primitive.pithy
+    - match: '(?:(?<=:)|(?<=: ))never\b'
+      scope: storage.type.primitive.pithy
+    # `Enum.Variant`
+    - match: '\b([A-Z][A-Za-z0-9_]*)(\.)([A-Za-z_][A-Za-z0-9_]*)\b'
+      captures:
+        1: entity.name.type.pithy
+        2: punctuation.accessor.pithy
+        3: constant.other.enum.pithy
+    # By convention an all-caps name is a constant and a capitalised name is a
+    # type.
+    - match: '\b[A-Z][A-Z0-9_]+\b'
+      scope: constant.other.pithy
+    - match: '\b[A-Z][A-Za-z0-9_]*\b'
+      scope: entity.name.type.pithy
+    - match: '(\.)([A-Z][A-Z0-9_]*)\b(?![a-z])'
+      captures:
+        1: punctuation.accessor.pithy
+        2: constant.other.pithy
+    - match: '(\.)({{ident}})(?=\s*\()'
+      captures:
+        1: punctuation.accessor.pithy
+        2: variable.function.pithy
+    - match: '(\.)({{ident}})'
+      captures:
+        1: punctuation.accessor.pithy
+        2: variable.other.member.pithy
+    - match: '\b{{ident}}(?=\s*\()'
+      scope: variable.function.pithy
+
+  # ---- operators and punctuation ----
+
+  # As with names, a longer operator comes before any it starts with.
+  operators:
+    - match: '<<=|>>=|\+%=|-%=|\*%='
+      scope: keyword.operator.assignment.augmented.pithy
+    - match: '==|!=|<=|>='
+      scope: keyword.operator.comparison.pithy
+    - match: '[-+*/%&|^]='
+      scope: keyword.operator.assignment.augmented.pithy
+    - match: '=>'
+      scope: keyword.operator.arrow.pithy
+    - match: '&&|\|\|'
+      scope: keyword.operator.logical.pithy
+    - match: '<<|>>'
+      scope: keyword.operator.bitwise.pithy
+    - match: '[-+*]%'
+      scope: keyword.operator.arithmetic.pithy
+    - match: '\.\.'
+      scope: keyword.operator.range.pithy
+    - match: '='
+      scope: keyword.operator.assignment.pithy
+    - match: '!'
+      scope: keyword.operator.logical.pithy
+    - match: '[<>]'
+      scope: keyword.operator.comparison.pithy
+    - match: '[-+*/%]'
+      scope: keyword.operator.arithmetic.pithy
+    - match: '[&|^]'
+      scope: keyword.operator.bitwise.pithy
+
+  punctuation:
+    - match: '\('
+      scope: punctuation.section.parens.begin.pithy
+    - match: '\)'
+      scope: punctuation.section.parens.end.pithy
+    - match: '\['
+      scope: punctuation.section.brackets.begin.pithy
+    - match: '\]'
+      scope: punctuation.section.brackets.end.pithy
+    - match: '\{'
+      scope: punctuation.section.braces.begin.pithy
+    - match: '\}'
+      scope: punctuation.section.braces.end.pithy
+    - match: ','
+      scope: punctuation.separator.pithy
+    - match: ':'
+      scope: punctuation.separator.type.pithy
+    - match: ';'
+      scope: punctuation.terminator.pithy
+    - match: '\.'
+      scope: punctuation.accessor.pithy

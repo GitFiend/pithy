@@ -1189,8 +1189,9 @@ impl<'a> FnCx<'a> {
     let (option, result) = (enum_named("Option"), enum_named("Result"));
     // The operand has the type the function returns, but holding the value
     // wanted here, which is unknown without a hint.
-    let want = match &self.f.ret {
-      Ty::Enum(id, rargs) if !self.f.infer_ret && (*id == option || *id == result) => {
+    let (ret, infer_ret) = self.ret();
+    let want = match &ret {
+      Ty::Enum(id, rargs) if !infer_ret && (*id == option || *id == result) => {
         let mut wargs = rargs.clone();
         wargs[0] = hint.cloned().unwrap_or(Ty::Error);
         Some(Ty::Enum(*id, wargs))
@@ -1236,10 +1237,9 @@ impl<'a> FnCx<'a> {
     };
     // What the function returns on failure: the same kind of enum, and
     // for a `Result`, the same error type.
-    let ret = self.f.ret.clone();
     let mut convert = None;
     let fits = match &ret {
-      _ if self.f.infer_ret => {
+      _ if infer_ret => {
         self.err(
                     span,
                     "`try` returns from this closure, so write its return type: `fn(...): Result[T, E] { ... }`",
@@ -1340,7 +1340,7 @@ impl<'a> FnCx<'a> {
         Vec::new()
       };
       let value = self.temp(&mut leave, ret.clone(), Rvalue::Variant(fail, ops), span);
-      self.push(&mut leave, span, ir::StmtKind::Return(Some(value)));
+      self.leave(Some(value), span, &mut leave);
     }
     self.push(out, span, ir::StmtKind::If(differs, leave, Vec::new()));
     payload(self, ok, out)
@@ -1348,7 +1348,13 @@ impl<'a> FnCx<'a> {
 
   /// Reads the payload of a variant of the enum at `place`, looking
   /// through its box.
-  fn payload(&self, place: &Place, eid: usize, args: &[Ty], variant: usize) -> (Rvalue, Ty) {
+  pub(super) fn payload(
+    &self,
+    place: &Place,
+    eid: usize,
+    args: &[Ty],
+    variant: usize,
+  ) -> (Rvalue, Ty) {
     let mut src = place.clone();
     src.proj.push(Proj::Payload { variant, field: 0 });
     let ty = match self.g.tt.enums[eid].variants[variant].payload[0].subst(args) {

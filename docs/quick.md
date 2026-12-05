@@ -292,6 +292,23 @@ fn set_handler(mut b: Button, f: escaping fn(i64): String) {
   b.on_click = f // only an `escaping` parameter can be stored
 }
 
+struct Bag { items: Vec[i64] }
+
+// `for x of bag.big()` calls `big(bag, body)` with the loop's body, which
+// returns `false` once the loop stops, at a `break` or a `return`.
+fn big(b: Bag, body: fn(i64): bool) {
+  for x of b.items {
+    if x > 4 && !body(x) { return }
+  }
+}
+
+fn first_big(b: Bag): i64 {
+  for x of b.big() {
+    return x // returns from `first_big`, as in any loop
+  }
+  return -1
+}
+
 fn counter(): fn(): i64 {
   let n = shared(0)
   return fn() {
@@ -307,6 +324,7 @@ fn demo_generics() {
     return x > 4
   })
   print(big + seen)
+  print(first_big(Bag { items: [1, 5, 9] }))
   print(total([Shape.Empty, Shape.Circle(Point { x: 0.0, y: 0.0 }, 1.0)]))
   print(Point { x: 1.0, y: 2.0 }) // uses `str`
   // `<` uses `compare`
@@ -325,6 +343,7 @@ fn demo_generics() {
 ```
 
 - A closure passed to a plain `fn(...)` parameter is lent for the call, and can change the variables around it. One that is stored or returned, through a field, a variable, a return type or an `escaping` parameter, copies what it captures and cannot change it. For state that it can change, capture a `Shared`, as `counter` does.
+- `for x of c.f(a)`, where `f` takes one more argument, a function that returns `bool`, calls `f(c, a, body)` with the loop's body, so a type of your own can be looped over. `break`, `continue` and `return` in the body work as in any loop. `for id, m of c.each_id()` takes a `fn(Id, M): bool`, and `for mut m of c.each_mut()` a `fn(mut M): bool`.
 - A function's name is a value: `v.sort_by(rank)`, `let f = double`. A generic one, or a name several functions share, such as `str`, needs its type from the context: `let f: fn(i64): String = str`.
 - A struct or enum gets `==` and `hash` written by the compiler, and `<` only from a `compare` of its own. `eq`, `hash`, `compare`, `str` and `drop` for a type go in the type's package.
 

@@ -319,6 +319,38 @@ impl VarKind {
   }
 }
 
+/// The body of a loop over a function, `for x of c.f(a) { ... }`, which is
+/// checked as a closure of type `fn(T): bool` that `f` calls for each
+/// element. `continue` and its end return `true`, and `break` returns
+/// `false`. A `return` keeps its value and returns `false`, and the code
+/// after the call returns it from the function the loop is in.
+#[derive(Clone)]
+pub(super) struct LoopBody {
+  /// What the function the loop is written in returns, which a `return`
+  /// in the body gives, as far as it is known; with `infer_ret`, the first
+  /// `return` decides it. Through loops inside loops, it is the outermost.
+  pub(super) ret: Ty,
+  pub(super) infer_ret: bool,
+  /// That function returns `never`, so the body cannot `return`.
+  pub(super) never: bool,
+  /// The receiver, which the body cannot change while the function goes
+  /// through it, or with `true`, cannot use, as it lends its elements.
+  pub(super) held: Option<(Path, bool)>,
+  /// Where the loop ended, `STOPPED` or `RETURNED`, or `RUNNING`: a local
+  /// of the function around the closure, and the one that stands for it
+  /// in the closure. Made by the first `break` or `return`.
+  pub(super) state: Option<(LocalId, LocalId)>,
+  /// The value of a `return`, as an `Option`, likewise.
+  pub(super) slot: Option<(LocalId, LocalId)>,
+  /// The body has a `return`.
+  pub(super) returns: bool,
+}
+
+/// The values of `LoopBody::state`, a `u8`.
+pub(super) const RUNNING: i128 = 0;
+pub(super) const STOPPED: i128 = 1;
+pub(super) const RETURNED: i128 = 2;
+
 /// What is known about one function while it is checked: a declared
 /// function, or a closure, whose body is checked as a function of its own.
 pub(super) struct FnState {
@@ -349,6 +381,8 @@ pub(super) struct FnState {
   pub(super) boxed: bool,
   /// Whether the function returns `never`. A closure inside it may return.
   pub(super) never: bool,
+  /// In the closure that is a loop's body: what the loop needs.
+  pub(super) loop_body: Option<LoopBody>,
   /// The variables whose number type came from the literal they were
   /// declared with, as `var status = 1` is an `i64`, by name, with the
   /// word that declared them. For hints.
@@ -371,6 +405,7 @@ impl FnState {
       infer_ret: false,
       boxed: false,
       never: false,
+      loop_body: None,
       from_literal: HashMap::new(),
     }
   }
@@ -415,6 +450,15 @@ pub(super) struct FnCx<'a> {
   /// Set while a constant or a global's first value is checked, which
   /// runs none of the program's functions.
   pub(super) constant: Option<ConstUse>,
+  /// Set while the call of a loop over a function is checked: where the
+  /// call is, and the body as a closure, which the call takes as its last
+  /// argument if its function has a parameter for it.
+  pub(super) for_call: Option<(Span, Expr)>,
+  /// Set by that call for the closure it is checking as a loop body.
+  pub(super) next_body: Option<LoopBody>,
+  /// Set once the body has been checked: what the code after the call
+  /// needs.
+  pub(super) for_done: Option<LoopBody>,
 }
 
 pub(super) fn bad() -> (Operand, Ty) {
@@ -448,6 +492,9 @@ impl<'a> FnCx<'a> {
       value_tails: Vec::new(),
       leaving: HashSet::new(),
       constant: None,
+      for_call: None,
+      next_body: None,
+      for_done: None,
     }
   }
 

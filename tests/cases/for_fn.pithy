@@ -1,0 +1,209 @@
+// Loops over a program's own types: `for x of c.f(a)` calls `f(c, a, body)`,
+// with the loop's body as a closure that returns `false` to stop.
+struct Slots[T] { slots: Vec[Option[T]] }
+
+fn slots[T](values: Vec[T]): Slots[T] {
+  var s: Slots[T] = Slots { slots: [] }
+  for v of values {
+    s.slots.push(Option.Some(v))
+    s.slots.push(Option.None)
+  }
+  return s
+}
+
+fn each[T](s: Slots[T], body: fn(T): bool) {
+  for slot of s.slots {
+    if let Option.Some(v) = slot {
+      if !body(v) { return }
+    }
+  }
+}
+
+fn each_mut[T](mut s: Slots[T], body: fn(mut T): bool) {
+  for mut slot of s.slots {
+    if mut Option.Some(v) = slot {
+      if !body(mut v) { return }
+    }
+  }
+}
+
+fn each_id[T](s: Slots[T], body: fn(i64, T): bool) {
+  for i of 0..s.slots.len {
+    if let Option.Some(v) = s.slots[i] {
+      if !body(i, v) { return }
+    }
+  }
+}
+
+// The values between two bounds: a function can take arguments besides
+// the collection.
+fn within(s: Slots[i64], lo: i64, hi: i64, body: fn(i64): bool) {
+  for v of s.each() {
+    if v >= lo && v <= hi && !body(v) { return }
+  }
+}
+
+// A tree goes through itself with recursion, and stops when the body does.
+struct Tree { value: i64, kids: Vec[Tree] }
+
+fn walk(t: Tree, body: fn(i64): bool): bool {
+  if !body(t.value) { return false }
+  for k of t.kids {
+    if !walk(k, body) { return false }
+  }
+  return true
+}
+
+fn each(t: Tree, body: fn(i64): bool) {
+  let _ = walk(t, body)
+}
+
+fn find(s: Slots[String], prefix: String): Option[String] {
+  for name of s.each() {
+    if name.starts_with(prefix) { return Option.Some(name) }
+  }
+  return Option.None
+}
+
+fn first_pair(s: Slots[i64], total: i64): String {
+  for a of s.each() {
+    for b of s.each() {
+      if a + b == total { return a.str() + "+" + b.str() }
+    }
+  }
+  return "none"
+}
+
+fn parse_all(s: Slots[String]): Result[i64, String] {
+  var sum = 0
+  for text of s.each() {
+    let Option.Some(n) = text.parse_int() else {
+      return Result.Err("not a number: " + text)
+    }
+    sum += n
+  }
+  return Result.Ok(sum)
+}
+
+fn checked(n: i64): Option[i64] {
+  if n < 0 { return Option.None }
+  return Option.Some(n)
+}
+
+fn total(s: Slots[i64]): Option[i64] {
+  var sum = 0
+  for v of s.each() {
+    sum += try checked(v)
+  }
+  return Option.Some(sum)
+}
+
+// In a generic function, the value returned is of the type parameter.
+fn first_where[T](s: Slots[T], keep: fn(T): bool): Option[T] {
+  for v of s.each() {
+    if keep(v) { return Option.Some(v) }
+  }
+  return Option.None
+}
+
+fn say_until(s: Slots[String], stop: String) {
+  for w of s.each() {
+    if w == stop { return }
+    print(w)
+  }
+  print("all said")
+}
+
+fn main() {
+  var s = slots([3, 1, 4, 1, 5, 9, 2, 6])
+
+  var sum = 0
+  for v of s.each() {
+    if v == 1 { continue }
+    if v == 9 { break }
+    sum += v
+  }
+  print(sum) // expect: 12
+
+  for mut v of s.each_mut() { v *= 10 }
+  var shown: Vec[String] = []
+  for id, v of s.each_id() { shown.push(id.str() + ":" + v.str()) }
+  print(shown.join(" ")) // expect: 0:30 2:10 4:40 6:10 8:50 10:90 12:20 14:60
+
+  var some: Vec[i64] = []
+  for _, v of s.each_id() {
+    if v > 40 { some.push(v) }
+  }
+  print(some) // expect: [50, 90, 60]
+
+  var mid: Vec[i64] = []
+  for v of s.within(20, 50) { mid.push(v) }
+  print(mid) // expect: [30, 40, 50, 20]
+
+  // A loop inside the body stops on its own.
+  var pairs = 0
+  for a of s.each() {
+    for i of 0..10 {
+      if i == 2 { break }
+      pairs += 1
+    }
+    if a == 40 { break }
+  }
+  print(pairs) // expect: 6
+
+  let t = Tree { value: 1, kids: [Tree { value: 2, kids: [Tree { value: 3, kids: [] }] }, Tree { value: 4, kids: [] }] }
+  var seen: Vec[i64] = []
+  for v of t.each() {
+    seen.push(v)
+    if v == 3 { break }
+  }
+  print(seen) // expect: [1, 2, 3]
+
+  let names = slots(["ada", "grace", "barbara"])
+  print(find(names, "gr")) // expect: Option.Some(grace)
+  print(find(names, "x")) // expect: Option.None
+  print(first_pair(slots([1, 2, 3, 4]), 7)) // expect: 3+4
+  print(parse_all(slots(["1", "22", "x3"]))) // expect: Result.Err(not a number: x3)
+  print(parse_all(slots(["1", "22"]))) // expect: Result.Ok(23)
+  print(total(slots([1, 2, 3]))) // expect: Option.Some(6)
+  print(total(slots([1, -2, 3]))) // expect: Option.None
+  say_until(slots(["a", "b", "stop", "c"]), "stop")
+  // expect: a
+  // expect: b
+  say_until(slots(["a"]), "stop")
+  // expect: a
+  // expect: all said
+
+  // A closure with no stated return type: a `return` in the loop decides it.
+  let biggest = fn(s: Slots[i64]) {
+    for v of s.each() {
+      if v > 50 { return v }
+    }
+    return -1
+  }
+  print(biggest(s)) // expect: 90
+
+  // A closure in the body returns from itself.
+  var doubled: Vec[i64] = []
+  for v of s.each() {
+    let twice = fn(x: i64): i64 { return x * 2 }
+    doubled.push(twice(v))
+  }
+  print(doubled.len) // expect: 8
+
+  print(first_where(names, fn(n) { return n.len > 3 })) // expect: Option.Some(grace)
+  print(first_where(s, fn(v) { return v > 100 })) // expect: Option.None
+
+  // A collection in a `Shared` box.
+  let boxed = shared(slots([7, 8]))
+  var in_box = 0
+  for v of boxed.value.each() { in_box += v }
+  print(in_box) // expect: 15
+  for mut v of boxed.value.each_mut() { v += 1 }
+  print(boxed.value.slots) // expect: [Option.Some(8), Option.None, Option.Some(9), Option.None]
+
+  // A call whose function takes no body gives the collection.
+  var bytes = 0
+  for b of "abc".bytes() { bytes += b as i64 }
+  print(bytes) // expect: 294
+}

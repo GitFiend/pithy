@@ -8,7 +8,7 @@ pub struct Ident {
   pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum TypeExpr {
   /// A named type with its type arguments: `i32`, `Option[i32]`.
   Name(Ident, Vec<TypeExpr>),
@@ -185,7 +185,7 @@ pub struct Param {
   pub is_mut: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Block {
   pub stmts: Vec<Stmt>,
   pub span: Span,
@@ -193,19 +193,19 @@ pub struct Block {
 
 /// The `let Pattern =` of `if let Pattern = value`, or with `is_mut`, the
 /// `mut Pattern =` of `if mut`, whose bindings are the values themselves.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct IfLet {
   pub pat: Pattern,
   pub is_mut: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Stmt {
   pub kind: StmtKind,
   pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum StmtKind {
   /// `let name = init`, or `var name = init` when `mutable`.
   Let {
@@ -280,7 +280,7 @@ pub enum StmtKind {
   Block(Block),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Arm {
   pub pat: Pattern,
   /// `if cond` after the pattern: the arm is taken only when it holds.
@@ -288,13 +288,13 @@ pub struct Arm {
   pub body: Block,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Pattern {
   pub kind: PatKind,
   pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum PatKind {
   /// `_`
   Wildcard,
@@ -313,13 +313,13 @@ pub enum PatKind {
   Or(Vec<Pattern>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Expr {
   pub kind: ExprKind,
   pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum ExprKind {
   Int(u64),
   /// `'a'`: an integer literal whose type is `u8` when the context gives none.
@@ -406,14 +406,14 @@ impl LayoutOf {
   }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ClosureParam {
   pub name: Ident,
   pub is_mut: bool,
   pub ty: Option<TypeExpr>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Arg {
   pub is_mut: bool,
   pub expr: Expr,

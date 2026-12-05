@@ -27,7 +27,8 @@ impl<'a> FnCx<'a> {
     let mut left = false;
     for s in stmts {
       self.stmt(s, if left { &mut dead } else { &mut *out });
-      left = left || self.stmt_exits(s, !self.f.breaks.is_empty());
+      let loops = !self.f.breaks.is_empty() || self.f.loop_body.is_some();
+      left = left || self.stmt_exits(s, loops);
     }
   }
 
@@ -214,33 +215,31 @@ impl<'a> FnCx<'a> {
         arms,
       } => self.match_stmt(scrutinee, *is_mut, arms, None, s.span, out),
       StmtKind::Return(value) => {
-        if self.f.never && self.enclosing.is_empty() {
+        if self.in_never() {
           let msg = format!(
             "function `{}` returns `never`, so it cannot `return`",
             self.fn_name
           );
           self.err(s.span, msg);
         }
-        let ret = self.f.ret.clone();
+        let (ret, infer_ret) = self.ret();
         let op = match value {
           // The first `return` of a closure with no stated return
           // type decides it. `ret` holds what is known of it.
-          Some(e) if self.f.infer_ret => {
+          Some(e) if infer_ret => {
             let (op, ty) = self.expr(e, if ret == Ty::Error { None } else { Some(&ret) }, out);
-            self.f.infer_ret = false;
             if ty == Ty::Unit {
               // `return f()` with an `f` that returns nothing returns
               // nothing too, after the call.
-              self.f.ret = Ty::Unit;
+              self.set_ret(Ty::Unit);
               None
             } else {
-              self.f.ret = ty;
+              self.set_ret(ty);
               Some(op)
             }
           }
-          None if self.f.infer_ret => {
-            self.f.infer_ret = false;
-            self.f.ret = Ty::Unit;
+          None if infer_ret => {
+            self.set_ret(Ty::Unit);
             None
           }
           Some(e) if ret == Ty::Unit => {
@@ -268,7 +267,15 @@ impl<'a> FnCx<'a> {
             None
           }
         };
-        self.push(out, s.span, ir::StmtKind::Return(op));
+        self.leave(op, s.span, out);
+      }
+      // In a loop's body and outside the loops in it, they return.
+      StmtKind::Break if self.f.breaks.is_empty() && self.f.loop_body.is_some() => {
+        self.stop(STOPPED, s.span, out);
+      }
+      StmtKind::Continue if self.f.breaks.is_empty() && self.f.loop_body.is_some() => {
+        let more = Some(Operand::Bool(true));
+        self.push(out, s.span, ir::StmtKind::Return(more));
       }
       StmtKind::Break | StmtKind::Continue => {
         let is_break = matches!(s.kind, StmtKind::Break);
@@ -300,7 +307,12 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) {
-    let Some(mut pi) = self.lower_place(iter, false, out) else {
+    let pi = if is_call(iter) {
+      self.for_call(&[(var, is_mut)], iter, body, out)
+    } else {
+      self.lower_place(iter, false, out)
+    };
+    let Some(mut pi) = pi else {
       return;
     };
     unbox(&mut pi);
@@ -400,7 +412,12 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) {
-    let Some(mut pi) = self.lower_place(iter, false, out) else {
+    let pi = if is_call(iter) {
+      self.for_call(&[(key, false), (value, is_mut)], iter, body, out)
+    } else {
+      self.lower_place(iter, false, out)
+    };
+    let Some(mut pi) = pi else {
       return;
     };
     unbox(&mut pi);
@@ -1109,6 +1126,12 @@ struct Matched {
 }
 
 /// How a `let` or `var` pattern binds its names: as copies.
+/// Whether a loop's collection is a call, which may be of a function that
+/// takes the loop's body.
+fn is_call(e: &Expr) -> bool {
+  matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. })
+}
+
 fn binding_kind(mutable: bool) -> VarKind {
   if mutable { VarKind::Var } else { VarKind::Let }
 }

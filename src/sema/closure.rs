@@ -77,15 +77,25 @@ impl<'a> FnCx<'a> {
     captured: &mut Vec<LocalId>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
+    // A loop's body, which the call checking it has set aside.
+    let lb = self.next_body.take();
     let mut ok = true;
     if let Some(want) = want
       && params.len() != want.params.len()
     {
-      let msg = format!(
-        "this closure takes {} parameter(s), but it is called with {}",
-        params.len(),
-        want.params.len()
-      );
+      let msg = if lb.is_some() {
+        format!(
+          "this loop has {} variable(s), but its function gives {} for each element",
+          params.len(),
+          want.params.len()
+        )
+      } else {
+        format!(
+          "this closure takes {} parameter(s), but it is called with {}",
+          params.len(),
+          want.params.len()
+        )
+      };
       self.err(e.span, msg);
       ok = false;
     }
@@ -117,13 +127,21 @@ impl<'a> FnCx<'a> {
       if let Some((_, is_mut)) = wanted
         && *is_mut != p.is_mut
       {
-        let msg = if *is_mut {
-          format!(
+        let msg = match (*is_mut, lb.is_some()) {
+          (true, false) => format!(
             "this parameter is `mut` where the closure is called; write `mut {}`",
             p.name.name
-          )
-        } else {
-          "this parameter is not `mut` where the closure is called; remove `mut`".to_string()
+          ),
+          (false, false) => {
+            "this parameter is not `mut` where the closure is called; remove `mut`".to_string()
+          }
+          (true, true) => format!(
+            "the loop's function lends each element to be changed; write `mut {}`",
+            p.name.name
+          ),
+          (false, true) => {
+            "the loop's function gives each element as a copy, which `mut` cannot change; remove `mut`, or loop over a function that takes `fn(mut T): bool`".to_string()
+          }
         };
         self.err(p.name.span, msg);
         ok = false;
@@ -141,27 +159,54 @@ impl<'a> FnCx<'a> {
     // Set the function around the closure aside and check the body as a
     // function of its own.
     let ret = known.clone().unwrap_or(wanted_ret);
+    // A loop's body returns whether the loop goes on, which its own code
+    // never does.
+    let (ret, infer_ret) = match &lb {
+      Some(_) => (Ty::Bool, false),
+      None => (ret, known.is_none()),
+    };
+    let inferring = lb.as_ref().is_some_and(|lb| lb.infer_ret);
+    let held = lb.as_ref().and_then(|lb| lb.held.clone());
     let state = FnState {
       ret,
-      infer_ret: known.is_none(),
+      infer_ret,
       boxed,
+      loop_body: lb.clone(),
       ..FnState::new(Ty::Unit)
     };
     let outer = std::mem::replace(&mut self.f, state);
     self.enclosing.push(outer);
-    for (p, (ty, is_mut)) in params.iter().zip(&sig) {
-      let kind = if *is_mut {
-        VarKind::MutParam
+    // The loop's collection is borrowed for its body, as with a built-in
+    // loop.
+    if let Some((path, is_mut)) = &held {
+      let outer = self.enclosing.last_mut().unwrap();
+      if *is_mut {
+        outer.locked.push((path.clone(), "`for mut` loop"));
       } else {
-        VarKind::Param
+        outer.frozen.push((path.clone(), "for"));
+      }
+    }
+    for (p, (ty, is_mut)) in params.iter().zip(&sig) {
+      let kind = match (*is_mut, lb.is_some()) {
+        (true, false) => VarKind::MutParam,
+        (false, false) => VarKind::Param,
+        (true, true) => VarKind::ForMut,
+        (false, true) => VarKind::LoopVar,
       };
-      self.declare(&p.name, ty.clone(), kind);
+      if lb.is_some() && p.name.name == "_" {
+        self.new_local(None, ty.clone(), Some(kind));
+      } else {
+        self.declare(&p.name, ty.clone(), kind);
+      }
     }
     let mut body_ir = Vec::new();
     self.push(&mut body_ir, e.span, ir::StmtKind::StackCheck);
     // A last line that is an expression is meant as the value, unless
     // it is a call in a closure that may give none.
     let tail = tail_expr(body).filter(|t| {
+      if lb.is_some() {
+        return false;
+      }
       if self.f.infer_ret {
         !matches!(
           t.kind,
@@ -175,6 +220,22 @@ impl<'a> FnCx<'a> {
       self.value_tails.push(t.span);
     }
     self.block(body, &mut body_ir);
+    let lb = self.f.loop_body.take();
+    if let Some(lb) = &lb {
+      // Its end goes on to the next element.
+      if !self.exits(body, true) {
+        let more = Some(Operand::Bool(true));
+        self.push(&mut body_ir, body.span, ir::StmtKind::Return(more));
+      }
+      self.loop_start(lb, e.span, &mut body_ir, out);
+      if held.is_some() {
+        let outer = self.enclosing.last_mut().unwrap();
+        match held {
+          Some((_, true)) => outer.locked.pop(),
+          _ => outer.frozen.pop(),
+        };
+      }
+    }
     if self.f.infer_ret {
       // The body has no `return`.
       self.f.ret = Ty::Unit;
@@ -185,7 +246,8 @@ impl<'a> FnCx<'a> {
         );
       }
     }
-    if self.f.ret != Ty::Unit && self.f.ret != Ty::Error && !self.exits(body, false) {
+    if lb.is_none() && self.f.ret != Ty::Unit && self.f.ret != Ty::Error && !self.exits(body, false)
+    {
       let msg = format!(
         "this closure must return a value of type `{}` on every path",
         self.name(&self.f.ret)
@@ -203,6 +265,13 @@ impl<'a> FnCx<'a> {
       .pop()
       .expect("the function around the closure");
     let done = std::mem::replace(&mut self.f, outer);
+    if let Some(lb) = lb {
+      // The body's first `return` decided what the function returns.
+      if inferring && !lb.infer_ret {
+        self.set_ret(lb.ret.clone());
+      }
+      self.for_done = Some(lb);
+    }
 
     // What the closure captured, as locals of this function.
     let mut outer_ids: Vec<LocalId> = done.captures.iter().map(|(outer, _)| *outer).collect();

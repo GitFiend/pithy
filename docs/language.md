@@ -156,6 +156,7 @@ for i of 0..xs.len { ... }
 for x of xs { ... }
 for mut x of xs { ... }
 for key, value of map { ... }
+for m of movers.each() { ... }
 
 match shape {
   Shape.Circle(_, r) => { ... }
@@ -214,8 +215,38 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 - `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
 - `for key, value of map` goes through a `Map`; see [Map](#map).
+- `for x of c.f(a)` goes through a type of the program's own, by calling a function of it; see [Loops over your own types](#loops-over-your-own-types).
 - `break` and `continue` work in `while` and `for`.
 - A `{ ... }` block can stand alone as a statement. The variables declared in it end at its `}`, so a value is released there, and a `Shared` handle's `drop` can run there rather than at the end of the function.
+
+### Loops over your own types
+
+A type that holds elements gives a loop a function that calls the loop's body for each of them:
+
+```
+struct Slots[T] { slots: Vec[Option[T]] }
+
+pub fn each[T](s: Slots[T], body: fn(T): bool) {
+  for slot of s.slots {
+    if let Option.Some(v) = slot {
+      if !body(v) { return }
+    }
+  }
+}
+
+for m of movers.each() {
+  if m.hp == 0 { break }
+  print(m.name)
+}
+```
+
+- `for x of c.f(a) { ... }` calls `f(c, a, body)`, when `f` takes one more argument than the loop gives it, a function that returns `bool`. `body` is the loop's body as a closure, which `f` calls for each element and which returns `false` once the loop has ended, so `f` should stop: it writes `if !body(x) { return }` where it gives an element. Otherwise `c.f(a)` is an ordinary call, and the loop goes through the collection it returns, as `for b of s.bytes()` does.
+- `break` in the body returns `false`, and `continue` and the end of the body return `true`. `return` returns from the function the loop is written in, as in any other loop: the body keeps the value and returns `false`, and the function returns it after `f` does. `try` does the same.
+- A function that calls the body again after it returned `false` traps.
+- The loop's variables are the parameters of the body's type. `for id, m of movers.each_id()` takes a `fn(Id, Mover): bool`, either name can be `_`, and `for mut m of movers.each_mut()` takes a `fn(mut Mover): bool`, whose function lends each element, as `f(mut x)`, to be changed.
+- The body cannot change the collection, as in a loop over a `Vec`, and with `for mut` it cannot use it in any other way. It can change the variables around it, as code in a built-in loop can.
+- The loop names its function, so a type can have several: `each`, `each_id`, `each_mut`, or a tree's `within(view)`. The function can be any shape: a tree's goes through itself with recursion, passing the body down, and stops when a call returns `false`.
+- The body is lent to `f` for the call, so `f`'s parameter for it cannot be `escaping`.
 
 ### Leaving
 
@@ -479,7 +510,7 @@ update(mut points, 0, fn(mut p) { p.x += 1 })
 - A parameter can have a function type: `fn(A, mut B): R`, with the return type left out when there is none. The function calls it like any other function, with `mut` on the arguments for its `mut` parameters.
 - A closure is written `fn(a, b) { ... }`. The types of its parameters and its return type come from the type its context requires: the parameter it is passed to, a field, an annotation or a return type. Either can be written, as in `fn(x: i64): bool { ... }`, which is needed when the context does not settle them.
 - When the return type is not known from the context, the first `return` in the closure decides it.
-- `return` leaves the closure, not the function around it. `break` and `continue` cannot leave a closure.
+- `return` leaves the closure, not the function around it. `break` and `continue` cannot leave a closure. The body of a [loop over a function](#loops-over-your-own-types) is a closure that the compiler writes, and in it they work as in any loop.
 - A closure passed to a function uses the variables around it directly. It can read any of them, and change those declared with `var` or borrowed as `mut`, just as code written in the same place could.
 - A closure passed to a parameter of type `fn(...)` is lent for the call. The function can call it or pass it on as an argument, and nothing else: it cannot be stored in a variable, a struct or a collection, or returned.
 - A variable that such a closure uses cannot also be a `mut` argument of the same call. Passed as an ordinary argument it is copied first, so in `each(v, fn(x) { v.push(x) })` the function goes through `v` as it was.
@@ -1014,6 +1045,7 @@ Inference flows from the context into an expression and never from later code:
 | `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |
 | `zero byte in C string` | A `String` that contains a zero byte, passed as a `cstr` |
 | `out of memory` | An allocation failed |
+| `the loop's function called its body again after the body ended the loop` | A function that a [`for` loop](#loops-over-your-own-types) calls went on calling its body after it returned `false` |
 | `assertion failed` | An `assert` whose condition is false, or an `assert_eq` whose values differ |
 | `` `unwrap` of `Option.None` `` | `unwrap` on a `None` |
 | `` `unwrap` of a `Result.Err` `` | `unwrap` on an `Err`, which is shown under the message |
