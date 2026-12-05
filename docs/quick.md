@@ -135,6 +135,7 @@ fn demo_collections() {
   let Option.Some(top) = v.pop() else { return }
   for x of v { print(x) }
   for mut x of v { x *= 2 }
+  for i, x of v { print(i.str() + ": " + x.str()) } // the index, from 0
   print(v.len + top)          // `len` is a field, with no ()
   let cells: [u8; 4] = [0; 4] // a fixed array only when its type says so
   print(cells.len)

@@ -312,9 +312,27 @@ impl<'a> FnCx<'a> {
     } else {
       self.lower_place(iter, false, out)
     };
-    let Some(mut pi) = pi else {
+    let Some(pi) = pi else {
       return;
     };
+    self.for_elements(None, var, is_mut, pi, iter, body, span, out);
+  }
+
+  /// The loop over the elements of the collection at `pi`, which `iter`
+  /// wrote. With `index`, `for i, x of c` also gives each element's index,
+  /// counting from 0, as an `i64`; either name can be `_`.
+  #[allow(clippy::too_many_arguments)]
+  fn for_elements(
+    &mut self,
+    index: Option<&Ident>,
+    var: &Ident,
+    is_mut: bool,
+    mut pi: PlaceInfo,
+    iter: &Expr,
+    body: &Block,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) {
     unbox(&mut pi);
     let place = self.steady(&pi, is_mut, iter.span, out);
     let usize_ty = Ty::Int(IntTy::Usize);
@@ -336,10 +354,12 @@ impl<'a> FnCx<'a> {
         return;
       }
       other => {
-        let msg = format!(
-          "`for` needs a `Vec`, a `String`, an array or a range, found `{}`",
-          self.name(other)
-        );
+        let wanted = if index.is_some() {
+          "a loop with two variables needs a `Map`, a `Vec`, a `String` or an array"
+        } else {
+          "`for` needs a `Vec`, a `String`, an array or a range"
+        };
+        let msg = format!("{wanted}, found `{}`", self.name(other));
         self.err(iter.span, msg);
         return;
       }
@@ -359,12 +379,24 @@ impl<'a> FnCx<'a> {
       self.f.frozen.push((pi.path.clone(), "for"));
     }
 
-    let index = self.new_local(None, usize_ty, None);
+    let counter = self.new_local(None, usize_ty.clone(), None);
     let mut elem_place = place;
-    elem_place.proj.push(Proj::Index(Operand::Local(index)));
+    elem_place.proj.push(Proj::Index(Operand::Local(counter)));
     let mut body_ir = Vec::new();
     self.f.scopes.push(HashMap::new());
-    if is_mut {
+    if let Some(index) = index.filter(|i| i.name != "_") {
+      let i64_ty = Ty::Int(IntTy::I64);
+      let id = self.declare(index, i64_ty.clone(), VarKind::LoopVar);
+      let cast = Rvalue::Cast {
+        value: Operand::Local(counter),
+        from: usize_ty,
+        to: i64_ty,
+      };
+      self.push(&mut body_ir, index.span, ir::StmtKind::Let(id, cast));
+    }
+    if index.is_some() && var.name == "_" {
+      // Only the index is wanted.
+    } else if is_mut {
       let id = self.declare(var, elem, VarKind::ForMut);
       self.push(&mut body_ir, var.span, ir::StmtKind::Borrow(id, elem_place));
     } else {
@@ -390,7 +422,7 @@ impl<'a> FnCx<'a> {
       out,
       span,
       ir::StmtKind::ForRange {
-        var: index,
+        var: counter,
         start,
         end: len,
         body: body_ir,
@@ -422,11 +454,8 @@ impl<'a> FnCx<'a> {
     };
     unbox(&mut pi);
     let Ty::Map(key_ty, value_ty) = &pi.ty else {
-      let msg = format!(
-        "a loop with two variables needs a `Map`, found `{}`",
-        self.name(&pi.ty)
-      );
-      self.err(iter.span, msg);
+      // `for i, x of v`: each element and its index.
+      self.for_elements(Some(key), value, is_mut, pi, iter, body, span, out);
       return;
     };
     let (key_ty, value_ty) = ((**key_ty).clone(), (**value_ty).clone());

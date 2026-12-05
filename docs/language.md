@@ -155,6 +155,7 @@ while i < 10 { ... }
 for i of 0..xs.len { ... }
 for x of xs { ... }
 for mut x of xs { ... }
+for i, x of xs { ... }
 for key, value of map { ... }
 for m of movers.each() { ... }
 
@@ -214,6 +215,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
 - `for i of a..b` counts from `a` up to `b`, leaving `b` out, and runs no times when `b <= a`. There is no `..=`.
 - `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
 - `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
+- `for i, x of xs` gives each element with its index, an `i64` counting from 0, so the body need not write `xs[i]`. `for i, mut x of xs` lends the element as `for mut` does; the index cannot be `mut`. Either name can be `_`. There is no form with two names for a range, which already gives the number.
 - `for key, value of map` goes through a `Map`; see [Map](#map).
 - `for x of c.f(a)` goes through a type of the program's own, by calling a function of it; see [Loops over your own types](#loops-over-your-own-types).
 - `break` and `continue` work in `while` and `for`.

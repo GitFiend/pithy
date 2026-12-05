@@ -1,0 +1,11 @@
+fn main() {
+  var v = [1, 2]
+  for i, x of v {
+    i = 3                             // error: cannot assign to this place: `i` is a loop variable
+    x = 1                             // error: cannot assign to this place: `x` is a loop variable
+    v.push(i)                         // error: cannot mutably borrow this place: `v` is borrowed by the enclosing `for`
+  }
+  for i, x of 3 {}                    // error: a loop with two variables needs a `Map`, a `Vec`, a `String` or an array, found `i64`
+  for i, mut b of "ab" {}             // error: cannot change the bytes of a `String` in place
+  let s: String = i                   // error: unknown variable `i`
+}

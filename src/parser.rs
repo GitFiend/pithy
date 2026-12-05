@@ -902,13 +902,19 @@ impl Parser {
           if is_mut {
             return Err(Diag::new(
               mut_span,
-              "the key of a `Map` cannot be changed; mark the value instead: `for key, mut value of map`",
+              "the key or index cannot be changed; mark the value instead: `for key, mut value of map` or `for i, mut x of list`",
             ));
           }
           let is_mut = self.eat(&Tok::Mut);
           let value = self.ident("a loop variable for the value")?;
           self.expect(Tok::Of)?;
           let iter = self.head_expr()?;
+          if *self.peek() == Tok::DotDot {
+            return Err(Diag::new(
+              self.span(),
+              "a range loop has one variable, the number: `for i of start..end`",
+            ));
+          }
           let body = self.block()?;
           let kind = StmtKind::ForMap {
             key: var,

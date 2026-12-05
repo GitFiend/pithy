@@ -1,0 +1,68 @@
+// `for i, x of c` gives each element of a `Vec`, an array or a `String`'s
+// bytes with its index, an `i64` counting from 0.
+fn first_negative(v: Vec[i64]): Option[i64] {
+  for i, x of v {
+    if x < 0 {
+      return Option.Some(i)
+    }
+  }
+  return Option.None
+}
+
+fn main() {
+  let names = ["a", "b", "c"]
+  var shown: Vec[String] = []
+  for i, name of names {
+    shown.push(i.str() + name)
+  }
+  print(shown.join(" ")) // expect: 0a 1b 2c
+
+  var w = [1, 2, 3]
+  for i, mut x of w {
+    x *= i + 10
+  }
+  print(w) // expect: [10, 22, 36]
+
+  let arr: [i32; 3] = [7, 8, 9]
+  var total: i64 = 0
+  for i, x of arr {
+    total += i * x as i64
+  }
+  print(total) // expect: 26
+
+  var at: Vec[i64] = []
+  for i, _ of names {
+    at.push(i)
+  }
+  print(at) // expect: [0, 1, 2]
+
+  var bytes: Vec[u8] = []
+  for _, b of "hé" {
+    bytes.push(b)
+  }
+  print(bytes) // expect: [104, 195, 169]
+
+  var kept: Vec[String] = []
+  for i, x of names {
+    if i == 0 {
+      continue
+    }
+    if x == "c" {
+      break
+    }
+    kept.push(x)
+  }
+  print(kept) // expect: [b]
+
+  print(first_negative([3, 4, -1, -2])) // expect: Option.Some(2)
+  print(first_negative([3])) // expect: Option.None
+
+  // The index of an inner loop is its own.
+  var cells: Vec[String] = []
+  for r, row of [[1, 2], [3]] {
+    for c, x of row {
+      cells.push(r.str() + "," + c.str() + "=" + x.str())
+    }
+  }
+  print(cells.join(" ")) // expect: 0,0=1 0,1=2 1,0=3
+}
