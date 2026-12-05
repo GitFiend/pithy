@@ -295,8 +295,8 @@ impl<'a> FnCx<'a> {
     }
   }
 
-  /// `for x of c` copies each element into `x` and borrows `c` for the body,
-  /// so the body cannot change it. `for mut x of c` makes `x` the element
+  /// `for x in c` copies each element into `x` and borrows `c` for the body,
+  /// so the body cannot change it. `for mut x in c` makes `x` the element
   /// itself and borrows `c` mutably, so the body cannot use `c` at all.
   pub(super) fn for_each(
     &mut self,
@@ -319,7 +319,7 @@ impl<'a> FnCx<'a> {
   }
 
   /// The loop over the elements of the collection at `pi`, which `iter`
-  /// wrote. With `index`, `for i, x of c` also gives each element's index,
+  /// wrote. With `index`, `for i, x in c` also gives each element's index,
   /// counting from 0, as an `i64`; either name can be `_`.
   #[allow(clippy::too_many_arguments)]
   fn for_elements(
@@ -349,7 +349,7 @@ impl<'a> FnCx<'a> {
       Ty::Map(..) => {
         self.err(
           var.span,
-          "a loop over a `Map` needs two variables: `for key, value of map`",
+          "a loop over a `Map` needs two variables: `for key, value in map`",
         );
         return;
       }
@@ -430,8 +430,8 @@ impl<'a> FnCx<'a> {
     );
   }
 
-  /// `for k, v of m` visits the entries of a `Map` in no particular order,
-  /// with `k` and `v` read-only copies. `for k, mut v of m` makes `v` the
+  /// `for k, v in m` visits the entries of a `Map` in no particular order,
+  /// with `k` and `v` read-only copies. `for k, mut v in m` makes `v` the
   /// value in the map. The map is borrowed as in `for_each`.
   #[allow(clippy::too_many_arguments)]
   pub(super) fn for_map(
@@ -454,7 +454,7 @@ impl<'a> FnCx<'a> {
     };
     unbox(&mut pi);
     let Ty::Map(key_ty, value_ty) = &pi.ty else {
-      // `for i, x of v`: each element and its index.
+      // `for i, x in v`: each element and its index.
       self.for_elements(Some(key), value, is_mut, pi, iter, body, span, out);
       return;
     };

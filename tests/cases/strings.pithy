@@ -9,13 +9,13 @@ fn shout(mut s: String) {
 }
 
 fn first[T](v: Vec[T], fallback: T): T {
-  for x of v { return x }
+  for x in v { return x }
   return fallback
 }
 
 fn count(s: String, byte: u8): i64 {
   var n = 0
-  for b of s {
+  for b in s {
     if b == byte { n += 1 }
   }
   return n
@@ -64,7 +64,7 @@ fn main() {
   print(x.len)                        // expect: 18
 
   var grown = ""
-  for i of 0..1000 {
+  for i in 0..1000 {
     grown += "ab"
   }
   print(grown.len)                    // expect: 2000
@@ -94,11 +94,11 @@ fn main() {
   words[0] += "!"
   words[1] += words[1]
   var all = ""
-  for w of words {
+  for w in words {
     all += w + ";"
   }
   print(all)                          // expect: a!;bb;cd;
-  for mut w of words {
+  for mut w in words {
     w += "?"
   }
   print(words[2])                     // expect: cd?

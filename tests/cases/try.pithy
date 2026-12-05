@@ -21,14 +21,14 @@ fn first_word(words: Vec[String]): Option[String] {
 
 fn sum(xs: Vec[i64]): Result[i64, Err] {
   var total = 0
-  for x of xs {
+  for x in xs {
     total += try half(x)
   }
   return Result.Ok(total)
 }
 
 fn each(xs: Vec[i64], f: fn(i64): Result[i64, Err]): Result[(), Err] {
-  for x of xs { try f(x) }
+  for x in xs { try f(x) }
   return Result.Ok(())
 }
 
@@ -94,7 +94,7 @@ fn main() {
   print(sum([2, 4, 6]) == Result.Ok(6))                                                                // expect: true
   print(sum([2, 3, 6]) == Result.Ok(6))                                                                // expect: false
   print(each([2, 4], fn(x: i64): Result[i64, Err] { return Result.Ok(try half(x)) }) == Result.Ok(())) // expect: true
-  for n of 0..7 { print(code(n)) }
+  for n in 0..7 { print(code(n)) }
   // expect: 10
   // expect: 11
   // expect: 12

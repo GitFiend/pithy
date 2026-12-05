@@ -1,0 +1,3 @@
+fn main() {
+  for x of [1, 2] {}                  // error: a `for` loop uses `in`: `for x in xs`
+}

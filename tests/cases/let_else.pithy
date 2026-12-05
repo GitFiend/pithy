@@ -4,7 +4,7 @@ enum Lookup {
 }
 
 fn find(xs: [i64; 4], wanted: i64): Lookup {
-  for i of 0..4 {
+  for i in 0..4 {
     if xs[i] == wanted {
       return Lookup.Found(i, xs[i])
     }
@@ -25,7 +25,7 @@ fn main() {
   print(index_of(xs, 31))         // expect: -1
 
   var sum = 0
-  for want of 0..5 {
+  for want in 0..5 {
     var Lookup.Found(i, value) = find(xs, want * 10) else { continue }
     // The bindings are copies; `var` makes them mutable.
     value += i

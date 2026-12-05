@@ -8,7 +8,7 @@ fn hash(id: Id): u64 { return (id.n / 4) as u64 }
 
 fn check(m: Map[Id, i64], present: Vec[bool], values: Vec[i64]): bool {
   var count: i64 = 0
-  for i of 0..present.len {
+  for i in 0..present.len {
     let id = Id { n: i as i64 }
     if m.has(id) != present[i] { return false }
     if present[i] {
@@ -16,7 +16,7 @@ fn check(m: Map[Id, i64], present: Vec[bool], values: Vec[i64]): bool {
       if m[id] != values[i] { return false }
     }
   }
-  for id, value of m {
+  for id, value in m {
     if !present[id.n] || values[id.n] != value { return false }
   }
   return m.len == count
@@ -27,7 +27,7 @@ fn main() {
   var m: Map[Id, i64] = []
   var present: Vec[bool] = []
   var values: Vec[i64] = []
-  for i of 0..range {
+  for i in 0..range {
     present.push(false)
     values.push(0)
   }
@@ -35,7 +35,7 @@ fn main() {
   var snapshot_len: i64 = 0
   var x = 1
   var ok = true
-  for step of 0..6000 {
+  for step in 0..6000 {
     x = (x * 75 + 74) % 65537
     let key = x % range
     let id = Id { n: key }

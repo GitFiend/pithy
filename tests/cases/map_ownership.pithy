@@ -28,7 +28,7 @@ fn first(m: Map[String, Vec[i64]], key: String): Option[i64] {
 
 fn drain(mut m: Map[i64, String]): i64 {
   var bytes: i64 = 0
-  for i of 0..100 {
+  for i in 0..100 {
     let Option.Some(text) = m.remove(i) else { continue }
     bytes += text.len
   }
@@ -88,7 +88,7 @@ fn main() {
 fn more() {
   // Replacing a value releases the old one; an equal key is dropped.
   var names: Map[String, String] = []
-  for i of 0..20 {
+  for i in 0..20 {
     names["key"] = "value " + "x"
     names["other" + ""] = "y"
   }
@@ -100,7 +100,7 @@ fn more() {
 
   // Removing from a shared map leaves the other side whole.
   var texts: Map[i64, String] = []
-  for i of 0..40 {
+  for i in 0..40 {
     texts[i] = "text"
   }
   let before = texts
@@ -136,22 +136,22 @@ fn more() {
   var lists: Map[String, Vec[i64]] = ["a": [1], "b": [2, 3]]
   let saved = lists
   var total = 0
-  for key, value of lists {
+  for key, value in lists {
     let kept = value
     if key == "zzz" { break }
     total += kept.len as i64
   }
-  for _, mut value of lists {
+  for _, mut value in lists {
     value.push(0)
     if value.len > 100 { return }
   }
   print(total)                        // expect: 3
   print(lists["b"].len)               // expect: 3
   print(saved["b"].len)               // expect: 2
-  for mut x of lists["b"] {
+  for mut x in lists["b"] {
     x += 10
   }
-  for mut x of lists["c" else [1, 2]] {
+  for mut x in lists["c" else [1, 2]] {
     x += 1
   }
   print(lists["b"][0])                // expect: 12
@@ -159,7 +159,7 @@ fn more() {
   print(saved.has("c"))               // expect: false
 
   // A loop that stops early while it holds an entry.
-  for key, value of saved {
+  for key, value in saved {
     if value.len > 0 { break }
   }
   let unused: Map[String, Vec[i64]] = ["k": []]

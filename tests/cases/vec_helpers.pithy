@@ -4,7 +4,7 @@ struct Person { name: String, age: i64 }
 
 fn show(v: Vec[i64]): String {
   var parts: Vec[String] = []
-  for x of v {
+  for x in v {
     parts.push(x.str())
   }
   return parts.join(" ")
@@ -41,7 +41,7 @@ fn main() {
   ]
   people.sort_by(fn(a, b) { return a.age.compare(b.age) })
   var names = ""
-  for p of people {
+  for p in people {
     names += p.name
   }
   print(names)                                // expect: adcb
@@ -52,13 +52,13 @@ fn main() {
   print(empty.len)                            // expect: 0
 
   var big: Vec[i64] = []
-  for i of 0..1000 {
+  for i in 0..1000 {
     big.push((i * 7919) % 1000)
   }
   big.sort_by(fn(a, b) { return b.compare(a) })
   big.reverse()
   var sorted = true
-  for i of 0..1000 {
+  for i in 0..1000 {
     if big[i] != i {
       sorted = false
     }

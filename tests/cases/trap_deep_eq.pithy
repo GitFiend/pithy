@@ -7,7 +7,7 @@ enum List {
 
 fn main() {
   var a = List.Nil
-  for i of 0..10000000 {
+  for i in 0..10000000 {
     a = List.Cons(i, a)
   }
   let b = a

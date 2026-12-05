@@ -24,13 +24,13 @@ fn main(args: Vec[String]): i32 {
 fn run(args: Vec[String]): Result[(), os.Error] {
   let text = try input(args)
   var counts: Map[String, i64] = []
-  for word of text.words() {
+  for word in text.words() {
     counts[trim_punctuation(word).lower() else 0] += 1
   }
 
   // A `Map` has no order, so the counts go into a `Vec` to be sorted.
   var sorted: Vec[Count] = []
-  for word, n of counts {
+  for word, n in counts {
     if word.len > 0 {
       sorted.push(Count { word: word, n: n })
     }
@@ -38,7 +38,7 @@ fn run(args: Vec[String]): Result[(), os.Error] {
   // Most common first, and words with the same count in order.
   sorted.sort_by(fn(a, b) { return b.n.compare(a.n).then(a.word.compare(b.word)) })
 
-  for c of sorted {
+  for c in sorted {
     os.write_stdout(c.n.str() + " " + c.word + "\n")
   }
   return Result.Ok(())

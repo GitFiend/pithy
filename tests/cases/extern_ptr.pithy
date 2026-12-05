@@ -35,7 +35,7 @@ var current: ptr[Counter] = null()
 // Going through a pointer is up to the caller of an `unsafe fn`.
 unsafe fn sum_n(p: ptr[i32], n: i64): i64 {
   var total: i64 = 0
-  for i of 0..n {
+  for i in 0..n {
     total += p[i] as i64
   }
   return total
@@ -132,7 +132,7 @@ fn main() {
 
 fn ones(n: i64): Vec[u8] {
   var v: Vec[u8] = []
-  for _ of 0..n {
+  for _ in 0..n {
     v.push(1)
   }
   return v

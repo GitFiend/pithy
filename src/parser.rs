@@ -219,6 +219,18 @@ impl Parser {
     }
   }
 
+  /// The `in` of a `for` loop. `of`, which Pithy had before, and which
+  /// JavaScript loops with, gets a pointer to `in`.
+  fn loop_in(&mut self) -> PResult<Span> {
+    if matches!(self.peek(), Tok::Ident(w) if w == "of") {
+      return Err(Diag::new(
+        self.span(),
+        "a `for` loop uses `in`: `for x in xs`",
+      ));
+    }
+    self.expect(Tok::In)
+  }
+
   /// `import "path"` or `import "path" as name`, then `{ a, b as c }`.
   /// Whether the next tokens are `link "name"`. `link` is a word only
   /// here, so a program can still use it as a name.
@@ -902,17 +914,17 @@ impl Parser {
           if is_mut {
             return Err(Diag::new(
               mut_span,
-              "the key or index cannot be changed; mark the value instead: `for key, mut value of map` or `for i, mut x of list`",
+              "the key or index cannot be changed; mark the value instead: `for key, mut value in map` or `for i, mut x in list`",
             ));
           }
           let is_mut = self.eat(&Tok::Mut);
           let value = self.ident("a loop variable for the value")?;
-          self.expect(Tok::Of)?;
+          self.loop_in()?;
           let iter = self.head_expr()?;
           if *self.peek() == Tok::DotDot {
             return Err(Diag::new(
               self.span(),
-              "a range loop has one variable, the number: `for i of start..end`",
+              "a range loop has one variable, the number: `for i in start..end`",
             ));
           }
           let body = self.block()?;
@@ -928,7 +940,7 @@ impl Parser {
             span: self.span_from(start),
           });
         }
-        self.expect(Tok::Of)?;
+        self.loop_in()?;
         let start = self.head_expr()?;
         if self.eat(&Tok::DotDot) {
           if is_mut {

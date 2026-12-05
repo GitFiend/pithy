@@ -41,7 +41,7 @@ trait Add {
 
 fn total[T: Add](items: Vec[T], zero: T): T {
   var sum = zero
-  for item of items {
+  for item in items {
     sum += item
   }
   return sum

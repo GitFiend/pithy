@@ -34,19 +34,19 @@ fn main() {
   let v: Vec[i64] = [1, 2]
   print(v[0 else 1])                  // error: `else` in an index gives the value for a missing `Map` key, but this is a `Vec[i64]`
 
-  for k of m {}                       // error: a loop over a `Map` needs two variables: `for key, value of map`
-  for k, x of 5 {}                    // error: a loop with two variables needs a `Map`, a `Vec`, a `String` or an array, found `i64`
-  for k, x of m {
+  for k in m {}                       // error: a loop over a `Map` needs two variables: `for key, value in map`
+  for k, x in 5 {}                    // error: a loop with two variables needs a `Map`, a `Vec`, a `String` or an array, found `i64`
+  for k, x in m {
     m["c"] = 1                      // error: cannot assign to this place: `m` is borrowed by the enclosing `for`
     m["a" else 0] += 1              // error: cannot assign to this place: `m` is borrowed by the enclosing `for`
     x += 1                          // error: cannot assign to this place: `x` is a loop variable
     m.remove("a")                   // error: cannot mutably borrow this place: `m` is borrowed by the enclosing `for`
     print(m["a" else 0])
   }
-  for k, mut x of m {
+  for k, mut x in m {
     k = "z"                         // error: cannot assign to this place: `k` is a loop variable
     print(m.len)                    // error: `m` cannot be used here: the enclosing `for mut` loop is changing it
     x += 1
   }
-  for k, mut x of frozen {}           // error: cannot mutably borrow this place: `frozen` is declared with `let`
+  for k, mut x in frozen {}           // error: cannot mutably borrow this place: `frozen` is declared with `let`
 }

@@ -13,8 +13,8 @@ fn total(
   ],
 ): i64 {
   var sum = 0
-  for _, v of m {
-    for x of v { sum += x }
+  for _, v in m {
+    for x in v { sum += x }
   }
   return sum
 }

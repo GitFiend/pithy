@@ -12,7 +12,7 @@ fn str[T: Str](l: Labelled[T]): String {
 }
 
 fn print_all[T: Str](xs: Vec[T]) {
-  for x of xs {
+  for x in xs {
     print(x)
   }
 }

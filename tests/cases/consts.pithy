@@ -24,7 +24,7 @@ var limit: i64 = HEIGHT * 10
 
 fn sum(v: [i64; WIDTH]): i64 {
   var total = 0
-  for x of v { total += x }
+  for x in v { total += x }
   return total
 }
 
@@ -70,7 +70,7 @@ fn main() {
   // A local of the same name hides the constant.
   let WIDTH = 100
   print(WIDTH)                    // expect: 100
-  for i of 0..LEN as i64 {
+  for i in 0..LEN as i64 {
     if i == LEN as i64 - 1 { print(i) }     // expect: 2
   }
   // A closure uses a constant without capturing anything.

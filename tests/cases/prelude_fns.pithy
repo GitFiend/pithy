@@ -32,7 +32,7 @@ trait Lookup {
 
 // Moves the top two values to the other stack, if there are two.
 fn pour[A: Stack, B: Stack](mut from: A, mut to: B) {
-  for i of 0..2 {
+  for i in 0..2 {
     let Option.Some(x) = from.pop() else { return }
     to.push(x)
   }
@@ -40,7 +40,7 @@ fn pour[A: Stack, B: Stack](mut from: A, mut to: B) {
 
 fn count[L: Lookup](c: L, upto: i64): i64 {
   var n = 0
-  for key of 0..upto {
+  for key in 0..upto {
     if c.has(key) { n += 1 }
   }
   return n

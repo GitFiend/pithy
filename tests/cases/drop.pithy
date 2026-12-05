@@ -83,7 +83,7 @@ fn main() {
 
   // A long chain is dropped without a call per box on the C stack.
   var head: Option[Shared[Node]] = Option.None
-  for i of 0..200000 {
+  for i in 0..200000 {
     head = Option.Some(shared(Node { id: i, next: head }))
   }
   head = Option.None

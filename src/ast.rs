@@ -242,21 +242,21 @@ pub enum StmtKind {
     cond: Expr,
     body: Block,
   },
-  /// `for var of start..end { ... }`
+  /// `for var in start..end { ... }`
   For {
     var: Ident,
     start: Expr,
     end: Expr,
     body: Block,
   },
-  /// `for var of collection { ... }`; with `mut` the variable is the element itself.
+  /// `for var in collection { ... }`; with `mut` the variable is the element itself.
   ForEach {
     var: Ident,
     is_mut: bool,
     iter: Expr,
     body: Block,
   },
-  /// `for key, value of map { ... }`; with `mut` the value is the entry's own.
+  /// `for key, value in map { ... }`; with `mut` the value is the entry's own.
   /// Either name can be `_`.
   ForMap {
     key: Ident,

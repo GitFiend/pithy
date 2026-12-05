@@ -319,7 +319,7 @@ impl VarKind {
   }
 }
 
-/// The body of a loop over a function, `for x of c.f(a) { ... }`, which is
+/// The body of a loop over a function, `for x in c.f(a) { ... }`, which is
 /// checked as a closure of type `fn(T): bool` that `f` calls for each
 /// element. `continue` and its end return `true`, and `break` returns
 /// `false`. A `return` keeps its value and returns `false`, and the code

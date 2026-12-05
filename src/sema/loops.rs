@@ -1,4 +1,4 @@
-//! Loops over a program's own types: `for x of c.f(a) { ... }` calls
+//! Loops over a program's own types: `for x in c.f(a) { ... }` calls
 //! `f(c, a, body)`, where `body` is the loop's body made into a closure of
 //! type `fn(T): bool`, which `f` calls for each element and which returns
 //! `false` when the loop ends early.

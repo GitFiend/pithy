@@ -9,7 +9,7 @@ struct Chain { value: i64, rest: Option[Chain] }
 
 fn main() {
   var list = List.Nil
-  for i of 0..1000000 {
+  for i in 0..1000000 {
     list = List.Cons(i, list)
   }
   var total: i64 = 0
@@ -22,7 +22,7 @@ fn main() {
   print(total)                    // expect: 499999500000
 
   var chain = Chain { value: 0, rest: Option.None }
-  for i of 0..200000 {
+  for i in 0..200000 {
     chain = Chain { value: i as i64, rest: Option.Some(chain) }
   }
   print(chain.value)              // expect: 199999

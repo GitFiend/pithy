@@ -148,7 +148,7 @@
 
 [
   "for"
-  "of"
+  "in"
   "while"
   (break_statement)
   (continue_statement)

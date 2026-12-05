@@ -38,7 +38,7 @@ pub fn size(w: Widget): i64 {
   return match w {
     Widget.Column(items) => {
       var n = 0
-      for item of items { n += size(item) }
+      for item in items { n += size(item) }
       n
     }
     _ => 1

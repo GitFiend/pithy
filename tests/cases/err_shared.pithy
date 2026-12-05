@@ -22,7 +22,7 @@ fn main() {
   var seen: Map[Shared[Point], i64] = []
   seen[p] = 1                             // error: `Shared[Point]` does not satisfy `Hash`
   print(w == w)                           // error: `==` cannot be applied to `Weak[Point]`
-  for x of p {}                           // error: found `Shared[Point]`
+  for x in p {}                           // error: found `Shared[Point]`
   var n = 0
   keep(fn() { n += 1 })                   // error: Keep the value in a `Shared` to change it from both
   print(p)                                // error: `print` cannot be applied to `Shared[Point]`; it has no `str`

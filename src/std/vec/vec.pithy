@@ -50,7 +50,7 @@ pub fn utf8_lossy(b: Vec[u8]): String {
 // The elements as a literal is written, `[1, 2, 3]`, each by its own `str`.
 pub fn str[T: Str](v: Vec[T]): String {
   var out = "["
-  for i of 0..v.len {
+  for i in 0..v.len {
     if i > 0 {
       out += ", "
     }
@@ -102,7 +102,7 @@ pub fn insert[T](mut v: Vec[T], i: i64, x: T) {
 // it down by one.
 pub fn remove[T](mut v: Vec[T], i: i64): T {
   let x = v[i]
-  for j of i..v.len - 1 {
+  for j in i..v.len - 1 {
     v[j] = v[j + 1]
   }
   v.pop()
@@ -116,7 +116,7 @@ pub fn slice[T](v: Vec[T], start: i64, end: i64): Vec[T] {
     let check = v[v.len] // traps: index out of bounds
   }
   out.reserve(end - start)
-  for i of start..end {
+  for i in start..end {
     out.push(v[i])
   }
   return out
@@ -142,7 +142,7 @@ pub fn reverse[T](mut v: Vec[T]) {
 // The elements of `v` for which `keep` is true, in order, as a new `Vec`.
 pub fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
   var out: Vec[T] = []
-  for x of v {
+  for x in v {
     if keep(x) { out.push(x) }
   }
   return out
@@ -152,7 +152,7 @@ pub fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
 // the others in order. It calls `keep` once per element, in order.
 pub fn retain[T](mut v: Vec[T], keep: fn(T): bool) {
   var kept = 0
-  for i of 0..v.len {
+  for i in 0..v.len {
     if keep(v[i]) {
       if kept != i { v[kept] = v[i] }
       kept += 1
@@ -165,7 +165,7 @@ pub fn retain[T](mut v: Vec[T], keep: fn(T): bool) {
 
 // Where `x` first appears in `v`, or `None`.
 pub fn find[T: Eq](v: Vec[T], x: T): Option[i64] {
-  for i of 0..v.len {
+  for i in 0..v.len {
     if v[i] == x {
       return Option.Some(i)
     }
@@ -238,11 +238,11 @@ pub fn sort_by[T](mut v: Vec[T], order: fn(T, T): Order) {
 pub fn join(parts: Vec[String], sep: String): String {
   var out = ""
   var size = 0
-  for part of parts {
+  for part in parts {
     size += part.len + sep.len
   }
   out.reserve(size - sep.len)
-  for i of 0..parts.len {
+  for i in 0..parts.len {
     if i > 0 {
       out += sep
     }

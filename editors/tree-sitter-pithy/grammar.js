@@ -321,7 +321,7 @@ module.exports = grammar({
       optional($.mutable_specifier),
       field('pattern', $.identifier),
       optional(seq(',', optional($.mutable_specifier), field('value', $.identifier))),
-      'of',
+      'in',
       field('iterable', choice($._expression, $.range_expression)),
       field('body', $.block),
     ),

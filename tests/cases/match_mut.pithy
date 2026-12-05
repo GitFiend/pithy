@@ -41,7 +41,7 @@ fn grow(mut s: Shape, by: i64) {
   match mut s {
     Shape.Circle(_, r) => { r += by }
     Shape.Path(points) => {
-      for mut p of points {
+      for mut p in points {
         p.x += by
       }
       points.push(Point { x: 0, y: 0 })
@@ -101,7 +101,7 @@ fn main() {
 
   // Inside a `Vec` and a `Map`.
   var shapes: Vec[Shape] = [Shape.Empty, Shape.Circle(Point { x: 0, y: 0 }, 1)]
-  for i of 0..shapes.len {
+  for i in 0..shapes.len {
     match mut shapes[i] {
       Shape.Circle(_, r) => { r *= 10 }
       _ => {}
@@ -117,7 +117,7 @@ fn main() {
 
   // A tree changed in place.
   var tree = Tree.Leaf
-  for key of [5, 2, 8, 1, 9, 3, 5] {
+  for key in [5, 2, 8, 1, 9, 3, 5] {
     insert(mut tree, key)
   }
   let snapshot = tree

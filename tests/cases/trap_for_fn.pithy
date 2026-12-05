@@ -2,14 +2,14 @@
 struct Bag { items: Vec[i64] }
 
 fn each(b: Bag, body: fn(i64): bool) {
-  for x of b.items {
+  for x in b.items {
     let _ = body(x)
   }
 }
 
 fn main() {
   let b = Bag { items: [1, 2, 3] }
-  for x of b.each() { // trap: the loop's function called its body again after the body ended the loop at
+  for x in b.each() { // trap: the loop's function called its body again after the body ended the loop at
     print(x) // expect: 1
     break
   }

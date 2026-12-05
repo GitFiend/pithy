@@ -13,7 +13,7 @@ fn leaf(value: i64): Tree {
 
 fn total(t: Tree): i64 {
   var sum = t.value
-  for kid of t.kids {
+  for kid in t.kids {
     sum += total(kid)
   }
   return sum
@@ -41,7 +41,7 @@ fn replace(mut slot: Vec[i64], with: Vec[i64]) {
 }
 
 fn append_self(mut v: Vec[i64], extra: Vec[i64]) {
-  for x of extra {
+  for x in extra {
     v.push(x)
   }
 }
@@ -54,8 +54,8 @@ fn sides(s: Shape): i64 {
 }
 
 fn find_list(lists: Vec[Vec[i64]], wanted: i64): Option[Vec[i64]] {
-  for list of lists {
-    for x of list {
+  for list in lists {
+    for x in list {
       if x == wanted {
         // Leaves two loops with `list` and `x` still alive.
         return Option.Some(list)
@@ -67,7 +67,7 @@ fn find_list(lists: Vec[Vec[i64]], wanted: i64): Option[Vec[i64]] {
 
 fn count_until(lists: Vec[Vec[i64]], stop: i64): i64 {
   var seen = 0
-  for list of lists {
+  for list in lists {
     let copy = list
     if copy.len == 0 { continue }
     if copy[0] == stop { break }

@@ -42,7 +42,7 @@ fn first_big(lists: Vec[Vec[i64]], limit: i64): Vec[i64] {
 }
 
 fn bump_until(mut v: Vec[i64], stop: i64): bool {
-  for mut x of v {
+  for mut x in v {
     if x == stop { return true }
     x += 1
   }

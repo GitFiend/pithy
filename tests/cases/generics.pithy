@@ -48,7 +48,7 @@ fn or_first[T](o: Option[T], xs: [T; 3]): T {
 }
 
 fn find(xs: [i64; 4], wanted: i64): Option[i64] {
-  for i of 0..xs.len {
+  for i in 0..xs.len {
     if xs[i] == wanted { return Option.Some(i) }
   }
   return Option.None

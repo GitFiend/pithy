@@ -630,7 +630,7 @@ fn not_a_variable(g: &Globals, n: &str, span: Span, meaning: Meaning) -> String 
   match meaning {
     Meaning::Type => format!("`{n}` is a type, not a value"),
     Meaning::Package => {
-      format!("`{n}` is a package, not a value; write `{n}.name` for one of its names")
+      format!("`{n}` is a package, not a value; write `{n}.name` for one in its names")
     }
     // As in `f = x` or `f.x`.
     Meaning::Fns(fids) => {

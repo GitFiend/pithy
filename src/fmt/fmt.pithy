@@ -159,7 +159,7 @@ fn number_end(s: String, start: i64): i64 {
 }
 
 fn operator_len(s: String, i: i64, operators: Vec[String]): i64 {
-  for op of operators {
+  for op in operators {
     if s[i] == op[0] && byte(s, i + 1) == op[1] && (op.len == 2 || byte(s, i + 2) == op[2]) {
       return op.len
     }
@@ -170,7 +170,7 @@ fn operator_len(s: String, i: i64, operators: Vec[String]): i64 {
 // The number of characters from `start` up to `end`.
 fn width(s: String, start: i64, end: i64): i64 {
   var n = 0
-  for i of start..end {
+  for i in start..end {
     // Every byte of a character but its first is 10xxxxxx.
     if s[i] & 0xC0 != 0x80 {
       n += 1
@@ -225,7 +225,7 @@ fn layout(toks: Vec[Tok]): Vec[Line] {
   var unary = false
   // The line that the comments below it can hang from.
   var anchor = 0
-  for i of 0..toks.len {
+  for i in 0..toks.len {
     let t = toks[i]
     let comment = t.kind == Kind.Comment
     let first = i == 0 || t.lines > 0
@@ -344,7 +344,7 @@ fn render(lines: Vec[Line]): String {
       let kept = INDENT.len * lines[i].indent + lines[i].at - lines[i].col
       col = if aligned && kept >= tight { kept } else { tight }
     }
-    for k of i..end {
+    for k in i..end {
       let line = lines[k]
       if line.blank {
         out += "\n"

@@ -41,7 +41,7 @@ fn after_loop(): i64 {
 
 fn in_loop(v: Vec[i64]): i64 {
   var sum = 0
-  for x of v {
+  for x in v {
     sum += x
     continue
     sum += 100
@@ -85,7 +85,7 @@ fn with_closure(v: Vec[i64]): i64 {
 
 fn count_if[T](v: Vec[T], keep: fn(T): bool): i64 {
   var n = 0
-  for x of v {
+  for x in v {
     if keep(x) { n += 1 }
   }
   return n

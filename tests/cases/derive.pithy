@@ -24,7 +24,7 @@ fn hash(w: Word): u64 { return hash(w.text) }
 struct Entry { word: Word, shape: Shape }
 
 fn index_of[T: Eq](xs: Vec[T], wanted: T): Option[i64] {
-  for i of 0..xs.len {
+  for i in 0..xs.len {
     if xs[i] == wanted { return Option.Some(i) }
   }
   return Option.None

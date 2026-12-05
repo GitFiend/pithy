@@ -13,7 +13,7 @@ fn main() {
 
   var spaces = 0
   var quotes = 0
-  for b of "it's a test\n" {
+  for b in "it's a test\n" {
     if b == SPACE || b == '\n' {
       spaces += 1
     }

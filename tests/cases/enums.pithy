@@ -42,7 +42,7 @@ fn main() {
   // `break` and `continue` inside an arm act on the enclosing loop.
   let shapes = [Shape.Circle(1), Shape.Empty, Shape.Rect(2, 2), Shape.Circle(5)]
   var total: f32 = 0
-  for i of 0..shapes.len {
+  for i in 0..shapes.len {
     match shapes[i] {
       Shape.Empty => { continue }
       Shape.Rect(w, _) => {

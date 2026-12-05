@@ -4,7 +4,7 @@ fn bump(mut b: u8) { b += 1 }
 fn main() {
   var s = "abc"
   s[0] = 65                           // error: cannot assign to a byte of a `String`
-  for mut b of s {}                   // error: cannot change the bytes of a `String` in place
+  for mut b in s {}                   // error: cannot change the bytes of a `String` in place
   bump(mut s[0])                      // error: cannot mutably borrow a byte of a `String`
   s.push(65)                          // error: there is no function `push` for a first argument of type `String`
   let n: i64 = s                      // error: expected `i64`, found `String`
@@ -18,7 +18,7 @@ fn main() {
   let x = ints as String              // error: cannot convert `Vec[i64]` to `String`
   let fixed = "ro"
   fixed += "x"                        // error: `fixed` is declared with `let`
-  for b of s {
+  for b in s {
     s += "x"                        // error: cannot assign to this place: `s` is borrowed by the enclosing `for`
   }
   let z = s as Vec[u8]                // error: `as` converts only numbers and pointers; a `String` converts to a `Vec[u8]` with `.bytes()`

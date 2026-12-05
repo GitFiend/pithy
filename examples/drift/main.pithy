@@ -144,7 +144,7 @@ fn selftest() {
   seed(1)
   var game = new_game(0)
   var collected = 0
-  for _ of 0..3600 {
+  for _ in 0..3600 {
     let before = game.score
     update(mut game, autopilot(game), 1.0 / 60)
     if game.score > before {
@@ -193,10 +193,10 @@ fn start_round(mut g: Game) {
   g.score = 0
   g.clock = 0
   g.next_mine = MINE_EVERY
-  for _ of 0..FIRST_MINES {
+  for _ in 0..FIRST_MINES {
     g.mines.push(new_mine(g.ship.pos))
   }
-  for _ of 0..MAX_SPARKS {
+  for _ in 0..MAX_SPARKS {
     g.sparks.push(new_spark(g.ship.pos))
   }
 }
@@ -228,11 +228,11 @@ fn play(mut g: Game, input: Input, dt: f32) {
   if g.ship.thrusting {
     exhaust(mut g.particles, g.ship)
   }
-  for mut m of g.mines {
+  for mut m in g.mines {
     m.pos = wrap(m.pos.plus(m.vel.times(dt)), m.radius)
     m.spin += dt
   }
-  for mut s of g.sparks {
+  for mut s in g.sparks {
     s.age += dt
   }
 
@@ -254,7 +254,7 @@ fn play(mut g: Game, input: Input, dt: f32) {
   }
 
   var hit = false
-  for m of g.mines {
+  for m in g.mines {
     if m.pos.minus(g.ship.pos).length() < m.radius + SHIP_RADIUS * 0.8 {
       hit = true
     }
@@ -287,14 +287,14 @@ fn autopilot(g: Game): Input {
   }
   let ship = g.ship
   var target = g.sparks[0].pos
-  for s of g.sparks {
+  for s in g.sparks {
     if s.pos.minus(ship.pos).length() < target.minus(ship.pos).length() {
       target = s.pos
     }
   }
   var want = target.minus(ship.pos)
   want = want.times(1 / math.max(want.length(), 1))
-  for m of g.mines {
+  for m in g.mines {
     let away = ship.pos.minus(m.pos)
     let d = away.length()
     if d < m.radius + 90 {
@@ -369,7 +369,7 @@ fn update_particles(mut ps: Vec[Particle], dt: f32) {
 }
 
 fn burst(mut ps: Vec[Particle], at: Vector2, color: Color, count: i64, speed: f32) {
-  for _ of 0..count {
+  for _ in 0..count {
     let life = random(0.4, 1.1)
     ps.push(Particle {
       pos: at
@@ -405,17 +405,17 @@ fn draw(g: Game) {
     false => v2(0, 0)
   }
 
-  for p of g.particles {
+  for p in g.particles {
     let alpha = p.life / p.max_life
     rl.draw_circle(p.pos.plus(offset), p.size * alpha + 0.5, rl.fade(p.color, alpha))
   }
-  for s of g.sparks {
+  for s in g.sparks {
     let pulse = 1 + 0.25 * math.sin(s.age * 6)
     let pos = s.pos.plus(offset)
     rl.draw_circle(pos, SPARK_RADIUS * 2.2 * pulse, rl.fade(GOLD, 0.12))
     rl.draw_circle(pos, SPARK_RADIUS * pulse, GOLD)
   }
-  for m of g.mines {
+  for m in g.mines {
     draw_mine(m, offset)
   }
   match g.phase {

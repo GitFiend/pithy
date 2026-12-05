@@ -29,7 +29,7 @@ trait Lookup {
 
 fn invert[K: Eq + Hash, V: Eq + Hash](m: Map[K, V]): Map[V, K] {
   var out: Map[V, K] = []
-  for k, v of m {
+  for k, v in m {
     out[v] = k
   }
   return out
@@ -37,7 +37,7 @@ fn invert[K: Eq + Hash, V: Eq + Hash](m: Map[K, V]): Map[V, K] {
 
 fn tally[T: Key](items: Vec[T]): Map[T, i64] {
   var counts: Map[T, i64] = []
-  for item of items {
+  for item in items {
     counts[item else 0] += 1
   }
   return counts
@@ -54,14 +54,14 @@ fn size[K, V](m: Map[K, V]): i64 {
 
 fn copy_values[K, V](m: Map[K, V]): Vec[V] {
   var out: Vec[V] = []
-  for _, v of m {
+  for _, v in m {
     out.push(v)
   }
   return out
 }
 
 fn any[L: Lookup](c: L, keys: Vec[i64]): bool {
-  for k of keys {
+  for k in keys {
     if c.has(k) { return true }
   }
   return false
@@ -85,7 +85,7 @@ fn main() {
   words[Word { text: "hi", uses: 1 }] = 10
   words[Word { text: "hi", uses: 2 }] = 20
   print(words.len)                                // expect: 1
-  for w, n of words {
+  for w, n in words {
     print(w.uses)                               // expect: 1
     print(n)                                    // expect: 20
   }

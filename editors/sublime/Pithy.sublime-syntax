@@ -11,7 +11,7 @@ variables:
   ident: '[A-Za-z_][A-Za-z0-9_]*'
   # The compiler's keywords, `KEYWORDS` in src/lexer.rs. tests/sublime_syntax.rs
   # checks that the two lists match.
-  reserved: 'fn|struct|enum|trait|let|var|const|mut|if|else|while|for|of|match|return|break|continue|true|false|as|extern|unsafe|try|pub|import'
+  reserved: 'fn|struct|enum|trait|let|var|const|mut|if|else|while|for|in|match|return|break|continue|true|false|as|extern|unsafe|try|pub|import'
   primitive: 'i8|i16|i32|i64|u8|u16|u32|u64|usize|f32|f64|bool|Self'
   escape: '\\(?:[ntr0\\"'']|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\})'
 
@@ -142,7 +142,7 @@ contexts:
   keywords:
     - match: '\b(?:if|else|match)\b'
       scope: keyword.control.conditional.pithy
-    - match: '\b(?:for|of|while|break|continue)\b'
+    - match: '\b(?:for|in|while|break|continue)\b'
       scope: keyword.control.loop.pithy
     - match: '\breturn\b'
       scope: keyword.control.flow.return.pithy

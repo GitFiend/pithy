@@ -9,12 +9,12 @@ fn same[T](x: T): T { return x }
 unsafe fn risky(x: i64): i64 { return x + 100 }
 
 fn each(mut v: Vec[i64], f: fn(mut i64)) {
-  for mut x of v { f(mut x) }
+  for mut x in v { f(mut x) }
 }
 fn apply(f: escaping fn(i64): i64, x: i64): i64 { return f(x) }
 fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
   var out: Vec[U] = []
-  for x of v { out.push(f(x)) }
+  for x in v { out.push(f(x)) }
   return out
 }
 

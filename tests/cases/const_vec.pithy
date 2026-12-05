@@ -35,7 +35,7 @@ const TABLE: [i64; COUNT] = [0; COUNT]
 var current: Vec[String] = NAMES
 
 fn wide(c: u32): bool {
-  for r of WIDE {
+  for r in WIDE {
     if c >= r.lo && c <= r.hi { return true }
   }
   return false
@@ -70,7 +70,7 @@ fn main() {
 
   // Each use is the same value, many times over.
   var total = 0
-  for i of 0..1000 {
+  for i in 0..1000 {
     total += NAMES[i % 3].len
   }
   print(total)                  // expect: 2334

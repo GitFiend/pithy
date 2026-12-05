@@ -17,10 +17,10 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
 - **Nothing needs to follow a line that always leaves.** `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, and a `while true` with no `break` all leave, so `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
 - **No `null`, exceptions, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `if let Pattern = value { ... }` (`if mut` to change the value inside), `match` and `try e`. Their only helpers are `is_some` and `is_none`, `is_ok` and `is_err`, `unwrap_or(x)`, and `unwrap()`, which traps at its line; there is no `map` or `expect`.
-- **`for i of 0..n`** is `of`, not `in`, for now, and the range leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
+- **`for i in 0..n`** leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` on any type with `eq` (including `Option`, `Result`, `String` and `Vec`), `<` on any type with `compare` (including `String` and `Vec`, but not `Option` or `Result`), `& | ^ << >>` on integers, and `+% -% *%`, which wrap around instead of trapping on overflow, for hashes and random numbers. `+ - * / %` and unary `-` on a struct or an enum call `add`, `sub`, `mul`, `div`, `rem` and `neg` from its type's package: `fn mul(v: Vec2, k: f32): Vec2` makes `v * 2.0` work, and `v *= 2.0` with it.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit an integer type, and rounds between `f32` and `f64`. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
-- **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b of s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `b.utf8()`; `s.bytes()` goes the other way. `as` converts only numbers and pointers. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), `\x41` up to `\x7f`, and `\u{e9}` for any character.
+- **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b in s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `b.utf8()`; `s.bytes()` goes the other way. `as` converts only numbers and pointers. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), `\x41` up to `\x7f`, and `\u{e9}` for any character.
 - **`print` takes any type with a `fn str(x: T): String`.** The numbers, `bool`, `String`, and a `Vec`, `Map`, `Option` or `Result` of them have one; give your own types one.
 - **Not in the language yet:** string interpolation, formatting a float to a fixed number of decimals, tuples (use a struct), trait objects or lists of mixed types (use an `enum`, or a struct of closures), and `map` on `Vec` (write the loop).
 
@@ -88,7 +88,7 @@ fn demo_control(n: i64) {
   while i < 3 {
     i += 1
   }
-  for j of 0..n {
+  for j in 0..n {
     if j == 2 { continue } // `break` and `continue` work in `for` and `while`
     if j == 5 { break }
   }
@@ -133,9 +133,9 @@ fn demo_collections() {
   v.push(4)
   v.sort()
   let Option.Some(top) = v.pop() else { return }
-  for x of v { print(x) }
-  for mut x of v { x *= 2 }
-  for i, x of v { print(i.str() + ": " + x.str()) } // the index, from 0
+  for x in v { print(x) }
+  for mut x in v { x *= 2 }
+  for i, x in v { print(i.str() + ": " + x.str()) } // the index, from 0
   print(v.len + top)          // `len` is a field, with no ()
   let cells: [u8; 4] = [0; 4] // a fixed array only when its type says so
   print(cells.len)
@@ -145,7 +145,7 @@ fn demo_collections() {
   ages["bo" else 0] += 1 // a missing key starts at 0
   print(ages["ann"])     // traps if the key is missing
   let Option.Some(bo) = ages.get("bo") else { return }
-  for name, age of ages { print(name + ": " + age.str()) } // in no set order
+  for name, age in ages { print(name + ": " + age.str()) } // in no set order
   var names = ages.keys() // a Vec[String]; `values()` gives the values
   names.sort()
   print(ages.has("cy") || bo > 0 || ages["cy" else 0] > 0) // `else` also reads a missing key
@@ -164,7 +164,7 @@ fn demo_strings() {
   print("w is " + w.str())
   print(s.upper() + s.lower()) // Unicode's rules; `ascii_upper` changes only a-z
   var digits = 0
-  for b of s {               // a String's elements are bytes, `u8`s
+  for b in s {               // a String's elements are bytes, `u8`s
     if b >= '0' && b <= '9' { digits += 1 }
   }
   print(digits)
@@ -252,7 +252,7 @@ fn demo_errors() {
 ```pithy
 fn count_if[T](v: Vec[T], pred: fn(T): bool): i64 {
   var n = 0
-  for x of v {
+  for x in v {
     if pred(x) { n += 1 }
   }
   return n
@@ -264,7 +264,7 @@ trait Area {
 
 fn total[T: Area](items: Vec[T]): f64 {
   var sum = 0.0
-  for item of items { sum += item.area() }
+  for item in items { sum += item.area() }
   return sum
 }
 
@@ -295,16 +295,16 @@ fn set_handler(mut b: Button, f: escaping fn(i64): String) {
 
 struct Bag { items: Vec[i64] }
 
-// `for x of bag.big()` calls `big(bag, body)` with the loop's body, which
+// `for x in bag.big()` calls `big(bag, body)` with the loop's body, which
 // returns `false` once the loop stops, at a `break` or a `return`.
 fn big(b: Bag, body: fn(i64): bool) {
-  for x of b.items {
+  for x in b.items {
     if x > 4 && !body(x) { return }
   }
 }
 
 fn first_big(b: Bag): i64 {
-  for x of b.big() {
+  for x in b.big() {
     return x // returns from `first_big`, as in any loop
   }
   return -1
@@ -344,7 +344,7 @@ fn demo_generics() {
 ```
 
 - A closure passed to a plain `fn(...)` parameter is lent for the call, and can change the variables around it. One that is stored or returned, through a field, a variable, a return type or an `escaping` parameter, copies what it captures and cannot change it. For state that it can change, capture a `Shared`, as `counter` does.
-- `for x of c.f(a)`, where `f` takes one more argument, a function that returns `bool`, calls `f(c, a, body)` with the loop's body, so a type of your own can be looped over. `break`, `continue` and `return` in the body work as in any loop. `for id, m of c.each_id()` takes a `fn(Id, M): bool`, and `for mut m of c.each_mut()` a `fn(mut M): bool`.
+- `for x in c.f(a)`, where `f` takes one more argument, a function that returns `bool`, calls `f(c, a, body)` with the loop's body, so a type of your own can be looped over. `break`, `continue` and `return` in the body work as in any loop. `for id, m in c.each_id()` takes a `fn(Id, M): bool`, and `for mut m in c.each_mut()` a `fn(mut M): bool`.
 - A function's name is a value: `v.sort_by(rank)`, `let f = double`. A generic one, or a name several functions share, such as `str`, needs its type from the context: `let f: fn(i64): String = str`.
 - A struct or enum gets `==` and `hash` written by the compiler, and `<` only from a `compare` of its own. `eq`, `hash`, `compare`, `str` and `drop` for a type go in the type's package.
 

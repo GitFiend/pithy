@@ -152,12 +152,12 @@ p += -p * 2 + Vec2 { x: 0, y: 1 }   // add(p, add(mul(neg(p), 2), ...))
 ```
 if n < 0 { ... } else if n == 0 { ... } else { ... }
 while i < 10 { ... }
-for i of 0..xs.len { ... }
-for x of xs { ... }
-for mut x of xs { ... }
-for i, x of xs { ... }
-for key, value of map { ... }
-for m of movers.each() { ... }
+for i in 0..xs.len { ... }
+for x in xs { ... }
+for mut x in xs { ... }
+for i, x in xs { ... }
+for key, value in map { ... }
+for m in movers.each() { ... }
 
 match shape {
   Shape.Circle(_, r) => { ... }
@@ -212,40 +212,40 @@ let Shape.Circle(centre, r) = shape else { return 0 }
       }
   }
   ```
-- `for i of a..b` counts from `a` up to `b`, leaving `b` out, and runs no times when `b <= a`. There is no `..=`.
-- `for x of xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
-- `for mut x of xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
-- `for i, x of xs` gives each element with its index, an `i64` counting from 0, so the body need not write `xs[i]`. `for i, mut x of xs` lends the element as `for mut` does; the index cannot be `mut`. Either name can be `_`. There is no form with two names for a range, which already gives the number.
-- `for key, value of map` goes through a `Map`; see [Map](#map).
-- `for x of c.f(a)` goes through a type of the program's own, by calling a function of it; see [Loops over your own types](#loops-over-your-own-types).
+- `for i in a..b` counts from `a` up to `b`, leaving `b` out, and runs no times when `b <= a`. There is no `..=`.
+- `for x in xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
+- `for mut x in xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
+- `for i, x in xs` gives each element with its index, an `i64` counting from 0, so the body need not write `xs[i]`. `for i, mut x in xs` lends the element as `for mut` does; the index cannot be `mut`. Either name can be `_`. There is no form with two names for a range, which already gives the number.
+- `for key, value in map` goes through a `Map`; see [Map](#map).
+- `for x in c.f(a)` goes through a type of the program's own, by calling a function of it; see [Loops over your own types](#loops-over-your-own-types).
 - `break` and `continue` work in `while` and `for`.
 - A `{ ... }` block can stand alone as a statement. The variables declared in it end at its `}`, so a value is released there, and a `Shared` handle's `drop` can run there rather than at the end of the function.
 
 ### Loops over your own types
 
-A type that holds elements gives a loop a function that calls the loop's body for each of them:
+A type that holds elements gives a loop a function that calls the loop's body for each in them:
 
 ```
 struct Slots[T] { slots: Vec[Option[T]] }
 
 pub fn each[T](s: Slots[T], body: fn(T): bool) {
-  for slot of s.slots {
+  for slot in s.slots {
     if let Option.Some(v) = slot {
       if !body(v) { return }
     }
   }
 }
 
-for m of movers.each() {
+for m in movers.each() {
   if m.hp == 0 { break }
   print(m.name)
 }
 ```
 
-- `for x of c.f(a) { ... }` calls `f(c, a, body)`, when `f` takes one more argument than the loop gives it, a function that returns `bool`. `body` is the loop's body as a closure, which `f` calls for each element and which returns `false` once the loop has ended, so `f` should stop: it writes `if !body(x) { return }` where it gives an element. Otherwise `c.f(a)` is an ordinary call, and the loop goes through the collection it returns, as `for b of s.bytes()` does.
+- `for x in c.f(a) { ... }` calls `f(c, a, body)`, when `f` takes one more argument than the loop gives it, a function that returns `bool`. `body` is the loop's body as a closure, which `f` calls for each element and which returns `false` once the loop has ended, so `f` should stop: it writes `if !body(x) { return }` where it gives an element. Otherwise `c.f(a)` is an ordinary call, and the loop goes through the collection it returns, as `for b in s.bytes()` does.
 - `break` in the body returns `false`, and `continue` and the end of the body return `true`. `return` returns from the function the loop is written in, as in any other loop: the body keeps the value and returns `false`, and the function returns it after `f` does. `try` does the same.
 - A function that calls the body again after it returned `false` traps.
-- The loop's variables are the parameters of the body's type. `for id, m of movers.each_id()` takes a `fn(Id, Mover): bool`, either name can be `_`, and `for mut m of movers.each_mut()` takes a `fn(mut Mover): bool`, whose function lends each element, as `f(mut x)`, to be changed.
+- The loop's variables are the parameters of the body's type. `for id, m in movers.each_id()` takes a `fn(Id, Mover): bool`, either name can be `_`, and `for mut m in movers.each_mut()` takes a `fn(mut Mover): bool`, whose function lends each element, as `f(mut x)`, to be changed.
 - The body cannot change the collection, as in a loop over a `Vec`, and with `for mut` it cannot use it in any other way. It can change the variables around it, as code in a built-in loop can.
 - The loop names its function, so a type can have several: `each`, `each_id`, `each_mut`, or a tree's `within(view)`. The function can be any shape: a tree's goes through itself with recursion, passing the body down, and stops when a call returns `false`.
 - The body is lent to `f` for the call, so `f`'s parameter for it cannot be `escaping`.
@@ -334,7 +334,7 @@ print("width is " + width.str())    // width is 40
 - A `String` is UTF-8 text held in the same kind of buffer as a `Vec[u8]`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 - A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\x` with two hex digits up to `\x7f`, such as `"\x1b[0m"`, and `\u` with 1 to 6 hex digits in braces for any character, such as `"caf\u{e9}"` or `"\u{1F600}"`, which is written as its UTF-8 bytes. `\x` stops at `7f` so that a string stays UTF-8.
 - `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
-- `s.len`, `s[i]` and `for b of s` work in bytes, each a `u8`. A byte can be read but not assigned.
+- `s.len`, `s[i]` and `for b in s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s.bytes()` and `b.utf8()` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `utf8` traps if the bytes are not valid UTF-8; `b.try_utf8()` returns an `Option` instead, and `b.utf8_lossy()` puts `�` in place of each bad byte. A `[...]` literal before `.utf8()` is a `Vec[i64]`, so bytes written out are given their type first: `let b: Vec[u8] = [104, 105]`.
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value of its type, so `str(0.1)` is `"0.1"`, and a whole number below 1e17 is written out in full, so `str(1e16)` is `"10000000000000000"` and `str(1e17)` is `"1e+17"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
 - A `String`'s functions are in the standard library's package `string`, which `pithy doc string` prints. As for a `Vec`, a method call `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
@@ -376,12 +376,12 @@ print(ages.has("cy"))               // true
 print(ages.len)                     // 2
 
 var counts: Map[String, i64] = []
-for word of words {
+for word in words {
   counts[word else 0] += 1        // a missing word starts at 0
 }
 
-for name, age of ages { ... }
-for name, mut age of ages { age += 1 }
+for name, age in ages { ... }
+for name, mut age in ages { age += 1 }
 ```
 
 - A `Map[K, V]` is a hash table from keys to values. Looking a key up needs the key type to have `eq` and `hash`, which most types do; see [Equality and hashing](#equality-and-hashing).
@@ -389,7 +389,7 @@ for name, mut age of ages { age += 1 }
 - `m[key]` is the value under a key, and traps if the key is missing. `m[key] = value` adds the key or replaces its value, and is the only form that adds one: `m[key] += 1` and `m[key].field = x` change the value in place and trap on a missing key.
 - `m[key else fallback]` uses the fallback for a missing key. Reading it leaves the map as it is, so it works on a read-only map. Changing it in place, as in `m[key else 0] += 1` or `m[key else []].push(x)`, first stores the fallback under the key. The fallback is evaluated whether or not the key is there.
 - A `Map`'s functions are in the standard library's package `map`: `m.get(key)` returns the value as an `Option`, `m.has(key)` says whether the key is there, `m.remove(key)` takes the entry out and returns its value as an `Option`, and `m.keys()` and `m.values()` give a `Vec` of each, in the order a `for` loop visits them. As for a `Vec`, they need no import as methods, and `import "map"` allows `map.get(m, key)`. `m.len` is the number of entries.
-- `for key, value of m` visits every entry once, with `key` and `value` read-only copies. The order is not specified and can change when the map does. With `mut value`, the value is the one in the map and can be changed; a key cannot. Either name can be `_`. The body cannot change `m`, as in a loop over a `Vec`.
+- `for key, value in m` visits every entry once, with `key` and `value` read-only copies. The order is not specified and can change when the map does. With `mut value`, the value is the one in the map and can be changed; a key cannot. Either name can be `_`. The body cannot change `m`, as in a loop over a `Vec`.
 - A `Map` is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 
 ## Recursive types
@@ -432,7 +432,7 @@ let copy = state.value          // a `State` of its own
 - `shared(value)` puts a value in a new box.
 - `s.value` is the value, and the only way to it. It is a place like a variable: it can be read, assigned, indexed, looped over, matched, and passed as a `mut` argument. Every use of shared state therefore has `.value` in it.
 - The value can be changed through any handle, including one declared with `let` and one that a stored closure captured. Declaring the handle with `var` only allows pointing it at a different box.
-- Reading `s.value`, or part of it, gives a copy, as reading a variable does. So `for x of s.value.items` and `match s.value.mode` work on the value as it was when they started, and their bodies can change it.
+- Reading `s.value`, or part of it, gives a copy, as reading a variable does. So `for x in s.value.items` and `match s.value.mode` work on the value as it was when they started, and their bodies can change it.
 - A `mut` borrow locks the box until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` or `if mut` for the whole statement. Any other use of that box's value while it is locked, through any handle, traps with `borrow conflict`. This is the exclusivity rule that is checked at compile time for variables. Two `mut` arguments into the same box trap as well, even for different fields.
 - `==` on two handles says whether they are for the same box. A `Shared` has no `hash`.
 - The value is freed with its last handle. Boxes that hold handles to each other in a ring are never freed, and no `drop` runs for anything in them; make one direction a `Weak`.
@@ -492,7 +492,7 @@ let copy = f.value              // error: a `File` can only be kept in a `Shared
 
 ```
 fn each[T](v: Vec[T], f: fn(T)) {
-  for x of v {
+  for x in v {
     f(x)
   }
 }
@@ -567,7 +567,7 @@ fn tick() {
 - It starts as a constant: a literal, a [`const`](#constants), a closure or a function's name, or a struct, an enum, an array or a `Vec` made of these, with arithmetic and `as` between them. A table that never changes is better as a `const`, which says so. A `Map` starts empty. The value cannot call a function or use another global, so the order of the declarations never matters; set anything else at the start of `main`.
 - A global is used by its name, like a local `var`, and a local of the same name hides it. A function cannot have the name of a global.
 - A closure uses a global directly and does not capture it. So a stored closure can change one, and sees later changes to it.
-- Reading a global, or part of it, gives a copy. So `for x of log` and `match settings.mode` work on the value as it was when they started, and their bodies can change it.
+- Reading a global, or part of it, gives a copy. So `for x in log` and `match settings.mode` work on the value as it was when they started, and their bodies can change it.
 - A function can reach a global without being passed it, so the exclusivity rule is checked when the program runs, as it is for a [`Shared`](#shared). A `mut` borrow locks the global until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` or `if mut` for the whole statement. Any other use of the global while it is locked traps with `borrow conflict`, and so do two `mut` arguments into the same global, even for different fields.
 - Globals are released when `main` returns.
 
@@ -654,7 +654,7 @@ fn area(s: Square): f32 { return s.side * s.side }
 
 fn total[S: Shape](shapes: Vec[S]): f32 {
   var sum: f32 = 0
-  for s of shapes {
+  for s in shapes {
     sum += s.area()
   }
   return sum
@@ -663,14 +663,14 @@ fn total[S: Shape](shapes: Vec[S]): f32 {
 
 - A trait is a named list of function signatures written with `Self`. The first parameter of each must have the type `Self`.
 - A type satisfies a trait when a function with each signature exists for it in the type's own [package](#packages). There is nothing to declare: a type that lacks one is reported where it is used with a bound. The function can be generic: `fn show[T: Show](b: Bag[T]): String` covers every `Bag` whose contents have `show`.
-- A bound for a built-in type is met by the compiler's functions or the standard library's: those of `vec`, `string` and `map` for their types, and the prelude's for the others, such as the numbers and `Option`. A program's own function for one of them can be called but meets no bound.
+- A bound for a built-in type is met by the compiler's functions or the standard library's: those of `vec`, `string` and `map` for their types, and the prelude's for the others, such as the numbers and `Option`. A program's own function for one in them can be called but meets no bound.
 - A bound is written on a function's type parameter, as `T: Shape` or `T: Eq + Hash`. Inside the function, a value of type `T` can be passed to the functions its bounds require. Each call is checked against the trait once, and each use of the function is checked against the type it is given.
 - Only the signatures count, not the trait's name. A `T: Key` can be passed where `T: Eq` is wanted if `Key` requires the same `eq`.
 - Structs and enums take no bounds on their type parameters. The functions that need one carry it.
 
 Functions can share a name when their first parameters have different types:
 
-- There is at most one function per name for each of: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option[T]`, covers all its type arguments, so `show` for `Option[i64]` cannot be added beside it.
+- There is at most one function per name for each in: a primitive type, `String`, `Vec`, `Map`, arrays of one length, and each struct or enum. A generic one, such as `show` for `Option[T]`, covers all its type arguments, so `show` for `Option[i64]` cannot be added beside it.
 - A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
 - When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a `Vec`.
 - A number literal there takes the type of the next argument that has one of its own, such as a variable, a field, an `as` or a call of a function that is not generic, when one of the functions takes that type first, as the other side of `1 + x` gives the `1` its type. So `math.max(0.0, x)` with an `f32` `x` calls the `f32` `max`. Otherwise the literal is an `i64` or an `f64`.
@@ -690,7 +690,7 @@ print(hash([1, 2]) == hash([2, 1]))                     // false
 ```
 
 - `a == b` means `eq(a, b)`, and `a != b` means `!eq(a, b)`. `hash(x)` returns a `u64`.
-- The prelude declares `eq` for the numeric types, `bool` and `String`, and `hash` for all of those except the floats, as `@builtin fn`s, which the compiler implements.
+- The prelude declares `eq` for the numeric types, `bool` and `String`, and `hash` for all in those except the floats, as `@builtin fn`s, which the compiler implements.
 - A struct, an enum, an array or a `Vec` gets `eq` when each of its fields, payloads or elements has one, and `hash` in the same way. Two values are equal when they are the same variant, have the same length, and their members are equal in order.
 - A `Map` gets `eq` when its keys can be looked up and its values have `eq`. Two maps are equal when they hold equal values under the same keys. A `Map` has no `hash`.
 - A type with a float or a `Map` inside has `eq` but no `hash`, so it cannot be a key.

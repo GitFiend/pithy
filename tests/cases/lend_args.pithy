@@ -9,7 +9,7 @@ var glob: G = G { cells: [], kids: [], w: 0 }
 
 fn fresh(): G {
   var c: Vec[i64] = []
-  for i of 0..10 { c.push(i) }
+  for i in 0..10 { c.push(i) }
   return G { cells: c, kids: [c, c], w: 3 }
 }
 
@@ -75,7 +75,7 @@ fn main() {
     _ => {}
   }
   var gs = [fresh(), fresh()]
-  for mut x of gs {
+  for mut x in gs {
     print(clear_then_sum(x.kids[0], mut x))    // expect: 9
                                                // expect: 9
   }

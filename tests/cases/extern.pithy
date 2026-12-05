@@ -86,7 +86,7 @@ fn main() {
     i += 1
   }
   var ok = true
-  for mut blk of blocks {
+  for mut blk in blocks {
     ok = ok && ext_aligned(mut blk)
   }
   print(ok)                                      // expect: true

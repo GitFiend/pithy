@@ -8,7 +8,7 @@ import "map" as m
 // A function of the program's own for these types is called by its name.
 fn total(v: Vec[i64]): i64 {
   var sum = 0
-  for x of v {
+  for x in v {
     sum += x
   }
   return sum
@@ -16,7 +16,7 @@ fn total(v: Vec[i64]): i64 {
 
 // The names are free for other types.
 fn find(xs: [i64; 3], x: i64): bool {
-  for y of xs {
+  for y in xs {
     if y == x {
       return true
     }

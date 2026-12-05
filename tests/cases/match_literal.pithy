@@ -73,7 +73,7 @@ fn main() {
   print(status(3))                // expect: failed
 
   var count = 0
-  for c of ["up", "inc", "down", "up", "up"] {
+  for c in ["up", "inc", "down", "up", "up"] {
     run(c, mut count)
   }
   print(count)                    // expect: 3
@@ -104,7 +104,7 @@ fn main() {
 
   // A `u8` byte of a `String`, with `bool` arms used as a statement.
   var spaces = 0
-  for b of "a b  c" {
+  for b in "a b  c" {
     match b == ' ' {
       true => { spaces += 1 }
       false => {}

@@ -9,7 +9,7 @@ fn or[T](o: Option[T], fallback: T): T {
 
 fn sum(v: Vec[i64]): i64 {
   var total = 0
-  for x of v {
+  for x in v {
     total += x
   }
   return total
@@ -17,14 +17,14 @@ fn sum(v: Vec[i64]): i64 {
 
 fn range(n: i64): Vec[i64] {
   var v: Vec[i64] = []
-  for i of 0..n {
+  for i in 0..n {
     v.push(i)
   }
   return v
 }
 
 fn double_all(mut v: Vec[i64]) {
-  for mut x of v {
+  for mut x in v {
     x *= 2
   }
 }
@@ -82,7 +82,7 @@ fn main() {
   points.push(Point { x: 3, y: 4 })
   points[1].x += 10
   print(points[1].x)              // expect: 13
-  for mut p of points {
+  for mut p in points {
     p.y = 0
   }
   print(points[0].y + points[1].y)    // expect: 0
@@ -125,11 +125,11 @@ fn main() {
 
   // Fixed arrays can be iterated too.
   var fixed = [1, 2, 3]
-  for mut x of fixed {
+  for mut x in fixed {
     x += 1
   }
   var total = 0
-  for x of fixed {
+  for x in fixed {
     total += x
   }
   print(total)                    // expect: 9

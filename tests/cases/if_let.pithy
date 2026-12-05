@@ -149,7 +149,7 @@ fn main() {
   // expect: skip a
   // expect: 7
   // expect: skip b
-  for s of ["a", "7", "b", "9"] {
+  for s in ["a", "7", "b", "9"] {
     if let Option.Some(n) = s.parse_int() {
       if n > 8 {
         break

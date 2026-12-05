@@ -27,7 +27,7 @@ unsafe fn drop(mut h: Handle) {                      // error: `drop` runs by it
 
 fn total[T: Area](shapes: Vec[T]): i64 {
   var sum = 0
-  for s of shapes {
+  for s in shapes {
     sum += area(s)
   }
   return sum

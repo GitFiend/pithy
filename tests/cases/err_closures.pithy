@@ -1,11 +1,11 @@
 struct Holder { f: fn(i64) }
 
 fn each(v: Vec[i64], f: fn(i64)) {
-  for x of v { f(x) }
+  for x in v { f(x) }
 }
 
 fn update(mut v: Vec[i64], f: fn(mut i64)) {
-  for mut x of v { f(mut x) }
+  for mut x in v { f(mut x) }
 }
 
 fn pick[T](f: fn(T): bool, v: Vec[T]): i64 { return 0 }
@@ -53,10 +53,10 @@ fn main() {
   print(pick(fn(x) { return true }, v))          // error: cannot tell the type of `x` from the arguments before the closure
   print(pick(fn(x: i64) { return true }, v))
   each(v, fn(x) { break })                // error: `break` outside of a loop
-  for x of v {
+  for x in v {
     each([1], fn(y) { v.push(y) })      // error: `v` is borrowed by the enclosing `for`
   }
-  for mut x of v {
+  for mut x in v {
     each([1], fn(y) { print(v.len) })   // error: `v` cannot be used here: the enclosing `for mut` loop is changing it
   }
   let n = pick(fn(x: i64): bool { if x > 0 { return true } }, v)      // error: this closure must return a value of type `bool` on every path

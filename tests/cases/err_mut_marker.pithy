@@ -16,7 +16,7 @@ fn main() {
   b = 3               // error: 16:3: error: cannot assign to this place: `b` is declared with `let`
   inc(mut five())     // error: cannot mutably borrow a temporary value
   inc(mut 5)          // error: 18:11: error: cannot mutably borrow a temporary value
-  for i of 0..3 {
+  for i in 0..3 {
     i += 1          // error: `i` is a loop variable
   }
   frozen(a)

@@ -34,7 +34,7 @@ fn scale(mut p: Point, k: f32) {
 fn largest(shapes: Vec[Shape]): Option[i64] {
   var best: Option[i64] = Option.None
   var best_area: f32 = 0
-  for i of 0..shapes.len {
+  for i in 0..shapes.len {
     let a = area(shapes[i])
     if a > best_area {
       best = Option.Some(i)
@@ -46,7 +46,7 @@ fn largest(shapes: Vec[Shape]): Option[i64] {
 
 fn total_area(shapes: Vec[Shape]): f32 {
   var total: f32 = 0
-  for s of shapes {
+  for s in shapes {
     total += area(s)
   }
   return total
@@ -54,7 +54,7 @@ fn total_area(shapes: Vec[Shape]): f32 {
 
 // `for mut` gives the elements themselves, so they can be changed in place.
 fn shift(mut points: Vec[Point], dx: f32) {
-  for mut p of points {
+  for mut p in points {
     p.x += dx
   }
 }
@@ -71,7 +71,7 @@ fn describe(s: Shape): String {
 // a key that is missing, which is stored when the entry is changed in place.
 fn count_kinds(shapes: Vec[Shape]): Map[String, i64] {
   var counts: Map[String, i64] = []
-  for s of shapes {
+  for s in shapes {
     counts[describe(s) else 0] += 1
   }
   return counts
@@ -87,7 +87,7 @@ fn describe_largest(shapes: Vec[Shape]): String {
 // satisfies `Eq` by having an `eq`, and nothing has to declare it. The
 // compiler writes `eq` for a struct such as `Point` from its fields.
 fn index_of[T: Eq](xs: Vec[T], wanted: T): Option[i64] {
-  for i of 0..xs.len {
+  for i in 0..xs.len {
     if xs[i] == wanted { return Option.Some(i) }
   }
   return Option.None
@@ -136,7 +136,7 @@ fn main() {
   // A `String` behaves the same way, and `+=` appends to it in place.
   var list = "shapes:"
   let title = list
-  for s of shapes {
+  for s in shapes {
     list += " " + describe(s) + ","
   }
   print(list)                     // expect: shapes: a circle, a rectangle, a circle,
@@ -151,7 +151,7 @@ fn main() {
   print(kinds["a circle"])                    // expect: 2
   print(counted.get("a square").unwrap_or(0)) // expect: 0
   var total = 0
-  for kind, n of kinds {
+  for kind, n in kinds {
     total += n
   }
   print(total)                    // expect: 4
@@ -160,7 +160,7 @@ fn main() {
   // handle reaches the same box, and `.value` is what is in it.
   let seen = shared(0)
   let also = seen
-  for s of shapes {
+  for s in shapes {
     also.value += 1
   }
   print(seen.value)               // expect: 3

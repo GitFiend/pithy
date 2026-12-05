@@ -11,11 +11,11 @@
 // Takes the value for `key` out and returns it, or `None`.
 @builtin pub fn remove[K: Eq + Hash, V](mut m: Map[K, V], key: K): Option[V]
 
-// The keys, in no particular order: the order of `for key, _ of m`.
+// The keys, in no particular order: the order of `for key, _ in m`.
 pub fn keys[K, V](m: Map[K, V]): Vec[K] {
   var out: Vec[K] = []
   out.reserve(m.len)
-  for key, _ of m {
+  for key, _ in m {
     out.push(key)
   }
   return out
@@ -25,7 +25,7 @@ pub fn keys[K, V](m: Map[K, V]): Vec[K] {
 pub fn values[K, V](m: Map[K, V]): Vec[V] {
   var out: Vec[V] = []
   out.reserve(m.len)
-  for _, value of m {
+  for _, value in m {
     out.push(value)
   }
   return out
@@ -36,7 +36,7 @@ pub fn values[K, V](m: Map[K, V]): Vec[V] {
 pub fn str[K: Str, V: Str](m: Map[K, V]): String {
   var out = "["
   var first = true
-  for k, v of m {
+  for k, v in m {
     if !first {
       out += ", "
     }

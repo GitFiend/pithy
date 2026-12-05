@@ -28,13 +28,13 @@ fn main() {
     Shape.Circle(r) => { r = 2 }        // error: `r` is a copy bound by a `match` pattern; use `match mut`
     _ => {}
   }
-  for x of [s] {
+  for x in [s] {
     match mut s {
       _ => {}
     }
   }
   var shapes: Vec[Shape] = [s]
-  for x of shapes {
+  for x in shapes {
     match mut shapes[0] {               // error: `shapes` is borrowed by the enclosing `for`
       _ => {}
     }

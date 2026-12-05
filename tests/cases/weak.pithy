@@ -65,7 +65,7 @@ fn main() {
 
   // A long chain is freed without one C call per box.
   var head = shared(Link { value: 0, next: Option.None })
-  for i of 1..200000 {
+  for i in 1..200000 {
     head = shared(Link { value: i, next: Option.Some(head) })
   }
   print(head.value.value)                 // expect: 199999

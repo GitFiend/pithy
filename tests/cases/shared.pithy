@@ -18,7 +18,7 @@ fn bump(mut n: i64) {
 
 fn total(v: Vec[i64]): i64 {
   var sum = 0
-  for x of v { sum += x }
+  for x in v { sum += x }
   return sum
 }
 
@@ -39,7 +39,7 @@ fn tick(m: Shared[Machine]) {
 }
 
 fn first_big(list: Shared[Vec[i64]], limit: i64): i64 {
-  for mut x of list.value {
+  for mut x in list.value {
     if x > limit {
       x = 0
       return 1
@@ -83,11 +83,11 @@ fn main() {
   print(copy.len)                         // expect: 4
 
   // A loop reads the value as it was when the loop started.
-  for x of list.value {
+  for x in list.value {
     if x == 1 { list.value.push(10) }
   }
   print(total(list.value))                // expect: 16
-  for mut x of list.value { x *= 2 }
+  for mut x in list.value { x *= 2 }
   print(total(list.value))                // expect: 32
 
   // Maps and strings in the box.
@@ -99,7 +99,7 @@ fn main() {
   alias.value.stock["glue" else 0] += 1
   print(state.value.stock["nails"])       // expect: 4
   print(alias.value.stock["glue"])        // expect: 1
-  for _, mut v of state.value.stock { v += 1 }
+  for _, mut v in state.value.stock { v += 1 }
   print(state.value.stock["nails"] + state.value.stock["glue"])    // expect: 7
 
   // `match` works on a copy, so an arm can store a new variant.
@@ -142,25 +142,25 @@ fn main() {
 
   // Handles in collections.
   var all: Vec[Shared[i64]] = []
-  for i of 0..3 { all.push(shared(i)) }
+  for i in 0..3 { all.push(shared(i)) }
   let first = all[0]
   all[0].value = 7
   print(first.value)                      // expect: 7
-  for s of all { s.value += 1 }
+  for s in all { s.value += 1 }
   print(all[0].value + all[1].value + all[2].value)    // expect: 13
 
   // Leaving a loop early ends its borrow.
   let big: Shared[Vec[i64]] = shared([1, 50, 3])
   print(first_big(big, 10))               // expect: 1
   print(big.value[1])                     // expect: 0
-  for mut x of big.value {
+  for mut x in big.value {
     if x == 0 { break }
     x += 1
   }
   print(big.value[0])                     // expect: 2
 
   // A closure lent to a call can use the element a loop is changing.
-  for mut x of big.value {
+  for mut x in big.value {
     apply(fn(by) { x += by }, 10)
   }
   print(big.value[0] + big.value[1] + big.value[2])    // expect: 35

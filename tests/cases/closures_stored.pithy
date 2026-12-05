@@ -22,7 +22,7 @@ fn apply(f: fn(i64): i64, x: i64): i64 {
 }
 
 fn each(v: Vec[i64], f: fn(i64)) {
-  for x of v { f(x) }
+  for x in v { f(x) }
 }
 
 fn constant[T](value: T): fn(): T {
@@ -88,7 +88,7 @@ fn main() {
   var ops: Vec[Op] = [Op.Const(4), Op.Unary(add5)]
   ops.push(Op.Unary(fn(x) { return x * x }))
   var sum = 0
-  for op of ops {
+  for op in ops {
     sum += run(op, 3)
   }
   print(sum)                      // expect: 21
@@ -117,7 +117,7 @@ fn main() {
     made.push(fn() { return x * 10 })
   })
   var total = 0
-  for f of made {
+  for f in made {
     total += f()
   }
   print(total)                    // expect: 60

@@ -7,7 +7,7 @@ enum Shape {
 
 fn tally(xs: Vec[i64], mut evens: i64): i64 {
   var ones = 0
-  for x of xs {
+  for x in xs {
     match x {
       0 => continue
       1 => ones += 1
@@ -83,7 +83,7 @@ fn main() {
   print(side)                     // expect: 6
 
   var log: Vec[String] = []
-  for word of "go stop go".words() {
+  for word in "go stop go".words() {
     match word {
       "go" => log.push("moving")
       _ => log.push("stopped")
@@ -92,7 +92,7 @@ fn main() {
   print(log.join(" "))            // expect: moving stopped moving
 
   // Alternatives can go on to the next line, before or after the `|`.
-  for n of [1, 2, 3, 4] {
+  for n in [1, 2, 3, 4] {
     match n {
       1
       | 2 => print("low")         // expect: low

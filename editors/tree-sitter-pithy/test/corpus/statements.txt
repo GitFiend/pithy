@@ -78,7 +78,7 @@ Blocks after a condition
 fn f() {
   if p == Point { x: 1 } {}
   while running {}
-  for x of items {}
+  for x in items {}
 }
 
 --------------------------------------------------------------------------------
@@ -112,9 +112,9 @@ Loops
 ================================================================================
 
 fn f() {
-  for i of 0..n {}
-  for key, mut value of map {}
-  for mut item of list { break }
+  for i in 0..n {}
+  for key, mut value in map {}
+  for mut item in list { break }
   while true { continue }
 }
 

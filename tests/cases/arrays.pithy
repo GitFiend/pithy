@@ -2,14 +2,14 @@ struct Grid { cells: [[i64; 3]; 2] }
 
 fn sum(xs: [i64; 5]): i64 {
   var total = 0
-  for i of 0..xs.len {
+  for i in 0..xs.len {
     total += xs[i]
   }
   return total
 }
 
 fn fill(mut xs: [i64; 5], value: i64) {
-  for i of 0..5 {
+  for i in 0..5 {
     xs[i] = value
   }
 }

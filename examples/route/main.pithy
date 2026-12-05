@@ -67,7 +67,7 @@ fn main(args: Vec[String]): i32 {
   }
 
   var drawn = grid
-  for i of route.cells {
+  for i in route.cells {
     if grid.cells[i] == '.' || grid.cells[i] == '~' || grid.cells[i] == '^' {
       drawn.cells[i] = '*'
     }
@@ -92,7 +92,7 @@ fn input(args: Vec[String]): Result[String, os.Error] {
 
 fn parse(text: String): Result[Grid, String] {
   var grid = Grid { width: 0, height: 0, cells: [] }
-  for line of text.split("\n") {
+  for line in text.split("\n") {
     if line.len == 0 {
       continue
     }
@@ -101,7 +101,7 @@ fn parse(text: String): Result[Grid, String] {
     } else if line.len != grid.width {
       return Result.Err("line " + (grid.height + 1).str() + " is " + line.len.str() + " wide, not " + grid.width.str())
     }
-    for b of line {
+    for b in line {
       match b {
         '.' | '~' | '^' | '#' | 'S' | 'E' => grid.cells.push(b)
         _ => return Result.Err("unknown cell '" + [b].utf8() + "' on line " + (grid.height + 1).str())
@@ -131,7 +131,7 @@ fn neighbours(g: Grid, i: i64): Vec[i64] {
   let p = g.pos(i)
   var out: Vec[i64] = []
   let moves: [Pos; 4] = [Pos { x: 1, y: 0 }, Pos { x: -1, y: 0 }, Pos { x: 0, y: 1 }, Pos { x: 0, y: -1 }]
-  for m of moves {
+  for m in moves {
     let x = p.x + m.x
     let y = p.y + m.y
     if x >= 0 && x < g.width && y >= 0 && y < g.height {
@@ -161,7 +161,7 @@ fn cheapest(g: Grid, start: i64, end: i64): Option[Route] {
     if s.cost > best[s.at] {
       continue // a cheaper route here was found after this was queued
     }
-    for n of g.neighbours(s.at) {
+    for n in g.neighbours(s.at) {
       let cost = s.cost + step_cost(g.cells[n])
       if best[n] < 0 || cost < best[n] {
         best[n] = cost
@@ -187,7 +187,7 @@ fn cheapest(g: Grid, start: i64, end: i64): Option[Route] {
 // The rows of the map, one to a line. `print` uses this.
 fn str(g: Grid): String {
   var rows: Vec[String] = []
-  for y of 0..g.height {
+  for y in 0..g.height {
     rows.push(g.cells.slice(y * g.width, (y + 1) * g.width).utf8())
   }
   return rows.join("\n")

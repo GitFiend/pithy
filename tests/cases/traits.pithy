@@ -51,7 +51,7 @@ fn describe(x: bool): String { return "a bool" }
 fn describe(x: Point): String { return "a point" }
 
 fn index_of[T: Eq](xs: Vec[T], wanted: T): Option[i64] {
-  for i of 0..xs.len {
+  for i in 0..xs.len {
     if xs[i] == wanted { return Option.Some(i) }
   }
   return Option.None
@@ -63,7 +63,7 @@ fn same_bucket[K: Eq + Hash](a: K, b: K, buckets: u64): bool {
 
 fn count[K: Key](keys: Vec[K], wanted: K): i64 {
   var n = 0
-  for k of keys {
+  for k in keys {
     // `K: Key` is enough for a function that wants `Eq`.
     if differ(k, wanted) { continue }
     n += 1
@@ -75,7 +75,7 @@ fn differ[T: Eq](a: T, b: T): bool { return !eq(a, b) }
 
 fn total[S: Shape](shapes: Vec[S]): f32 {
   var sum: f32 = 0
-  for s of shapes {
+  for s in shapes {
     sum += s.area()
   }
   return sum

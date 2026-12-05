@@ -115,7 +115,7 @@ fn main() {
   // `match mut` reaches values inside values, and changes only what matches.
   let o = Point { x: 0, y: 0 }
   var shapes = [Option.Some(Shape.Circle(o, 1)), Option.None, Option.Some(Shape.Rect(o, o))]
-  for mut s of shapes {
+  for mut s in shapes {
     match mut s {
       Option.Some(Shape.Circle(_, r)) => r += 10
       Option.Some(Shape.Rect(a, _)) => a.x = 5

@@ -1,11 +1,11 @@
 var items: Vec[i32] = [1, 2, 3]
 
 fn main() {
-  for mut x of items {
+  for mut x in items {
     x += 1
   }
   print(items[0])                 // expect: 2
-  for mut x of items {
+  for mut x in items {
     items.push(x)               // trap: borrow conflict at
   }
 }

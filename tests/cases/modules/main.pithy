@@ -16,7 +16,7 @@ fn length(c: Crate): i64 { return 0 }
 // A bound may name another package's trait.
 fn lightest[T: geom.Measure](xs: Vec[T]): i64 {
   var best = 1000
-  for x of xs {
+  for x in xs {
     if measure(x) < best { best = measure(x) }
   }
   return best

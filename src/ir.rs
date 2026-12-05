@@ -81,7 +81,7 @@ pub struct Func {
   /// The key type of every `Map` the body looks a key up in. Each needs its
   /// `hash` and `eq`, which monomorphization finds.
   pub map_keys: Vec<Ty>,
-  /// For a closure: the locals that stand for variables of the function it
+  /// For a closure: the locals that stand for variables in the function it
   /// was written in. Each is `by_ref`, and the closure is handed their
   /// addresses when it is called.
   pub captures: Option<Vec<LocalId>>,

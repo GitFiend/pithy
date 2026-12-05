@@ -277,7 +277,7 @@ fn eval(e: Expr, vars: Map[String, f64]): Result[f64, Error] {
     }
     Expr.Call(name, args, at) => {
       var xs: Vec[f64] = []
-      for a of args {
+      for a in args {
         xs.push(try eval(a, vars))
       }
       call(name, xs, at)
@@ -288,7 +288,7 @@ fn eval(e: Expr, vars: Map[String, f64]): Result[f64, Error] {
 fn call(name: String, xs: Vec[f64], at: i64): Result[f64, Error] {
   if (name == "min" || name == "max") && xs.len > 0 {
     var best = xs[0]
-    for x of xs {
+    for x in xs {
       best = if name == "min" { math.min(best, x) } else { math.max(best, x) }
     }
     return Result.Ok(best)

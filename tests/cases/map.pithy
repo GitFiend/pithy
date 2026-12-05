@@ -4,7 +4,7 @@ struct Stock { count: i64, tags: Vec[String] }
 
 fn total(m: Map[String, i64]): i64 {
   var sum = 0
-  for _, n of m {
+  for _, n in m {
     sum += n
   }
   return sum
@@ -12,7 +12,7 @@ fn total(m: Map[String, i64]): i64 {
 
 fn count_words(words: Vec[String]): Map[String, i64] {
   var counts: Map[String, i64] = []
-  for w of words {
+  for w in words {
     counts[w else 0] += 1
   }
   return counts
@@ -93,7 +93,7 @@ fn main() {
   print(shop["nails"].tags[0])        // expect: steel
   print(shop["glue"].tags.len)        // expect: 1
   var groups: Map[i64, Vec[String]] = []
-  for w of ["a", "bb", "cc", "d", "eee"] {
+  for w in ["a", "bb", "cc", "d", "eee"] {
     groups[w.len as i64 else []].push(w)
   }
   print(groups[2].len)                // expect: 2
@@ -110,46 +110,46 @@ fn main() {
   print(counts["b"])                  // expect: 3
   var keys = 0
   var sum = 0
-  for word, n of counts {
+  for word, n in counts {
     keys += word.len as i64
     sum += n
   }
   print(keys)                         // expect: 3
   print(sum)                          // expect: 6
-  for _, mut stock of shop {
+  for _, mut stock in shop {
     stock.count *= 2
     stock.tags.push("sale")
   }
   print(shop["nails"].count)          // expect: 14
   print(shop["glue"].tags[1])         // expect: sale
   var names = 0
-  for name, _ of shop {
+  for name, _ in shop {
     names += name.len as i64
   }
   print(names)                        // expect: 9
-  for tag of shop["nails"].tags {
+  for tag in shop["nails"].tags {
     print(tag)                      // expect: steel
                                     // expect: sale
   }
 
   // Many entries, so the table grows and removals close their gaps.
   var squares: Map[i64, i64] = []
-  for i of 0..1000 {
+  for i in 0..1000 {
     squares[i] = i * i
   }
   print(squares.len)                  // expect: 1000
   print(squares[999])                 // expect: 998001
-  for i of 0..1000 {
+  for i in 0..1000 {
     if i % 3 != 0 {
       squares.remove(i)
     }
   }
   print(squares.len)                  // expect: 334
   var ok = true
-  for i of 0..1000 {
+  for i in 0..1000 {
     if squares.has(i) != (i % 3 == 0) { ok = false }
   }
-  for k, v of squares {
+  for k, v in squares {
     if v != k * k { ok = false }
   }
   print(ok)                           // expect: true
@@ -160,7 +160,7 @@ fn main() {
     var names = scores.keys()
     let years = scores.values()
     var paired = true
-    for i of 0..names.len {
+    for i in 0..names.len {
       if scores[names[i]] != years[i] { paired = false }
     }
     print(paired)                       // expect: true

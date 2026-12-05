@@ -79,8 +79,8 @@ fn spaces() {
     "fn f[T: Eq + Ord](a: Vec[T], mut b: [i32; 4]): fn(T): bool { return a[0] == -b.x * (2 + -1) }\n",
   );
   check(
-    "fn f() {\nfor i of 0 .. -n {g( mut x,! y,Point{x:1,y:2})}\nlet m=[ \"a\" :1,\"b\":- 2 ]\nlet c=fn( x ) { }\nlet d=try( e() )as[u8;2]\nlet u=( )\nx<<=1;y=m[k else[ ]]\n}\n",
-    "fn f() {\n  for i of 0..-n { g(mut x, !y, Point { x: 1, y: 2 }) }\n  let m = [\"a\": 1, \"b\": -2]\n  let c = fn(x) {}\n  let d = try (e()) as [u8; 2]\n  let u = ()\n  x <<= 1; y = m[k else []]\n}\n",
+    "fn f() {\nfor i in 0 .. -n {g( mut x,! y,Point{x:1,y:2})}\nlet m=[ \"a\" :1,\"b\":- 2 ]\nlet c=fn( x ) { }\nlet d=try( e() )as[u8;2]\nlet u=( )\nx<<=1;y=m[k else[ ]]\n}\n",
+    "fn f() {\n  for i in 0..-n { g(mut x, !y, Point { x: 1, y: 2 }) }\n  let m = [\"a\": 1, \"b\": -2]\n  let c = fn(x) {}\n  let d = try (e()) as [u8; 2]\n  let u = ()\n  x <<= 1; y = m[k else []]\n}\n",
   );
   check(
     "@ name( \"x\" )pub extern fn f( )\n",

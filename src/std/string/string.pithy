@@ -50,7 +50,7 @@ pub fn slice(s: String, start: i64, end: i64): String {
   }
   var out: Vec[u8] = []
   out.reserve(end - start)
-  for i of start..end {
+  for i in start..end {
     out.push(s[i])
   }
   return out.utf8()
@@ -58,7 +58,7 @@ pub fn slice(s: String, start: i64, end: i64): String {
 
 // Where `sub` first appears in `s`, or `None`.
 pub fn find(s: String, sub: String): Option[i64] {
-  for i of 0..s.len - sub.len + 1 {
+  for i in 0..s.len - sub.len + 1 {
     var j = 0
     while j < sub.len && s[i + j] == sub[j] {
       j += 1
@@ -78,7 +78,7 @@ pub fn starts_with(s: String, prefix: String): bool {
   if prefix.len > s.len {
     return false
   }
-  for i of 0..prefix.len {
+  for i in 0..prefix.len {
     if s[i] != prefix[i] {
       return false
     }
@@ -91,7 +91,7 @@ pub fn ends_with(s: String, suffix: String): bool {
     return false
   }
   let at = s.len - suffix.len
-  for i of 0..suffix.len {
+  for i in 0..suffix.len {
     if s[at + i] != suffix[i] {
       return false
     }
@@ -172,7 +172,7 @@ pub fn split(s: String, sep: String): Vec[String] {
 pub fn words(s: String): Vec[String] {
   var out: Vec[String] = []
   var start = -1 // where the current word began, or -1 between words
-  for i of 0..s.len {
+  for i in 0..s.len {
     let b = s[i]
     let space = b == ' ' || b == '\t' || b == '\n' || b == '\r'
     if space && start >= 0 {
@@ -195,7 +195,7 @@ pub fn replace(s: String, old: String, new: String): String {
   }
   var out = ""
   let parts = s.split(old)
-  for i of 0..parts.len {
+  for i in 0..parts.len {
     if i > 0 {
       out += new
     }
@@ -207,7 +207,7 @@ pub fn replace(s: String, old: String, new: String): String {
 // `s` written `n` times in a row.
 pub fn repeat(s: String, n: i64): String {
   var out = ""
-  for i of 0..n {
+  for i in 0..n {
     out += s
   }
   return out
@@ -231,7 +231,7 @@ pub fn pad_end(s: String, width: i64): String {
 // has 5 characters and 6 bytes. A character here is a Unicode code point.
 pub fn chars(s: String): i64 {
   var n = 0
-  for b of s {
+  for b in s {
     if b & 0xC0 != 0x80 { n += 1 }
   }
   return n
@@ -257,7 +257,7 @@ pub fn lower(s: String): String {
 // of Unicode should not change. The length stays the same.
 pub fn ascii_upper(s: String): String {
   var out = s.bytes()
-  for mut b of out {
+  for mut b in out {
     if b >= 'a' && b <= 'z' { b -= 32 }
   }
   return out.utf8()
@@ -266,7 +266,7 @@ pub fn ascii_upper(s: String): String {
 // `s` with only `A` to `Z` changed to lower case.
 pub fn ascii_lower(s: String): String {
   var out = s.bytes()
-  for mut b of out {
+  for mut b in out {
     if b >= 'A' && b <= 'Z' { b += 32 }
   }
   return out.utf8()

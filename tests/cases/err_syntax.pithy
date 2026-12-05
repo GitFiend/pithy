@@ -14,7 +14,7 @@ fn third() {
 }
 
 fn fourth() {
-  for mut i of 0..3 {}        // error: the variable of a range loop cannot be `mut`
+  for mut i in 0..3 {}        // error: the variable of a range loop cannot be `mut`
 }
 
 // Only the standard library's `@builtin` functions and `extern fn`s have no body.

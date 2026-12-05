@@ -599,7 +599,7 @@ impl<'a> FnCx<'a> {
   }
 
   /// Whether a row of patterns matches some values that none of `rows`
-  /// does. Each row has a pattern for each of `tys`.
+  /// does. Each row has a pattern for each in `tys`.
   fn useful(&self, rows: &[Vec<Pat>], row: &[Pat], tys: &[Ty]) -> bool {
     let Some((head, rest)) = row.split_first() else {
       return rows.is_empty();
@@ -676,7 +676,7 @@ impl<'a> FnCx<'a> {
         if rest.is_empty() {
           return out;
         }
-        // The constructors no row names, or `_` for all of them.
+        // The constructors no row names, or `_` for all in them.
         let heads: Vec<String> = match all {
           Some(all) if !used.is_empty() => all
             .iter()

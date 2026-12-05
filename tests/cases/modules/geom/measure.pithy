@@ -6,7 +6,7 @@ pub trait Measure {
 
 pub fn heaviest[T: Measure](xs: Vec[T]): i64 {
   var best = 0
-  for x of xs {
+  for x in xs {
     if measure(x) > best { best = measure(x) }
   }
   return best + square(0)

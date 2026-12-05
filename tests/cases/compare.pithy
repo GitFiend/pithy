@@ -14,7 +14,7 @@ fn compare(a: Version, b: Version): Order {
 // A bound of `Ord` allows `<` on a type parameter.
 fn least[T: Ord](xs: Vec[T]): T {
   var best = xs[0]
-  for x of xs {
+  for x in xs {
     if x < best {
       best = x
     }

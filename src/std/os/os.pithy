@@ -99,7 +99,7 @@ pub fn list_dir(path: String): Result[Vec[String], Error] {
   os_free(data)
   var names: Vec[String] = []
   var start = 0
-  for i of 0..bytes.len {
+  for i in 0..bytes.len {
     if bytes[i] == 0 {
       names.push(bytes.slice(start, i).utf8())
       start = i + 1
@@ -210,8 +210,8 @@ fn pack(args: Vec[String]): Result[Vec[u8], Error] {
     return Result.Err(error(22))      // EINVAL
   }
   var packed: Vec[u8] = []
-  for a of args {
-    for b of a {
+  for a in args {
+    for b in a {
       if b == 0 {
         return Result.Err(error(22))
       }
@@ -261,14 +261,14 @@ pub fn run(args: Vec[String], dir: String): Result[Output, Error] {
       fds.push(p.stderr)
     }
     poll(fds, -1)
-    for i of 0..2 {
+    for i in 0..2 {
       if !open[i] {
         continue
       }
       let fd = if i == 0 { p.stdout } else { p.stderr }
       match read(fd, 65536) {
         Result.Ok(Option.Some(bytes)) => {
-          for b of bytes {
+          for b in bytes {
             if i == 0 {
               out.stdout.push(b)
             } else {
