@@ -1,0 +1,5 @@
+# Zed compiles this extension to wasm32-wasip2. Without this file the repo
+# root's pinned toolchain applies here, and it doesn't have that target.
+[toolchain]
+channel = "stable"
+targets = ["wasm32-wasip2"]

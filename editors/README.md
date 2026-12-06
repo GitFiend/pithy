@@ -33,7 +33,7 @@ editors/zed/configure.sh
 
 This writes `editors/zed/extension.toml`, pointing at this repo's `HEAD` through a `file://` URL and naming the language server, and generates `languages/pithy/highlights.scm` from the grammar's queries, renamed to Zed's capture names. Both files are ignored by git, since they depend on the checkout.
 
-Then in Zed run `zed: install dev extension` and pick `editors/zed`. The extension has Rust code, `src/lib.rs`, which starts `pithy-lsp`, so Zed needs Rust installed through rustup to build it. After changing the grammar or its queries, commit, run `configure.sh` again, and rebuild the extension from the Extensions page. Rebuilding the extension stops `pithy-lsp`, and Zed starts it again only when a Pithy file needs it, so restart the language server afterwards.
+Then in Zed run `zed: install dev extension` and pick `editors/zed`. The extension has Rust code, `src/lib.rs`, which starts `pithy-lsp`, so Zed needs Rust installed through rustup to build it. `zed/rust-toolchain.toml` has it built with stable Rust and the `wasm32-wasip2` target, which rustup fetches if it is missing, rather than with the toolchain pinned at the repo's root. After changing the grammar or its queries, commit, run `configure.sh` again, and rebuild the extension from the Extensions page. Rebuilding the extension stops `pithy-lsp`, and Zed starts it again only when a Pithy file needs it, so restart the language server afterwards.
 
 ## Neovim
 
