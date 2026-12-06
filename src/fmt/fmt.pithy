@@ -5,7 +5,19 @@
 // keeps the author's, and works out the rest: the indentation, the spaces
 // within a line, the empty lines between lines, and the columns of comments.
 // `src/fmt.rs` gives it only files that parse, and checks that what comes
-// back has the same tokens and comments.
+// back has the same tokens and comments. Its tokens must match those of
+// `src/lexer.rs`.
+//
+// The rules:
+// - Two spaces for each level of indentation, and one more level for a line
+//   that carries on from the one above.
+// - At most one empty line in a row, and none at the start or end of a block.
+// - The comments that end consecutive lines at the same indentation share a
+//   column. Comments that already share one, on lines whose code starts in
+//   one column, stay as far from the start of the code as they were, so only
+//   a change of indentation moves them. Otherwise, or where the code would
+//   reach them, they go one space after the longest line. A comment on a line
+//   of its own below one, further in than the code, stays in the column.
 
 import "os"
 

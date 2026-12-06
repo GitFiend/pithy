@@ -1,6 +1,6 @@
 # The Pithy language
 
-Pithy is a small systems language that compiles to C. Every type is a value, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call.
+Pithy is a small application language that compiles to C. Every type is a value, data stays contiguous, parameters borrow, and mutation through a parameter is marked with `mut` at both the declaration and the call.
 
 This is the guide to the language; `pithy doc quick` is a short reference to it. `pithy doc language` prints it, followed by a tour of the language in one program. The declarations of the standard library are printed by `pithy doc prelude`, `pithy doc vec` and so on; `pithy doc` lists them. Where they differ from this guide, they are right.
 

@@ -1,0 +1,59 @@
+# Working on Pithy
+
+## Layout
+
+The compiler is a pipeline, one stage per file or directory under `src/`:
+
+```
+lexer → parser → sema → mono → own → cgen → cc
+        (ast)   (types, ir)          (runtime.h)
+```
+
+- `sema/` resolves names, checks types and exclusivity, and lowers to the IR. `mono` makes one copy of each generic function per set of type arguments, `own` adds the reference-count retains and drops, `cgen` writes C, and `cc` runs the C compiler with its cache.
+- `std/` holds the prelude and the standard library's packages, embedded in the compiler. A package's `.c` file is its C side.
+- `fmt/fmt.pithy` is the formatter, a Pithy program that `fmt.rs` compiles on first use. Its tokens must match `lexer.rs`.
+- `doc.rs` is `pithy doc`, `log.rs` the diagnostics log, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
+- `lsp/` is the language server, a crate of its own so that the compiler has no dependencies.
+- `docs/language.md` and `docs/quick.md` are embedded by `pithy doc`.
+
+Each source file starts with a `//!` comment saying what it does.
+
+### The language server
+
+`pithy-lsp` checks the package of each file you change, with the package's test files and the text of your open files, as `pithy check` would. What it knows of names comes from the last version of the package in which every file parsed, so it keeps working while you type a line. The packages a file imports are read from its `import` lines on disk, so a new import counts once the file is saved. To go to a name in the standard library, it writes the library's files, read-only, to `~/.cache/pithy/std/`, in a directory for each version of their text.
+
+## Tests
+
+```sh
+cargo test --workspace
+```
+
+`cargo test` alone tests the compiler; `--workspace` adds the language server in `lsp/`, which `lsp/tests/server.rs` runs as an editor would.
+
+The test runner compiles every program in `tests/cases` and `examples`, each a `.pithy` file or a directory of them, builds the generated C with warnings as errors under AddressSanitizer and UndefinedBehaviorSanitizer, and runs it. A leak, a double free or a use of freed memory in a test program fails the run. Expectations are comments in each program:
+
+| Comment | Meaning |
+| --- | --- |
+| `// expect: <text>` | The next line of standard output. Spaces after the first one after the colon are part of the line. |
+| `// trap: <text>` | The program traps on this line, in this file, with this message. A message that ends in `in`, as in `// trap: stack overflow in`, is a trap in code the compiler wrote, which has no line. |
+| `// error: <text>` | Compilation fails with a diagnostic containing this text. |
+| `// link: <inputs>` | C files next to the program, and flags such as `-lz`, to compile and link with it. |
+| `// args: <words>` | Command-line arguments for the program. |
+| `// stdin: <text>` | The next line of standard input, with its spaces kept as for `// expect:`. |
+| `// status: <n>` | The exit status the program must end with, instead of 0. |
+
+A program whose `link` lines name a library that is not installed is skipped, with a note on standard error, so that `drift` needs raylib only where it is there.
+
+A directory case with a `pithy.mod` is a project, and its subdirectories are its packages. A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
+
+The other files in `tests/` each cover one command or tool, as their names say: `doc.rs` (which also compiles the `pithy` blocks of `docs/quick.md` as one program), `fmt.rs`, `test_cmd.rs`, `check_cmd.rs`, `build_cmd.rs`, `names.rs` (what each name refers to, for tools) and `usage.rs`.
+
+## Diagnostics log
+
+To learn which errors cost people (or LLMs) the most effort, set `PITHY_DIAG_LOG` to a directory. Each `pithy` command then appends one JSON line to `log.jsonl` there, and saves each source file it read under `blobs/`, named by a hash of its text, so the edits between one compile and the next can be rebuilt. Set `PITHY_SESSION` to group the commands of one session. Logging never changes what a command does.
+
+A line holds `time` (Unix milliseconds), `ms`, `session`, `compiler` (the git commit, plus `-dirty-<hash>` when built from uncommitted changes under `src`), `cwd`, `args`, `stage` (how far it got: `start`, `load`, `compile`, `cc` or `run`), `exit`, `files` (`name` and `hash`), `diags`, `errors` (failures that are not diagnostics, such as a C compile error) and `tests`. Each diagnostic has `file`, `line`, `col`, `msg` and an `id`: the compiler's source line that raised it, such as `sema/place.rs:305`, which stays the same however the message's text varies. An `id` is only stable within one `compiler` version.
+
+`tests` holds one entry for each test that `pithy test` ran, with its `package` (the directory as given), `name` and `ok`. A failing test also has `signal` (the signal that killed it, or 0), `trap` (the trap's kind, such as `division by zero` or `assertion failed: the values differ`, or null), `loc` (`file:line`, or null) and `output` (what it printed, the trap's message included, cut to 4000 bytes). The test program writes these to the file that `PITHY_TEST_RESULTS` names, which `pithy test` sets only when it logs.
+
+`python3 tools/diagsum.py <log dir> [session prefix] [--diffs]` summarizes a log: for each session, how many compiles failed and how it ended, then each error `id` by how often it came up, in how many sessions, and its longest run of consecutive failing compiles. It then covers tests that compiled but failed: the kinds of failure by how often they came up, and each episode of a test failing until it passed, with whether it failed on its first run in the session or broke after passing, and whether the fix changed the test (the test's idea of what the code does was wrong), the code, or both. `--diffs` also shows the edits between an episode's first failing run and the run where it passed.

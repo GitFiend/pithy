@@ -1,4 +1,5 @@
-//! Tokeniser.
+//! Tokeniser. The formatter, `src/fmt/fmt.pithy`, has its own copy of these
+//! token rules, so a change here needs one there.
 //!
 //! Statements end at a newline. The lexer emits a `Newline` token only where a
 //! statement could end: after a token that can finish an expression, and not
