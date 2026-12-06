@@ -1,0 +1,28 @@
+// `unsafe { ... }` gives a value as the last line of a branch, as `if` and
+// `match` do.
+
+import "c"
+
+extern fn getenv(name: cstr): ptr[u8]
+
+fn env(name: String): String {
+  let p = getenv(name)
+  return if c.is_null(p) { "(none)" } else { unsafe { c.from_cstr(p) } }
+}
+
+fn main() {
+  print(env("PITHY_SURELY_UNSET_VARIABLE"))   // expect: (none)
+  let n: i64 = 3
+  let doubled = match n {
+    3 => unsafe { n * 2 }
+    _ => 0
+  }
+  print(doubled)                               // expect: 6
+  let t = if n > 0 {
+    let k = n + 1
+    unsafe { k }
+  } else {
+    0
+  }
+  print(t)                                     // expect: 4
+}

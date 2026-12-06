@@ -1,0 +1,50 @@
+// A `@union` struct, laid out as a C union: its fields share its bytes,
+// a literal sets one, and reading one needs `unsafe`.
+// link: extern_union.c
+
+struct KeyEvent { kind: u32, reserved: u32, timestamp: u64, key: i32, down: bool }
+struct WheelEvent { kind: u32, reserved: u32, timestamp: u64, x: f32, y: f32 }
+
+@union
+struct Event {
+  kind: u32
+  key: KeyEvent
+  wheel: WheelEvent
+  pad: [u8; 128]
+}
+
+extern fn event_size(): i64
+extern fn event_align(): i64
+extern fn poll(mut e: Event): i32
+extern fn type_of(e: Event): u32
+extern fn wheel_y(e: ptr[Event]): f32
+
+const KEY_DOWN: u32 = 0x300
+const MOUSE_WHEEL: u32 = 0x403
+
+fn main() {
+  print(@size_of(Event) == event_size())        // expect: true
+  print(@align_of(Event) == event_align())      // expect: true
+  print(@offset_of(Event, wheel))               // expect: 0
+  print(@offset_of(Event, wheel.y))             // expect: 20
+
+  var e = Event { pad: [0; 128] }
+  while poll(mut e) != 0 {
+    let kind = unsafe { e.kind }
+    if kind == KEY_DOWN {
+      let key = unsafe { e.key }
+      print("key " + key.key.str() + " " + key.down.str())   // expect: key 65 true
+    } else if kind == MOUSE_WHEEL {
+      print("wheel " + unsafe { e.wheel.y }.str())            // expect: wheel -2
+    }
+  }
+
+  // Setting a field is safe, and the other bytes are zero.
+  var w = Event { wheel: WheelEvent { kind: MOUSE_WHEEL, reserved: 0, timestamp: 1, x: 0, y: 3.5 } }
+  print(type_of(w) == MOUSE_WHEEL)             // expect: true
+  print(wheel_y(w))                             // expect: 3.5
+  w.kind = KEY_DOWN
+  print(type_of(w) == KEY_DOWN)                 // expect: true
+  let k = Event { kind: 1 }
+  print(unsafe { k.pad[4] })                    // expect: 0
+}

@@ -67,6 +67,14 @@ pub fn str[T: Str](v: Vec[T]): String {
 // Takes the last element out and returns it, or `None` when `v` is empty.
 @builtin pub fn pop[T](mut v: Vec[T]): Option[T]
 
+// Adds the elements of `more` to the end, in order.
+pub fn append[T](mut v: Vec[T], more: Vec[T]) {
+  v.reserve(more.len)
+  for x in more {
+    v.push(x)
+  }
+}
+
 // Keeps the first `n` elements and drops the rest. An `n` of at least
 // `v.len` changes nothing, and a negative one traps.
 pub fn truncate[T](mut v: Vec[T], n: i64) {

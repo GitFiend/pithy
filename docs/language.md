@@ -304,7 +304,7 @@ let last = w.pop()          // Option[i64]
 - A `[...]` or `[x; n]` literal is a `Vec` unless the context requires a fixed array, such as an annotation, a field or a parameter of that type. An empty `[]` always needs a required type.
 - In a `[x; n]` that is a `Vec`, `n` can be any integer worked out when the program runs, as in `[-1; cells.len]`. A negative one traps, as `n as usize` would. A fixed array's length is a [constant](#constants).
 - A `Vec`'s functions are in the standard library's package `vec`, which `pithy doc vec` prints. A method call finds them through the type, with no import: `v.push(x)`. With `import "vec"`, a file can also write `vec.push(mut v, x)`. A plain `push(mut v, x)` does not reach them; see [Packages](#packages).
-- `v.push(x)` appends, and `v.pop()` removes the last element and returns it as an `Option`.
+- `v.push(x)` appends, `v.append(w)` appends the elements of another `Vec`, and `v.pop()` removes the last element and returns it as an `Option`.
 - `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one. `v.filter(keep)` gives a new `Vec` of the elements for which `keep` returns `true`, and `v.retain(keep)` removes the others from `v` in place; both keep the order. `v.truncate(n)` keeps the first `n` elements, changing nothing when there are no more, and `v.clear()` drops them all; both keep the room for later `push`es. `v.reserve(n)` makes room for `n` more elements in one allocation, so that as many `push`es allocate nothing, without changing `v`; `s.reserve(n)` does the same for the bytes of a `String`.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
@@ -747,7 +747,7 @@ fn main() {
 
 - **A package is a directory.** Every `.pithy` file in it is part of it, and a declaration in one file is visible in the others. The package's name is the last part of its directory's path.
 - **`pithy.mod`** marks the root of a project with one line, `module game`. The package in the directory `geom` under it is imported as `"game/geom"`. `pithy run game` builds the package in `game` as the program, and its `main` starts it. A single file can still be run alone, and it can import packages when it is inside a project. The standard library's packages, `import "os"`, `"time"`, `"math"`, `"c"`, `"vec"`, `"string"` and `"map"`, need no project, and a module cannot take one of their names.
-- **A package's `.c` files are part of it.** They are compiled and linked with any program that has the package, the main one included, so a package that wraps a C library carries its glue with it.
+- **A package's `.c` files are part of it.** They are compiled and linked with any program that has the package, the main one included, so a package that wraps a C library carries its glue with it. One whose name ends in `_test.c` is for the package's tests, and only `pithy test` compiles it, as it does a `_test.pithy` file.
 - **`import "game/geom"`** goes at the top of a file and lets that file, and no other, write `geom.Point`, `geom.length(p)`, `geom.Shape.Circle(r)` in an expression or a pattern, `geom.LIMIT` for a `const`, and `geom.count` for a `pub var`, which can also be assigned. `import "game/geom" as g` gives the package another name. A local variable cannot have the name of an imported package. Each file has its own imports, as in Go, so a file's dependencies are listed at its top, and it can be read, moved or deleted without editing another file.
 - **An import can list names to use alone:** `import "game/geom" { Point, length as len }`. The list can span lines. The package's name is still bound, so `geom.other()` works too. A listed function name brings every `pub` function of that name. Variables are not listed: a `pub var` is always written `geom.count`. A listed name may not also be declared in the file's package, be a prelude name, or be the name of an imported package; `as` renames it. Methods need no listing.
 - **Packages may import each other,** in a cycle or not. No code runs before `main`, so there is no order to start them in.
@@ -895,7 +895,23 @@ link "SDL2"
 
 - **`link "name"`** links the library with any program that has the package, as the package's `.c` files are, so a package that binds a library carries it with it. A name in more than one `link` is linked once.
 - **The name is found with `pkg-config`** when it knows it, which also gives the package's `.c` files the library's headers. Otherwise it is linked as `-lname`. A library that neither finds is an error before linking, at the `link` line. Set `PKG_CONFIG_PATH` or `LIBRARY_PATH` for one installed somewhere else.
+- **A path** names a library file, when the text has a `/` in it: `link "../vendor/wgpu/{os}-{arch}/libwgpu_native.a"`. It is relative to the package's directory, and `{os}` and `{arch}` are the system and processor the program is built for, such as `linux` and `x86_64`, or `macos` and `aarch64`. A static library (`.a`) is linked into the program; a shared one (`.so`, `.dylib`) is also found from its directory when the program runs.
+- **`link "framework:Metal"`** links a macOS framework, and is an error on any other system, so it goes in a file for macOS, as below.
 - `link` is special only at the top of a file, so it can still be a name.
+
+A file whose name ends in `_linux`, `_macos` or `_windows`, before `.pithy`, `.c` or `_test.pithy`, is part of its package only on that system, as in Go. Other systems never read it, so it can hold the `link` lines, the C and the code that only one system has:
+
+```
+// wgpu/link.pithy
+link "../vendor/wgpu-native/{os}-{arch}/libwgpu_native.a"
+
+// wgpu/link_linux.pithy
+link "dl"
+
+// wgpu/link_macos.pithy
+link "framework:Metal"
+link "framework:QuartzCore"
+```
 - C files and libraries can also be given on the command line: `pithy build game.pithy glue.c -lSDL2`.
 
 - An `extern fn` has no body. It calls the C function with its name, or with the one `@name("...")` gives. Its declaration is a promise the compiler cannot check: if the C function takes other types, the program's behaviour is undefined.
@@ -925,6 +941,27 @@ puts(name + "!")
 - The length is not passed for you, and C must stay within it.
 - A `cstr` is C's `const char *`. A string literal is passed as it stands. Any other `String` gets a zero byte after its text: in its own buffer when there is room, which it usually has after it has grown, and otherwise in a copy for the call. Text that contains a zero byte traps, because C would see only the part before it.
 - `cstr` is only a parameter type of an `extern fn`; elsewhere, text is a `String`.
+
+C APIs often take a struct that points at other structs and arrays. In the arguments of an `extern fn` call, a `ptr[T]` field of a struct literal takes a value to lend as a `ptr[T]` parameter does, however deep the literals are nested:
+
+```
+struct Attribute { format: u32, offset: u64, location: u32 }
+struct Layout { stride: u64, count: usize, attributes: ptr[Attribute] }
+struct View { data: ptr[u8], length: usize }
+struct Pipeline { label: View, count: usize, layouts: ptr[Layout] }
+
+extern fn create_pipeline(p: ptr[Pipeline])
+
+create_pipeline(Pipeline {
+  label: View { data: name, length: name.len as usize },   // the bytes of a String
+  count: 1,
+  layouts: [Layout { stride: 24, count: attrs.len as usize, attributes: attrs }],
+})
+```
+
+- Everything lent lives until the call returns, including values made in the call, such as `name + "!"` or a `[...]`.
+- Only the literals written in the call lend. A struct with a `ptr` field built anywhere else, or passed through a Pithy function first, holds a pointer: `c.null()`, one C gave, or one made in `unsafe`. To build a descriptor in pieces, write a function that makes the call itself.
+- What C is given is only read: a lent field is never `mut`.
 
 A `ptr[T]` is also a value: C can return one, and a program can keep it in a variable, a field, a `Vec` or a global, compare two with `==`, and pass it back. Going through one needs `unsafe`, because the compiler cannot check it. The functions for pointers are in the standard library's `c` package, as Go's are in `unsafe`, so a file that works with pointers says so:
 
@@ -963,6 +1000,39 @@ let rest = unsafe { c.copy_to_vec(c.offset(t, 1), 4) }
 - An `extern fn` parameter of type `ptr[T]` takes a `ptr[T]` value as it is, and lends anything else, as above. To have C fill in a pointer, lend a pointer variable to a `mut out: ptr[ptr[T]]` parameter.
 - A `ptr` is not tracked: what it points at can be freed while it is kept. Keep a C object that must be freed in a struct with a `drop`, inside a `Shared`, so that it is freed with the last handle.
 
+C calls a Pithy function through a function pointer, whose type is written `extern fn(A, B): R`. A function declared at the top level is passed where one is wanted, by its name, and the compiler writes a wrapper with C's calling convention for it. State goes through C as a user-data pointer, as C APIs expect:
+
+```
+import "c"
+
+struct App { clicks: i64 }
+struct Handler { f: extern fn(ptr[u8], i32), user: ptr[u8] }
+
+extern fn set_handler(h: Handler)
+extern fn qsort(mut base: ptr[i64], n: usize, size: usize, cmp: extern fn(ptr[i64], ptr[i64]): i32)
+
+fn on_click(user: ptr[u8], button: i32) {
+  let app = unsafe { user as Shared[App] }
+  app.value.clicks += 1
+}
+
+fn descending[T: Ord](a: ptr[T], b: ptr[T]): i32 {
+  let x = unsafe { a.value }
+  let y = unsafe { b.value }
+  return if x > y { -1 } else if x < y { 1 } else { 0 }
+}
+
+let app = shared(App { clicks: 0 })
+set_handler(Handler { f: on_click, user: unsafe { app as ptr[u8] } })
+qsort(mut v, v.len as usize, 8, descending)     // descending[i64]
+```
+
+- The parameters and the result are plain data, as for an `extern fn`, and a `mut` parameter is `T *` in C.
+- Only a function declared at the top level, named where the pointer is wanted, can be passed: a generic one is used with the types the pointer has. A closure or a function value cannot, since C would not pass back what it captured; that is what the user-data pointer is for.
+- An `extern fn` value is plain data: it can be kept in a field, a variable or a `Vec`, compared with `==`, and made null with `c.null()` and tested with `c.is_null(f)`. There is one wrapper for each function, so two pointers to the same function are equal. Pithy code cannot call one; only C does.
+- `unsafe { s as ptr[u8] }` gives C a `Shared` handle as a `void *`, without counting it, and `unsafe { p as Shared[T] }` makes a new handle from it. The program must keep a handle to the box while C holds the pointer, or C is left with a pointer to a freed box.
+- A callback runs on the thread that called into C, while that call is running. It cannot reach the caller's variables, and a `Shared` or global lent with `mut` to that call is locked, so reaching it traps. A C library that calls back on another thread, or later from an event loop on another thread, must not be given one.
+
 A struct is laid out in declaration order with C's padding, so it matches a C struct with the same fields. Two attributes change the layout:
 
 ```
@@ -981,6 +1051,30 @@ struct Block {
 
 - `@packed` removes the padding between fields. A field can then sit at any address, so it can only be a number, a `bool` or a fixed array of `u8`, `i8` or `bool`, and it cannot be a `mut` argument. It can still be read and assigned.
 - `@align(n)` on a struct or a field raises its alignment to `n` bytes, a power of two up to 4096. A smaller `n` than the type needs has no effect. The alignment holds everywhere a value lives, including in a `Vec`, a `Map` and a `Shared`.
+
+`@union` makes a struct a C `union`: every field starts at offset 0 and they share its bytes, so it is as large as its largest field. Nothing records which field holds a value, so setting one is safe and reading one needs `unsafe`:
+
+```
+@union
+struct Event {
+  kind: u32
+  key: KeyEvent
+  wheel: WheelEvent
+  pad: [u8; 128]
+}
+
+var e = Event { pad: [0; 128] }         // a literal sets one field; the other bytes are 0
+while poll(mut e) {
+  if unsafe { e.kind } == MOUSE_WHEEL {
+    zoom(unsafe { e.wheel.y })
+  }
+}
+e.kind = 0                              // setting a field is safe
+```
+
+- Its fields are plain data, and it has no type parameters. It cannot also be `@packed`.
+- `+=` and the other assignments that read a field first need `unsafe`, as does a `mut` argument that lends one.
+- It has no `==` and no `hash` of its own, since there is nothing to say which bytes to compare.
 
 `@size_of`, `@align_of` and `@offset_of` give the layout C gives a type, in bytes, for the sizes and offsets C asks for, such as those of a vertex buffer:
 

@@ -1,0 +1,3 @@
+fn os_name(): String {
+  return "linux"
+}

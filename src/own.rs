@@ -336,6 +336,26 @@ fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
         reached.extend(out.get(&place.local).into_iter().flatten());
         out.insert(*id, reached);
       }
+      // So does a pointer lent to C, and a value made with one, until
+      // the call that it is an argument of returns.
+      StmtKind::Let(id, Rvalue::Lend(Operand::Local(lent), _)) => {
+        let mut reached = vec![*lent];
+        reached.extend(out.get(lent).into_iter().flatten());
+        out.insert(*id, reached);
+      }
+      StmtKind::Let(id, Rvalue::Struct(ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops)) => {
+        let reached: Vec<LocalId> = (ops.iter())
+          .filter_map(|op| match op {
+            Operand::Local(l) => out.get(l),
+            _ => None,
+          })
+          .flatten()
+          .copied()
+          .collect();
+        if !reached.is_empty() {
+          out.insert(*id, reached);
+        }
+      }
       StmtKind::If(_, then, els) => {
         find_closures(then, out);
         find_closures(els, out);
@@ -455,7 +475,10 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
       count_operand(a, c);
       count_operand(b, c);
     }
-    Rvalue::Cast { value, .. } | Rvalue::Hash(value, _) => count_operand(value, c),
+    Rvalue::Cast { value, .. }
+    | Rvalue::Hash(value, _)
+    | Rvalue::Lend(value, _)
+    | Rvalue::Union(_, value) => count_operand(value, c),
     Rvalue::Read(place)
     | Rvalue::Tag(place)
     | Rvalue::Len(place)
@@ -480,6 +503,7 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
     }
     Rvalue::Str(_)
     | Rvalue::CLit(_)
+    | Rvalue::CFn(..)
     | Rvalue::PtrNull
     | Rvalue::Global(_)
     | Rvalue::VecConst(_)

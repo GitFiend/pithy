@@ -1,0 +1,12 @@
+// A `ptr` or an `extern fn` type in a field can name a struct declared
+// later, which is checked for plain data once every struct has its fields.
+
+struct A { b: ptr[B], f: extern fn(C): i32, e: E }
+enum E { One(ptr[S]) }   // error: a `ptr` points at plain data or an `extern type`, not a `S`
+struct B { x: i32 }
+struct C { y: f32 }
+struct S { s: String }
+struct D { s: ptr[S] }   // error: a `ptr` points at plain data or an `extern type`, not a `S`
+struct F { f: extern fn(S) }   // error: an `extern fn` type takes and returns plain data, which C can see, not a `S`
+
+fn main() {}

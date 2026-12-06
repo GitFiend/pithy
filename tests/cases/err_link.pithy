@@ -1,7 +1,8 @@
 // `link` takes a library's name in quotes, at the top of a file.
-link "-lm"                  // error: a library's name is letters, digits
+link "-lm"                  // error: a `link` line names a library
 link m                      // error: expected the library's name in quotes
 link "m" "z"                // error: expected the end of the line
+link "framework:Me tal"     // error: a framework's name is letters
 
 fn main() {}
 

@@ -40,6 +40,7 @@ impl<'a> FnCx<'a> {
     hint: Option<&Ty>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
+    let lending = std::mem::take(&mut self.lending);
     match &e.kind {
       // A closure written anywhere but as an argument is one that can be stored.
       ExprKind::Closure { params, ret, body } => {
@@ -214,21 +215,33 @@ impl<'a> FnCx<'a> {
         } else if matches!(from, Ty::Ptr(_)) || matches!(to, Ty::Ptr(_)) {
           let address = |t: &Ty| matches!(t, Ty::Int(IntTy::Usize | IntTy::U64));
           let to_address = matches!(from, Ty::Ptr(_)) && address(&to);
+          // A `Shared` handle travels through C as a user-data pointer,
+          // C's `void *`, and comes back as a new handle.
+          let void = Ty::Ptr(Rc::new(Ty::Int(IntTy::U8)));
+          let handle = (matches!(from, Ty::Shared(_)) && to == void)
+            || (from == void && matches!(to, Ty::Shared(_)));
           let fits = to_address
+            || handle
             || (matches!(from, Ty::Ptr(_)) && matches!(to, Ty::Ptr(_)))
             || (address(&from) && matches!(to, Ty::Ptr(_)));
           if !fits {
             let msg = format!(
-              "a pointer converts only to another `ptr`, or to and from a `usize` or `u64`, not `{}` to `{}`",
+              "a pointer converts only to another `ptr`, to and from a `usize` or `u64`, and between `ptr[u8]` and a `Shared`, not `{}` to `{}`",
               self.name(&from),
               self.name(&to)
             );
             self.err(e.span, msg);
             return bad();
           }
-          // Reading an address is safe; making a pointer is not.
+          // Reading an address is safe; making a pointer, or a handle
+          // from one, is not.
           if !to_address {
-            self.require_unsafe(e.span, "making a pointer from another value");
+            let what = if matches!(to, Ty::Shared(_)) {
+              "making a `Shared` handle from a pointer"
+            } else {
+              "making a pointer from another value"
+            };
+            self.require_unsafe(e.span, what);
           }
           if from == to {
             return (op, to);
@@ -265,21 +278,7 @@ impl<'a> FnCx<'a> {
         els,
       } => self.if_value(binds.as_deref(), cond, then, els, hint, e.span, out),
       ExprKind::Try(inner) => self.try_expr(inner, hint, e.span, out),
-      ExprKind::Unsafe(b) => {
-        let mut target = ValueTarget {
-          hint: hint.cloned(),
-          result: None,
-        };
-        self.unsafe_depth += 1;
-        let mut body = Vec::new();
-        self.value_block(b, &mut target, &mut body);
-        self.unsafe_depth -= 1;
-        let stmt = ir::Stmt {
-          kind: ir::StmtKind::Block(body),
-          line: self.g.sm.loc(e.span.start),
-        };
-        self.finish_value(target, stmt, e.span, out)
-      }
+      ExprKind::Unsafe(b) => self.unsafe_value(b, hint.cloned(), e.span, out),
       ExprKind::Match {
         scrutinee,
         is_mut,
@@ -313,7 +312,9 @@ impl<'a> FnCx<'a> {
         }
         self.call(name, Some(recv), args, hint, e.span, out)
       }
-      ExprKind::StructLit { name, fields } => self.struct_literal(name, fields, hint, e.span, out),
+      ExprKind::StructLit { name, fields } => {
+        self.struct_literal(name, fields, hint, lending, e.span, out)
+      }
       ExprKind::ArrayLit(elems) => {
         // The required type decides between a fixed array and a `Vec`.
         let (elem_hint, as_vec) = match hint {
@@ -350,9 +351,11 @@ impl<'a> FnCx<'a> {
           };
         };
         let start = out.len();
+        self.lending = lending;
         let (op, elem_ty) = self.expr(first, elem_hint.as_ref(), out);
         let mut ops = vec![self.pin(op, &elem_ty, rest.iter().any(has_call), first.span, out)];
         for (i, elem) in rest.iter().enumerate() {
+          self.lending = lending;
           let (op, ty) = self.expr(elem, Some(&elem_ty), out);
           self.expect(&ty, &elem_ty, elem.span);
           ops.push(self.pin(op, &ty, rest[i + 1..].iter().any(has_call), elem.span, out));
@@ -1431,6 +1434,7 @@ impl<'a> FnCx<'a> {
     name: &Ident,
     fields: &[(Ident, Expr)],
     hint: Option<&Ty>,
+    lending: bool,
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
@@ -1450,6 +1454,9 @@ impl<'a> FnCx<'a> {
           def.name, g.pkgs.names[def.pkg]
         ),
       );
+    }
+    if def.union {
+      return self.union_literal(sid, fields, lending, span, out);
     }
     let mut inf = Infer::new(
       def.params.len(),
@@ -1473,6 +1480,15 @@ impl<'a> FnCx<'a> {
       let fdef = g.defs.fields[sid][idx];
       g.note(fname.span, fdef, NameKind::Field, Some(&def.fields[idx].1));
       let (fty, boxed) = boxed_field(&def.fields[idx].1);
+      if let Ty::Ptr(elem) = fty
+        && !fty.has_params()
+      {
+        let (op, got) = self.ptr_field(value, fty, elem, lending, out);
+        ops[idx] = Some(op);
+        self.expect(&got, fty, value.span);
+        continue;
+      }
+      self.lending = lending;
       let (op, got) = self.expr(value, Some(&inf.hint(fty)), out);
       self.unify(&mut inf, fty, &got, value.span);
       let later_calls = fields[i + 1..].iter().any(|(_, v)| has_call(v));
@@ -1500,5 +1516,99 @@ impl<'a> FnCx<'a> {
     self.check_new_value(&ty, boxed, span);
     let ops = ops.into_iter().flatten().collect();
     (self.temp(out, ty.clone(), Rvalue::Struct(ops), span), ty)
+  }
+
+  /// A literal of a `@union` struct, which sets one of its fields.
+  fn union_literal(
+    &mut self,
+    sid: usize,
+    fields: &[(Ident, Expr)],
+    lending: bool,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let g = self.g;
+    let def = &g.tt.structs[sid];
+    let [(fname, value)] = fields else {
+      let msg = format!(
+        "a `{}` literal sets one field, since the fields of a `@union` struct share their bytes",
+        def.name
+      );
+      self.err(span, msg);
+      for (_, value) in fields {
+        self.expr(value, None, out);
+      }
+      return bad();
+    };
+    let Some(idx) = def.fields.iter().position(|(n, _)| *n == fname.name) else {
+      self.err(
+        fname.span,
+        format!("struct `{}` has no field `{}`", def.name, fname.name),
+      );
+      self.expr(value, None, out);
+      return bad();
+    };
+    g.note(
+      fname.span,
+      g.defs.fields[sid][idx],
+      NameKind::Field,
+      Some(&def.fields[idx].1),
+    );
+    let fty = def.fields[idx].1.clone();
+    let (op, got) = match &fty {
+      Ty::Ptr(elem) => self.ptr_field(value, &fty, &elem.clone(), lending, out),
+      _ => {
+        self.lending = lending;
+        self.expr(value, Some(&fty), out)
+      }
+    };
+    self.expect(&got, &fty, value.span);
+    let ty = Ty::Struct(sid, Vec::new());
+    (self.temp(out, ty.clone(), Rvalue::Union(idx, op), span), ty)
+  }
+
+  /// The value of a `ptr[elem]` field of a struct literal: a pointer, or,
+  /// in the arguments of an `extern fn` call, a value lent to C for the
+  /// call as an argument would be. What it lends lives until the call
+  /// returns, which the ownership pass sees through the `Lend`.
+  fn ptr_field(
+    &mut self,
+    value: &Expr,
+    fty: &Ty,
+    elem: &Rc<Ty>,
+    lending: bool,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    // As for a `ptr` parameter: a call, such as `c.null()`, gives the
+    // pointer, and a `[...]` is a `Vec` to lend.
+    let want = match &value.kind {
+      ExprKind::Try(_) => Ty::Error,
+      ExprKind::Call { .. } | ExprKind::MethodCall { .. } => fty.clone(),
+      ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat(..) => Ty::Vec(elem.clone()),
+      _ if lending => (**elem).clone(),
+      _ => fty.clone(),
+    };
+    self.lending = lending;
+    let (op, got) = self.expr(value, Some(&want), out);
+    if got == *fty || got == Ty::Error {
+      return (op, got);
+    }
+    if !lending {
+      let msg = format!(
+        "expected `{}`, found `{}`; a value is lent to a `ptr` field only in the arguments of an `extern fn` call, where it lives until the call returns",
+        self.name(fty),
+        self.name(&got)
+      );
+      self.err(value.span, msg);
+      return bad();
+    }
+    self.check_lend(&got, fty, false, true, value.span);
+    // A copy, so that nothing else in the call changes what C reads.
+    let op = self.pin(op, &got, true, value.span, out);
+    let op = self.lend_operand(op, &got, fty, value.span, out);
+    (
+      self.temp(out, fty.clone(), Rvalue::Lend(op, got), value.span),
+      fty.clone(),
+    )
   }
 }

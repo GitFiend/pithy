@@ -1,0 +1,77 @@
+// Pithy functions passed to C as function pointers, kept in a struct,
+// and carrying a `Shared` box through C as a user-data pointer.
+// link: extern_callback.c
+
+import "c" { null, is_null }
+
+extern fn qsort(mut base: ptr[i64], n: usize, size: usize, cmp: extern fn(ptr[i64], ptr[i64]): i32)
+@name("qsort")
+extern fn qsort_bytes(mut base: ptr[u8], n: usize, size: usize, cmp: extern fn(ptr[u8], ptr[u8]): i32)
+extern fn handler_set(h: Handler)
+extern fn handler_fire(n: i32)
+extern fn handler_is(f: extern fn(ptr[u8], i32)): i32
+extern fn apply(f: extern fn(i64, mut i64): i64, x: i64): i64
+extern fn map_point(f: extern fn(Point): Point, p: Point): Point
+extern fn call_with(f: extern fn(ptr[u8]), user: ptr[u8])
+
+struct Handler { f: extern fn(ptr[u8], i32), user: ptr[u8] }
+struct Point { x: f64, y: f64 }
+struct App { clicks: i64 }
+
+// Largest first, for any type with an order.
+fn descending[T: Ord](a: ptr[T], b: ptr[T]): i32 {
+  let x = unsafe { a.value }
+  let y = unsafe { b.value }
+  return if x > y { -1 } else if x < y { 1 } else { 0 }
+}
+
+fn on_click(user: ptr[u8], n: i32) {
+  let app = unsafe { user as Shared[App] }
+  app.value.clicks += n as i64
+}
+
+fn twice(x: i64, mut out: i64): i64 {
+  out = x + 1
+  return x * 2
+}
+
+// Passed by value in C, and by address in Pithy.
+fn swap(p: Point): Point {
+  return Point { x: p.y, y: p.x }
+}
+
+fn count(user: ptr[u8]) {
+  let app = unsafe { user as Shared[App] }
+  app.value.clicks += 100
+}
+
+fn main() {
+  var v: Vec[i64] = [3, 1, 4, 1, 5, 9, 2, 6]
+  qsort(mut v, v.len as usize, 8, descending)
+  print(v)                                  // expect: [9, 6, 5, 4, 3, 2, 1, 1]
+  var names: Vec[u8] = [98, 99, 97]
+  let by_byte: extern fn(ptr[u8], ptr[u8]): i32 = descending
+  qsort_bytes(mut names, 3, 1, by_byte)
+  print(names)                              // expect: [99, 98, 97]
+
+  let app = shared(App { clicks: 0 })
+  handler_set(Handler { f: on_click, user: unsafe { app as ptr[u8] } })
+  handler_fire(5)
+  handler_fire(7)
+  print(app.value.clicks)                   // expect: 12
+  // One wrapper for each function, so its pointers are equal.
+  print(handler_is(on_click))               // expect: 1
+  let f: extern fn(ptr[u8], i32) = on_click
+  print(f == on_click)                      // expect: true
+
+  print(apply(twice, 20))                   // expect: 40021
+  let p = map_point(swap, Point { x: 1.5, y: 2 })
+  print(p.x.str() + " " + p.y.str())        // expect: 2 1.5
+
+  call_with(count, unsafe { app as ptr[u8] })
+  print(app.value.clicks)                   // expect: 112
+
+  let none: extern fn(ptr[u8]) = null()
+  print(is_null(none))                      // expect: true
+  print(is_null(f))                         // expect: false
+}

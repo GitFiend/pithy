@@ -1,0 +1,62 @@
+// A `ptr` field of a struct literal in the arguments of an `extern fn`
+// call is given a value to lend, as a `ptr` parameter is, nested as deep
+// as the literals go.
+// link: extern_lend_fields.c
+
+import "c"
+
+struct Attribute { format: u32, offset: u64, location: u32 }
+struct Layout { stride: u64, count: usize, attributes: ptr[Attribute] }
+struct View { data: ptr[u8], length: usize }
+struct VertexState { label: View, count: usize, layouts: ptr[Layout] }
+struct Pair { a: i32, b: i32 }
+struct Pipeline { label: View, vertex: VertexState, pair: ptr[Pair], extra: ptr[VertexState] }
+
+extern fn create(p: ptr[Pipeline])
+extern fn sum_view(v: View): i64
+
+fn attributes(n: u32): Vec[Attribute] {
+  var out: Vec[Attribute] = []
+  for i in 0..n {
+    out.push(Attribute { format: 10 + i, offset: (i * 8) as u64, location: i })
+  }
+  return out
+}
+
+fn main() {
+  let name = "ship" + "s"
+  let attrs = attributes(3)
+  let pair = Pair { a: 1, b: 2 }
+  create(Pipeline {
+    label: View { data: name, length: name.len as usize },
+    vertex: VertexState {
+      label: View { data: "main", length: 4 },
+      count: 2,
+      layouts: [
+        Layout { stride: 24, count: attrs.len as usize, attributes: attrs },
+        Layout { stride: 8, count: 1, attributes: [Attribute { format: 99, offset: 0, location: 5 }] },
+      ],
+    },
+    pair: pair,
+    extra: VertexState { label: View { data: name + "!", length: 6 }, count: 0, layouts: c.null() },
+  })
+  // expect: label: [ships]
+  // expect: vertex: [main]
+  // expect: layout 0: stride 24, (10 0 0) (11 8 1) (12 16 2)
+  // expect: layout 1: stride 8, (99 0 5)
+  // expect: pair: 1 2
+  // expect: vertex: [ships!]
+
+  // An empty `Vec` lends a pointer that is not null.
+  let none: Vec[Attribute] = []
+  create(Pipeline {
+    label: View { data: c.null(), length: 0 },
+    vertex: VertexState { label: View { data: "", length: 0 }, count: 1, layouts: [Layout { stride: 4, count: 0, attributes: none }] },
+    pair: c.null(),
+    extra: c.null(),
+  })
+  // expect: label: (null)
+  // expect: vertex: []
+  // expect: layout 0: stride 4,
+  print(sum_view(View { data: "AB", length: 2 }))   // expect: 131
+}

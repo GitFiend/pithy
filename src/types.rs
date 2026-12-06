@@ -110,6 +110,10 @@ pub enum Ty {
   /// `unsafe`. As the type of an `extern fn` parameter, it also takes a
   /// place lent for the call.
   Ptr(Rc<Ty>),
+  /// `extern fn(A): R`, a pointer to a function with C's calling
+  /// convention: a plain value. A top-level function converts to one, by
+  /// way of a wrapper the compiler writes. `escaping` is always false.
+  CFn(Rc<FnTy>),
   /// `extern type Name`, a C type whose size and contents are unknown.
   /// It is only ever behind a `ptr`.
   Extern(usize),
@@ -146,6 +150,14 @@ impl FnTy {
     }))
   }
 
+  /// The C function pointer type with `f` applied to each type in it.
+  pub fn map_c(&self, f: impl Fn(&Ty) -> Ty) -> Ty {
+    let Ty::Fn(mapped) = self.map(f) else {
+      unreachable!()
+    };
+    Ty::CFn(mapped)
+  }
+
   /// The parameter types and the return type.
   pub fn parts(&self) -> impl Iterator<Item = &Ty> {
     self.params.iter().map(|(t, _)| t).chain([&self.ret])
@@ -166,6 +178,7 @@ pub enum Head {
   Shared,
   Weak,
   Ptr,
+  CFn,
   CStr,
   Extern(usize),
   /// Arrays of one length; there is no way to be generic over the length.
@@ -198,6 +211,7 @@ impl Ty {
       Ty::Shared(_) => Head::Shared,
       Ty::Weak(_) => Head::Weak,
       Ty::Ptr(_) => Head::Ptr,
+      Ty::CFn(_) => Head::CFn,
       Ty::CStr => Head::CStr,
       Ty::Extern(id) => Head::Extern(*id),
       Ty::Array(_, len) => Head::Array(*len),
@@ -255,7 +269,7 @@ impl Ty {
       | Ty::Weak(elem)
       | Ty::Ptr(elem) => elem.contains(test),
       Ty::Map(key, value) => key.contains(test) || value.contains(test),
-      Ty::Fn(f) => f.parts().any(|t| t.contains(test)),
+      Ty::Fn(f) | Ty::CFn(f) => f.parts().any(|t| t.contains(test)),
       _ => false,
     }
   }
@@ -283,6 +297,7 @@ impl Ty {
       Ty::Ptr(inner) => Ty::Ptr(Rc::new(inner.subst(args))),
       Ty::Map(key, value) => Ty::Map(Rc::new(key.subst(args)), Rc::new(value.subst(args))),
       Ty::Fn(f) => f.map(|t| t.subst(args)),
+      Ty::CFn(f) => f.map_c(|t| t.subst(args)),
       _ => self.clone(),
     }
   }
@@ -298,7 +313,7 @@ impl Ty {
       | Ty::Weak(elem)
       | Ty::Ptr(elem) => 1 + elem.depth(),
       Ty::Map(key, value) => 1 + key.depth().max(value.depth()),
-      Ty::Fn(f) => 1 + f.parts().map(Ty::depth).max().unwrap_or(0),
+      Ty::Fn(f) | Ty::CFn(f) => 1 + f.parts().map(Ty::depth).max().unwrap_or(0),
       _ => 0,
     }
   }
@@ -333,7 +348,7 @@ pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
     (Ty::Map(pkey, pvalue), Ty::Map(akey, avalue)) => {
       bind(pkey, akey, bindings) && bind(pvalue, avalue, bindings)
     }
-    (Ty::Fn(p), Ty::Fn(a)) => {
+    (Ty::Fn(p), Ty::Fn(a)) | (Ty::CFn(p), Ty::CFn(a)) => {
       p.escaping == a.escaping
         && p.params.len() == a.params.len()
         && p
@@ -435,6 +450,9 @@ pub struct StructDef {
   pub field_pubs: Vec<bool>,
   /// `@packed`: C lays the fields out with no padding.
   pub packed: bool,
+  /// `@union`: a C `union`, whose fields all start at offset 0 and share
+  /// its bytes. Only one holds a value, and nothing records which.
+  pub union: bool,
   /// `@align(n)` on the struct, which raises its alignment to `n` bytes.
   pub align: Option<u64>,
   /// `@align(n)` on each field, in the order of `fields`.
@@ -553,6 +571,7 @@ impl TypeTable {
           params.join(", ")
         )
       }
+      Ty::CFn(f) => format!("extern {}", self.name(&f.map(|t| t.clone()))),
       Ty::Param(_, name) => name.to_string(),
       Ty::Error => "<error>".to_string(),
     }
@@ -581,7 +600,7 @@ impl TypeTable {
       Ty::Float(FloatTy::F32) => scalar(4),
       Ty::Float(FloatTy::F64) => scalar(8),
       Ty::Bool => scalar(1),
-      Ty::Ptr(_) => scalar(8),
+      Ty::Ptr(_) | Ty::CFn(_) => scalar(8),
       Ty::Array(elem, n) => {
         let e = self.layout(elem)?;
         Some(Layout {
@@ -615,9 +634,14 @@ impl TypeTable {
       let f = self.layout(&fty.subst(args))?;
       let base = if def.packed { 1 } else { f.align };
       let a = base.max(field_align.unwrap_or(1));
-      let offset = end.next_multiple_of(a);
-      offsets.push(offset);
-      end = offset + f.size;
+      if def.union {
+        offsets.push(0);
+        end = end.max(f.size);
+      } else {
+        let offset = end.next_multiple_of(a);
+        offsets.push(offset);
+        end = offset + f.size;
+      }
       align = align.max(a);
     }
     Some((

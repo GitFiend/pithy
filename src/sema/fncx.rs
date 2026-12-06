@@ -435,6 +435,14 @@ pub(super) struct FnCx<'a> {
   /// or variant there may be of a type with a `drop`. The literal takes it
   /// at once, so a closure inside never sees it.
   pub(super) into_shared: bool,
+  /// The next expression is an argument of an `extern fn` call, or a part
+  /// of one written as a literal, so a `ptr` field of a struct literal in
+  /// it can be given a value to lend for the call. Every expression takes
+  /// the flag as it starts, so it reaches no further than literals do.
+  pub(super) lending: bool,
+  /// The place being lowered is the target of `=`, which can set a field
+  /// of a `@union` struct without `unsafe`.
+  pub(super) assigning: bool,
   /// How many `unsafe` blocks enclose the code being checked, counting
   /// the body of an `unsafe fn` as one. A closure written inside `unsafe`
   /// is inside it too.
@@ -488,6 +496,8 @@ impl<'a> FnCx<'a> {
       f: FnState::new(ret),
       enclosing: Vec::new(),
       into_shared: false,
+      lending: false,
+      assigning: false,
       unsafe_depth: 0,
       value_tails: Vec::new(),
       leaving: HashSet::new(),
@@ -737,18 +747,20 @@ impl<'a> FnCx<'a> {
 
   /// Reports an error unless a value of type `ty` can be lent to an
   /// `extern fn` parameter of type `param`, a `ptr[T]` or a `cstr`.
-  pub(super) fn check_lend(&mut self, ty: &Ty, param: &Ty, is_mut: bool, span: Span) {
+  pub(super) fn check_lend(&mut self, ty: &Ty, param: &Ty, is_mut: bool, field: bool, span: Span) {
     if *ty == Ty::Error {
       return;
     }
     let tt = &self.g.tt;
+    let a = |t: &str| format!("{} `{t}`", super::pattern::article(t));
+    let what = if field { "field" } else { "parameter" };
     let msg = match param {
       // A pointer is passed as it is.
       Ty::Ptr(_) if ty == param => return,
       Ty::CStr if *ty == Ty::Str => return,
       Ty::CStr => format!(
-        "a `cstr` parameter takes a `String`, not a `{}`",
-        self.name(ty)
+        "a `cstr` parameter takes a `String`, not {}",
+        a(&self.name(ty))
       ),
       Ty::Ptr(_) if *ty == Ty::Str && is_mut => {
         "a `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8"
@@ -776,8 +788,9 @@ impl<'a> FnCx<'a> {
           ""
         };
         format!(
-          "a `ptr[{elem}]` parameter takes a `{elem}`, a `Vec[{elem}]` or a `[{elem}; n]`{also}, not a `{}`",
-          self.name(ty)
+          "a `ptr[{elem}]` {what} takes {}, a `Vec[{elem}]` or a `[{elem}; n]`{also}, not {}",
+          a(&elem),
+          a(&self.name(ty))
         )
       }
       _ => unreachable!("only a `ptr` or a `cstr` is lent"),
@@ -827,6 +840,12 @@ impl<'a> FnCx<'a> {
       format!(
         "expected `{}`, but this call returns no value",
         self.name(want)
+      )
+    } else if let (Ty::CFn(_), Ty::Fn(_)) = (want, got) {
+      format!(
+        "expected `{}`, found `{}`; C can call only a function declared at the top level, named here, so a closure or a function value cannot be passed; state goes through a user-data pointer",
+        self.name(want),
+        self.name(got)
       )
     } else if let (Ty::Array(..), Ty::Vec(_)) = (want, got) {
       // Most often a `[...]` literal that got no type from its context.

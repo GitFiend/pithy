@@ -1,0 +1,33 @@
+// What cannot be passed to C as a function pointer, and what cannot be
+// done with one.
+
+import "c" { null, is_null }
+
+extern fn call_with(f: extern fn(ptr[u8]), user: ptr[u8])
+extern fn takes_vec(f: extern fn(Vec[i32]))  // error: an `extern fn` type takes and returns plain data, which C can see, not a `Vec[i32]`
+extern fn puts(s: cstr): i32
+
+struct S { s: String }
+
+fn one(user: ptr[u8]) {}
+fn two(a: i32) {}
+fn three(user: ptr[u8]): i32 { return 0 }
+unsafe fn risky(user: ptr[u8]) {}
+
+fn main() {
+  let n = 3
+  call_with(fn(u: ptr[u8]) { print(n) }, null())  // error: C can call only a function declared at the top level
+  call_with(two, null())                          // error: expected `extern fn(ptr[u8])`, found `extern fn(i32)`
+  call_with(three, null())                        // error: expected `extern fn(ptr[u8])`, found `extern fn(ptr[u8]): i32`
+  call_with(risky, null())                        // error: using the `unsafe fn` `risky` as a value needs `unsafe`
+  let f: escaping fn(ptr[u8]) = one
+  call_with(f, null())                            // error: so a closure or a function value cannot be passed
+  let g: extern fn(ptr[u8]) = one
+  g(null())                                       // error: `g` is a pointer to a C function, which Pithy code cannot call
+  print(is_null(3))                               // error: `is_null` takes a `ptr[T]` or an `extern fn`, not an `i64`
+  let app = shared(S { s: "" })
+  let p = app as ptr[u8]                          // error: making a pointer from another value needs `unsafe`
+  let q: ptr[i32] = null()
+  let b = unsafe { q as Shared[S] }               // error: and between `ptr[u8]` and a `Shared`, not `ptr[i32]` to `Shared[S]`
+  let x: extern fn(ptr[u8]): i32 = puts           // error: `puts` has a `cstr` parameter, which only a direct call can fill; pass a function of your own that calls it
+}

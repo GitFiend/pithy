@@ -545,7 +545,10 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) {
-    let Some(mut pi) = self.lower_place(target, has_call(value), out) else {
+    self.assigning = op.is_none();
+    let lowered = self.lower_place(target, has_call(value), out);
+    self.assigning = false;
+    let Some(mut pi) = lowered else {
       self.expr(value, None, out);
       return;
     };
@@ -946,6 +949,7 @@ impl<'a> FnCx<'a> {
           Some(self.finish_value(inner, switch, last.span, out))
         }
       }
+      StmtKind::Unsafe(b) => Some(self.unsafe_value(b, hint, last.span, out)),
       StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => {
         self.stmt(last, out);
         None
@@ -963,6 +967,27 @@ impl<'a> FnCx<'a> {
       self.give(target, op, ty, last.span, out);
     }
     self.f.scopes.pop();
+  }
+
+  /// `unsafe { ... }` used as a value, as an expression or as the last
+  /// line of a branch that gives one.
+  pub(super) fn unsafe_value(
+    &mut self,
+    b: &Block,
+    hint: Option<Ty>,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let mut target = ValueTarget { hint, result: None };
+    self.unsafe_depth += 1;
+    let mut body = Vec::new();
+    self.value_block(b, &mut target, &mut body);
+    self.unsafe_depth -= 1;
+    let stmt = ir::Stmt {
+      kind: ir::StmtKind::Block(body),
+      line: self.g.sm.loc(span.start),
+    };
+    self.finish_value(target, stmt, span, out)
   }
 
   /// Stores the value of one branch in the result.

@@ -86,7 +86,10 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
       }
       // A closure's function is compiled for the same types as the
       // function it was written in.
-      let (Rvalue::Call(callee, type_args, _) | Rvalue::Closure(callee, type_args, ..)) = rv else {
+      let (Rvalue::Call(callee, type_args, _)
+      | Rvalue::Closure(callee, type_args, ..)
+      | Rvalue::CFn(callee, type_args)) = rv
+      else {
         return Ok(());
       };
       let key: Vec<Ty> = type_args.iter().map(|t| t.subst(&args)).collect();
@@ -335,7 +338,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
       d.member(&mut body, inner, Proj::Deref);
     }
     // Two handles are equal when they are for the same box.
-    Ty::Shared(_) | Ty::Ptr(_) => {
+    Ty::Shared(_) | Ty::Ptr(_) | Ty::CFn(_) => {
       let handles = [Operand::Local(0), Operand::Local(1)];
       start(&mut d, &mut body, &handles, ty);
     }

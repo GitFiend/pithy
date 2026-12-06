@@ -1,0 +1,13 @@
+import "c"
+link "native/{os}/native.c"
+
+extern fn native_os(): ptr[u8]
+extern fn glue_answer(): i32
+
+pub fn answer(): i32 {
+  return glue_answer()
+}
+
+pub fn same_os(): bool {
+  return unsafe { c.from_cstr(native_os()) } == os_name()
+}

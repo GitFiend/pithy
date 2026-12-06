@@ -15,9 +15,19 @@ pub enum TypeExpr {
   /// `[T; len]`, where the length is a constant expression.
   Array(Box<TypeExpr>, Box<Expr>, Span),
   /// `fn(A, mut B): R`: the parameter types, each with whether it is `mut`,
-  /// and the return type.
-  /// The flag says the type was written `escaping fn(...)`.
-  Fn(Vec<(TypeExpr, bool)>, Option<Box<TypeExpr>>, bool, Span),
+  /// and the return type, and the word written before `fn`, if any.
+  Fn(Vec<(TypeExpr, bool)>, Option<Box<TypeExpr>>, FnKind, Span),
+}
+
+/// What a function type was written with in front of `fn`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FnKind {
+  /// Nothing: as a parameter, a function lent for the call.
+  Lent,
+  /// `escaping fn(...)`: one that can be stored.
+  Escaping,
+  /// `extern fn(...)`: a pointer to a C function.
+  Extern,
 }
 
 impl TypeExpr {
@@ -131,6 +141,8 @@ pub struct StructDecl {
   pub field_aligns: Vec<Option<Align>>,
   /// `@packed`: no padding between fields.
   pub packed: Option<Span>,
+  /// `@union`: every field at offset 0, as a C `union`.
+  pub union: Option<Span>,
   /// `@align(n)` on the struct.
   pub align: Option<Align>,
 }

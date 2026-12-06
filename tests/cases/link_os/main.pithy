@@ -1,0 +1,11 @@
+// A file whose name ends in `_linux`, `_macos` or `_windows` is part of
+// its package only on that system, as is a `.c` file, and a `link` line
+// can name a library file by a path, with `{os}` and `{arch}` filled in.
+// A `.c` file whose name ends in `_test` is left out but for `pithy test`.
+
+import "app/plat"
+
+fn main() {
+  print(plat.answer())                // expect: 42
+  print(plat.same_os())               // expect: true
+}

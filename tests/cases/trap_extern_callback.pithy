@@ -1,0 +1,17 @@
+// A callback that reaches a box lent with `mut` to the C call running it
+// traps, as any other second borrow does.
+// link: extern_callback.c
+
+extern fn touch(mut n: ptr[i64], f: extern fn(ptr[u8]), user: ptr[u8])
+
+struct App { clicks: i64 }
+
+fn count(user: ptr[u8]) {
+  let app = unsafe { user as Shared[App] }
+  app.value.clicks += 1           // trap: borrow conflict at
+}
+
+fn main() {
+  let app = shared(App { clicks: 0 })
+  touch(mut app.value.clicks, count, unsafe { app as ptr[u8] })
+}

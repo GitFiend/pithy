@@ -263,7 +263,7 @@ module.exports = grammar({
     ),
 
     function_type: $ => prec.right(seq(
-      optional('escaping'),
+      optional(choice('escaping', 'extern')),
       'fn',
       '(',
       commaSep(seq(optional($.mutable_specifier), $._type)),

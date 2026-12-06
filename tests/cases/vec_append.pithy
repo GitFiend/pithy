@@ -1,0 +1,15 @@
+// `append` adds another Vec's elements to the end.
+
+fn main() {
+  var v = [1, 2]
+  v.append([3, 4])
+  v.append([])
+  print(v)                     // expect: [1, 2, 3, 4]
+  let w = v
+  v.append(w)
+  print(v.len)                 // expect: 8
+  print(w)                     // expect: [1, 2, 3, 4]
+  var names: Vec[String] = []
+  names.append(["a", "b"])
+  print(names)                 // expect: [a, b]
+}

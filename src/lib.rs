@@ -107,11 +107,25 @@ impl Package {
   /// Reads the package in `dir`, with its test files when `tests` is set.
   fn read(path: String, dir: &Path, tests: bool) -> Result<Package, String> {
     let files = read_dir_or_file(dir, tests)?;
-    let links = files.iter().flat_map(|f| header_of(f).1).collect();
+    // A path in a `link` line is relative to the package's directory.
+    let pkg_dir = if dir.is_dir() {
+      dir.to_path_buf()
+    } else {
+      (dir.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    };
+    let links = (files.iter())
+      .flat_map(|f| header_of(f).1)
+      .map(|l| link::Library {
+        dir: pkg_dir.clone(),
+        ..l
+      })
+      .collect();
     Ok(Package {
       path,
       files,
-      c_files: c_files_of(dir)?,
+      c_files: c_files_of(dir, tests)?,
       links,
     })
   }
@@ -167,6 +181,31 @@ pub fn is_test_file(path: &Path) -> bool {
 
 /// The end of the name of a test file.
 pub const TEST_SUFFIX: &str = "_test.pithy";
+
+/// The operating systems a file can be for, by the end of its name, as in
+/// `window_macos.pithy` or `glue_linux.c`, and the one the compiler runs on.
+pub const OSES: [&str; 3] = ["linux", "macos", "windows"];
+pub const OS: &str = if cfg!(target_os = "macos") {
+  "macos"
+} else if cfg!(target_os = "windows") {
+  "windows"
+} else {
+  "linux"
+};
+
+/// Whether a file of a package's directory is part of the package here: a
+/// name that ends in `_` and an operating system, before the extension
+/// and any `_test`, is for that system only.
+pub fn for_this_os(path: &Path) -> bool {
+  let Some(stem) = path.file_stem().and_then(|n| n.to_str()) else {
+    return true;
+  };
+  let stem = stem.strip_suffix("_test").unwrap_or(stem);
+  match OSES.iter().find(|os| stem.ends_with(&format!("_{os}"))) {
+    Some(os) => *os == OS,
+    None => true,
+  }
+}
 
 /// Compiles a program to C. `packages[0]` is the main package, whose `main`
 /// starts the program, and the others are the packages it imports, directly
@@ -594,6 +633,7 @@ fn header_of(file: &Source) -> (Vec<String>, Vec<link::Library>) {
         links.push(link::Library {
           name: name.clone(),
           at: format!("{}:{line}", file.name),
+          dir: PathBuf::new(),
         });
       }
       lexer::Tok::Import => {
@@ -618,7 +658,10 @@ fn header_of(file: &Source) -> (Vec<String>, Vec<link::Library>) {
 
 /// The `.c` files of a package's directory, in name order. A single file
 /// has none.
-fn c_files_of(input: &Path) -> Result<Vec<PathBuf>, String> {
+/// The `.c` files of a package's directory for this system, leaving out
+/// those whose names end in `_test.c` unless `tests` is set, as
+/// `read_dir_or_file` leaves out test files.
+fn c_files_of(input: &Path, tests: bool) -> Result<Vec<PathBuf>, String> {
   if !input.is_dir() {
     return Ok(Vec::new());
   }
@@ -626,6 +669,14 @@ fn c_files_of(input: &Path) -> Result<Vec<PathBuf>, String> {
   let mut paths: Vec<PathBuf> = entries
     .filter_map(|e| e.ok().map(|e| e.path()))
     .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "c"))
+    .filter(|p| for_this_os(p))
+    .filter(|p| {
+      tests
+        || !p
+          .file_stem()
+          .and_then(|n| n.to_str())
+          .is_some_and(|n| n.ends_with("_test"))
+    })
     .collect();
   paths.sort();
   Ok(paths)
@@ -651,6 +702,7 @@ fn read_dir_or_file(input: &Path, tests: bool) -> Result<Vec<Source>, String> {
     .filter_map(|e| e.ok().map(|e| e.path()))
     .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "pithy"))
     .filter(|p| tests || !is_test_file(p))
+    .filter(|p| for_this_os(p))
     .collect();
   if paths.is_empty() {
     return Err(format!("{} has no .pithy files", shown(input)));

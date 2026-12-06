@@ -246,11 +246,8 @@ impl Parser {
       return self.unexpected("the library's name in quotes");
     };
     let span = self.bump().span;
-    if !crate::link::is_library_name(&name) {
-      return Err(Diag::new(
-        span,
-        "a library's name is letters, digits, `_`, `-`, `+` and `.`, as in `link \"raylib\"` for `-lraylib`",
-      ));
+    if let Err(why) = crate::link::kind(&name) {
+      return Err(Diag::new(span, why));
     }
     if !matches!(self.peek(), Tok::Newline | Tok::Semi | Tok::Eof) {
       return self.unexpected("the end of the line");
@@ -430,6 +427,7 @@ impl Parser {
         let type_params = self.plain_type_params()?;
         let builtin = self.builtin(&mut attrs)?;
         let packed = take_flag(&mut attrs, "packed")?;
+        let union = take_flag(&mut attrs, "union")?;
         let align = take_align(&mut attrs)?;
         self.expect(Tok::LBrace)?;
         let mut fields = Vec::new();
@@ -461,6 +459,7 @@ impl Parser {
           field_spans,
           field_aligns,
           packed,
+          union,
           align,
         }))
       }
@@ -755,11 +754,16 @@ impl Parser {
       Ok(TypeExpr::Array(Box::new(elem), len, self.span_from(start)))
     } else if *self.peek() == Tok::Fn
       || (matches!(self.peek(), Tok::Ident(word) if word == "escaping") && *self.peek2() == Tok::Fn)
+      || (*self.peek() == Tok::Extern && *self.peek2() == Tok::Fn)
     {
       let start = self.span();
       // `escaping` is a word only here, in front of `fn`.
-      let escaping = *self.peek() != Tok::Fn;
-      if escaping {
+      let kind = match self.peek() {
+        Tok::Fn => FnKind::Lent,
+        Tok::Extern => FnKind::Extern,
+        _ => FnKind::Escaping,
+      };
+      if kind != FnKind::Lent {
         self.bump();
       }
       self.bump();
@@ -777,7 +781,7 @@ impl Parser {
       } else {
         None
       };
-      Ok(TypeExpr::Fn(params, ret, escaping, self.span_from(start)))
+      Ok(TypeExpr::Fn(params, ret, kind, self.span_from(start)))
     } else if *self.peek() == Tok::LParen && *self.peek2() == Tok::RParen {
       let start = self.bump().span;
       self.bump();

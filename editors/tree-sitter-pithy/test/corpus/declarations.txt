@@ -222,3 +222,35 @@ fn compose(f: escaping fn(i64): i64, g: fn(mut Vec[i64])): fn(): () {}
     (function_type
       (unit_type))
     (block)))
+
+================================================================================
+C function pointer types
+================================================================================
+
+extern fn qsort(mut base: ptr[i64], cmp: extern fn(ptr[i64], ptr[i64]): i32)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (extern_function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (mutable_specifier)
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier))))
+      (parameter
+        (identifier)
+        (function_type
+          (generic_type
+            (type_identifier)
+            (type_arguments
+              (type_identifier)))
+          (generic_type
+            (type_identifier)
+            (type_arguments
+              (type_identifier)))
+          (type_identifier))))))

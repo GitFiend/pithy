@@ -323,6 +323,14 @@ pub enum Rvalue {
   /// With the flag, the closure can be stored: each capture is copied
   /// into a reference-counted box, and the local must not be `by_ref`.
   Closure(FuncId, Vec<Ty>, Vec<LocalId>, bool),
+  /// A pointer that lends the local, of the type, to C for the call whose
+  /// arguments it is part of: the data of a `Vec` or `String`, the
+  /// elements of an array, or the address of anything else.
+  Lend(Operand, Ty),
+  /// A C function pointer to a wrapper, with C's calling convention, that
+  /// calls the function with these type arguments. There is one wrapper
+  /// for each function, so two pointers to it are equal.
+  CFn(FuncId, Vec<Ty>),
   /// A call to a function that a trait bound requires. The parameter and
   /// return types say which one, once the type parameters in them are
   /// known; monomorphization replaces this with a `Call`.
@@ -338,6 +346,8 @@ pub enum Rvalue {
   HashMix(Operand, Operand),
   /// Field values in declaration order.
   Struct(Vec<Operand>),
+  /// A `@union` struct holding one field, by index, its other bytes zero.
+  Union(usize, Operand),
   Variant(usize, Vec<Operand>),
   Array(Vec<Operand>),
   /// An array of copies of the value.

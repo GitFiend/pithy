@@ -1665,8 +1665,17 @@
             "type": "CHOICE",
             "members": [
               {
-                "type": "STRING",
-                "value": "escaping"
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": "escaping"
+                  },
+                  {
+                    "type": "STRING",
+                    "value": "extern"
+                  }
+                ]
               },
               {
                 "type": "BLANK"

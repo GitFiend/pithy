@@ -378,7 +378,7 @@ impl<'a> FnCx<'a> {
     let g = self.g;
     // A value is wanted, so the call is likely what was meant.
     if let Some(t) = hint
-      && !matches!(t, Ty::Fn(_) | Ty::Param(..))
+      && !matches!(t, Ty::Fn(_) | Ty::CFn(_) | Ty::Param(..))
       && !t.has_error()
     {
       let takes = fids.iter().any(|&f| !g.sigs[f].params.is_empty());
@@ -402,8 +402,13 @@ impl<'a> FnCx<'a> {
       } else {
         "a `mut` parameter of an `extern fn`"
       };
+      let instead = if matches!(hint, Some(Ty::CFn(_))) {
+        "a function of your own"
+      } else {
+        "a closure"
+      };
       let msg = format!(
-        "`{name}` has {what}, which only a direct call can fill; pass a closure that calls it"
+        "`{name}` has {what}, which only a direct call can fill; pass {instead} that calls it"
       );
       self.err(e.span, msg);
       return bad();
@@ -415,7 +420,11 @@ impl<'a> FnCx<'a> {
       return bad();
     }
     let wanted = match hint {
-      Some(Ty::Fn(w)) if w.params.iter().all(|(t, _)| !t.has_error()) => Some(w),
+      Some(Ty::Fn(w) | Ty::CFn(w)) if w.params.iter().all(|(t, _)| !t.has_error()) => Some(w),
+      _ => None,
+    };
+    let c_fn = match hint {
+      Some(Ty::CFn(w)) => Some(w.clone()),
       _ => None,
     };
     let want = match (fids, wanted) {
@@ -530,6 +539,7 @@ impl<'a> FnCx<'a> {
     // The parameters are not names the program wrote, so tools are not
     // told of them; the call is, as a use of the function.
     let noted = g.defs.uses.as_ref().map(|u| u.borrow().len());
+    let errors = self.diags.len();
     let lowered = self.closure(
       e,
       &params,
@@ -545,6 +555,52 @@ impl<'a> FnCx<'a> {
       let added = uses.split_off(from);
       uses.extend(added.into_iter().filter(|u| u.kind != NameKind::Local));
     }
-    lowered
+    let Some(c_fn) = c_fn else {
+      return lowered;
+    };
+    // For C, a wrapper calls the function the closure calls, which the
+    // closure found among those of the name, with its type arguments. The
+    // closure itself is not needed.
+    let (_, Ty::Fn(got)) = &lowered else {
+      return bad();
+    };
+    if self.diags.len() > errors {
+      return bad();
+    }
+    if got.params != c_fn.params || got.ret != c_fn.ret {
+      let want_ty = Ty::CFn(c_fn.clone());
+      let got_ty = Ty::CFn(Rc::new(FnTy {
+        escaping: false,
+        ..(**got).clone()
+      }));
+      self.mismatch(&want_ty, &got_ty, e.span);
+      return bad();
+    }
+    let Some(ir::Stmt {
+      kind: ir::StmtKind::Let(_, Rvalue::Closure(func, ..)),
+      ..
+    }) = out.pop()
+    else {
+      unreachable!("a function's name becomes a closure")
+    };
+    let closure = self.closures.pop().expect("the closure was just made");
+    debug_assert_eq!(func, self.closure_base + self.closures.len());
+    let called = closure.body.iter().find_map(|s| match &s.kind {
+      ir::StmtKind::Let(_, Rvalue::Call(fid, type_args, _))
+      | ir::StmtKind::Eval(Rvalue::Call(fid, type_args, _)) => Some((*fid, type_args.clone())),
+      _ => None,
+    });
+    let Some((fid, type_args)) = called else {
+      let msg = format!(
+        "`{name}` is built into the compiler, so C cannot call it; pass a function that calls it"
+      );
+      self.err(e.span, msg);
+      return bad();
+    };
+    let ty = Ty::CFn(c_fn);
+    (
+      self.temp(out, ty.clone(), Rvalue::CFn(fid, type_args), e.span),
+      ty,
+    )
   }
 }

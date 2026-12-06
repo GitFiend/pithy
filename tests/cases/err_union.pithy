@@ -1,0 +1,37 @@
+// What a `@union` struct does not allow.
+
+@union
+struct Bits {
+  word: u32
+  bytes: [u8; 4]
+}
+
+@union
+struct Holds {
+  name: String           // error: each must be plain data, which `name` is not
+  n: i64
+}
+
+@union                   // error: a `@union` struct cannot have type parameters
+struct Generic[T] {
+  value: T
+  n: i64
+}
+
+@union                   // error: so it cannot also be `@packed`
+@packed
+struct Both {
+  a: u8
+  b: u32
+}
+
+fn main() {
+  var b = Bits { word: 7 }
+  print(b.word)                                   // error: reading a field of a `@union` struct needs `unsafe`
+  b.word = 8
+  b.word += 1                                     // error: reading a field of a `@union` struct needs `unsafe`
+  let two = Bits { word: 1, bytes: [0, 0, 0, 0] } // error: a `Bits` literal sets one field
+  let none = Bits { size: 1 }                     // error: struct `Bits` has no field `size`
+  let c = b
+  print(b == c)                                   // error: `Bits`
+}

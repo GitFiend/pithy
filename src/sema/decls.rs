@@ -206,6 +206,7 @@ pub(super) fn head_name(tt: &TypeTable, head: Head) -> String {
     Head::Shared => "Shared".to_string(),
     Head::Weak => "Weak".to_string(),
     Head::Ptr => "ptr".to_string(),
+    Head::CFn => "extern fn".to_string(),
     Head::CStr => "cstr".to_string(),
     Head::Extern(id) => tt.externs[id].clone(),
     Head::Array(len) => format!("arrays of length {len}"),
@@ -354,6 +355,8 @@ pub(super) fn resolve_type(
         // A generic function can take any pointer; going through one
         // needs `unsafe`.
         Ty::Param(..) | Ty::Ptr(_) => Ty::Ptr(Rc::new(elem)),
+        // Checked once every struct has its fields.
+        Ty::Struct(..) if g.resolving_fields => Ty::Ptr(Rc::new(elem)),
         _ if is_plain(&g.tt, &elem) => Ty::Ptr(Rc::new(elem)),
         _ => {
           let msg = format!(
@@ -467,6 +470,7 @@ pub(super) fn resolve_type(
       }
     }
     // Outside a parameter, a function value is always one that can be stored.
+    TypeExpr::Fn(_, _, FnKind::Extern, _) => resolve_c_fn_type(g, params, t, diags),
     TypeExpr::Fn(..) => resolve_fn_type(g, params, t, true, diags),
     TypeExpr::Array(elem, len, span) => {
       let elem = resolve_type(g, params, elem, diags);
@@ -504,7 +508,8 @@ pub(super) fn resolve_param_type(
   diags: &mut Vec<Diag>,
 ) -> Ty {
   match t {
-    TypeExpr::Fn(_, _, escaping, _) => resolve_fn_type(g, params, t, *escaping, diags),
+    TypeExpr::Fn(_, _, FnKind::Extern, _) => resolve_c_fn_type(g, params, t, diags),
+    TypeExpr::Fn(_, _, kind, _) => resolve_fn_type(g, params, t, *kind == FnKind::Escaping, diags),
     _ => resolve_type(g, params, t, diags),
   }
 }
@@ -525,7 +530,7 @@ pub(super) fn resolve_fn_type(
       let ty = match p {
         // A closure lent to one closure could run inside another
         // closure of the same call, which may hold the same variables.
-        TypeExpr::Fn(_, _, false, span) => {
+        TypeExpr::Fn(_, _, FnKind::Lent, span) => {
           diags.push(Diag::new(
             *span,
             "a function type can only take a function that is `escaping`; write `escaping fn(...)`",
@@ -547,6 +552,106 @@ pub(super) fn resolve_fn_type(
     params: fn_params,
     ret,
     escaping,
+  }))
+}
+
+/// Checks what could not be checked while the fields of structs were
+/// resolved, since a struct declared later had none yet: that a `ptr` in a
+/// field, or a struct an `extern fn` type in one takes or returns, is
+/// plain data, and that each field of a `@union` struct is.
+pub(super) fn check_plain_fields(
+  g: &Globals,
+  module: &Module,
+  declared: &[Option<TypeDef>],
+  diags: &mut Vec<Diag>,
+) {
+  fn visit(g: &Globals, ty: &Ty, span: Span, diags: &mut Vec<Diag>) {
+    let not_plain = |t: &Ty| matches!(t, Ty::Struct(..)) && !t.has_params() && !is_plain(&g.tt, t);
+    match ty {
+      Ty::Ptr(elem) if not_plain(elem) => {
+        let msg = format!(
+          "a `ptr` points at plain data or an `extern type`, not a `{}`",
+          g.tt.name(elem)
+        );
+        diags.push(Diag::new(span, msg));
+      }
+      Ty::CFn(f) => {
+        if let Some(part) = f.parts().find(|t| not_plain(t)) {
+          let msg = format!(
+            "an `extern fn` type takes and returns plain data, which C can see, not a `{}`",
+            g.tt.name(part)
+          );
+          diags.push(Diag::new(span, msg));
+        }
+      }
+      Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().for_each(|t| visit(g, t, span, diags)),
+      Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Shared(elem) | Ty::Weak(elem) => {
+        visit(g, elem, span, diags)
+      }
+      Ty::Map(key, value) => {
+        visit(g, key, span, diags);
+        visit(g, value, span, diags);
+      }
+      Ty::Fn(f) => f.parts().for_each(|t| visit(g, t, span, diags)),
+      _ => {}
+    }
+  }
+  for (item, def) in module.items.iter().zip(declared) {
+    if let (Item::Enum(e), Some(TypeDef::Enum(id))) = (item, def) {
+      for (v, written) in g.tt.enums[*id].variants.iter().zip(&e.variants) {
+        for (ty, t) in v.payload.iter().zip(&written.payload) {
+          visit(g, ty, t.span(), diags);
+        }
+      }
+    }
+    let (Item::Struct(s), Some(TypeDef::Struct(id))) = (item, def) else {
+      continue;
+    };
+    let def = &g.tt.structs[*id];
+    for ((fname, ty), (_, fty)) in def.fields.iter().zip(&s.fields) {
+      visit(g, ty, fty.span(), diags);
+      if def.union && *ty != Ty::Error && !ty.has_params() && !is_plain(&g.tt, ty) {
+        let msg = format!(
+          "the fields of a `@union` struct share their bytes, so each must be plain data, which `{fname}` is not"
+        );
+        diags.push(Diag::new(fty.span(), msg));
+      }
+    }
+  }
+}
+
+/// Resolves `extern fn(A, mut B): R`, a pointer to a C function, whose
+/// parameters and result C must be able to see: plain data.
+fn resolve_c_fn_type(g: &Globals, params: &[String], t: &TypeExpr, diags: &mut Vec<Diag>) -> Ty {
+  let TypeExpr::Fn(fn_params, ret, _, _) = t else {
+    unreachable!()
+  };
+  let mut ok = true;
+  let mut plain = |te: &TypeExpr, diags: &mut Vec<Diag>| {
+    let ty = resolve_type(g, params, te, diags);
+    // A struct is checked once every struct has its fields.
+    let later = g.resolving_fields && matches!(ty, Ty::Struct(..));
+    if ty != Ty::Error && !later && !matches!(ty, Ty::Param(..)) && !is_plain(&g.tt, &ty) {
+      let msg = format!(
+        "an `extern fn` type takes and returns plain data, which C can see, not a `{}`",
+        g.tt.name(&ty)
+      );
+      diags.push(Diag::new(te.span(), msg));
+      ok = false;
+    }
+    ty
+  };
+  let fn_params: Vec<(Ty, bool)> = (fn_params.iter())
+    .map(|(p, is_mut)| (plain(p, diags), *is_mut))
+    .collect();
+  let ret = ret.as_ref().map_or(Ty::Unit, |t| plain(t, diags));
+  if !ok || ret == Ty::Error || fn_params.iter().any(|(p, _)| *p == Ty::Error) {
+    return Ty::Error;
+  }
+  Ty::CFn(Rc::new(FnTy {
+    params: fn_params,
+    ret,
+    escaping: false,
   }))
 }
 

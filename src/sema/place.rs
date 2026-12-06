@@ -405,6 +405,11 @@ impl<'a> FnCx<'a> {
               return None;
             };
             self.check_field_pub(*sid, idx, field.span);
+            // Nothing records which field of a union holds a value, so
+            // only setting one is safe.
+            if def.union && !self.assigning {
+              self.require_unsafe(field.span, "reading a field of a `@union` struct");
+            }
             let field_ty = def.fields[idx].1.subst(args);
             g.note(
               field.span,

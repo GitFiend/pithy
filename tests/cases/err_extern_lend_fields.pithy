@@ -1,0 +1,23 @@
+// A value is lent to a `ptr` field only in the arguments of an `extern fn`
+// call, as literals, where it lives until the call returns.
+
+import "c"
+
+struct Pair { a: i32, b: i32 }
+struct Holder { pair: ptr[Pair], n: i32 }
+
+extern fn take(h: Holder)
+
+fn keep(h: Holder): Holder {
+  return h
+}
+
+fn main() {
+  let pair = Pair { a: 1, b: 2 }
+  let h = Holder { pair: pair, n: 1 }       // error: a value is lent to a `ptr` field only in the arguments of an `extern fn` call
+  take(keep(Holder { pair: pair, n: 1 }))   // error: expected `ptr[Pair]`, found `Pair`; a value is lent
+  take(Holder { pair: 3, n: 1 })            // error: a `ptr[Pair]` field takes a `Pair`, a `Vec[Pair]` or a `[Pair; n]`, not an `i64`
+  take(Holder { pair: c.null(), n: 2 })
+  let ok = Holder { pair: c.null(), n: 3 }
+  take(ok)
+}

@@ -73,10 +73,13 @@ pub(super) fn find_fn<'g>(
     // an enum is the program's to write: one that followed the fields
     // would change when they were reordered.
     Ty::Array(..) => name == "eq" || name == "hash" || name == "compare",
+    // Which field of a union holds a value is not recorded, so there is
+    // nothing to compare.
+    Ty::Struct(sid, _) if g.tt.structs[*sid].union => false,
     Ty::Struct(..) | Ty::Enum(..) | Ty::Vec(_) | Ty::Rc(_) => name == "eq" || name == "hash",
     // The entries of a map have no order to hash them in. A `Shared` is
     // equal only to itself, and where its box lies is not a stable hash.
-    Ty::Map(..) | Ty::Shared(_) | Ty::Ptr(_) => name == "eq",
+    Ty::Map(..) | Ty::Shared(_) | Ty::Ptr(_) | Ty::CFn(_) => name == "eq",
     _ => false,
   };
   derived.then_some(Found::Derived)
@@ -111,7 +114,7 @@ pub(super) fn derivable(
   let members = match ty {
     Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => vec![(**elem).clone()],
     // Two handles are compared, not the values they reach.
-    Ty::Shared(_) | Ty::Ptr(_) => Vec::new(),
+    Ty::Shared(_) | Ty::Ptr(_) | Ty::CFn(_) => Vec::new(),
     _ => g.tt.members(ty),
   };
   members

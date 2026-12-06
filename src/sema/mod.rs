@@ -299,6 +299,10 @@ struct Globals<'a> {
   boxing_fns: HashSet<ir::FuncId>,
   /// The functions declared `unsafe fn`, which only `unsafe` code calls.
   unsafe_fns: HashSet<ir::FuncId>,
+  /// Set while the fields of structs are resolved, when a struct declared
+  /// later has none yet, so whether it is plain data is checked once all
+  /// of them are known, by `check_plain_fields`.
+  resolving_fields: bool,
   /// The functions whose return type is `never`: a call of one leaves.
   never_fns: HashSet<ir::FuncId>,
   /// The `@builtin fn`s that a call does in place.
@@ -699,6 +703,7 @@ fn check_with<'a>(
     static_ids: RefCell::new(HashMap::new()),
     boxing_fns: HashSet::new(),
     unsafe_fns: HashSet::new(),
+    resolving_fields: false,
     never_fns: HashSet::new(),
     in_place_fns: HashMap::new(),
     extern_fns: HashSet::new(),
@@ -793,6 +798,7 @@ fn check_with<'a>(
           fields: Vec::new(),
           field_pubs: Vec::new(),
           packed: false,
+          union: false,
           align: None,
           field_aligns: Vec::new(),
         });
@@ -824,6 +830,7 @@ fn check_with<'a>(
   }
 
   check_builtin_types(&mut g, module, &mut diags);
+  g.resolving_fields = true;
 
   for (item, def) in module.items.iter().zip(&declared) {
     match (item, def) {
@@ -862,6 +869,24 @@ fn check_with<'a>(
           field_pubs.push(*is_pub);
           field_aligns.push(align.and_then(|a| check_align(a, &mut diags)));
         }
+        if let Some(span) = s.union {
+          let why = if !s.type_params.is_empty() {
+            Some(
+              "a `@union` struct cannot have type parameters, because each of its fields must be checked",
+            )
+          } else if s.packed.is_some() {
+            Some(
+              "a `@union` struct has no padding between fields to remove, so it cannot also be `@packed`",
+            )
+          } else if fields.is_empty() {
+            Some("a `@union` struct needs at least one field")
+          } else {
+            None
+          };
+          if let Some(why) = why {
+            diags.push(Diag::new(span, why));
+          }
+        }
         if let Some(span) = s.packed
           && !s.type_params.is_empty()
         {
@@ -875,6 +900,7 @@ fn check_with<'a>(
         def.field_pubs = field_pubs;
         def.field_aligns = field_aligns;
         def.packed = s.packed.is_some();
+        def.union = s.union.is_some();
         def.align = s.align.and_then(|a| check_align(a, &mut diags));
       }
       (Item::Enum(e), Some(TypeDef::Enum(id))) => {
@@ -904,6 +930,9 @@ fn check_with<'a>(
       _ => {}
     }
   }
+
+  g.resolving_fields = false;
+  check_plain_fields(&g, module, &declared, &mut diags);
 
   // A type stored inline inside itself would have infinite size, so a
   // field or payload through which a type reaches itself is kept in a box

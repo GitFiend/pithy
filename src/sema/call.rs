@@ -259,6 +259,41 @@ impl<'a> FnCx<'a> {
       _ => g.fns_at(callee.span, name),
     };
     let method = matches!(reach, Reach::Type);
+    // `c.null()` and `c.is_null(p)` work on a C function pointer as on a
+    // `ptr`, which their signatures cannot say.
+    if let &[(_, fid)] = &fns[..]
+      && recv.is_none()
+      && let Some(kind @ (InPlace::Null | InPlace::IsNull)) = g.in_place_fns.get(&fid).copied()
+    {
+      match (kind, hint, args) {
+        (InPlace::Null, Some(ty @ Ty::CFn(_)), []) => {
+          g.note_func(callee.span, fid);
+          return (
+            self.temp(out, ty.clone(), Rvalue::PtrNull, span),
+            ty.clone(),
+          );
+        }
+        (InPlace::IsNull, _, [arg]) if !arg.is_mut => {
+          g.note_func(callee.span, fid);
+          let (op, ty) = self.expr(&arg.expr, None, out);
+          if !matches!(ty, Ty::Ptr(_) | Ty::CFn(_) | Ty::Error) {
+            let ty = self.name(&ty);
+            let msg = format!(
+              "`is_null` takes a `ptr[T]` or an `extern fn`, not {} `{ty}`",
+              super::pattern::article(&ty)
+            );
+            self.err(arg.expr.span, msg);
+            return bad();
+          }
+          let bool_ty = Ty::Bool;
+          return (
+            self.temp(out, bool_ty.clone(), Rvalue::PtrIsNull(op), span),
+            bool_ty,
+          );
+        }
+        _ => {}
+      }
+    }
     let by_first_arg = fns.len() > 1 || g.required.contains(short) || method;
     // A function-typed variable of this name is what `f(x)` reaches.
     // `x.f(a)` calls the function stored in field `f` of `x`, unless the
@@ -271,6 +306,16 @@ impl<'a> FnCx<'a> {
     // The function is stored in a `Shared`, where it can replace itself.
     let mut value_shared = false;
     let meaning = (!method).then(|| self.meaning(name, callee.span));
+    if let Some(Meaning::Local) = meaning
+      && let Some(local) = self.lookup(name)
+      && let Ty::CFn(_) = &self.f.locals[local].ty
+    {
+      let msg = format!(
+        "`{name}` is a pointer to a C function, which Pithy code cannot call; only C calls it"
+      );
+      self.err(callee.span, msg);
+      return bad();
+    }
     if let Some(Meaning::Local) = meaning
       && let Some(local) = self.lookup(name)
       && let Ty::Fn(f) = &self.f.locals[local].ty
@@ -688,6 +733,7 @@ impl<'a> FnCx<'a> {
               _ => inf.hint(&param.ty),
             };
             self.into_shared = new_box;
+            self.lending = is_extern;
             let r = self.expr(arg, Some(&want), out);
             self.into_shared = false;
             if new_box && self.g.has_drop(&r.1) && !self.is_literal(arg) {
@@ -702,7 +748,7 @@ impl<'a> FnCx<'a> {
         };
         let lends = is_extern && matches!(param.ty, Ty::Ptr(_) | Ty::CStr);
         if lends {
-          self.check_lend(&ty, &param.ty, false, arg.span);
+          self.check_lend(&ty, &param.ty, false, false, arg.span);
         } else if concrete {
           self.expect(&ty, &param.ty, arg.span);
         } else {
@@ -746,7 +792,7 @@ impl<'a> FnCx<'a> {
                 );
       }
       if is_extern && let Ty::Ptr(_) = param.ty {
-        self.check_lend(&pi.ty, &param.ty, true, arg.span);
+        self.check_lend(&pi.ty, &param.ty, true, false, arg.span);
       } else if concrete {
         self.expect(&pi.ty, &param.ty, arg.span);
       } else {

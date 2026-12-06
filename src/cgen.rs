@@ -122,6 +122,7 @@ pub fn emit(
     static_names: Vec::new(),
     used: HashSet::new(),
     boxes: HashMap::new(),
+    c_fns: HashMap::new(),
     shared: String::new(),
     drain: String::new(),
     draining: String::new(),
@@ -234,7 +235,7 @@ pub fn emit(
         .unwrap();
     g.boxes.insert(id, (name, drop));
   }
-  let decls = std::mem::take(&mut g.out);
+  let mut decls = std::mem::take(&mut g.out);
   // The code of each file, by the index of its source file. The standard
   // library's functions, and those of no file, go in the main file.
   let mut parts: Vec<(String, String)> = vec![("main".to_string(), String::new())];
@@ -336,6 +337,14 @@ pub fn emit(
     "    return 0;\n}\n"
   });
   g.out.push_str(&text);
+  // The wrappers C calls, which the files share as they share the
+  // functions' declarations. `inline`, so that a file that does not use
+  // one is not warned of it.
+  let mut wrappers: Vec<&(String, String)> = g.c_fns.values().collect();
+  wrappers.sort();
+  for (_, def) in wrappers {
+    decls.push_str(def);
+  }
   // `main` and the state come before the functions, whose every line is
   // given a Pithy line by `#line` when there are any.
   let functions = std::mem::take(&mut parts[0].1);
@@ -469,6 +478,9 @@ struct Gen<'a> {
   /// C names of the box of each closure that can be stored and of the
   /// function that frees it.
   boxes: HashMap<FuncId, (String, String)>,
+  /// The wrapper with C's calling convention for each closure that a C
+  /// function pointer calls: its name and its definition.
+  c_fns: HashMap<FuncId, (String, String)>,
   /// Definitions of the state the helpers share, for the main file.
   shared: String,
   /// The path of each source file as a C string, when the C is to name
@@ -629,7 +641,8 @@ impl Gen<'_> {
       | Ty::Rc(_)
       | Ty::Shared(_)
       | Ty::Weak(_)
-      | Ty::Fn(_) => self.type_names[ty].clone(),
+      | Ty::Fn(_)
+      | Ty::CFn(_) => self.type_names[ty].clone(),
       Ty::Param(..) => unreachable!("type parameter reached code generation"),
       Ty::Error => unreachable!("error type reached code generation"),
     }
@@ -676,6 +689,7 @@ impl Gen<'_> {
         }
         s
       }
+      Ty::CFn(f) => format!("C{}", self.mangle(&f.map(Ty::clone))),
       other => self.p.types.name(other),
     }
   }
@@ -874,6 +888,29 @@ impl Gen<'_> {
         .insert(Ty::Str, self.type_names[&bytes].clone());
       return;
     }
+    if let Ty::CFn(f) = ty {
+      if self.type_names.contains_key(ty) {
+        return;
+      }
+      // A C function pointer: the parameters as C passes them, with a
+      // `mut` one by pointer.
+      for part in f.parts() {
+        self.define(part);
+      }
+      let name = self.unique(self.mangle(ty));
+      let params: Vec<String> = (f.params.iter())
+        .map(|(param, is_mut)| format!("{}{}", self.c_type(param), if *is_mut { " *" } else { "" }))
+        .collect();
+      let params = if params.is_empty() {
+        "void".to_string()
+      } else {
+        params.join(", ")
+      };
+      let ret = self.c_type(&f.ret);
+      writeln!(self.out, "typedef {ret} (*{name})({params});").unwrap();
+      self.type_names.insert(ty.clone(), name);
+      return;
+    }
     if let Ty::Fn(f) = ty {
       if self.type_names.contains_key(ty) {
         return;
@@ -971,7 +1008,8 @@ impl Gen<'_> {
         } else {
           format!("__attribute__(({})) ", attrs.join(", "))
         };
-        writeln!(self.out, "typedef struct {attrs}{name} {{").unwrap();
+        let kind = if def.union { "union" } else { "struct" };
+        writeln!(self.out, "typedef {kind} {attrs}{name} {{").unwrap();
         for ((fname, fty), align) in def.fields.iter().zip(&def.field_aligns) {
           let align = align.map_or(String::new(), |n| format!(" __attribute__((aligned({n})))"));
           writeln!(
@@ -2542,6 +2580,41 @@ static {n} {cstr}({n} s, int line) {{
     }
   }
 
+  /// The wrapper with C's calling convention that calls the function
+  /// `fid`, made when first asked for.
+  fn c_fn(&mut self, fid: FuncId, c_fn: &FnTy) -> String {
+    if let Some((name, _)) = self.c_fns.get(&fid) {
+      return name.clone();
+    }
+    let callee = &self.p.funcs[fid];
+    let name = self.unique(format!("{}_c", self.fn_names[fid]));
+    let mut params = Vec::new();
+    let mut args = Vec::new();
+    for (i, (ty, is_mut)) in c_fn.params.iter().enumerate() {
+      let star = if *is_mut { " *" } else { "" };
+      params.push(format!("{}{star} a{i}", self.c_type(ty)));
+      // A `mut` parameter is a pointer in both; another that Pithy
+      // passes by address is in the wrapper's frame.
+      let by_ref = callee.locals[i].by_ref && !is_mut;
+      args.push(format!("{}a{i}", if by_ref { "&" } else { "" }));
+    }
+    let params = if params.is_empty() {
+      "void".to_string()
+    } else {
+      params.join(", ")
+    };
+    let call = format!("{}({})", self.fn_names[fid], args.join(", "));
+    let ret = self.c_type(&c_fn.ret);
+    let body = if c_fn.ret == Ty::Unit {
+      format!("{call};")
+    } else {
+      format!("return {call};")
+    };
+    let def = format!("\nstatic inline {ret} {name}({params}) {{\n    {body}\n}}\n");
+    self.c_fns.insert(fid, (name.clone(), def));
+    name
+  }
+
   /// A call to a function value, which gets its captures first.
   fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: u32) -> String {
     let value = self.place(f, place, line);
@@ -2691,11 +2764,34 @@ static {n} {cstr}({n} s, int line) {{
                         );
             format!("({c_ty}){v}")
           }
+          // A new handle to the box the pointer points at.
+          (Ty::Ptr(_), Ty::Shared(_)) => {
+            self.line(indent, &format!("{c_ty} {name} = ({c_ty}){v};"));
+            let retain = self.count_call("retain", to, &name);
+            self.line(indent, &retain);
+            return;
+          }
           _ => format!("({c_ty}){v}"),
         }
       }
       Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
       Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
+      Rvalue::Lend(Operand::Local(id), lent) => {
+        let local = &f.locals[*id];
+        let value = if local.by_ref {
+          format!("(*{})", local_name(f, *id))
+        } else {
+          local_name(f, *id)
+        };
+        format!("({c_ty}){}", self.lend(&value, lent, false))
+      }
+      Rvalue::Lend(..) => unreachable!("a lend is of a local"),
+      Rvalue::CFn(fid, _) => {
+        let Ty::CFn(c_fn) = ty else {
+          unreachable!("a C function pointer has its type")
+        };
+        self.c_fn(*fid, c_fn)
+      }
       Rvalue::Closure(fid, _, captures, true) if !captures.is_empty() => {
         // A box that holds a copy of each captured value.
         let (env, drop) = self.boxes[fid].clone();
@@ -2745,6 +2841,18 @@ static {n} {cstr}({n} s, int line) {{
       }
       Rvalue::Hash(value, _) => format!("pithy_hash((uint64_t){})", op(value)),
       Rvalue::HashMix(a, b) => format!("pithy_hash_mix({}, {})", op(a), op(b)),
+      Rvalue::Union(field, value) => {
+        let Ty::Struct(sid, _) = ty else {
+          unreachable!()
+        };
+        // C leaves the bytes after the member it sets unspecified.
+        let fname = &self.p.types.structs[*sid].fields[*field].0;
+        let value = op(value);
+        self.line(indent, &format!("{c_ty} {name};"));
+        self.line(indent, &format!("memset(&{name}, 0, sizeof {name});"));
+        self.line(indent, &format!("{name}.f_{fname} = {value};"));
+        return;
+      }
       Rvalue::Struct(fields) => {
         let Ty::Struct(sid, _) = ty else {
           unreachable!()
