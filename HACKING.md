@@ -15,6 +15,7 @@ lexer → parser → sema → mono → own → cgen → cc
 - `doc.rs` is `pithy doc`, `log.rs` the diagnostics log, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
 - `lsp/` is the language server, a crate of its own so that the compiler has no dependencies.
 - `docs/language.md` and `docs/quick.md` are embedded by `pithy doc`.
+- `friction.md` records what got in the way of programs written in Pithy, the copies and allocations they could not avoid first, for weighing against other work.
 
 Each source file starts with a `//!` comment saying what it does.
 

@@ -1,0 +1,57 @@
+# Friction
+
+What got in the way while writing real programs in Pithy, so that it can be weighed against the rest of the work. Most of it comes from porting stargame to Pithy (`../pithygame`), which exercises the C interop hardest.
+
+Each entry says where it was hit, what it cost, what was done instead, and where design.md already speaks to it. An entry is a report, not a decision: what to do about it is decided in design.md, and the entry then points there and is ticked.
+
+The first section is the copies and allocations a program could not avoid, because there was no way to borrow what it needed. design.md promises that a copy is cheap (a `memcpy` and a count per handle) and that a buffer is copied only when a shared one is changed; these are the places where a program pays more than that anyway.
+
+## Copies and allocations that borrowing would avoid
+
+- [ ] **A part of a `Vec` or `String` is a copy.** `v.slice(a, b)` makes a new buffer, and there is nothing else to pass a part with. So code that only needs to read a part, or to lend it, allocates and copies it first.
+  - Seen in pithygame:
+    - `sdl/sdl.pithy` `save_png` lends each row to `memcpy` as `image.pixels.slice(y * row, (y + 1) * row)`.
+    - `render/gpu.pithy` `save` and `asset/atlas.pithy` `compose` copy rows with `pixels.overwrite(at, all.slice(start, end))`.
+    - `json/json.pithy` compares `p.text.slice(p.at, p.at + w.len) != w`.
+    - `yaml/yaml.pithy` trims `line.slice(1, line.len).trim_start()`, which is two new strings.
+  - **Cost:** saving a 1890 by 978 screenshot copies its 7.4 MB of pixels five times and makes 1,957 allocations: one for the mapped buffer (`c.copy_to_vec`), then per row, a `slice` and an `overwrite` in `gpu.save`, and a `slice` and the `memcpy` in `save_png`. Straight from the mapped buffer into SDL's surface would be one copy. The parsers allocate for each token they look at.
+  - **design.md:** Slices, which says a `Slice[T]` "can ship later". `std/vec` already has a private `copy_range(mut v, at, from, start, end)`, which `overwrite`, `slice` and `append` use; making it public was considered and put off on Dec 7, 2026, in favour of a general answer.
+- [ ] **Reading C memory into a `Vec` makes a temporary per piece.** `c.copy_to_vec(p, n)` only makes a new `Vec`, so filling one from several places in C memory is a new `Vec` and a second copy each time.
+  - Seen in `sdl/sdl.pithy` `image_of`: `pixels.append(unsafe { c.copy_to_vec(at, row) })` for each row of an `SDL_Surface`, whose rows are `pitch` apart.
+  - **Cost:** an allocation and an extra copy of every row of every image loaded or every glyph drawn.
+  - **Possible direction:** an `unsafe` copy from a pointer into a `Vec` that is already there, such as `c.append_from(mut v, p, n)`, or a `Slice` over C memory.
+- [ ] **A `[...]` lent to C for one call is put on the heap.** In the arguments of an extern call, a `Vec` literal in a `ptr[T]` field is allocated, filled, lent and released, though it never outlives the call and its length is known.
+  - Seen throughout `render/renderer.pithy`: every `color_attachments: [...]`, `entries: [...]` and `attributes: [...]`. `pithy emit-c` shows `vec_alloc_Vec_Entry(2)` and a `release_Vec_Entry` around the call.
+  - **Cost:** about 30 heap allocations a frame in the renderer, two for each pass and its bind group, for data a stack array would hold.
+  - **Possible direction:** a literal that is only lent is a C array in the caller's frame.
+- [ ] **Looping over a literal allocates.** `for c in [a, b, c, d]` makes a `Vec` each time the loop is reached. A loop over a fixed array does not, but the literal has to be given an array type first.
+  - Seen in `render/overlay.pithy` `rounded` and `glyph`, which loop over the four corners of a quad, and also collect them in a `Vec` to push the two triangles.
+  - **Cost:** two or three allocations for every glyph and shape of the UI, every frame.
+  - **Possible direction:** a literal that is only looped over is a fixed array.
+- [ ] **No local borrow of a place.** `let g = r.gpu.value` copies the value. For most types that is cheap, but while the copy lives, changing the original copies its buffers. For a type with a `drop` it is an error, so `Gpu`, which holds the GPU's handles, can only be reached through the whole path.
+  - Seen in `render/renderer.pithy` and `render/overlay.pithy`: `let gpu = r.gpu`, then `gpu.value.queue`, `gpu.value.device` and so on, about 30 times. It was 7 errors before the pattern was found.
+  - **Cost:** mostly words, plus a count on the `Shared` for each; the hidden cost is the copy-on-write a copied local can cause.
+  - **design.md:** "Later extensions" under The exclusivity rule: local reference bindings that freeze their root variable for a lexical scope.
+- [ ] **Reading a collection while changing one element copies the collection.** The exclusivity rule rejects reading `v` inside `for mut x in v`, so the obvious fix is a snapshot, `let all = v`, which then makes the first write copy the whole buffer.
+  - Seen in `tools/wgpugen` `settle_defaults`, which fills each struct's defaults from the other structs.
+  - **Cost:** a copy of the buffer, and a count for each handle in each element, every time it runs. Here, once over 92 structs; in a game loop over entities it would be every frame.
+  - **Workaround:** loop over the indices and assign `v[i].field = ...`, which copies nothing. Nothing points a reader to it.
+
+## Other friction
+
+- [ ] **Method syntax does not reach a package's own functions on a `Vec` of its own type.** `out.quad(corners)` on a `Vec[UiVertex]` looks only in package `vec`, so a helper written in the same file has to be called as `quad(mut out, corners)`.
+  - Hit 8 times in two sessions: twice in `tools/wgpugen` and 6 times in `render/overlay.pithy`. Every time it was written as a method first.
+  - **design.md:** Methods and bounds. "A type's methods are in the type's package" was decided Dec 2, 2026, so that `x.f()` means one thing from every package. A change would have to keep that, for example by also searching the package of `T` for `Vec[T]`.
+- [ ] **A function cannot make a value that lends.** Only the literals written in the call lend, so a helper cannot turn a `String` into the `{data, length}` view C wants.
+  - Seen in `render/renderer.pithy`: `wgpu.StringView { data: vs, length: vs.len as usize }` is written out 9 times, for entry points and labels.
+  - **design.md:** "Lending pointers to C". A `from`-like conversion applied where a literal lends, or a way for a function's result to borrow its argument for the call, would cover it.
+- [ ] **What a field default can be.** A default is a constant, and constants cannot hold a `Map` or NaN.
+  - A `Map` field has to be given in every literal: `Font { faces: [] }` in `render/text.pithy`, and `Gen { zeros: [] }` in `tools/wgpugen`.
+  - WebGPU's `depthClearValue` defaults to NaN, so its field has no default and every depth attachment must give it.
+  - A struct whose private fields all have defaults still cannot be written in another package. design.md's "Field defaults" entry notes this as possible later.
+- [ ] **A trap in the standard library reports the library's line.** An out-of-bounds `overwrite` or `slice` traps at `<std>/vec.pithy:N`, not at the call that went wrong.
+  - So the program's own line has to be found from the stack, and the golden tests cannot check these traps, as they expect a line in the test file.
+  - **Possible direction:** a std function that checks its arguments reports its caller's line, as Rust's `#[track_caller]` does.
+- [ ] **Shadowing a package's name through a pattern.** The parser no longer treats `name.f` as package `name` after `let`, `var`, a parameter, a `for` variable or a closure's parameter named `name` binds it. It does not yet do so for names bound by `match` and `if let` patterns.
+- [ ] **The language server has its own copy of the compiler.** `pithy-lsp` links the compiler as a library, so `cargo install --path .` updates `pithy` but not the language server, which goes on reporting the old compiler's errors until `cargo install --path lsp` too. From Dec 7 to Dec 8, 2026, an editor showed every `= value` on a field as a parse error, because `pithy-lsp` was built on Dec 6, before field defaults.
+  - **Possible direction:** one command that installs both, or a language server that says which compiler commit it was built from when it differs from `pithy --version`'s.
