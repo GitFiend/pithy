@@ -164,6 +164,11 @@ pub enum StmtKind {
   /// Makes room in the `Vec` at the place for the operand's number of
   /// further elements, without changing its length or elements.
   Reserve(Place, Operand),
+  /// Copies the elements of the first `Vec` operand from the second operand
+  /// up to the third over those of the `Vec` at the place from the first
+  /// operand on, adding those that run past its end: `copy_range(mut v,
+  /// at, from, start, end)`.
+  VecCopy(Place, Operand, Operand, Operand, Operand),
   /// Stores the value under the key in the `Map` at the place, replacing the
   /// value of an equal key.
   MapSet(Place, Operand, Operand),

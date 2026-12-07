@@ -630,7 +630,10 @@ impl<'a> FnCx<'a> {
     if self.g.scope(name.span).imports.contains_key(&name.name) {
       self.err(
         name.span,
-        format!("`{}` is the name of an imported package", name.name),
+        format!(
+          "`{}` is the name of an imported package; give the variable another name",
+          name.name
+        ),
       );
     }
     if self.f.scopes.last().unwrap().contains_key(&name.name) {

@@ -594,7 +594,7 @@ fn main(args: Vec[String]): i32 {
 - **A package's names are written with its name in front:** `geom.Point` as a type, in a literal and in a pattern; `geom.Shape.Circle(r)` for a variant; `geom.distance(a, b)` for a call; `geom.ORIGIN` for a `const`; `geom.count` for a `pub var`, read or assigned.
 - **`import "game/render" as r`** gives the package another name, for two packages with the same last element or a long one.
 - **Each file has its own imports,** as in Go. A file's dependencies are listed at its top, and a file can be read, moved or deleted without editing another one.
-- **A local variable may not have the name of an imported package,** so `geom.f()` always means the same thing in a file. The parser therefore resolves `geom.f` to the package's name, as built in step 2 below.
+- **A local variable may not have the name of an imported package,** so `geom.f()` always means the same thing in a file. The parser therefore resolves `geom.f` to the package's name, as built in step 2 below. When a parameter or variable has the name anyway, that is reported once, and until the end of its scope the parser reads `geom.x` as the variable's field, as the code means. Otherwise every use gave an "unknown variable `geom.x`" as well (9 errors for one name in a 12-line function in pithygame).
 
 ### Named imports
 

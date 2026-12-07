@@ -1,0 +1,34 @@
+// A parameter or variable with the name of an imported package is an
+// error, reported once: in its scope, `name.x` is read as the variable's
+// field, as the code means, so its uses give no more errors. Outside that
+// scope the name is the package again.
+
+import "math"
+
+struct Clock { last: i64, fps: i64 }
+
+fn tick(mut math: Clock): i64 {   // error: `math` is the name of an imported package; give the variable another name
+  math.last += 1
+  math.fps = math.last * 2
+  return math.fps
+}
+
+fn root(): f64 {
+  return math.sqrt(4.0)
+}
+
+fn main() {
+  for math in [1, 2] {   // error: `math` is the name of an imported package; give the variable another name
+    print(math.str())
+  }
+  print(math.abs(-1.0))
+  {
+    let math = Clock { last: 0, fps: 0 }   // error: `math` is the name of an imported package; give the variable another name
+    print(math.last)
+  }
+  print(math.floor(1.5))
+  let f = fn(math: Clock): i64 {   // error: `math` is the name of an imported package; give the variable another name
+    return math.fps
+  }
+  print(math.ceil(root()))
+}

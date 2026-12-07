@@ -553,6 +553,12 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
       count_operand(key, c);
       count_operand(value, c);
     }
+    StmtKind::VecCopy(place, at, from, start, end) => {
+      count_place(place, c);
+      for op in [at, from, start, end] {
+        count_operand(op, c);
+      }
+    }
     StmtKind::If(cond, then, els) => {
       count_operand(cond, c);
       count_block(then, c);

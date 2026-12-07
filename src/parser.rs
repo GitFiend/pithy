@@ -25,6 +25,7 @@ fn parse_with(toks: Vec<Token>, in_std: bool) -> (Module, Vec<Diag>) {
     no_struct_lit: false,
     in_std,
     imports: Vec::new(),
+    shadowed: Vec::new(),
   };
   let mut items = Vec::new();
   let mut spans = Vec::new();
@@ -159,6 +160,11 @@ struct Parser {
   /// of them is parsed as one name, `name.x`, which sema looks up in the
   /// package.
   imports: Vec<String>,
+  /// Imported names that a parameter or variable in scope also has, which
+  /// is an error that sema reports. Until the end of its scope `name.x` is
+  /// parsed as a field of the variable, as the code means, rather than
+  /// giving an error for every use.
+  shadowed: Vec<String>,
 }
 
 impl Parser {
@@ -315,6 +321,13 @@ impl Parser {
       names,
       span: self.span_from(start),
     })
+  }
+
+  /// Notes a parameter or variable that comes into scope, for `shadowed`.
+  fn bind(&mut self, name: &Ident) {
+    if self.imports.contains(&name.name) {
+      self.shadowed.push(name.name.clone());
+    }
   }
 
   /// `pkg.name` when `pkg` is a package this file imports, as one name.
@@ -563,6 +576,10 @@ impl Parser {
         let name = self.ident("a function name")?;
         let type_params = self.type_params()?;
         let (params, ret) = self.params_and_return()?;
+        self.shadowed.clear();
+        for p in &params {
+          self.bind(&p.name);
+        }
         let body = match builtin {
           Some(_) if *self.peek() == Tok::LBrace => {
             return Err(Diag::new(
@@ -573,6 +590,7 @@ impl Parser {
           Some(_) => None,
           None => Some(self.block()?),
         };
+        self.shadowed.clear();
         Ok(Item::Func(FuncDecl {
           is_pub,
           name,
@@ -865,6 +883,7 @@ impl Parser {
 
   fn block(&mut self) -> PResult<Block> {
     let start = self.expect(Tok::LBrace)?;
+    let in_scope = self.shadowed.len();
     let saved = std::mem::replace(&mut self.no_struct_lit, false);
     let mut stmts = Vec::new();
     loop {
@@ -881,6 +900,7 @@ impl Parser {
       }
     }
     self.no_struct_lit = saved;
+    self.shadowed.truncate(in_scope);
     Ok(Block {
       stmts,
       span: self.span_from(start),
@@ -931,7 +951,12 @@ impl Parser {
               "a range loop has one variable, the number: `for i in start..end`",
             ));
           }
-          let body = self.block()?;
+          let in_scope = self.shadowed.len();
+          self.bind(&var);
+          self.bind(&value);
+          let body = self.block();
+          self.shadowed.truncate(in_scope);
+          let body = body?;
           let kind = StmtKind::ForMap {
             key: var,
             value,
@@ -954,7 +979,11 @@ impl Parser {
             ));
           }
           let end = self.head_expr()?;
-          let body = self.block()?;
+          let in_scope = self.shadowed.len();
+          self.bind(&var);
+          let body = self.block();
+          self.shadowed.truncate(in_scope);
+          let body = body?;
           StmtKind::For {
             var,
             start,
@@ -962,7 +991,11 @@ impl Parser {
             body,
           }
         } else {
-          let body = self.block()?;
+          let in_scope = self.shadowed.len();
+          self.bind(&var);
+          let body = self.block();
+          self.shadowed.truncate(in_scope);
+          let body = body?;
           StmtKind::ForEach {
             var,
             is_mut,
@@ -1065,6 +1098,7 @@ impl Parser {
     };
     self.expect(Tok::Eq)?;
     let init = self.expr()?;
+    self.bind(&name);
     Ok(StmtKind::Let {
       name,
       mutable,
@@ -1526,7 +1560,11 @@ impl Parser {
       }
       Tok::Ident(name) => {
         let span = self.bump().span;
-        let Ident { name, span } = self.qualified(Ident { name, span });
+        let Ident { name, span } = if self.shadowed.contains(&name) {
+          Ident { name, span }
+        } else {
+          self.qualified(Ident { name, span })
+        };
         if *self.peek() == Tok::LParen {
           let args = self.args()?;
           ExprKind::Call {
@@ -1591,7 +1629,12 @@ impl Parser {
           None
         };
         let saved = std::mem::replace(&mut self.no_struct_lit, false);
+        let in_scope = self.shadowed.len();
+        for p in &params {
+          self.bind(&p.name);
+        }
         let body = self.block();
+        self.shadowed.truncate(in_scope);
         self.no_struct_lit = saved;
         ExprKind::Closure {
           params,

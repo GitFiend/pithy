@@ -31,6 +31,15 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
     // Never called: each call is written where it is, even through a
     // function value, whose closure makes the call.
     vec![stmt(ir::StmtKind::Unreachable)]
+  } else if f.name.name == "copy_range" {
+    let copy = ir::StmtKind::VecCopy(
+      first,
+      second,
+      Operand::Local(2),
+      Operand::Local(3),
+      Operand::Local(4),
+    );
+    vec![stmt(copy), stmt(ir::StmtKind::Return(None))]
   } else if let "push" | "reserve" = f.name.name.as_str() {
     let kind = if f.name.name == "push" {
       ir::StmtKind::Push(first, second)

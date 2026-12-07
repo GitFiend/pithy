@@ -1,0 +1,34 @@
+// `overwrite` copies one Vec over part of another, and `slice` and
+// `append` copy at once. Plain elements are copied as bytes; others take a
+// count, so the Vec copied from, or one sharing the buffer written, keeps
+// its elements.
+
+fn main() {
+  var a = [1, 2, 3, 4, 5]
+  a.overwrite(1, [9, 8])
+  print(a)                     // expect: [1, 9, 8, 4, 5]
+  a.overwrite(5, [])
+  a.overwrite(0, a.slice(3, 5))
+  print(a)                     // expect: [4, 5, 8, 4, 5]
+
+  var pixels: Vec[u8] = [0; 8]
+  let row: Vec[u8] = [1, 2, 3, 4, 5, 6]
+  pixels.overwrite(4, row.slice(2, 6))
+  print(pixels)                // expect: [0, 0, 0, 0, 3, 4, 5, 6]
+
+  var s = ["a", "b", "c"]
+  let before = s
+  s.overwrite(1, ["x", "y"])
+  print(s)                     // expect: [a, x, y]
+  print(before)                // expect: [a, b, c]
+
+  var twice = ["p", "q"]
+  twice.append(twice)
+  print(twice)                 // expect: [p, q, p, q]
+
+  var nested = [[1], [2, 3]]
+  nested.overwrite(1, nested.slice(0, 1))
+  print(nested)                // expect: [[1], [1]]
+  let empty: Vec[String] = []
+  print(empty.slice(0, 0))     // expect: []
+}

@@ -543,7 +543,7 @@ fn c_string(text: &str) -> String {
   s
 }
 
-const VEC_HELPERS: [&str; 12] = [
+const VEC_HELPERS: [&str; 13] = [
   "retain",
   "release",
   "vec_len",
@@ -553,6 +553,7 @@ const VEC_HELPERS: [&str; 12] = [
   "vec_unique",
   "vec_push",
   "vec_reserve",
+  "vec_copy",
   "vec_pop",
   "vec_lend",
   "vec_from_ptr",
@@ -1494,7 +1495,19 @@ static {opt} {upgrade}({n} b) {{
       h("vec_push"),
     );
     let reserve = h("vec_reserve");
+    let copy = h("vec_copy");
     let (retain, release) = (h("retain"), h("release"));
+    // Elements with no counts are copied as bytes; others one by one, the
+    // new taking a count and the old giving one up.
+    let retain_from = self.count_call("retain", elem, "value");
+    let release_old = self.count_call("release", elem, "v->data[at + i]");
+    let copy_elems = if retain_from.is_empty() && release_old.is_empty() {
+      format!("memmove(&v->data[at], &src->data[start], count * sizeof({e}));")
+    } else {
+      format!(
+        "for (size_t i = 0; i < count; i++) {{\n        {e} value = src->data[start + i];\n        {retain_from}\n        if (at + i < len) {{ {release_old} }}\n        v->data[at + i] = value;\n    }}"
+      )
+    };
     let lend = h("vec_lend");
     let from_ptr = h("vec_from_ptr");
     let retain_copy = self.count_call("retain", elem, "v->data[i]");
@@ -1588,6 +1601,31 @@ static void {reserve}({n} *h, int64_t extra) {{
         v->cap = need;
         *h = v;
     }}
+}}
+
+// Copies the elements of `src` from `start` up to `end` over those of `*h`
+// from `at` on, adding those that run past its end.
+static void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t end) {{
+    size_t len = {len}(*h);
+    if (at < 0 || (uint64_t)at > len || start < 0 || start > end || (uint64_t)end > {len}(src)) {{
+        pithy_trap("index out of bounds", 0);
+    }}
+    size_t count = (size_t)(end - start);
+    if (count == 0) return;
+    // When `src` is the buffer being written, a count of its own makes
+    // `unique` give `*h` a copy, so `src` stays as it was.
+    int same = src == *h;
+    if (same) src->count++;
+    size_t need = (size_t)at + count;
+    if (need > len) {{
+        {reserve}(h, (int64_t)(need - len));
+    }} else {{
+        {unique}(h);
+    }}
+    {n} v = *h;
+    {copy_elems}
+    if (need > len) v->len = need;
+    if (same) {release}(&src);
 }}
 
 static void {retain}(const {n} *h) {{
@@ -2306,6 +2344,18 @@ static {n} {cstr}({n} s, int line) {{
           "{}(&{vec}, {});",
           self.helper("vec_reserve", &ty),
           operand(f, extra)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::VecCopy(place, at, from, start, end) => {
+        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!(
+          "{}(&{vec}, {}, {}, {}, {});",
+          self.helper("vec_copy", &ty),
+          operand(f, at),
+          operand(f, from),
+          operand(f, start),
+          operand(f, end)
         );
         self.line(indent, &text);
       }

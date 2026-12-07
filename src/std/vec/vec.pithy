@@ -69,11 +69,27 @@ pub fn str[T: Str](v: Vec[T]): String {
 
 // Adds the elements of `more` to the end, in order.
 pub fn append[T](mut v: Vec[T], more: Vec[T]) {
-  v.reserve(more.len)
-  for x in more {
-    v.push(x)
-  }
+  let at = v.len
+  copy_range(mut v, at, more, 0, more.len)
 }
+
+// Copies the elements of `w` over those of `v` from index `at` on, as
+// `v[at + i] = w[i]` for each `i`, at once. They must fit: `at + w.len` is
+// at most `v.len`. With `slice`, it copies part of one `Vec` into another:
+// `v.overwrite(at, w.slice(start, end))`.
+pub fn overwrite[T](mut v: Vec[T], at: i64, w: Vec[T]) {
+  if at < 0 || at + w.len > v.len {
+    let check = v[v.len] // traps: index out of bounds
+  }
+  copy_range(mut v, at, w, 0, w.len)
+}
+
+// Copies the elements of `from` from `start` up to `end` over those of `v`
+// from `at` on, adding those that run past its end, where `at` can be
+// `v.len`. Plain data is copied as bytes; a value with counts, such as a
+// `String`, takes one. Its callers check the indices first, as `v[i]`
+// does.
+@builtin fn copy_range[T](mut v: Vec[T], at: i64, from: Vec[T], start: i64, end: i64)
 
 // Keeps the first `n` elements and drops the rest. An `n` of at least
 // `v.len` changes nothing, and a negative one traps.
@@ -119,14 +135,11 @@ pub fn remove[T](mut v: Vec[T], i: i64): T {
 
 // The elements from `start` up to `end`, as a new `Vec`.
 pub fn slice[T](v: Vec[T], start: i64, end: i64): Vec[T] {
-  var out: Vec[T] = []
-  if start > end {
+  if start < 0 || start > end || end > v.len {
     let check = v[v.len] // traps: index out of bounds
   }
-  out.reserve(end - start)
-  for i in start..end {
-    out.push(v[i])
-  }
+  var out: Vec[T] = []
+  copy_range(mut out, 0, v, start, end)
   return out
 }
 
