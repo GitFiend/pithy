@@ -576,7 +576,12 @@ impl<'a> FnCx<'a> {
     (self.temp(out, ty.clone(), Rvalue::Static(index), span), ty)
   }
 
-  fn const_build(&mut self, value: &ConstValue, span: Span, out: &mut Vec<ir::Stmt>) -> Operand {
+  pub(super) fn const_build(
+    &mut self,
+    value: &ConstValue,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> Operand {
     let all = |cx: &mut Self, values: &[ConstValue], out: &mut Vec<ir::Stmt>| {
       values
         .iter()
@@ -590,6 +595,7 @@ impl<'a> FnCx<'a> {
       ConstValue::Variant(_, idx, values) => Rvalue::Variant(*idx, all(self, values, out)),
       ConstValue::Array(_, values) => Rvalue::Array(all(self, values, out)),
       ConstValue::Vec(_, values) => Rvalue::VecNew(all(self, values, out)),
+      ConstValue::Null(_) => Rvalue::PtrNull,
       ConstValue::Repeat(_, value, n) => Rvalue::Repeat(self.const_build(value, span, out), *n),
     };
     self.temp(out, value.ty(), rv, span)

@@ -67,6 +67,34 @@ pub struct Header[T] {
             (type_identifier)))))))
 
 ================================================================================
+Struct with field defaults
+================================================================================
+
+struct View { data: ptr[u8] = c.null(), length: usize = 0 }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))
+        (call_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (arguments)))
+      (field_declaration
+        (field_identifier)
+        (type_identifier)
+        (integer_literal)))))
+
+================================================================================
 Enum with space-separated variants
 ================================================================================
 

@@ -447,6 +447,7 @@ impl Parser {
         let mut field_aligns = Vec::new();
         let mut field_pubs = Vec::new();
         let mut field_spans = Vec::new();
+        let mut field_defaults = Vec::new();
         loop {
           self.skip_separators();
           if self.eat(&Tok::RBrace) {
@@ -458,6 +459,7 @@ impl Parser {
           let field = self.ident("a field name")?;
           self.expect(Tok::Colon)?;
           fields.push((field, self.type_expr()?));
+          field_defaults.push(if self.eat(&Tok::Eq) { Some(self.expr()?) } else { None });
           field_spans.push(self.span_from(field_start));
           field_aligns.push(take_align(&mut field_attrs)?);
           no_attrs(&field_attrs, "a field")?;
@@ -471,6 +473,7 @@ impl Parser {
           field_pubs,
           field_spans,
           field_aligns,
+          field_defaults,
           packed,
           union,
           align,

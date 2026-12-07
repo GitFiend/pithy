@@ -9,7 +9,7 @@
 //! the type of an earlier expression.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -290,6 +290,11 @@ struct Globals<'a> {
   const_decls: Vec<&'a ConstDecl>,
   const_ids: HashMap<String, usize>,
   consts: RefCell<Vec<ConstState>>,
+  /// The `= value` of each field of a struct that has any, by the struct's
+  /// id, and how far each value has got, by the struct's id and the
+  /// field's index.
+  field_defaults: BTreeMap<usize, Vec<Option<&'a Expr>>>,
+  default_values: RefCell<HashMap<(usize, usize), ConstState>>,
   /// The constants that hold a `Vec`, and the index there of each by the
   /// constant's id, added as they are first used.
   statics: RefCell<Vec<ir::Static>>,
@@ -699,6 +704,8 @@ fn check_with<'a>(
     const_decls: Vec::new(),
     const_ids: HashMap::new(),
     consts: RefCell::new(Vec::new()),
+    field_defaults: BTreeMap::new(),
+    default_values: RefCell::new(HashMap::new()),
     statics: RefCell::new(Vec::new()),
     static_ids: RefCell::new(HashMap::new()),
     boxing_fns: HashSet::new(),
@@ -838,8 +845,9 @@ fn check_with<'a>(
         let mut fields: Vec<(String, Ty)> = Vec::new();
         let mut field_aligns = Vec::new();
         let mut field_pubs = Vec::new();
-        for (((fname, fty), align), is_pub) in
-          s.fields.iter().zip(&s.field_aligns).zip(&s.field_pubs)
+        let mut defaults = Vec::new();
+        for ((((fname, fty), align), is_pub), default) in
+          s.fields.iter().zip(&s.field_aligns).zip(&s.field_pubs).zip(&s.field_defaults)
         {
           if fields.iter().any(|(n, _)| *n == fname.name) {
             diags.push(Diag::new(
@@ -867,6 +875,7 @@ fn check_with<'a>(
           g.defs.fields[*id].push(fname.span);
           fields.push((fname.name.clone(), ty));
           field_pubs.push(*is_pub);
+          defaults.push(default.as_ref());
           field_aligns.push(align.and_then(|a| check_align(a, &mut diags)));
         }
         if let Some(span) = s.union {
@@ -894,6 +903,9 @@ fn check_with<'a>(
                         span,
                         "a `@packed` struct cannot have type parameters, because each of its fields must be checked",
                     ));
+        }
+        if defaults.iter().any(Option::is_some) {
+          g.field_defaults.insert(*id, defaults);
         }
         let def = &mut g.tt.structs[*id];
         def.fields = fields;
@@ -1429,6 +1441,12 @@ fn check_with<'a>(
       ));
     }
     const_value(&g, id, d.name.span, &mut diags);
+  }
+  // And every default of a field.
+  for (sid, defaults) in &g.field_defaults {
+    for idx in 0..defaults.len() {
+      field_default(&g, *sid, idx, &mut diags);
+    }
   }
 
   // The function each closure body becomes, numbered after the declared ones.

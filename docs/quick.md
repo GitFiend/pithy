@@ -35,6 +35,8 @@ const COMMANDS = ["add", "list"] // a Vec[String], built once and shared
 
 struct Point { x: f64, y: f64 }
 
+struct Style { width: i64 = 1, name: String = "plain" } // a literal can leave these out: `Style { width: 2 }`
+
 enum Shape {
   Circle(Point, f64)
   Rect(Point, Point)

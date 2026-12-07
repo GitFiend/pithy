@@ -215,6 +215,8 @@ pub enum Const {
   Array(Vec<Const>),
   Str(String),
   Vec(Vec<Const>),
+  /// A null pointer, from `c.null()`.
+  Null,
 }
 
 /// A constant that holds a `Vec`. The program builds its value the first

@@ -1,0 +1,22 @@
+import "c"
+
+// Private: a literal in another package still gets it as a default.
+const UNDEFINED: u32 = 0xFFFFFFFF
+
+pub struct Text {
+  pub data: ptr[u8] = c.null()
+  pub length: usize = 0
+}
+
+pub struct Target {
+  pub label: Text = Text {}
+  pub format: u32
+  pub samples: u32 = 1
+  pub layer: u32 = UNDEFINED
+  pub on_done: extern fn(i32) = c.null()
+}
+
+pub fn describe(t: Target): String {
+  let label = if c.is_null(t.label.data) { "none" } else { "some" }
+  return label + " " + t.format.str() + " " + t.samples.str() + " " + t.layer.str()
+}

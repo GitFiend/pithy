@@ -1,0 +1,29 @@
+// A type that reaches itself through a `Vec` can be a constant's, and a
+// field's default. Checking it once overflowed the compiler's stack.
+
+enum Tree {
+  Leaf
+  Node(Vec[Tree])
+}
+
+struct Holder { tree: Tree = Tree.Leaf }
+
+const SMALL = Tree.Node([Tree.Leaf, Tree.Leaf])
+
+fn size(t: Tree): i64 {
+  return match t {
+    Tree.Leaf => 1
+    Tree.Node(kids) => {
+      var n = 1
+      for k in kids {
+        n += size(k)
+      }
+      n
+    }
+  }
+}
+
+fn main() {
+  print(size(SMALL))              // expect: 3
+  print(Holder {}.tree == Tree.Leaf)   // expect: true
+}

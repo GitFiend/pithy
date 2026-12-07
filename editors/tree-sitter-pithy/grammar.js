@@ -177,6 +177,7 @@ module.exports = grammar({
       field('name', alias($.identifier, $.field_identifier)),
       ':',
       field('type', $._type),
+      optional(seq('=', field('default', $._expression))),
     ),
 
     enum_declaration: $ => seq(

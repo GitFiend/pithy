@@ -1,0 +1,30 @@
+// A field with `= value` can be left out of a literal, which gives it the
+// value. A value is a constant, worked out once, in the package that
+// declares the struct.
+
+import "c"
+import "field_defaults/gpu"
+
+struct Point { x: f64 = 0.0, y: f64 = 0.0 }
+
+struct Item[T] { value: T, count: i64 = 1 }
+
+struct Named { name: String = "unnamed", tags: Vec[String] = [] }
+
+const ORIGIN = Point {}
+
+fn main() {
+  print(gpu.describe(gpu.Target { format: 7 }))                // expect: none 7 1 4294967295
+  print(gpu.describe(gpu.Target { format: 2, samples: 4 }))    // expect: none 2 4 4294967295
+  let UNDEFINED: u32 = 3
+  print(gpu.describe(gpu.Target { format: UNDEFINED }))        // expect: none 3 1 4294967295
+  print(c.is_null(gpu.Target { format: 1 }.on_done))           // expect: true
+  let p = Point { y: 2.0 }
+  print(p.x + p.y)                                             // expect: 2
+  print(ORIGIN.x)                                              // expect: 0
+  print(Item { value: "x" }.count)                             // expect: 1
+  var n = Named {}
+  n.tags.push("a")
+  print(n.name + " " + n.tags.len.str())                       // expect: unnamed 1
+  print(Named {}.tags.len)                                     // expect: 0
+}

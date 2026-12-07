@@ -1,0 +1,36 @@
+// A default is a constant of the field's type, and a field without one must
+// still be given.
+
+fn count(): i64 {
+  return 3
+}
+
+struct A {
+  n: i64 = count()   // error: this must be known when the program is compiled: it can use numbers, `true` and `false`, strings, constants, operators, `as`, `c.null()`, and structs, enums, fixed arrays and `Vec`s of these
+  s: String = 1      // error: expected `String`, found `i64`
+}
+
+struct B {
+  x: i64 = 1
+  y: i64
+  z: i64
+}
+
+@union
+struct U {
+  a: u32 = 1   // error: a field of a `@union` struct cannot have a default, as a literal sets one field and the others' bytes are 0
+  b: f32
+}
+
+struct G[T] {
+  item: T = 0   // error: a field whose type has a type parameter cannot have a default, as a default is a constant, of one type
+}
+
+struct Loop {
+  n: i64 = Loop {}.n   // error: this default is worked out from itself
+}
+
+fn main() {
+  let a = A {}
+  let b = B { y: 1 }   // error: `B` literal is missing `z`
+}

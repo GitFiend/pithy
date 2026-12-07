@@ -1495,18 +1495,33 @@ impl<'a> FnCx<'a> {
       let op = self.pin(op, &got, later_calls, value.span, out);
       ops[idx] = Some(self.box_field(op, &got, boxed, value.span, out));
     }
+    // A field left out takes its default, built here as a constant is.
+    let mut defaults_failed = false;
+    for (idx, op) in ops.iter_mut().enumerate() {
+      if op.is_none() && has_default(g, sid, idx) {
+        match field_default(g, sid, idx, self.diags) {
+          Some(value) => *op = Some(self.const_build(&value, span, out)),
+          None => defaults_failed = true,
+        }
+      }
+    }
+    // A default with an error has been reported where it is written.
     let missing: Vec<String> = def
       .fields
       .iter()
       .zip(&ops)
-      .filter(|(_, op)| op.is_none())
-      .map(|((n, _), _)| format!("`{n}`"))
+      .enumerate()
+      .filter(|(idx, (_, op))| op.is_none() && !has_default(g, sid, *idx))
+      .map(|(_, ((n, _), _))| format!("`{n}`"))
       .collect();
     if !missing.is_empty() {
       self.err(
         span,
         format!("`{}` literal is missing {}", def.name, missing.join(", ")),
       );
+      return bad();
+    }
+    if defaults_failed {
       return bad();
     }
     let Some(type_args) = self.type_args(inf, &def.params, &def.name, span) else {

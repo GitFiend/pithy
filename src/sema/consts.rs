@@ -3,8 +3,9 @@
 
 use super::*;
 
-/// The value of a constant: a number or a `bool`, which is an operand, or
-/// a `String`, a struct, an enum, a fixed array or a `Vec` built from them.
+/// The value of a constant: a number or a `bool`, which is an operand, a
+/// null pointer, or a `String`, a struct, an enum, a fixed array or a `Vec`
+/// built from them.
 /// Each use builds one without a `Vec` again from literals; one with a
 /// `Vec` is built once by the program and shared.
 #[derive(Clone)]
@@ -18,6 +19,8 @@ pub(super) enum ConstValue {
   Array(Ty, Vec<ConstValue>),
   /// An array of copies of the value, as many as the number.
   Repeat(Ty, Box<ConstValue>, u64),
+  /// `c.null()`, of a `ptr` or `extern fn` type.
+  Null(Ty),
 }
 
 impl ConstValue {
@@ -29,14 +32,15 @@ impl ConstValue {
       | ConstValue::Vec(ty, _)
       | ConstValue::Variant(ty, ..)
       | ConstValue::Array(ty, _)
-      | ConstValue::Repeat(ty, ..) => ty.clone(),
+      | ConstValue::Repeat(ty, ..)
+      | ConstValue::Null(ty) => ty.clone(),
     }
   }
 
   /// Whether a `Vec` is part of the value.
   pub(super) fn holds_vec(&self) -> bool {
     match self {
-      ConstValue::Op(_) | ConstValue::Str(_) => false,
+      ConstValue::Op(_) | ConstValue::Str(_) | ConstValue::Null(_) => false,
       ConstValue::Vec(..) => true,
       ConstValue::Struct(_, items)
       | ConstValue::Variant(_, _, items)
@@ -56,6 +60,7 @@ impl ConstValue {
       ConstValue::Variant(_, variant, payload) => ir::Const::Variant(*variant, all(payload)),
       ConstValue::Array(_, items) => ir::Const::Array(all(items)),
       ConstValue::Repeat(_, item, n) => ir::Const::Array(vec![item.to_static(); *n as usize]),
+      ConstValue::Null(_) => ir::Const::Null,
     }
   }
 }
@@ -87,6 +92,59 @@ pub(super) fn const_value(
   };
   g.consts.borrow_mut()[id] = ConstState::Done(value.clone());
   value
+}
+
+/// The value a struct's field has when a literal leaves it out, worked out
+/// the first time it is needed. `None` when it has none, or an error was
+/// reported for it; `has_default` tells the two apart.
+pub(super) fn field_default(
+  g: &Globals,
+  sid: usize,
+  idx: usize,
+  diags: &mut Vec<Diag>,
+) -> Option<ConstValue> {
+  let e = (*g.field_defaults.get(&sid)?.get(idx)?)?;
+  let state = g.default_values.borrow().get(&(sid, idx)).cloned();
+  match state {
+    Some(ConstState::Done(value)) => return value,
+    Some(ConstState::Busy) => {
+      diags.push(Diag::new(e.span, "this default is worked out from itself"));
+      return None;
+    }
+    Some(ConstState::Todo) | None => {}
+  }
+  g.default_values.borrow_mut().insert((sid, idx), ConstState::Busy);
+  let def = &g.tt.structs[sid];
+  let ty = &def.fields[idx].1;
+  let value = if def.union {
+    diags.push(Diag::new(
+      e.span,
+      "a field of a `@union` struct cannot have a default, as a literal sets one field and the others' bytes are 0",
+    ));
+    None
+  } else if ty.has_params() {
+    diags.push(Diag::new(
+      e.span,
+      "a field whose type has a type parameter cannot have a default, as a default is a constant, of one type",
+    ));
+    None
+  } else if *ty == Ty::Error {
+    None
+  } else {
+    const_eval_value(g, e, Some(ty), true, diags)
+  };
+  g.default_values
+    .borrow_mut()
+    .insert((sid, idx), ConstState::Done(value.clone()));
+  value
+}
+
+/// Whether a struct's field has a default, whether or not it has errors.
+pub(super) fn has_default(g: &Globals, sid: usize, idx: usize) -> bool {
+  g.field_defaults
+    .get(&sid)
+    .and_then(|d| d.get(idx))
+    .is_some_and(Option::is_some)
 }
 
 /// The value of an array length.
@@ -149,7 +207,7 @@ pub(super) fn const_eval_value(
   if let Err(span) = const_form(g, e, ConstUse::Compiled) {
     diags.push(Diag::new(
             span,
-            "this must be known when the program is compiled: it can use numbers, `true` and `false`, strings, constants, operators, `as`, and structs, enums, fixed arrays and `Vec`s of these",
+            "this must be known when the program is compiled: it can use numbers, `true` and `false`, strings, constants, operators, `as`, `c.null()`, and structs, enums, fixed arrays and `Vec`s of these",
         ));
     return None;
   }
@@ -181,20 +239,31 @@ pub(super) fn const_eval_value(
 }
 
 /// What makes a type one no constant can have: a `Map`, whose keys' `hash`
-/// is the program's code, a `Shared`, a pointer, a function, or a part that
-/// is the type itself.
+/// is the program's code, a `Shared`, a function, or a part that is the
+/// type itself. A `ptr` or an `extern fn` can only be `c.null()`.
 /// `None` for a type a constant can have.
 fn const_type_problem(g: &Globals, ty: &Ty) -> Option<String> {
+  type_problem(g, ty, &mut Vec::new())
+}
+
+/// `const_type_problem`, for a type inside one of `seen`, which are not
+/// looked at again: a type can reach itself through a `Vec`.
+fn type_problem(g: &Globals, ty: &Ty, seen: &mut Vec<Ty>) -> Option<String> {
   match ty {
     Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => None,
-    Ty::Array(elem, _) | Ty::Vec(elem) => const_type_problem(g, elem),
+    Ty::Ptr(_) | Ty::CFn(_) => None,
+    Ty::Array(elem, _) | Ty::Vec(elem) => type_problem(g, elem, seen),
     Ty::Struct(..) | Ty::Enum(..) => {
+      if seen.contains(ty) {
+        return None;
+      }
+      seen.push(ty.clone());
       let members = g.tt.members(ty);
       // A field through which a type reaches itself is kept in a box.
       if members.iter().any(|t| matches!(t, Ty::Rc(_))) {
         return Some(format!("`{}`, which contains itself", g.tt.name(ty)));
       }
-      members.iter().find_map(|t| const_type_problem(g, t))
+      members.iter().find_map(|t| type_problem(g, t, seen))
     }
     other => Some(format!("a `{}`", g.tt.name(other))),
   }
@@ -235,12 +304,12 @@ pub(super) fn const_form(g: &Globals, e: &Expr, usage: ConstUse) -> Result<(), S
       _ => Err(e.span),
     },
     // A closure has nothing to capture outside a function, and making one
-    // calls nothing. The compiler has no value for one, or for a pointer.
+    // calls nothing. The compiler has no value for one.
     ExprKind::Closure { .. } if usage == Global => Ok(()),
-    // `c.null()`, the only pointer builtin that takes no arguments.
+    // `c.null()`, the only pointer builtin that takes no arguments, and the
+    // one pointer the compiler has a value for.
     ExprKind::Call { callee, args }
-      if usage == Global
-        && args.is_empty()
+      if args.is_empty()
         && (g.callee_fns(callee.span, &callee.name).iter())
           .any(|f| g.in_place_fns.get(f) == Some(&InPlace::Null)) =>
     {
@@ -314,6 +383,7 @@ fn ir_const(value: &ConstValue) -> Option<ir::Const> {
       ir::Const::Array(vec![ir_const(item)?; *n as usize])
     }
     ConstValue::Repeat(..) => return None,
+    ConstValue::Null(_) => ir::Const::Null,
   })
 }
 
@@ -447,6 +517,7 @@ pub(super) fn const_rvalue(
       ConstValue::Op(Operand::Int(len as i128, IntTy::I64))
     }
     Rvalue::Repeat(op, n) => ConstValue::Repeat(ty.clone(), Box::new(const_get(op, env)?), *n),
+    Rvalue::PtrNull => ConstValue::Null(ty.clone()),
     Rvalue::Read(place) => const_place(place, env)?.clone(),
     Rvalue::Bin(op @ (BinOp::Eq | BinOp::Ne), a, b, Ty::Str) => {
       match (const_get(a, env)?, const_get(b, env)?) {

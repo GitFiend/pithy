@@ -84,7 +84,7 @@ const FIRST_KEYWORD = KEYWORDS[0]
 
 - A `const` is declared outside any function and is worked out when the program is compiled. Using one costs the same as writing its value.
 - It is an integer, a float, a `bool` or a `String`, or a struct, an enum, a fixed array or a `Vec` made of these. Its type is that of its value, as for `let`, so `WIDTH` above is an `i64`; an annotation gives another.
-- Its value can use numbers, `true` and `false`, strings, other constants and their fields, elements and `.len`, operators, `as`, and literals of structs, enum variants, fixed arrays and `Vec`s. It cannot call a function or use a variable. A type that holds a `Map`, a `Shared`, a pointer or a function, or that contains itself, cannot be a constant's.
+- Its value can use numbers, `true` and `false`, strings, other constants and their fields, elements and `.len`, operators, `as`, and literals of structs, enum variants, fixed arrays and `Vec`s. It cannot call a function or use a variable, except `c.null()`, the null pointer, for a `ptr` or an `extern fn` (see [Calling C](#calling-c)). A type that holds a `Map`, a `Shared` or a function, or that contains itself, cannot be a constant's.
 - A use of a constant that is not a number or a `bool` builds its value there, from literals, as writing it out would. A `String` constant allocates as a string literal does.
 - A constant that holds a `Vec`, such as a table of ranges or a list of names, is built once, the first time the program uses it, and every use shares it, so a use allocates nothing. A copy can be changed like any other value; it gets its own buffer first, and the constant stays as it was.
 - A `String` constant can be a pattern, as its text: `QUIT => return`.
@@ -92,6 +92,25 @@ const FIRST_KEYWORD = KEYWORDS[0]
 - What would trap in a running program is a compile error in a constant: overflow, division by zero, an index out of bounds, and a conversion that does not fit. A float constant must be finite.
 - A constant can be used wherever a value can, including the first value of a [global](#globals). It is also the one name that can appear in the length of a fixed array, in a type such as `[u8; CELLS]` and in a literal such as `let row: [u8; WIDTH] = [0; WIDTH]`. A length can be any integer type.
 - A local variable of the same name hides a constant. A constant cannot have the name of a function or a global.
+
+### Field defaults
+
+```
+struct Window {
+  title: String = "untitled"
+  width: i64 = 800
+  height: i64 = 600
+  scale: f32
+}
+
+let w = Window { scale: 2.0 }   // "untitled", 800 by 600
+let tall = Window { height: 1200, scale: 1.0 }
+```
+
+- A field can have a default, written `= value` after its type. A literal that leaves the field out gives it that value; a field without one must be given.
+- A default is a [constant](#constants) of the field's type, worked out when the program is compiled, in the package that declares the struct, so it can use that package's constants even if they are not `pub`. A literal builds it as a use of a constant does, so it runs no code that is not written there.
+- A struct whose fields all have defaults is written `Window {}`. A field can be another struct whose fields have defaults, with that as its own: `label: Text = Text {}`.
+- A field of a `@union` struct cannot have one, nor can a field whose type is or holds a type parameter.
 
 ## Functions and borrowing
 

@@ -722,6 +722,7 @@ impl Gen<'_> {
     };
     match (c, ty) {
       (Const::Op(op), _) => operand(f, op),
+      (Const::Null, _) => "NULL".to_string(),
       (Const::Struct(fields), Ty::Struct(sid, args)) => {
         let def = &self.p.types.structs[*sid];
         let tys = def.fields.iter().map(|(_, t)| t.subst(args)).collect();
@@ -821,6 +822,7 @@ impl Gen<'_> {
         line(format!("{lvalue} = {value};"));
       }
       (Const::Str(text), _) if text.is_empty() => line(format!("{lvalue} = NULL;")),
+      (Const::Null, _) => line(format!("{lvalue} = NULL;")),
       (Const::Str(text), _) => line(format!(
         "{lvalue} = {}({}, {});",
         self.helper("str_lit", &Ty::Str),

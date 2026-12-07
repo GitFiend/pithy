@@ -139,6 +139,9 @@ pub struct StructDecl {
   pub field_spans: Vec<Span>,
   /// The `@align(n)` of each field, in the order of `fields`.
   pub field_aligns: Vec<Option<Align>>,
+  /// The `= value` of each field, which a literal that leaves the field
+  /// out gives it, in the order of `fields`.
+  pub field_defaults: Vec<Option<Expr>>,
   /// `@packed`: no padding between fields.
   pub packed: Option<Span>,
   /// `@union`: every field at offset 0, as a C `union`.
