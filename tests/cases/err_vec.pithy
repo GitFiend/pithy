@@ -8,7 +8,7 @@ fn main() {
     v[0] = x                        // error: cannot assign to this place: `v` is borrowed by the enclosing `for`
   }
   for mut x in v {
-    print(v.len)                    // error: `v` cannot be used here: the enclosing `for mut` loop is changing it
+    print(v.len)                    // error: `v` cannot be used here: the enclosing `for mut` loop over its elements is changing it; to read it while changing its elements, loop over the indices, `for i in 0..v.len`, and change `v[i]`
     x += 1
   }
   var fixed: [i64; 3] = [1, 2, 3]

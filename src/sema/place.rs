@@ -18,6 +18,11 @@ pub(super) struct Path {
   pub(super) steps: Vec<Step>,
 }
 
+/// What a `for mut` loop over the elements of a `Vec` or an array is called
+/// in the error for a use of its collection inside it, which also says how
+/// to read the collection there without a copy.
+pub(super) const ELEMENT_LOOP: &str = "`for mut` loop over its elements";
+
 /// Two paths overlap when one is a prefix of the other.
 pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
   a.root == b.root && a.steps.iter().zip(&b.steps).all(|(x, y)| x == y)
@@ -271,9 +276,17 @@ impl<'a> FnCx<'a> {
   /// Reports an error if an enclosing `for mut` loop or `match mut` arm has the place borrowed.
   pub(super) fn check_unlocked(&mut self, pi: &PlaceInfo, span: Span) -> bool {
     if let Some((_, name)) = &pi.var
-      && let Some((_, by)) = self.f.locked.iter().find(|(l, _)| overlaps(l, &pi.path))
+      && let Some((path, by)) = self.f.locked.iter().find(|(l, _)| overlaps(l, &pi.path))
     {
-      let msg = format!("`{name}` cannot be used here: the enclosing {by} is changing it");
+      let mut msg = format!("`{name}` cannot be used here: the enclosing {by} is changing it");
+      // The easy way out, a copy made before the loop, copies every
+      // element when the loop first changes one.
+      if *by == ELEMENT_LOOP {
+        let v = if path.steps.is_empty() { name.as_str() } else { "v" };
+        msg += &format!(
+          "; to read it while changing its elements, loop over the indices, `for i in 0..{v}.len`, and change `{v}[i]`, which copies nothing (a copy made before the loop would copy every element)"
+        );
+      }
       self.err(span, msg);
       return false;
     }

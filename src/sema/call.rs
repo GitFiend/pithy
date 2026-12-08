@@ -772,6 +772,16 @@ impl<'a> FnCx<'a> {
               {
                 param.ty.clone()
               }
+              // A `[...]` lent for the call is a fixed array in this
+              // function's frame, not a `Vec` on the heap. One lent as
+              // bytes takes its elements' own type, as a `Vec` would.
+              Ty::Ptr(elem)
+                if is_extern
+                  && **elem != Ty::Int(IntTy::U8)
+                  && let Some(n) = super::expr::literal_len(arg) =>
+              {
+                Ty::Array(elem.clone(), n)
+              }
               Ty::Ptr(elem) if is_extern => (**elem).clone(),
               Ty::CStr => Ty::Str,
               _ if concrete => param.ty.clone(),

@@ -57,7 +57,7 @@ fn main() {
     each([1], fn(y) { v.push(y) })      // error: `v` is borrowed by the enclosing `for`
   }
   for mut x in v {
-    each([1], fn(y) { print(v.len) })   // error: `v` cannot be used here: the enclosing `for mut` loop is changing it
+    each([1], fn(y) { print(v.len) })   // error: `v` cannot be used here: the enclosing `for mut` loop over its elements is changing it; to read it while changing its elements, loop over the indices, `for i in 0..v.len`, and change `v[i]`
   }
   let n = pick(fn(x: i64): bool { if x > 0 { return true } }, v)      // error: this closure must return a value of type `bool` on every path
 }

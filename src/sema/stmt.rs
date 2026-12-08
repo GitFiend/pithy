@@ -310,12 +310,24 @@ impl<'a> FnCx<'a> {
     let pi = if is_call(iter) {
       self.for_call(&[(var, is_mut)], iter, body, out)
     } else {
-      self.lower_place(iter, false, out)
+      self.loop_place(iter, out)
     };
     let Some(pi) = pi else {
       return;
     };
     self.for_elements(None, var, is_mut, pi, iter, body, span, out);
+  }
+
+  /// The place of the collection a loop goes over. A `[...]` written there
+  /// is only looped over, so it is a fixed array in this function's frame
+  /// rather than a `Vec` on the heap.
+  fn loop_place(&mut self, iter: &Expr, out: &mut Vec<ir::Stmt>) -> Option<PlaceInfo> {
+    if super::expr::literal_len(iter).is_none() {
+      return self.lower_place(iter, false, out);
+    }
+    self.fixed = true;
+    let (op, ty) = self.expr(iter, None, out);
+    self.temp_place(op, ty, iter.span, out)
   }
 
   /// The loop over the elements of the collection at `pi`, which `iter`
@@ -374,7 +386,7 @@ impl<'a> FnCx<'a> {
     }
     let borrowed = pi.var.is_some();
     if borrowed && is_mut {
-      self.f.locked.push((pi.path.clone(), "`for mut` loop"));
+      self.f.locked.push((pi.path.clone(), ELEMENT_LOOP));
     } else if borrowed {
       self.f.frozen.push((pi.path.clone(), "for"));
     }
@@ -447,7 +459,7 @@ impl<'a> FnCx<'a> {
     let pi = if is_call(iter) {
       self.for_call(&[(key, false), (value, is_mut)], iter, body, out)
     } else {
-      self.lower_place(iter, false, out)
+      self.loop_place(iter, out)
     };
     let Some(mut pi) = pi else {
       return;

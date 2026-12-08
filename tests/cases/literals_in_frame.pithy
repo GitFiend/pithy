@@ -1,0 +1,35 @@
+// A `[...]` that is only lent to C for a call, or only looped over, is a
+// fixed array in the function's frame. It behaves as the `Vec` it was.
+// link: literals_in_frame.c
+
+struct Entry { name: ptr[u8], size: u64 }
+struct Desc { count: usize, entries: ptr[Entry] }
+
+extern fn total(d: ptr[Desc]): i64
+extern fn sum(xs: ptr[i32], n: usize): i64
+extern fn first_bytes(d: ptr[Desc]): i64
+
+fn main() {
+  // The elements take the type the pointer points to.
+  print(sum([1, 2, 3], 3))                // expect: 6
+  let n = 10
+  print(total(Desc { count: 2, entries: [Entry { name: "a", size: n as u64 }, Entry { name: "bc", size: 5 }] })) // expect: 15
+  // A `String` lent from an element lives until the call returns.
+  let word = "hello"
+  print(first_bytes(Desc { count: 2, entries: [Entry { name: "!" + word, size: 0 }, Entry { name: "xy", size: 0 }] })) // expect: 153
+  // An empty one is still a `Vec`, whose pointer is not null.
+  let none: Vec[Entry] = []
+  print(total(Desc { count: 0, entries: none })) // expect: 0
+
+  var words = ""
+  for w in ["one", "two", "three"] {
+    words += w + "."
+  }
+  print(words)                            // expect: one.two.three.
+  for i, x in [2.5, 1.5] {
+    print(i.str() + ": " + x.str())       // expect: 0: 2.5
+  }                                       // expect: 1: 1.5
+  for row in [[1, 2], [3]] {
+    print(row.len)                        // expect: 2
+  }                                       // expect: 1
+}

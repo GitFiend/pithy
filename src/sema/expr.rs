@@ -41,6 +41,7 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     let lending = std::mem::take(&mut self.lending);
+    let fixed = std::mem::take(&mut self.fixed);
     match &e.kind {
       // A closure written anywhere but as an argument is one that can be stored.
       ExprKind::Closure { params, ret, body } => {
@@ -320,7 +321,7 @@ impl<'a> FnCx<'a> {
         let (elem_hint, as_vec) = match hint {
           Some(Ty::Array(elem, _)) => (Some((**elem).clone()), false),
           Some(Ty::Vec(elem)) => (Some((**elem).clone()), true),
-          _ => (None, true),
+          _ => (None, !fixed),
         };
         let Some((first, rest)) = elems.split_first() else {
           if let Some(map @ Ty::Map(..)) = hint
@@ -1595,10 +1596,12 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     // As for a `ptr` parameter: a call, such as `c.null()`, gives the
-    // pointer, and a `[...]` is a `Vec` to lend.
+    // pointer, and a `[...]` is a fixed array to lend, in the caller's
+    // frame, or a `Vec` when its length is not known.
     let want = match &value.kind {
       ExprKind::Try(_) => Ty::Error,
       ExprKind::Call { .. } | ExprKind::MethodCall { .. } => fty.clone(),
+      _ if lending && let Some(n) = literal_len(value) => Ty::Array(elem.clone(), n),
       ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat(..) => Ty::Vec(elem.clone()),
       _ if lending => (**elem).clone(),
       _ => fty.clone(),
@@ -1625,5 +1628,16 @@ impl<'a> FnCx<'a> {
       self.temp(out, fty.clone(), Rvalue::Lend(op, got), value.span),
       fty.clone(),
     )
+  }
+}
+
+/// The length of a `[...]` that is only lent to C for a call or looped
+/// over, which can then be a fixed array in the function's frame rather
+/// than a `Vec`: one with elements. An empty one stays a `Vec`, which lends
+/// a pointer that is not null.
+pub(super) fn literal_len(e: &Expr) -> Option<u64> {
+  match &e.kind {
+    ExprKind::ArrayLit(elems) if !elems.is_empty() => Some(elems.len() as u64),
+    _ => None,
   }
 }

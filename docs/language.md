@@ -232,8 +232,8 @@ let Shape.Circle(centre, r) = shape else { return 0 }
   }
   ```
 - `for i in a..b` counts from `a` up to `b`, leaving `b` out, and runs no times when `b <= a`. There is no `..=`.
-- `for x in xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`.
-- `for mut x in xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way.
+- `for x in xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`. A `[...]` written there, as in `for corner in [a, b, c, d]`, is a fixed array, so the loop allocates nothing.
+- `for mut x in xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way. To read other elements while changing each one, loop over the indices, `for i in 0..xs.len`, and change `xs[i]`; copying `xs` before the loop would copy every element when the loop first changes one.
 - `for i, x in xs` gives each element with its index, an `i64` counting from 0, so the body need not write `xs[i]`. `for i, mut x in xs` lends the element as `for mut` does; the index cannot be `mut`. Either name can be `_`. There is no form with two names for a range, which already gives the number.
 - `for key, value in map` goes through a `Map`; see [Map](#map).
 - `for x in c.f(a)` goes through a type of the program's own, by calling a function of it; see [Loops over your own types](#loops-over-your-own-types).
@@ -980,6 +980,7 @@ create_pipeline(Pipeline {
 ```
 
 - Everything lent lives until the call returns, including values made in the call, such as `name + "!"` or a `[...]`.
+- A `[...]` with elements, lent as an argument or in a field, is a fixed array in the caller's frame, so it costs no allocation, and its elements take the type the pointer points to: `[1, 2, 3]` lent to a `ptr[i32]` holds `i32`s. An empty `[]` is a `Vec`, which lends a pointer that is not null.
 - Only the literals written in the call lend. A struct with a `ptr` field built anywhere else, or passed through a Pithy function first, holds a pointer: `c.null()`, one C gave, or one made in `unsafe`. To build a descriptor in pieces, write a function that makes the call itself.
 - What C is given is only read: a lent field is never `mut`.
 

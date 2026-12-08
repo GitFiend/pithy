@@ -440,6 +440,10 @@ pub(super) struct FnCx<'a> {
   /// it can be given a value to lend for the call. Every expression takes
   /// the flag as it starts, so it reaches no further than literals do.
   pub(super) lending: bool,
+  /// The next expression is a `[...]` that is only looped over, which is
+  /// then a fixed array, whatever its context. Every expression takes the
+  /// flag as it starts.
+  pub(super) fixed: bool,
   /// The place being lowered is the target of `=`, which can set a field
   /// of a `@union` struct without `unsafe`.
   pub(super) assigning: bool,
@@ -497,6 +501,7 @@ impl<'a> FnCx<'a> {
       enclosing: Vec::new(),
       into_shared: false,
       lending: false,
+      fixed: false,
       assigning: false,
       unsafe_depth: 0,
       value_tails: Vec::new(),

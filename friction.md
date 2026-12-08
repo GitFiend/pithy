@@ -15,27 +15,30 @@ The first section is the copies and allocations a program could not avoid, becau
     - `json/json.pithy` compares `p.text.slice(p.at, p.at + w.len) != w`.
     - `yaml/yaml.pithy` trims `line.slice(1, line.len).trim_start()`, which is two new strings.
   - **Cost:** saving a 1890 by 978 screenshot copies its 7.4 MB of pixels five times and makes 1,957 allocations: one for the mapped buffer (`c.copy_to_vec`), then per row, a `slice` and an `overwrite` in `gpu.save`, and a `slice` and the `memcpy` in `save_png`. Straight from the mapped buffer into SDL's surface would be one copy. The parsers allocate for each token they look at.
-  - **design.md:** Slices, which says a `Slice[T]` "can ship later". `std/vec` already has a private `copy_range(mut v, at, from, start, end)`, which `overwrite`, `slice` and `append` use; making it public was considered and put off on Dec 7, 2026, in favour of a general answer.
+  - **Proposed Dec 8, 2026:** `v[a..b]` as a read-only borrow, with read-only collection parameters passed as views; design.md: Views of part of a buffer. design.md's earlier Slices section said a `Slice[T]` "can ship later". `std/vec` already has a private `copy_range(mut v, at, from, start, end)`, which `overwrite`, `slice` and `append` use; making it public was considered and put off on Dec 7, 2026, in favour of a general answer.
 - [ ] **Reading C memory into a `Vec` makes a temporary per piece.** `c.copy_to_vec(p, n)` only makes a new `Vec`, so filling one from several places in C memory is a new `Vec` and a second copy each time.
   - Seen in `sdl/sdl.pithy` `image_of`: `pixels.append(unsafe { c.copy_to_vec(at, row) })` for each row of an `SDL_Surface`, whose rows are `pitch` apart.
   - **Cost:** an allocation and an extra copy of every row of every image loaded or every glyph drawn.
   - **Possible direction:** an `unsafe` copy from a pointer into a `Vec` that is already there, such as `c.append_from(mut v, p, n)`, or a `Slice` over C memory.
-- [ ] **A `[...]` lent to C for one call is put on the heap.** In the arguments of an extern call, a `Vec` literal in a `ptr[T]` field is allocated, filled, lent and released, though it never outlives the call and its length is known.
+- [x] **A `[...]` lent to C for one call is put on the heap.** In the arguments of an extern call, a `Vec` literal in a `ptr[T]` field is allocated, filled, lent and released, though it never outlives the call and its length is known.
   - Seen throughout `render/renderer.pithy`: every `color_attachments: [...]`, `entries: [...]` and `attributes: [...]`. `pithy emit-c` shows `vec_alloc_Vec_Entry(2)` and a `release_Vec_Entry` around the call.
   - **Cost:** about 30 heap allocations a frame in the renderer, two for each pass and its bind group, for data a stack array would hold.
   - **Possible direction:** a literal that is only lent is a C array in the caller's frame.
-- [ ] **Looping over a literal allocates.** `for c in [a, b, c, d]` makes a `Vec` each time the loop is reached. A loop over a fixed array does not, but the literal has to be given an array type first.
+  - **Decided Dec 8, 2026:** a `[...]` with elements that is only lent is a fixed array in the caller's frame. design.md: Lending pointers to C.
+- [x] **Looping over a literal allocates.** `for c in [a, b, c, d]` makes a `Vec` each time the loop is reached. A loop over a fixed array does not, but the literal has to be given an array type first.
   - Seen in `render/overlay.pithy` `rounded` and `glyph`, which loop over the four corners of a quad, and also collect them in a `Vec` to push the two triangles.
   - **Cost:** two or three allocations for every glyph and shape of the UI, every frame.
   - **Possible direction:** a literal that is only looped over is a fixed array.
+  - **Decided Dec 8, 2026:** a `[...]` written as the collection of a `for` is a fixed array. With the previous entry, about 150 allocations a frame fewer in the game. The corners `overlay` collects in a `Vec` for `quad` still allocate, until a fixed array can be passed as a view (design.md: Views of part of a buffer).
 - [ ] **No local borrow of a place.** `let g = r.gpu.value` copies the value. For most types that is cheap, but while the copy lives, changing the original copies its buffers. For a type with a `drop` it is an error, so `Gpu`, which holds the GPU's handles, can only be reached through the whole path.
   - Seen in `render/renderer.pithy` and `render/overlay.pithy`: `let gpu = r.gpu`, then `gpu.value.queue`, `gpu.value.device` and so on, about 30 times. It was 7 errors before the pattern was found.
   - **Cost:** mostly words, plus a count on the `Shared` for each; the hidden cost is the copy-on-write a copied local can cause.
   - **design.md:** "Later extensions" under The exclusivity rule: local reference bindings that freeze their root variable for a lexical scope.
-- [ ] **Reading a collection while changing one element copies the collection.** The exclusivity rule rejects reading `v` inside `for mut x in v`, so the obvious fix is a snapshot, `let all = v`, which then makes the first write copy the whole buffer.
+- [x] **Reading a collection while changing one element copies the collection.** The exclusivity rule rejects reading `v` inside `for mut x in v`, so the obvious fix is a snapshot, `let all = v`, which then makes the first write copy the whole buffer.
   - Seen in `tools/wgpugen` `settle_defaults`, which fills each struct's defaults from the other structs.
   - **Cost:** a copy of the buffer, and a count for each handle in each element, every time it runs. Here, once over 92 structs; in a game loop over entities it would be every frame.
   - **Workaround:** loop over the indices and assign `v[i].field = ...`, which copies nothing. Nothing points a reader to it.
+  - **Dec 8, 2026:** the error inside a `for mut` loop over elements now says to loop over the indices, and why a copy made first is not the answer.
 
 ## Other friction
 
