@@ -33,7 +33,7 @@ pub fn values[K, V](m: Map[K, V]): Vec[V] {
 
 // The entries as a literal is written, `[k: v, ...]`, each by its own `str`,
 // in the order a `for` loop visits them. An empty map is `[]`.
-pub fn str[K: Str, V: Str](m: Map[K, V]): String {
+fn str[K: Str, V: Str](m: Map[K, V]): String {
   var out = "["
   var first = true
   for k, v in m {

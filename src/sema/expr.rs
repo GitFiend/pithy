@@ -123,7 +123,7 @@ impl<'a> FnCx<'a> {
               span: e.span,
               op: Some(op_span),
             };
-            self.operator_fn_call("-", "neg", op, &ty, None, hint, at, out)
+            self.operator_fn_call("-", "op_neg", op, &ty, None, hint, at, out)
           }
           _ => {
             let msg = format!("cannot negate a value of type `{}`", self.name(&ty));
@@ -1168,32 +1168,45 @@ impl<'a> FnCx<'a> {
   }
 
   /// The `fn from(e: E): F` that `try` calls to turn an error of type `E`
-  /// into the function's error type `F`, with its type arguments. It is
-  /// looked for in the package of `F`, then in that of `E`, as a type's
-  /// `eq` is in the type's package, and can be generic.
+  /// into the function's error type `F`, with its type arguments. It is in
+  /// the package of `F` or of `E`, as a type's `eq` is in the type's
+  /// package, `pub` or not, and can be generic. Both having one is an
+  /// error, as for a call that could mean two functions.
   fn find_from(&mut self, from: &Ty, to: &Ty, span: Span) -> Option<(usize, Vec<Ty>)> {
     let g = self.g;
-    let here = g.pkg_at(span);
     let mut pkgs = vec![g.tt.pkg_of(to), g.tt.pkg_of(from)];
     pkgs.dedup();
-    for pkg in pkgs {
-      for &(_, fid) in g.overloads.named(&key(pkg, "from")) {
-        if pkg != here && !g.pub_fns.contains(&fid) {
-          continue;
-        }
-        let sig = &g.sigs[fid];
-        if sig.params.iter().any(|p| p.is_mut) {
-          continue;
-        }
-        let params = sig.params.iter().map(|p| &p.ty);
-        let want = [from.clone()];
-        if let Some(type_args) = instantiate(sig.type_params.len(), params, &sig.ret, &want, to) {
-          self.check_bounds(sig, &type_args, span);
-          return Some((fid, type_args));
-        }
-      }
+    let found: Vec<(usize, usize, Vec<Ty>)> = pkgs
+      .into_iter()
+      .filter_map(|pkg| {
+        g.overloads
+          .named(&key(pkg, "from"))
+          .iter()
+          .find_map(|&(_, fid)| {
+            let sig = &g.sigs[fid];
+            if sig.params.iter().any(|p| p.is_mut) {
+              return None;
+            }
+            let params = sig.params.iter().map(|p| &p.ty);
+            let want = [from.clone()];
+            let type_args = instantiate(sig.type_params.len(), params, &sig.ret, &want, to)?;
+            Some((pkg, fid, type_args))
+          })
+      })
+      .collect();
+    if let [(a, _, _), (b, _, _)] = &found[..] {
+      let msg = format!(
+        "`try` could convert `{}` to `{}` with the `from` of package `{}` or of package `{}`; remove one",
+        self.name(from),
+        self.name(to),
+        g.pkgs.names[*a],
+        g.pkgs.names[*b]
+      );
+      self.err(span, msg);
     }
-    None
+    let (_, fid, type_args) = found.into_iter().next()?;
+    self.check_bounds(&g.sigs[fid], &type_args, span);
+    Some((fid, type_args))
   }
 
   /// `try e` on a `Result` or `Option`: the value of an `Ok` or `Some`, or

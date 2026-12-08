@@ -1,42 +1,42 @@
 // `+`, `-`, `*`, `/` and `%` on a struct, an enum or a type parameter call
-// `add`, `sub`, `mul`, `div` and `rem`, and `-x` calls `neg`, found in the
-// package of the left side's type. The second parameter gives the right
+// `op_add`, `op_sub`, `op_mul`, `op_div` and `op_rem`, and `-x` calls
+// `op_neg`, found in the package of the left side's type. The second parameter gives the right
 // side its type, and the return type is the result's.
 
 struct Vec2 { x: f32, y: f32 }
 
-fn add(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x + b.x, y: a.y + b.y } }
-fn sub(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x - b.x, y: a.y - b.y } }
-fn mul(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x * k, y: a.y * k } }
-fn div(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x / k, y: a.y / k } }
-fn neg(a: Vec2): Vec2 { return Vec2 { x: -a.x, y: -a.y } }
+fn op_add(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x + b.x, y: a.y + b.y } }
+fn op_sub(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x - b.x, y: a.y - b.y } }
+fn op_mul(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x * k, y: a.y * k } }
+fn op_div(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x / k, y: a.y / k } }
+fn op_neg(a: Vec2): Vec2 { return Vec2 { x: -a.x, y: -a.y } }
 fn str(v: Vec2): String { return "(" + v.x.str() + ", " + v.y.str() + ")" }
 
 // The result can be another type.
 struct Cents { n: i64 }
 
-fn div(a: Cents, b: Cents): i64 { return a.n / b.n }
-fn rem(a: Cents, b: Cents): Cents { return Cents { n: a.n % b.n } }
+fn op_div(a: Cents, b: Cents): i64 { return a.n / b.n }
+fn op_rem(a: Cents, b: Cents): Cents { return Cents { n: a.n % b.n } }
 
-// An enum, and a generic struct with a generic `add`.
+// An enum, and a generic struct with a generic `op_add`.
 enum Sign {
   Plus
   Minus
 }
 
-fn mul(a: Sign, b: Sign): Sign {
+fn op_mul(a: Sign, b: Sign): Sign {
   return if a == b { Sign.Plus } else { Sign.Minus }
 }
 
 struct Pair[T] { a: T, b: T }
 
-fn add[T: Add](p: Pair[T], q: Pair[T]): Pair[T] {
+fn op_add[T: Add](p: Pair[T], q: Pair[T]): Pair[T] {
   return Pair { a: p.a + q.a, b: p.b + q.b }
 }
 
 // A bound whose function an operator calls.
 trait Add {
-  fn add(a: Self, b: Self): Self
+  fn op_add(a: Self, b: Self): Self
 }
 
 fn total[T: Add](items: Vec[T], zero: T): T {

@@ -1,5 +1,6 @@
 // An operator finds its function in the package of the left side's type,
-// as a method call does, so another package's `+` needs no import of `add`.
+// so another package's `+` needs no import of `op_add`, and its `op_add`
+// need not be `pub`. A function named `add` is an ordinary function.
 import "ops/geom"
 
 fn add(a: geom.Vec2, b: geom.Vec2): geom.Vec2 { return a }
@@ -7,4 +8,5 @@ fn add(a: geom.Vec2, b: geom.Vec2): geom.Vec2 { return a }
 fn main() {
   let v = geom.Vec2 { x: 1, y: 2 } + geom.Vec2 { x: 3, y: 4 }
   print(v.x + v.y) // expect: 10
+  print(add(v, v).x) // expect: 4
 }

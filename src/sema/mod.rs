@@ -1229,21 +1229,20 @@ fn check_with<'a>(
       }
     }
     // The compiler calls these by itself, where no `unsafe` is written.
+    let called_by = if name == "main" {
+      Some("is called when the program starts")
+    } else {
+      crate::ast::implicit_fn(name)
+    };
     if f.is_unsafe
-      && matches!(
-        name.as_str(),
-        "main" | "drop" | "eq" | "hash" | "compare" | "from"
-      )
+      && let Some(by) = called_by
     {
-      let why = match name.as_str() {
-                "main" => "`main` is called when the program starts, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
-                "drop" => "`drop` runs by itself, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
-                "eq" => "`eq` is called by `==`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
-                "compare" => "`compare` is called by `<`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
-                "from" => "`from` is called by `try`, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
-                _ => "`hash` is called for `Map` keys, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body".to_string(),
-            };
-      diags.push(Diag::new(f.name.span, why));
+      diags.push(Diag::new(
+        f.name.span,
+        format!(
+          "`{name}` {by}, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body"
+        ),
+      ));
     }
     let first = params.first().map(|p| &p.ty);
     let head = first.and_then(Ty::head);
@@ -1289,31 +1288,50 @@ fn check_with<'a>(
       continue;
     }
     // The compiler finds these in the package of their type, so that
-    // every package releases, compares and hashes a type the same way.
+    // every package releases, compares, hashes and prints a type the same
+    // way. A `from` converts between two types, and goes with either.
     let pkg = g.pkg_at(f.name.span);
-    if matches!(name.as_str(), "drop" | "eq" | "hash" | "compare")
+    let implicit = crate::ast::implicit_fn(name).is_some();
+    if implicit
       && pkg != PRELUDE_PKG
       && let Some(first) = params.first()
       && first.ty != Ty::Error
       && !matches!(first.ty, Ty::Param(..))
       && g.tt.pkg_of(&first.ty) != pkg
+      && !(name == "from" && ret != Ty::Error && ret.is_declared() && g.tt.pkg_of(&ret) == pkg)
     {
       let of_type = g.tt.pkg_of(&first.ty);
       // A pointer goes with what it reaches.
       let builtin = !first.ty.is_declared() && !matches!(first.ty, Ty::Ptr(_));
-      let place = if builtin || of_type == PRELUDE_PKG {
-        "a built-in type has only the language's own".to_string()
+      let msg = if name == "from" {
+        format!(
+          "`from` goes in the package of one of the types it converts between, `{}` or `{}`, and neither is this one's",
+          g.tt.name(&first.ty),
+          g.tt.name(&ret)
+        )
       } else {
-        format!("it goes in package `{}`", g.pkgs.names[of_type])
-      };
-      diags.push(Diag::new(
-        f.name.span,
+        let place = if builtin || of_type == PRELUDE_PKG {
+          "a built-in type has only the language's own".to_string()
+        } else {
+          format!("it goes in package `{}`", g.pkgs.names[of_type])
+        };
         format!(
           "`{name}` for `{}` is found in the package of its type, which is not this one; {place}",
           g.tt.name(&first.ty)
+        )
+      };
+      diags.push(Diag::new(f.name.span, msg));
+      continue;
+    }
+    // Every package that has the type finds these, so `pub` would say
+    // nothing.
+    if implicit && f.is_pub {
+      diags.push(Diag::new(
+        f.name.span,
+        format!(
+          "`{name}` is found from every package that has its type, so it is never `pub`; remove the `pub`"
         ),
       ));
-      continue;
     }
     if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
       g.boxing_fns.insert(g.sigs.len());
@@ -1333,7 +1351,6 @@ fn check_with<'a>(
     if f.extern_sym.is_some() {
       g.extern_fns.insert(g.sigs.len());
     }
-    let pkg = g.pkg_at(f.name.span);
     if !is_test {
       g.overloads.add(&key(pkg, name), head, g.sigs.len());
     }
@@ -1346,7 +1363,7 @@ fn check_with<'a>(
         pkgs.push(pkg);
       }
     }
-    if f.is_pub {
+    if f.is_pub || implicit {
       g.pub_fns.insert(g.sigs.len());
     }
     g.defs.funcs.push(f.name.span);

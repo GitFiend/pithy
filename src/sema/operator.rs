@@ -1,6 +1,6 @@
 //! Arithmetic on a struct, an enum or a type parameter: `a + b` is
-//! `add(a, b)`, and `-a` is `neg(a)`, found in the package of the type of
-//! `a`, as `a.add(b)` would find it.
+//! `op_add(a, b)`, and `-a` is `op_neg(a)`, found in the package of the
+//! type of `a`.
 
 use super::*;
 
@@ -30,9 +30,9 @@ pub(super) fn calls_fn(ty: &Ty) -> bool {
 
 impl<'a> FnCx<'a> {
   /// The call that `l op rhs` means, or `op l` when `rhs` is `None`, with
-  /// `l` already lowered. The operator is `symbol`, written at `at`. `name` is the function, `add` for `+`. The
+  /// `l` already lowered. The operator is `symbol`, written at `at`. `name` is the function, `op_add` for `+`. The
   /// function's second parameter gives `rhs` its type, so `v * 2.0` passes
-  /// an `f32` when `mul` takes one, and its return type is the result's.
+  /// an `f32` when `op_mul` takes one, and its return type is the result's.
   #[allow(clippy::too_many_arguments)]
   pub(super) fn operator_fn_call(
     &mut self,
@@ -60,16 +60,8 @@ impl<'a> FnCx<'a> {
     let required: Sig;
     let (callee, sig) = match found {
       Some(Found::Func(fid)) => {
-        g.check_fn_visible(span, name, fid);
         if let Some(op) = at.op {
           g.note_func(op, fid);
-        }
-        if g.unsafe_fns.contains(&fid) {
-          let msg = format!(
-            "{what} cannot call `{name}`, which is an `unsafe fn`: an operator writes no `unsafe`; call `{name}(...)` inside `unsafe` instead"
-          );
-          self.err(span, msg);
-          return bad();
         }
         (Some(fid), &g.sigs[fid])
       }

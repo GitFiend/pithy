@@ -1,6 +1,15 @@
+import "bad"
+
 pub struct Failure { code: i64 }
 
 pub fn fail(): Result[i64, Failure] { return Result.Err(Failure { code: 1 }) }
 
-// Not `pub`, so `try` in another package does not find it.
+// Not `pub`, and found by `try` in every package all the same.
 fn from(f: Failure): String { return "failed" }
+
+pub struct Other { code: i64 }
+
+pub fn other(): Result[i64, Other] { return Result.Err(Other { code: 2 }) }
+
+// Package `bad` has a `from` for these two types as well.
+fn from(o: Other): bad.Mine { return bad.Mine { n: o.code } }

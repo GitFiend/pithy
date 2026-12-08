@@ -350,7 +350,7 @@ fn demo_generics() {
 - A closure passed to a plain `fn(...)` parameter is lent for the call, and can change the variables around it. One that is stored or returned, through a field, a variable, a return type or an `escaping` parameter, copies what it captures and cannot change it. For state that it can change, capture a `Shared`, as `counter` does.
 - `for x in c.f(a)`, where `f` takes one more argument, a function that returns `bool`, calls `f(c, a, body)` with the loop's body, so a type of your own can be looped over. `break`, `continue` and `return` in the body work as in any loop. `for id, m in c.each_id()` takes a `fn(Id, M): bool`, and `for mut m in c.each_mut()` a `fn(mut M): bool`.
 - A function's name is a value: `v.sort_by(rank)`, `let f = double`. A generic one, or a name several functions share, such as `str`, needs its type from the context: `let f: fn(i64): String = str`.
-- A struct or enum gets `==` and `hash` written by the compiler, and `<` only from a `compare` of its own. `eq`, `hash`, `compare`, `str` and `drop` for a type go in the type's package.
+- A struct or enum gets `==` and `hash` written by the compiler, and `<` only from a `compare` of its own. `eq`, `hash`, `compare`, `str`, `drop`, `from` and the operators' `op_add`, `op_sub`, `op_mul`, `op_div`, `op_rem` and `op_neg` for a type go in the type's package, without `pub`: every package finds them.
 
 ## Shared, Weak and drop
 

@@ -1,7 +1,10 @@
-// The function an operator calls in another package must be `pub` there.
+// The function an operator calls is found in the package of its type, from
+// every package, so it is never `pub`, and no other package can declare it.
 import "ops/geom"
 
+fn op_add(a: geom.Vec2, b: geom.Vec2): geom.Vec2 { return a } // error: `op_add` for `geom.Vec2` is found in the package of its type, which is not this one; it goes in package `geom`
+
 fn main() {
-  let v = geom.Vec2 { x: 1, y: 2 } + geom.Vec2 { x: 3, y: 4 } // error: `add` is not `pub` in package `geom`
+  let v = geom.Vec2 { x: 1, y: 2 } + geom.Vec2 { x: 3, y: 4 }
   print(v.x)
 }

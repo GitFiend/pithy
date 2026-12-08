@@ -25,14 +25,14 @@ import "c"
 @builtin pub fn reserve(mut s: String, extra: i64)
 
 // The `String` itself, so that `T: Str` covers text too.
-pub fn str(s: String): String {
+fn str(s: String): String {
   return s
 }
 
 // Byte by byte, with a string before every longer one that starts with
 // it. For UTF-8, this is also the order of the characters' code points.
 // `a < b` calls this.
-pub fn compare(a: String, b: String): Order {
+fn compare(a: String, b: String): Order {
   var i = 0
   while i < a.len && i < b.len {
     if a[i] != b[i] {

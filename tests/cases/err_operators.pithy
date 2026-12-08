@@ -3,36 +3,36 @@
 
 struct Vec2 { x: f32, y: f32 }
 
-fn mul(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x * k, y: a.y * k } }
-fn div(a: Vec2, b: Vec2): f32 { return a.x / b.x }
+fn op_mul(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x * k, y: a.y * k } }
+fn op_div(a: Vec2, b: Vec2): f32 { return a.x / b.x }
 
 struct Odd { n: i64 }
 
-fn add(mut a: Odd, b: Odd): Odd { return a }
-fn sub(a: Odd): Odd { return a }
-fn mul(a: Odd, b: Odd) {}
-unsafe fn div(a: Odd, b: Odd): Odd { return a }
+fn op_add(mut a: Odd, b: Odd): Odd { return a }
+fn op_sub(a: Odd): Odd { return a }
+fn op_mul(a: Odd, b: Odd) {}
+unsafe fn op_div(a: Odd, b: Odd): Odd { return a } // error: `op_div` is called by `/`, where no `unsafe` is written
 
 fn plus[T](a: T, b: T): T {
-  return a + b // error: `+` cannot be applied to `T`; give `T` a bound that requires `fn add(a: T, b: T): T`
+  return a + b // error: `+` cannot be applied to `T`; give `T` a bound that requires `fn op_add(a: T, b: T): T`
 }
 
-const C = Vec2 { x: 1, y: 1 } * 2.0 // error: `*` on a `Vec2` calls its `mul`, which only the running program can do, so a constant cannot use it
+const C = Vec2 { x: 1, y: 1 } * 2.0 // error: `*` on a `Vec2` calls its `op_mul`, which only the running program can do, so a constant cannot use it
 
-var g = Vec2 { x: 1, y: 1 } * 2.0 // error: `*` on a `Vec2` calls its `mul`, and a global's first value runs none of the program's code; set it from a function
+var g = Vec2 { x: 1, y: 1 } * 2.0 // error: `*` on a `Vec2` calls its `op_mul`, and a global's first value runs none of the program's code; set it from a function
 
 fn main() {
   var v = Vec2 { x: 1, y: 2 }
   let o = Odd { n: 1 }
-  print((v + v).x)       // error: `+` cannot be applied to `Vec2`; define `fn add(a: Vec2, b: Vec2): Vec2` to allow it
-  print((-v).x)          // error: `-` cannot be applied to `Vec2`; define `fn neg(x: Vec2): Vec2` to allow it
+  print((v + v).x)       // error: `+` cannot be applied to `Vec2`; define `fn op_add(a: Vec2, b: Vec2): Vec2` to allow it
+  print((-v).x)          // error: `-` cannot be applied to `Vec2`; define `fn op_neg(x: Vec2): Vec2` to allow it
   print((2.0 * v).x)     // error: put the `Vec2` on the left
   print((v * v).x)       // error: expected `f32`, found `Vec2`
-  v /= v                 // error: `/=` stores what `div` returns, a `f32`, in a `Vec2`
-  print((o + o).n)       // error: `+` calls the `add` of `Odd`, which must take two parameters, the operands, none of them `mut`
-  print((o - o).n)       // error: `-` calls the `sub` of `Odd`, which must take two parameters, the operands, none of them `mut`
-  print((o * o).n)       // error: `*` needs a value, but the `mul` it calls returns none
-  print((o / o).n)       // error: `/` cannot call `div`, which is an `unsafe fn`
+  v /= v                 // error: `/=` stores what `op_div` returns, a `f32`, in a `Vec2`
+  print((o + o).n)       // error: `+` calls the `op_add` of `Odd`, which must take two parameters, the operands, none of them `mut`
+  print((o - o).n)       // error: `-` calls the `op_sub` of `Odd`, which must take two parameters, the operands, none of them `mut`
+  print((o * o).n)       // error: `*` needs a value, but the `op_mul` it calls returns none
+  print((o / o).n)
   let n = Option.Some(1)
-  print(-n)              // error: `-` cannot be applied to `Option[i64]`; it has no `neg`
+  print(-n)              // error: `-` cannot be applied to `Option[i64]`; it has no `op_neg`
 }

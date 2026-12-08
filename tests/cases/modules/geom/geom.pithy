@@ -48,7 +48,7 @@ pub fn in_meters(p: Point): units.Meters {
 }
 
 // Points with the same `x` are equal.
-pub fn eq(a: Point, b: Point): bool { return a.x == b.x }
-pub fn hash(p: Point): u64 { return hash(p.x) }
+fn eq(a: Point, b: Point): bool { return a.x == b.x }
+fn hash(p: Point): u64 { return hash(p.x) }
 
 fn square(n: i64): i64 { return n * n }

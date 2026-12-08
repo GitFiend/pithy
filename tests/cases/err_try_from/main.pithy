@@ -1,13 +1,13 @@
-// Errors that `try` cannot convert.
+// Errors that `try` cannot convert, and `from`s declared where they cannot be.
 
 import "bad/lib"
 
-struct Mine { n: i64 }
+pub struct Mine { pub n: i64 }
 
 fn plain(): Result[i64, i64] { return Result.Ok(1) }
 
 fn a(): Result[i64, String] {
-  return Result.Ok(try lib.fail()) // error: `try` returns the `Err` from the function, which needs to return `Result[_, lib.Failure]`, but it returns `Result[i64, String]`; to convert the error, define `fn from(e: lib.Failure): String` in package `lib`
+  return Result.Ok(try lib.fail())
 }
 
 fn b(): Result[i64, Mine] {
@@ -18,6 +18,14 @@ fn c(): Result[i64, String] {
   return Result.Ok(try plain()) // error: but it returns `Result[i64, String]`
 }
 
+fn d(): Result[i64, Mine] {
+  return Result.Ok(try lib.other()) // error: `try` could convert `lib.Other` to `Mine` with the `from` of package `bad` or of package `lib`; remove one
+}
+
 unsafe fn from(b: bool): Mine { return Mine { n: 0 } } // error: `from` is called by `try`, where no `unsafe` is written
+
+fn from(o: lib.Other): Mine { return Mine { n: 0 } }
+
+fn from(e: f64): String { return "" } // error: `from` goes in the package of one of the types it converts between, `f64` or `String`, and neither is this one's
 
 fn main() {}

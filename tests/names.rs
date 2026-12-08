@@ -182,8 +182,8 @@ fn operators_refer_to_the_functions_they_call() {
   let src = "\
 struct V { x: i64 }
 
-fn add(a: V, b: V): V { return V { x: a.x + b.x } }
-fn neg(a: V): V { return V { x: -a.x } }
+fn op_add(a: V, b: V): V { return V { x: a.x + b.x } }
+fn op_neg(a: V): V { return V { x: -a.x } }
 fn eq(a: V, b: V): bool { return a.x == b.x }
 
 fn main() {
@@ -196,12 +196,12 @@ fn main() {
   let a = analyse(src);
   assert!(a.diags.is_empty(), "{:?}", a.diags);
   let func = |line: &str| (s(line), NameKind::Func, None);
-  let add = "fn add(a: V, b: V): V { return V { x: a.x + b.x } }";
+  let add = "fn op_add(a: V, b: V): V { return V { x: a.x + b.x } }";
   // The `+` of `i64`s calls nothing; the second `+` is of `V`s.
   assert_eq!(at_in(&a, src, "+", 1), func(add));
   assert_eq!(
     at_in(&a, src, "-", 1),
-    func("fn neg(a: V): V { return V { x: -a.x } }")
+    func("fn op_neg(a: V): V { return V { x: -a.x } }")
   );
   assert_eq!(at_in(&a, src, "+=", 0), func(add));
   assert_eq!(

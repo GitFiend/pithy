@@ -513,14 +513,14 @@ impl BinOp {
   }
 
   /// The function that the operator calls on a struct, an enum or a type
-  /// parameter: `a + b` is `add(a, b)`.
+  /// parameter: `a + b` is `op_add(a, b)`.
   pub fn operator_fn(self) -> Option<&'static str> {
     Some(match self {
-      BinOp::Add => "add",
-      BinOp::Sub => "sub",
-      BinOp::Mul => "mul",
-      BinOp::Div => "div",
-      BinOp::Rem => "rem",
+      BinOp::Add => "op_add",
+      BinOp::Sub => "op_sub",
+      BinOp::Mul => "op_mul",
+      BinOp::Div => "op_div",
+      BinOp::Rem => "op_rem",
       _ => return None,
     })
   }
@@ -538,4 +538,32 @@ impl BinOp {
       BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
     )
   }
+}
+
+/// The functions the compiler calls for the program, each with what calls
+/// it, worded to follow the function's name. Each is found in the package
+/// of its type, from every package, so it is never written `pub`, cannot
+/// be declared anywhere else, and cannot be an `unsafe fn`. A `from` has
+/// two types, and goes in the package of either.
+pub const IMPLICIT_FNS: &[(&str, &str)] = &[
+  ("eq", "is called by `==`"),
+  ("hash", "is called for `Map` keys"),
+  ("compare", "is called by `<`"),
+  ("str", "is called by `print`"),
+  ("drop", "runs by itself"),
+  ("from", "is called by `try`"),
+  ("op_add", "is called by `+`"),
+  ("op_sub", "is called by `-`"),
+  ("op_mul", "is called by `*`"),
+  ("op_div", "is called by `/`"),
+  ("op_rem", "is called by `%`"),
+  ("op_neg", "is called by `-`"),
+];
+
+/// What calls `name`, if the compiler calls it; see `IMPLICIT_FNS`.
+pub fn implicit_fn(name: &str) -> Option<&'static str> {
+  IMPLICIT_FNS
+    .iter()
+    .find(|(n, _)| *n == name)
+    .map(|(_, by)| *by)
 }

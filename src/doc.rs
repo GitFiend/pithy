@@ -443,7 +443,7 @@ fn is_pub(item: &Item) -> bool {
   match item {
     Item::Struct(d) => d.is_pub,
     Item::Enum(d) => d.is_pub,
-    Item::Func(d) => d.is_pub,
+    Item::Func(d) => d.is_pub || crate::ast::implicit_fn(&d.name.name).is_some(),
     Item::Trait(d) => d.is_pub,
     Item::Global(d) => d.is_pub,
     Item::Const(d) => d.is_pub,

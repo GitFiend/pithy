@@ -150,19 +150,19 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 ```
 struct Vec2 { x: f32, y: f32 }
 
-fn add(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x + b.x, y: a.y + b.y } }
-fn mul(v: Vec2, k: f32): Vec2 { return Vec2 { x: v.x * k, y: v.y * k } }
-fn neg(v: Vec2): Vec2 { return Vec2 { x: -v.x, y: -v.y } }
+fn op_add(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x + b.x, y: a.y + b.y } }
+fn op_mul(v: Vec2, k: f32): Vec2 { return Vec2 { x: v.x * k, y: v.y * k } }
+fn op_neg(v: Vec2): Vec2 { return Vec2 { x: -v.x, y: -v.y } }
 
 var p = Vec2 { x: 1, y: 2 }
-p += -p * 2 + Vec2 { x: 0, y: 1 }   // add(p, add(mul(neg(p), 2), ...))
+p += -p * 2 + Vec2 { x: 0, y: 1 }   // op_add(p, op_add(op_mul(op_neg(p), 2), ...))
 ```
 
-- On a struct, an enum or a type parameter, `a + b`, `a - b`, `a * b`, `a / b` and `a % b` mean `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `div(a, b)` and `rem(a, b)`, and `-a` means `neg(a)`. The function is found as `a.add(b)` finds it: in the package of the type of `a`, where it must be `pub` for another package to use it.
-- The function takes the operands, neither `mut`, and returns a value. Its second parameter gives the right side its type, and its return type is the result's, so `v * 2` passes an `f32` when `mul` takes one, and a `div` of two amounts can return a number. Since functions share a name only when their first parameters differ, a type has one `mul`: `Vec2 * f32` or `Vec2 * Vec2`, not both.
+- On a struct, an enum or a type parameter, `a + b`, `a - b`, `a * b`, `a / b` and `a % b` mean `op_add(a, b)`, `op_sub(a, b)`, `op_mul(a, b)`, `op_div(a, b)` and `op_rem(a, b)`, and `-a` means `op_neg(a)`. The function is one the [compiler calls](#packages): it is found in the package of the type of `a`, from every package, and is not written `pub`. A function named `add` is an ordinary function.
+- The function takes the operands, neither `mut`, and returns a value. Its second parameter gives the right side its type, and its return type is the result's, so `v * 2` passes an `f32` when `op_mul` takes one, and an `op_div` of two amounts can return a number. Since functions share a name only when their first parameters differ, a type has one `op_mul`: `Vec2 * f32` or `Vec2 * Vec2`, not both.
 - The left side picks the function, so `2.0 * v` is an error: write `v * 2.0`.
-- `a += b` is `a = add(a, b)`, and so on, and the function must return the type of `a`.
-- A type parameter has the operator when one of its bounds requires the function, as in `trait Add { fn add(a: Self, b: Self): Self }`. The numbers have their arithmetic built in and no such functions, so they do not meet that bound.
+- `a += b` is `a = op_add(a, b)`, and so on, and the function must return the type of `a`.
+- A type parameter has the operator when one of its bounds requires the function, as in `trait Add { fn op_add(a: Self, b: Self): Self }`. The numbers have their arithmetic built in and no such functions, so they do not meet that bound.
 - The operator runs the program's code, so a constant cannot use it, and neither can a global's first value.
 - The wrapping and bitwise operators and `!` work on numbers only.
 
@@ -654,7 +654,7 @@ fn last_word(text: String): Option[String] {
 
 - A function that can fail returns a `Result[T, E]`, the prelude's enum with variants `Ok(T)` and `Err(E)`. One with nothing to give back returns a `Result[(), E]`.
 - `try e` takes apart a `Result`. For `Ok(x)` its value is `x`. For `Err(e)` it returns `Result.Err(e)` from the function, which must return a `Result`.
-- When the function's error type is another one, `try` converts the error with a function `fn from(e: E): F`, from the error type `E` to the function's `F`. It is found in the package of `F`, or else of `E`, as a type's `eq` is found in its package, and from another package it must be `pub`. It can be generic. Since functions share a name only when their first parameters differ, a package has at most one `from` for each type of error it converts.
+- When the function's error type is another one, `try` converts the error with a function `fn from(e: E): F`, from the error type `E` to the function's `F`. It goes in the package of `F` or of `E`, and is found there from every package, as a type's `eq` is; it is not written `pub`, and both having one is an error. It can be generic. Since functions share a name only when their first parameters differ, a package has at most one `from` for each type of error it converts.
 
   ```
   enum AppError {
@@ -800,7 +800,7 @@ fn main() {
 - **`pub`** makes a declaration usable from other packages: `pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub var`, `pub extern fn` and `pub extern type`. Each struct field is `pub` on its own, and a struct with a field that is not can only be written as a literal in its own package. The variants of a `pub enum` are all public.
 - **`f(x)` and `x.f()` are the same call, and find `f` in two places:** the names the file can see (its package's functions, the ones it imports by name, and the prelude's), and the package that declares the type of `x`. So `p.length()` and `length(p)` need only `p`, with no import. `Vec`, `String` and `Map` belong to the packages `vec`, `string` and `map`, so `v.sort()` and `sort(mut v)` work anywhere, and the numbers, `bool`, `Option` and `Result` belong to the prelude. A `ptr[T]` belongs to the package of `T`. A call written `geom.f(x)` looks in `geom` alone.
 - **If both places have an `f` that takes `x`, the call is an error,** however it is written. A package can declare `fn total(v: Vec[i64]): i64` or `fn area(s: geom.Square): f64` and call it either way, `total(v)` or `v.total()`, but where `geom` has a `pub fn area` for a `Square` as well, `area(s)` is an error that says to rename this package's `area`, or to call the other as `geom.area(s)`. A function the file cannot see, one that is not `pub`, is no rival. Neither place wins, so a call never changes meaning when another package adds a function: it fails to compile instead.
-- **A bound is met in the type's package.** `T: Measure` for a `Crate` is met by a `measure` in the package that declares `Crate`, and nowhere else, so every package finds the same one. `eq`, `hash` and `drop` are found the same way, whether `pub` or not, and declaring one in another package is an error. The functions behind operators, such as the `add` of `a + b`, are also found only in the type's package.
+- **What the compiler calls is found in the type's package, from every package.** A bound is met there: `T: Measure` for a `Crate` is met by a `measure` in the package that declares `Crate`, `pub` or not, and nowhere else, so every package finds the same one. The functions the compiler calls by name are found the same way: `eq` for `==`, `hash` for a `Map`'s keys, `compare` for `<`, `str` for `print`, `drop`, `from` for `try`, and `op_add`, `op_sub`, `op_mul`, `op_div`, `op_rem` and `op_neg` for the arithmetic operators. Such a function is declared in the package of its type, and a `from` in the package of either of its types; anywhere else is an error. It is never written `pub`, since every package that has the type can use it, as `x.str()` or `compare(a, b)` too. It cannot be an `unsafe fn`, because the compiler's calls write no `unsafe`.
 - **Generated C names carry the package,** as `p_geom_length`. Diagnostics and traps show a name from another package as `geom.Point`.
 
 ## The program and the operating system
@@ -1045,7 +1045,7 @@ let rest = unsafe { c.copy_to_vec(c.offset(t, 1), 4) }
 - `T` is plain data, another `ptr`, or an `extern type`. An `extern type` has no size Pithy knows, so it only appears as `ptr[Name]`: C makes it, uses it and frees it.
 - A pointer is conceptually what it reaches, so it belongs to the package of the type it points to. A `ptr[Device]` has the functions of the package that declares `Device` as its methods, from any package: `device.create_buffer(desc)` for `@name("wgpuDeviceCreateBuffer") pub extern fn create_buffer(device: ptr[Device], desc: ptr[BufferDescriptor]): ptr[Buffer]`. A `ptr[u8]` belongs to the prelude.
 - `unsafe { ... }` is a block, written as a statement or used as a value like `if`. Nothing else is relaxed inside it.
-- `unsafe fn` declares a function whose calls must be inside `unsafe`; its body is unsafe code. `unsafe extern fn` marks a C function the same way. Since every call must be written inside `unsafe`, an `unsafe fn` cannot meet a trait's requirement, and `main`, `drop`, `eq` and `hash` cannot be `unsafe fn`s, because the compiler calls them itself.
+- `unsafe fn` declares a function whose calls must be inside `unsafe`; its body is unsafe code. `unsafe extern fn` marks a C function the same way. Since every call must be written inside `unsafe`, an `unsafe fn` cannot meet a trait's requirement, and neither can `main` or any of the functions the compiler calls by name, such as `drop`, `eq` and `op_add` (see [Packages](#packages)).
 - An `extern fn` parameter of type `ptr[T]` takes a `ptr[T]` value as it is, and lends anything else, as above. To have C fill in a pointer, lend a pointer variable to a `mut out: ptr[ptr[T]]` parameter.
 - A `ptr` is not tracked: what it points at can be freed while it is kept. Keep a C object that must be freed in a struct with a `drop`, inside a `Shared`, so that it is freed with the last handle.
 

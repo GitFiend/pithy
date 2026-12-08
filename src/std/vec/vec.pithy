@@ -48,7 +48,7 @@ pub fn utf8_lossy(b: Vec[u8]): String {
 }
 
 // The elements as a literal is written, `[1, 2, 3]`, each by its own `str`.
-pub fn str[T: Str](v: Vec[T]): String {
+fn str[T: Str](v: Vec[T]): String {
   var out = "["
   for i in 0..v.len {
     if i > 0 {
@@ -190,7 +190,7 @@ pub fn contains[T: Eq](v: Vec[T], x: T): bool {
 
 // Element by element, with a `Vec` before every longer one that starts
 // with it. `a < b` calls this.
-pub fn compare[T: Ord](a: Vec[T], b: Vec[T]): Order {
+fn compare[T: Ord](a: Vec[T], b: Vec[T]): Order {
   var i = 0
   while i < a.len && i < b.len {
     let order = a[i].compare(b[i])
