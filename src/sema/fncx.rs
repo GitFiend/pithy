@@ -424,6 +424,24 @@ impl FnState {
   }
 }
 
+/// What the context allows of the expression about to be lowered, set
+/// just before it and taken by `expr_inner` as it starts. A site that
+/// lowers a place without `expr` clears it after.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Next {
+  /// It is an argument of an `extern fn` call, or a part of one written as
+  /// a literal, so a `ptr` field of a struct literal in it can be given a
+  /// value to lend for the call. It reaches no further than literals do.
+  pub(super) lending: bool,
+  /// It is a `[...]` that is only looped over or passed for a `Vec`
+  /// parameter, which is then a fixed array, whatever its context.
+  pub(super) fixed: bool,
+  /// It is read only until the statement it is part of is done, as an
+  /// argument to a non-`mut` parameter is, so a `v[a..b]` can be a view
+  /// that borrows the elements rather than a copy.
+  pub(super) view: bool,
+}
+
 /// Checks the body of a function and lowers it. Its own state is in `f`;
 /// what it keeps beside that is shared by the closures written in it,
 /// which are checked with the same `FnCx`.
@@ -448,23 +466,9 @@ pub(super) struct FnCx<'a> {
   /// or variant there may be of a type with a `drop`. The literal takes it
   /// at once, so a closure inside never sees it.
   pub(super) into_shared: bool,
-  /// The next expression is an argument of an `extern fn` call, or a part
-  /// of one written as a literal, so a `ptr` field of a struct literal in
-  /// it can be given a value to lend for the call. Every expression takes
-  /// the flag as it starts, so it reaches no further than literals do.
-  pub(super) lending: bool,
-  /// The next expression is a `[...]` that is only looped over, which is
-  /// then a fixed array, whatever its context. Every expression takes the
-  /// flag as it starts.
-  pub(super) fixed: bool,
-  /// The next expression is read only until the statement it is part of
-  /// is done, as an argument to a non-`mut` parameter is, so a `v[a..b]`
-  /// can be a view that borrows the elements rather than a copy. Every
-  /// expression takes the flag as it starts.
-  pub(super) view: bool,
-  /// The operands of the comparison `pair` is about to lower are only read
-  /// by it, and neither makes a call, so either can be a view.
-  pub(super) view_operands: bool,
+  /// What the context allows of the next expression. Every expression
+  /// takes it as it starts, so it reaches that one alone.
+  pub(super) next: Next,
   /// The place being lowered is the target of `=`, which can set a field
   /// of a `@union` struct without `unsafe`.
   pub(super) assigning: bool,
@@ -521,10 +525,7 @@ impl<'a> FnCx<'a> {
       f: FnState::new(ret),
       enclosing: Vec::new(),
       into_shared: false,
-      lending: false,
-      fixed: false,
-      view: false,
-      view_operands: false,
+      next: Next::default(),
       assigning: false,
       unsafe_depth: 0,
       value_tails: Vec::new(),

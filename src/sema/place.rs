@@ -126,8 +126,9 @@ impl<'a> FnCx<'a> {
     })
   }
 
-  /// Copies a variable operand into a temporary when `needed`, so that code
-  /// evaluated later cannot change the value that was read.
+  /// Copies a variable operand, or a view of one, into a temporary when
+  /// `needed`, so that code evaluated later cannot change the value that
+  /// was read. A view's copy replaces it.
   pub(super) fn pin(
     &mut self,
     op: Operand,
@@ -137,11 +138,18 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> Operand {
     match op {
-      Operand::Local(id) if needed && self.f.vars[id].is_some_and(VarKind::writable) => {
+      Operand::Local(id)
+        if needed && self.f.vars[self.source(id)].is_some_and(VarKind::writable) =>
+      {
         self.temp(out, ty.clone(), Rvalue::Use(op), span)
       }
       _ => op,
     }
+  }
+
+  /// The variable a local reads: the one it views, for a view, else itself.
+  pub(super) fn source(&self, local: LocalId) -> LocalId {
+    self.f.view_roots.get(&local).map_or(local, |p| p.root)
   }
 
   /// A temporary that points at a place, so that the place is found once
@@ -351,9 +359,9 @@ impl<'a> FnCx<'a> {
           return self.temp_place(op, ty, e.span, out);
         }
         // `v[a..b].len` reads the part at once, so it can be a view.
-        self.view = super::expr::is_part(base);
+        self.next.view = super::expr::is_part(base);
         let mut pi = self.place_steps(base, pin_indices, out)?;
-        self.view = false;
+        self.next = Next::default();
         unbox(&mut pi);
         g.note_builtin_field(&pi.ty, field);
         if let Ty::Ptr(inner) = pi.ty.clone() {
@@ -474,9 +482,9 @@ impl<'a> FnCx<'a> {
       }
       ExprKind::Index(base, index, fallback) => {
         // As does `v[a..b][i]`, unless working out `i` could change `v`.
-        self.view = super::expr::is_part(base) && !has_call(index);
+        self.next.view = super::expr::is_part(base) && !has_call(index);
         let mut pi = self.place_steps(base, pin_indices, out)?;
-        self.view = false;
+        self.next = Next::default();
         unbox(&mut pi);
         if let Ty::Ptr(inner) = pi.ty.clone()
           && fallback.is_none()

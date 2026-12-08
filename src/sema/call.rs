@@ -387,9 +387,9 @@ impl<'a> FnCx<'a> {
       && method
     {
       // A receiver `v[a..b]` is a view, as an argument is.
-      self.view = super::expr::is_part(base);
+      self.next.view = super::expr::is_part(base);
       let pi = self.lower_place(base, later_calls, out);
-      self.view = false;
+      self.next = Next::default();
       let Some(mut pi) = pi else {
         return bad();
       };
@@ -533,9 +533,9 @@ impl<'a> FnCx<'a> {
           }
         }
         (None, None) => {
-          self.view = super::expr::is_part(arg);
+          self.next.view = super::expr::is_part(arg);
           let pi = self.lower_place(arg, later_calls, out);
-          self.view = false;
+          self.next = Next::default();
           match pi {
             Some(pi) => pi,
             None => return bad(),
@@ -802,14 +802,15 @@ impl<'a> FnCx<'a> {
               _ => inf.hint(&param.ty),
             };
             self.into_shared = new_box;
-            self.lending = is_extern;
-            self.view = true;
             // A `[...]` for a `Vec` parameter is a fixed array in this
             // function's frame, passed as a view.
             let to_vec = !is_extern && !new_box && matches!(param.ty, Ty::Vec(_));
-            self.fixed = to_vec && super::expr::literal_len(arg).is_some();
+            self.next = Next {
+              lending: is_extern,
+              fixed: to_vec && super::expr::literal_len(arg).is_some(),
+              view: true,
+            };
             let mut r = self.expr(arg, Some(&want), out);
-            self.fixed = false;
             if to_vec && let Ty::Array(elem, n) = r.1.clone() {
               r = self.array_view(r.0, &elem, n, arg.span, out);
             }
@@ -833,18 +834,11 @@ impl<'a> FnCx<'a> {
           self.unify(&mut inf, &param.ty, &ty, arg.span);
         }
         // An immutable argument is lent to the callee without a copy.
-        // A variable that this call also borrows mutably is copied
-        // first, so `push(mut v, v)` passes the value `v` had before.
-        let aliased = matches!(op, Operand::Local(id) if mut_roots.contains(&id));
+        // A variable that this call also borrows mutably, or a view of
+        // one, is copied first, so `push(mut v, v)` passes the value `v`
+        // had before.
+        let aliased = matches!(op, Operand::Local(id) if mut_roots.contains(&self.source(id)));
         let mut op = self.pin(op, &ty, later_calls || aliased, arg.span, out);
-        // So is a view of one, which a copy then replaces.
-        if let Operand::Local(id) = op
-          && let Some(root) = self.f.view_roots.get(&id).map(|p| p.root)
-          && self.f.vars[root].is_some_and(VarKind::writable)
-          && (later_calls || mut_roots.contains(&root))
-        {
-          op = self.temp(out, ty.clone(), Rvalue::Use(op), arg.span);
-        }
         if lends {
           op = self.lend_operand(op, &ty, &param.ty, arg.span, out);
         }

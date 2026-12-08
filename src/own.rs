@@ -21,7 +21,8 @@
 //!   a parameter is: it is never dropped, and storing it copies it. It
 //!   counts as a use of the local it views, as a pointer does. The copy
 //!   replaces the view's handle, so a later use of the same local would
-//!   read the copy that the store owns; sema makes each view for one use.
+//!   read the copy that the store owns. Sema stores a view only as its
+//!   last use, which a debug build checks.
 //! - A pointer into a place counts as a use of the local the place starts
 //!   from. That local can be a temporary holding a `Shared`, which is then
 //!   kept, and its box stays locked, until the pointer's last use.
@@ -44,6 +45,7 @@ pub fn insert(program: &mut Program) {
         .map(|l| !l.by_ref && types.managed(&l.ty))
         .collect(),
       is_var: f.locals.iter().map(|l| l.name.is_some()).collect(),
+      views: HashSet::new(),
       frames: Vec::new(),
     };
     f.body = cx.block(take(&mut f.body), false);
@@ -71,6 +73,8 @@ struct Cx {
   managed: Vec<bool>,
   /// Whether each local is a source variable rather than a temporary.
   is_var: Vec<bool>,
+  /// The views declared so far, to check that storing one is its last use.
+  views: HashSet<LocalId>,
   frames: Vec<Frame>,
 }
 
@@ -125,6 +129,10 @@ impl Cx {
           continue;
         }
         let final_use = last.get(&id) == Some(&i) && counts[i].get(&id) == Some(&1);
+        debug_assert!(
+          final_use || !self.views.contains(&id),
+          "view {id} is stored before its last use, which would read the copy"
+        );
         let frame = self.frames.last_mut().unwrap();
         match frame.owned.iter().position(|o| *o == id) {
           Some(pos) if final_use => {
@@ -191,7 +199,10 @@ impl Cx {
       let declared = match &stmt.kind {
         StmtKind::Let(id, _) if lent.contains(id) => None,
         // A view is borrowed, and owns nothing.
-        StmtKind::Let(_, Rvalue::Part { view: true, .. }) => None,
+        StmtKind::Let(id, Rvalue::Part { view: true, .. }) => {
+          self.views.insert(*id);
+          None
+        }
         StmtKind::Let(id, rv) if self.managed[*id] => {
           Some((*id, matches!(rv, Rvalue::Read(_) | Rvalue::Global(_))))
         }
@@ -570,6 +581,7 @@ fn count_stmt(stmt: &Stmt, c: &mut Counts) {
     StmtKind::Assign(place, op)
     | StmtKind::Push(place, op)
     | StmtKind::Reserve(place, op)
+    | StmtKind::Truncate(place, op)
     | StmtKind::Append(place, op) => {
       count_place(place, c);
       count_operand(op, c);

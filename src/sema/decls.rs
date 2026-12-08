@@ -40,11 +40,11 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       Operand::Local(4),
     );
     vec![stmt(copy), stmt(ir::StmtKind::Return(None))]
-  } else if let "push" | "reserve" = f.name.name.as_str() {
-    let kind = if f.name.name == "push" {
-      ir::StmtKind::Push(first, second)
-    } else {
-      ir::StmtKind::Reserve(first, second)
+  } else if let "push" | "reserve" | "truncate" = f.name.name.as_str() {
+    let kind = match f.name.name.as_str() {
+      "push" => ir::StmtKind::Push(first, second),
+      "reserve" => ir::StmtKind::Reserve(first, second),
+      _ => ir::StmtKind::Truncate(first, second),
     };
     vec![stmt(kind), stmt(ir::StmtKind::Return(None))]
   } else if let "bytes" | "utf8" = f.name.name.as_str() {

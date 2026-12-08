@@ -341,3 +341,27 @@ fn a_cache_that_cannot_be_used() {
     assert_eq!(formatter.format("a", "fn f( ) {}").unwrap(), "fn f() {}\n");
   }
 }
+
+/// The formatter, written in Pithy, keeps its own list of keywords, which
+/// must be the lexer's: a word missing there is formatted as a name. The
+/// exceptions are `true` and `false`, which it formats as values.
+#[test]
+fn the_formatters_keywords_are_the_lexers() {
+  use std::collections::BTreeSet;
+  let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fmt/fmt.pithy");
+  let src = fs::read_to_string(&path).unwrap();
+  let line = src
+    .lines()
+    .find_map(|l| l.strip_prefix("const KEYWORDS = "))
+    .expect("a `KEYWORDS` constant");
+  let listed: BTreeSet<&str> = line.trim_matches('"').split_whitespace().collect();
+  let keywords: BTreeSet<&str> = pithy::lexer::keywords()
+    .filter(|k| !matches!(*k, "true" | "false"))
+    .collect();
+  assert_eq!(
+    listed,
+    keywords,
+    "`KEYWORDS` in {} should list exactly the keywords in src/lexer.rs",
+    path.display()
+  );
+}

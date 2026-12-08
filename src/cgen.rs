@@ -548,7 +548,7 @@ fn c_string(text: &str) -> String {
   s
 }
 
-const VEC_HELPERS: [&str; 13] = [
+const VEC_HELPERS: [&str; 14] = [
   "retain",
   "release",
   "vec_len",
@@ -558,6 +558,7 @@ const VEC_HELPERS: [&str; 13] = [
   "vec_unique",
   "vec_push",
   "vec_reserve",
+  "vec_truncate",
   "vec_copy",
   "vec_pop",
   "vec_lend",
@@ -1506,6 +1507,7 @@ static {opt} {upgrade}({n} b) {{
       h("vec_push"),
     );
     let reserve = h("vec_reserve");
+    let truncate = h("vec_truncate");
     let copy = h("vec_copy");
     let (retain, release) = (h("retain"), h("release"));
     // Elements with no counts are copied as bytes; others one by one, the
@@ -1616,6 +1618,18 @@ static void {reserve}({n} *h, int64_t extra) {{
         v->data = v->items;
         *h = v;
     }}
+}}
+
+// Keeps the first `n` elements, releasing the rest.
+static void {truncate}({n} *h, int64_t n) {{
+    if (n < 0) pithy_trap("index out of bounds", 0);
+    if ((uint64_t)n >= {len}(*h)) return;
+    {unique}(h);
+    {n} v = *h;
+    for (size_t i = (size_t)n; i < v->len; i++) {{
+        {release_elem}
+    }}
+    v->len = (size_t)n;
 }}
 
 // Copies the elements of `src` from `start` up to `end` over those of `*h`
@@ -2373,6 +2387,15 @@ static {n} {cstr}({n} s, int line) {{
           "{}(&{vec}, {});",
           self.helper("vec_reserve", &ty),
           operand(f, extra)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::Truncate(place, n) => {
+        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!(
+          "{}(&{vec}, {});",
+          self.helper("vec_truncate", &ty),
+          operand(f, n)
         );
         self.line(indent, &text);
       }

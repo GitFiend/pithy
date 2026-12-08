@@ -1,0 +1,6 @@
+// A negative length traps.
+fn main() {
+  var v = [1, 2, 3]
+  let n = -1
+  v.truncate(n)                        // trap: index out of bounds in
+}

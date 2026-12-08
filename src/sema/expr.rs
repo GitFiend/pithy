@@ -40,9 +40,11 @@ impl<'a> FnCx<'a> {
     hint: Option<&Ty>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
-    let lending = std::mem::take(&mut self.lending);
-    let fixed = std::mem::take(&mut self.fixed);
-    let view = std::mem::take(&mut self.view);
+    let Next {
+      lending,
+      fixed,
+      view,
+    } = std::mem::take(&mut self.next);
     match &e.kind {
       ExprKind::Part(base, start, end) => {
         self.part(e, base, start.as_deref(), end.as_deref(), view, out)
@@ -195,9 +197,8 @@ impl<'a> FnCx<'a> {
         }
         // `v[a..b] == w` compares in place when nothing can change `v`
         // before the comparison is done.
-        self.view_operands = op.is_comparison() && !has_call(lhs) && !has_call(rhs);
-        let ((l, lty), (r, rty)) = self.pair(lhs, rhs, hint, out);
-        self.view_operands = false;
+        let views = op.is_comparison() && !has_call(lhs) && !has_call(rhs);
+        let ((l, lty), (r, rty)) = self.pair(lhs, rhs, views, hint, out);
         self.bin_result(*op, l, &lty, r, &rty, at, out)
       }
       ExprKind::Cast(inner, ty) => {
@@ -291,7 +292,7 @@ impl<'a> FnCx<'a> {
       // still be a view.
       ExprKind::Unsafe(b) if let Some(inner) = unsafe_part(b) => {
         self.unsafe_depth += 1;
-        self.view = view;
+        self.next.view = view;
         let r = self.expr(inner, hint, out);
         self.unsafe_depth -= 1;
         r
@@ -369,11 +370,11 @@ impl<'a> FnCx<'a> {
           };
         };
         let start = out.len();
-        self.lending = lending;
+        self.next.lending = lending;
         let (op, elem_ty) = self.expr(first, elem_hint.as_ref(), out);
         let mut ops = vec![self.pin(op, &elem_ty, rest.iter().any(has_call), first.span, out)];
         for (i, elem) in rest.iter().enumerate() {
-          self.lending = lending;
+          self.next.lending = lending;
           let (op, ty) = self.expr(elem, Some(&elem_ty), out);
           self.expect(&ty, &elem_ty, elem.span);
           ops.push(self.pin(op, &ty, rest[i + 1..].iter().any(has_call), elem.span, out));
@@ -550,11 +551,14 @@ impl<'a> FnCx<'a> {
   }
 
   /// Lowers two operands that must have the same type. A literal on either
-  /// side takes the type of the other side.
+  /// side takes the type of the other side. With `views`, both are only
+  /// read until the pair is used and neither makes a call, so either can
+  /// be a view.
   pub(super) fn pair(
     &mut self,
     lhs: &Expr,
     rhs: &Expr,
+    views: bool,
     hint: Option<&Ty>,
     out: &mut Vec<ir::Stmt>,
   ) -> ((Operand, Ty), (Operand, Ty)) {
@@ -565,20 +569,19 @@ impl<'a> FnCx<'a> {
         Some(ty.clone())
       }
     };
-    let views = self.view_operands;
     if untyped(lhs).is_some() && untyped(rhs).is_none() {
       // Type the right side first, but keep its code after the left side's.
       let mut rhs_ir = Vec::new();
-      self.view = views;
+      self.next.view = views;
       let r = self.expr(rhs, hint, &mut rhs_ir);
-      self.view = views;
+      self.next.view = views;
       let l = self.expr(lhs, or_hint(&r.1).as_ref(), out);
       out.append(&mut rhs_ir);
       (l, r)
     } else {
-      self.view = views;
+      self.next.view = views;
       let (l, lty) = self.expr(lhs, hint, out);
-      self.view = views;
+      self.next.view = views;
       self.pair_right(l, lty, lhs.span, rhs, hint, out)
     }
   }
@@ -829,7 +832,7 @@ impl<'a> FnCx<'a> {
         );
       }
     }
-    let ((l, lty), (r, rty)) = self.pair(a, b, None, out);
+    let ((l, lty), (r, rty)) = self.pair(a, b, false, None, out);
     let (equal, ty) = self.bin_result(
       BinOp::Eq,
       l.clone(),
@@ -1524,7 +1527,7 @@ impl<'a> FnCx<'a> {
         self.expect(&got, fty, value.span);
         continue;
       }
-      self.lending = lending;
+      self.next.lending = lending;
       let (op, got) = self.expr(value, Some(&inf.hint(fty)), out);
       self.unify(&mut inf, fty, &got, value.span);
       let later_calls = fields[i + 1..].iter().any(|(_, v)| has_call(v));
@@ -1609,7 +1612,7 @@ impl<'a> FnCx<'a> {
     let (op, got) = match &fty {
       Ty::Ptr(elem) => self.ptr_field(value, &fty, &elem.clone(), lending, out),
       _ => {
-        self.lending = lending;
+        self.next.lending = lending;
         self.expr(value, Some(&fty), out)
       }
     };
@@ -1641,7 +1644,7 @@ impl<'a> FnCx<'a> {
       _ if lending => (**elem).clone(),
       _ => fty.clone(),
     };
-    self.lending = lending;
+    self.next.lending = lending;
     let (op, got) = self.expr(value, Some(&want), out);
     if got == *fty || got == Ty::Error {
       return (op, got);

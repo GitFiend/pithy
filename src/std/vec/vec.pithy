@@ -93,14 +93,7 @@ pub fn overwrite[T](mut v: Vec[T], at: i64, w: Vec[T]) {
 
 // Keeps the first `n` elements and drops the rest. An `n` of at least
 // `v.len` changes nothing, and a negative one traps.
-pub fn truncate[T](mut v: Vec[T], n: i64) {
-  if n < 0 {
-    let check = v[n] // traps: index out of bounds
-  }
-  while v.len > n {
-    let _ = v.pop()
-  }
-}
+@builtin pub fn truncate[T](mut v: Vec[T], n: i64)
 
 // Drops every element, keeping the room they took for later `push`es.
 pub fn clear[T](mut v: Vec[T]) {

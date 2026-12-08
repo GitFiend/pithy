@@ -164,6 +164,10 @@ pub enum StmtKind {
   /// Makes room in the `Vec` at the place for the operand's number of
   /// further elements, without changing its length or elements.
   Reserve(Place, Operand),
+  /// Keeps the first operand's number of elements of the `Vec` at the
+  /// place, dropping the rest at once. A larger number changes nothing; a
+  /// negative one traps.
+  Truncate(Place, Operand),
   /// Copies the elements of the first `Vec` operand from the second operand
   /// up to the third over those of the `Vec` at the place from the first
   /// operand on, adding those that run past its end: `copy_range(mut v,

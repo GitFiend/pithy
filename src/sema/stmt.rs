@@ -167,7 +167,7 @@ impl<'a> FnCx<'a> {
         end,
         body,
       } => {
-        let ((lo, lo_ty), (hi, hi_ty)) = self.pair(start, end, None, out);
+        let ((lo, lo_ty), (hi, hi_ty)) = self.pair(start, end, false, None, out);
         let ty = if !matches!(lo_ty, Ty::Int(_) | Ty::Error) {
           let msg = format!(
             "range bounds must be integers, found `{}`",
@@ -337,14 +337,14 @@ impl<'a> FnCx<'a> {
         );
         return None;
       }
-      self.view = true;
+      self.next.view = true;
       let (op, ty) = self.expr(iter, None, out);
       return self.temp_place(op, ty, iter.span, out);
     }
     if super::expr::literal_len(iter).is_none() {
       return self.lower_place(iter, false, out);
     }
-    self.fixed = true;
+    self.next.fixed = true;
     let (op, ty) = self.expr(iter, None, out);
     self.temp_place(op, ty, iter.span, out)
   }

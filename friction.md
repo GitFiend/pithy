@@ -34,7 +34,7 @@ The first section is the copies and allocations a program could not avoid, becau
 - [ ] **A part as an operand of `+` is a copy.** `digits[..point] + digits[point + 1..]` copies both parts and then makes the result, where reading them in place would do.
   - Seen in `json/json.pithy`, formatting numbers.
   - **Cost:** two allocations per number written; small.
-- [x] **`pithy fmt` treated `in` as a name.** Its keyword list still had `of`, so `for x in [1, 2]` became `for x in[1, 2]`, which looks like indexing a variable `in`. Fixed Dec 8, 2026, with a test; pithygame had six such loops.
+- [x] **`pithy fmt` treated `in` as a name.** Its keyword list still had `of`, so `for x in [1, 2]` became `for x in[1, 2]`, which looks like indexing a variable `in`. Fixed Dec 8, 2026, with a test; pithygame had six such loops. A test now also checks the formatter's list against the lexer's (`tests/fmt.rs`), as one already did for the Sublime syntax.
 - [ ] **No local borrow of a place.** `let g = r.gpu.value` copies the value. For most types that is cheap, but while the copy lives, changing the original copies its buffers. For a type with a `drop` it is an error, so `Gpu`, which holds the GPU's handles, can only be reached through the whole path.
   - Seen in `render/renderer.pithy` and `render/overlay.pithy`: `let gpu = r.gpu`, then `gpu.value.queue`, `gpu.value.device` and so on, about 30 times. It was 7 errors before the pattern was found.
   - **Cost:** mostly words, plus a count on the `Shared` for each; the hidden cost is the copy-on-write a copied local can cause.
