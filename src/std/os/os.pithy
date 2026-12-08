@@ -101,7 +101,7 @@ pub fn list_dir(path: String): Result[Vec[String], Error] {
   var start = 0
   for i in 0..bytes.len {
     if bytes[i] == 0 {
-      names.push(bytes.slice(start, i).utf8())
+      names.push(bytes[start..i].utf8())
       start = i + 1
     }
   }
@@ -302,7 +302,7 @@ pub fn read(fd: i32, max: i64): Result[Option[Vec[u8]], Error] {
   if n == 0 {
     return Result.Ok(Option.None)
   }
-  return Result.Ok(Option.Some(buf.slice(0, n)))
+  return Result.Ok(Option.Some(buf[..n]))
 }
 
 // Writes all the bytes to a file descriptor.

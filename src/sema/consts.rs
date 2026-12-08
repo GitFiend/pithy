@@ -113,7 +113,9 @@ pub(super) fn field_default(
     }
     Some(ConstState::Todo) | None => {}
   }
-  g.default_values.borrow_mut().insert((sid, idx), ConstState::Busy);
+  g.default_values
+    .borrow_mut()
+    .insert((sid, idx), ConstState::Busy);
   let def = &g.tt.structs[sid];
   let ty = &def.fields[idx].1;
   let value = if def.union {

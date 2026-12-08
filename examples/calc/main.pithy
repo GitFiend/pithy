@@ -103,7 +103,7 @@ fn tokenize(s: String): Result[Vec[Tok], Error] {
           while i < s.len && (digit(s[i]) || s[i] == '.') {
             i += 1
           }
-          let text = s.slice(start, i)
+          let text = s[start..i]
           let Option.Some(n) = text.parse_float() else {
             return fail(start + 1, "bad number " + text)
           }
@@ -112,7 +112,7 @@ fn tokenize(s: String): Result[Vec[Tok], Error] {
           while i < s.len && (letter(s[i]) || digit(s[i])) {
             i += 1
           }
-          toks.push(Tok { token: Token.Name(s.slice(start, i)), at: start + 1 })
+          toks.push(Tok { token: Token.Name(s[start..i]), at: start + 1 })
         } else {
           return fail(start + 1, "unexpected character")
         }

@@ -17,7 +17,8 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 - **Functions give their value with `return`.** The last line of a function is not its value. The last line of a branch of an `if` or a `match` is.
 - **Nothing needs to follow a line that always leaves.** `return`, `break`, `continue`, `assert(false)`, a call to a function that returns `never`, and a `while true` with no `break` all leave, so `else { assert(false) }` needs no `return` after it, and neither does a function that ends in `while true`.
 - **No `null`, exceptions, `while let` or `?`.** Use `Option`, `Result`, `let Pattern = value else { ... }`, `if let Pattern = value { ... }` (`if mut` to change the value inside), `match` and `try e`. Their only helpers are `is_some` and `is_none`, `is_ok` and `is_err`, `unwrap_or(x)`, and `unwrap()`, which traps at its line; there is no `map` or `expect`.
-- **`for i in 0..n`** leaves out `n`. There is no `..=`, and `3..0` is empty. A range is only for `for`: a part of a `Vec` or `String` is `v.slice(1, v.len)`, not `v[1..]`.
+- **`for i in 0..n`** leaves out `n`. There is no `..=`, and `3..0` is empty. Outside `for`, a range takes part of a `Vec`, a `String` or a fixed array: `v[a..b]`, `v[a..]` or `v[..b]`.
+- **A part `v[a..b]` costs nothing when it is only read** where it is written: passed to a parameter that is not `mut` (including as the receiver, `line[1..].trim()`), looped over, compared, or read with `.len` or `[i]`. Stored anywhere (`let`, a field, a `push`, a `return`), it is a copy. It is read-only, and a part of a `String` traps if either end falls inside a character. A fixed array, or a `[...]`, is passed to a `Vec` parameter the same way, without a `Vec` being made.
 - **Operators** are the usual ones: `!`, `&&` and `||` on `bool`, `==` on any type with `eq` (including `Option`, `Result`, `String` and `Vec`), `<` on any type with `compare` (including `String` and `Vec`, but not `Option` or `Result`), `& | ^ << >>` on integers, and `+% -% *%`, which wrap around instead of trapping on overflow, for hashes and random numbers. `+ - * / %` and unary `-` on a struct or an enum call `add`, `sub`, `mul`, `div`, `rem` and `neg` from its type's package: `fn mul(v: Vec2, k: f32): Vec2` makes `v * 2.0` work, and `v *= 2.0` with it.
 - **No conversion is implicit.** Write `n as f64`; `as` traps when the value does not fit an integer type, and rounds between `f32` and `f64`. Integer overflow traps. `/` and `%` round toward zero, so `-7 % 3` is `-1`.
 - **A `String` is UTF-8 bytes.** `s[i]`, `s.len` and `for b in s` count bytes and give `u8`s, `'a'` is a `u8`, and there is no `char`; `s.chars()` counts characters. Build text with `+=`, or collect bytes in a `Vec[u8]` and convert it with `b.utf8()`; `s.bytes()` goes the other way. `as` converts only numbers and pointers. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` (`\'` in a character), `\x41` up to `\x7f`, and `\u{e9}` for any character.
@@ -151,7 +152,8 @@ fn demo_collections() {
   var names = ages.keys() // a Vec[String]; `values()` gives the values
   names.sort()
   print(ages.has("cy") || bo > 0 || ages["cy" else 0] > 0) // `else` also reads a missing key
-  let tail = v.slice(1, v.len) // a part, as a new Vec
+  print(v[1..].contains(3))   // a part read in place: no copy
+  let tail = v[1..]           // stored: a new Vec
   print(tail.len)
   let big = v.filter(fn(x) { return x > 2 }) // a new Vec
   v.retain(fn(x) { return x != 2 })          // removes in place
@@ -162,7 +164,7 @@ fn demo_strings() {
   var s = "  width = 40 "
   s += "!"
   let parts = s.split("=") // ["  width ", " 40 !"]
-  let Option.Some(w) = parts[1].trim().slice(0, 2).parse_int() else { return }
+  let Option.Some(w) = parts[1].trim()[..2].parse_int() else { return }
   print("w is " + w.str())
   print(s.upper() + s.lower()) // Unicode's rules; `ascii_upper` changes only a-z
   var digits = 0
@@ -171,7 +173,7 @@ fn demo_strings() {
   }
   print(digits)
   let first = [s[2]].utf8()    // one byte as a String
-  print(first + s.slice(3, 7)) // slice and s[i] trap when out of bounds
+  print(first + s[3..7])       // s[a..b] and s[i] trap when out of bounds
   print(s.contains("40") && s.trim().starts_with("w"))
   print("ann".pad_end(6) + 42.str().pad_start(4)) // "ann     42": widths in characters
   // 5 characters and 6 bytes:

@@ -8,18 +8,19 @@ The first section is the copies and allocations a program could not avoid, becau
 
 ## Copies and allocations that borrowing would avoid
 
-- [ ] **A part of a `Vec` or `String` is a copy.** `v.slice(a, b)` makes a new buffer, and there is nothing else to pass a part with. So code that only needs to read a part, or to lend it, allocates and copies it first.
+- [x] **A part of a `Vec` or `String` is a copy.** `v.slice(a, b)` makes a new buffer, and there is nothing else to pass a part with. So code that only needs to read a part, or to lend it, allocates and copies it first.
   - Seen in pithygame:
     - `sdl/sdl.pithy` `save_png` lends each row to `memcpy` as `image.pixels.slice(y * row, (y + 1) * row)`.
     - `render/gpu.pithy` `save` and `asset/atlas.pithy` `compose` copy rows with `pixels.overwrite(at, all.slice(start, end))`.
     - `json/json.pithy` compares `p.text.slice(p.at, p.at + w.len) != w`.
     - `yaml/yaml.pithy` trims `line.slice(1, line.len).trim_start()`, which is two new strings.
   - **Cost:** saving a 1890 by 978 screenshot copies its 7.4 MB of pixels five times and makes 1,957 allocations: one for the mapped buffer (`c.copy_to_vec`), then per row, a `slice` and an `overwrite` in `gpu.save`, and a `slice` and the `memcpy` in `save_png`. Straight from the mapped buffer into SDL's surface would be one copy. The parsers allocate for each token they look at.
-  - **Proposed Dec 8, 2026:** `v[a..b]` as a read-only borrow, with read-only collection parameters passed as views; design.md: Views of part of a buffer. design.md's earlier Slices section said a `Slice[T]` "can ship later". `std/vec` already has a private `copy_range(mut v, at, from, start, end)`, which `overwrite`, `slice` and `append` use; making it public was considered and put off on Dec 7, 2026, in favour of a general answer.
-- [ ] **Reading C memory into a `Vec` makes a temporary per piece.** `c.copy_to_vec(p, n)` only makes a new `Vec`, so filling one from several places in C memory is a new `Vec` and a second copy each time.
+  - **Fixed Dec 8, 2026:** `v[a..b]`, `v[a..]` and `v[..b]` are views when read where they are written, as an argument, a receiver, a `for` collection, or with `.len` and `[i]`, and a copy when stored; `unsafe { p[a..b] }` views C memory; `slice` is gone. design.md: Views of part of a buffer. Was: `v[a..b]` as a read-only borrow, with read-only collection parameters passed as views. design.md's earlier Slices section said a `Slice[T]` "can ship later". `std/vec` already has a private `copy_range(mut v, at, from, start, end)`, which `overwrite`, `slice` and `append` use; making it public was considered and put off on Dec 7, 2026, in favour of a general answer.
+- [x] **Reading C memory into a `Vec` makes a temporary per piece.** `c.copy_to_vec(p, n)` only makes a new `Vec`, so filling one from several places in C memory is a new `Vec` and a second copy each time.
   - Seen in `sdl/sdl.pithy` `image_of`: `pixels.append(unsafe { c.copy_to_vec(at, row) })` for each row of an `SDL_Surface`, whose rows are `pitch` apart.
   - **Cost:** an allocation and an extra copy of every row of every image loaded or every glyph drawn.
   - **Possible direction:** an `unsafe` copy from a pointer into a `Vec` that is already there, such as `c.append_from(mut v, p, n)`, or a `Slice` over C memory.
+  - **Fixed Dec 8, 2026:** `pixels.append(unsafe { p[a..b] })` views the C memory and copies it once. `image_of`, `gpu.save` (which no longer copies the whole mapped buffer first) and `wgpu.text` use it. With the other uses of parts, a 10-frame screenshot run of the game went from 82,547 allocations to 75,486, with the same pixels.
 - [x] **A `[...]` lent to C for one call is put on the heap.** In the arguments of an extern call, a `Vec` literal in a `ptr[T]` field is allocated, filled, lent and released, though it never outlives the call and its length is known.
   - Seen throughout `render/renderer.pithy`: every `color_attachments: [...]`, `entries: [...]` and `attributes: [...]`. `pithy emit-c` shows `vec_alloc_Vec_Entry(2)` and a `release_Vec_Entry` around the call.
   - **Cost:** about 30 heap allocations a frame in the renderer, two for each pass and its bind group, for data a stack array would hold.
@@ -29,7 +30,11 @@ The first section is the copies and allocations a program could not avoid, becau
   - Seen in `render/overlay.pithy` `rounded` and `glyph`, which loop over the four corners of a quad, and also collect them in a `Vec` to push the two triangles.
   - **Cost:** two or three allocations for every glyph and shape of the UI, every frame.
   - **Possible direction:** a literal that is only looped over is a fixed array.
-  - **Decided Dec 8, 2026:** a `[...]` written as the collection of a `for` is a fixed array. With the previous entry, about 150 allocations a frame fewer in the game. The corners `overlay` collects in a `Vec` for `quad` still allocate, until a fixed array can be passed as a view (design.md: Views of part of a buffer).
+  - **Decided Dec 8, 2026:** a `[...]` written as the collection of a `for` is a fixed array. With the previous entry, about 150 allocations a frame fewer in the game. The corners `overlay` collected in a `Vec` for `quad` are a fixed array since parts were built, passed to `quad`'s `Vec` parameter as a view.
+- [ ] **A part as an operand of `+` is a copy.** `digits[..point] + digits[point + 1..]` copies both parts and then makes the result, where reading them in place would do.
+  - Seen in `json/json.pithy`, formatting numbers.
+  - **Cost:** two allocations per number written; small.
+- [x] **`pithy fmt` treated `in` as a name.** Its keyword list still had `of`, so `for x in [1, 2]` became `for x in[1, 2]`, which looks like indexing a variable `in`. Fixed Dec 8, 2026, with a test; pithygame had six such loops.
 - [ ] **No local borrow of a place.** `let g = r.gpu.value` copies the value. For most types that is cheap, but while the copy lives, changing the original copies its buffers. For a type with a `drop` it is an error, so `Gpu`, which holds the GPU's handles, can only be reached through the whole path.
   - Seen in `render/renderer.pithy` and `render/overlay.pithy`: `let gpu = r.gpu`, then `gpu.value.queue`, `gpu.value.device` and so on, about 30 times. It was 7 errors before the pattern was found.
   - **Cost:** mostly words, plus a count on the `Shared` for each; the hidden cost is the copy-on-write a copied local can cause.
@@ -53,7 +58,7 @@ The first section is the copies and allocations a program could not avoid, becau
   - A `Map` field has to be given in every literal: `Font { faces: [] }` in `render/text.pithy`, and `Gen { zeros: [] }` in `tools/wgpugen`.
   - WebGPU's `depthClearValue` defaults to NaN, so its field has no default and every depth attachment must give it.
   - A struct whose private fields all have defaults still cannot be written in another package. design.md's "Field defaults" entry notes this as possible later.
-- [ ] **A trap in the standard library reports the library's line.** An out-of-bounds `overwrite` or `slice` traps at `<std>/vec.pithy:N`, not at the call that went wrong.
+- [ ] **A trap in the standard library reports the library's line.** An out-of-bounds `overwrite` traps at `<std>/vec.pithy:N`, not at the call that went wrong.
   - So the program's own line has to be found from the stack, and the golden tests cannot check these traps, as they expect a line in the test file.
   - **Possible direction:** a std function that checks its arguments reports its caller's line, as Rust's `#[track_caller]` does.
 - [ ] **Shadowing a package's name through a pattern.** The parser no longer treats `name.f` as package `name` after `let`, `var`, a parameter, a `for` variable or a closure's parameter named `name` binds it. It does not yet do so for names bound by `match` and `if let` patterns.

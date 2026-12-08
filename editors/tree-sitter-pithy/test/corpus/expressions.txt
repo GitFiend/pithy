@@ -258,3 +258,36 @@ const X = @size_of([f32; 4]) + @offset_of(geom.Rect, max.y)
           (type_identifier))
         (identifier)
         (identifier)))))
+
+================================================================================
+Parts
+================================================================================
+
+fn f() {
+  print(v[1..n], s[2..], t[..3])
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (call_expression
+          (identifier)
+          (arguments
+            (argument
+              (part_expression
+                (identifier)
+                (integer_literal)
+                (identifier)))
+            (argument
+              (part_expression
+                (identifier)
+                (integer_literal)))
+            (argument
+              (part_expression
+                (identifier)
+                (integer_literal)))))))))

@@ -346,6 +346,9 @@ pub enum ExprKind {
   Field(Box<Expr>, Ident),
   /// `base[index]`, or `base[key else fallback]` on a `Map`.
   Index(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
+  /// `base[start..end]`, `base[start..]` or `base[..end]`: the elements of
+  /// a `Vec`, a `String`, a fixed array or a `ptr` from `start` up to `end`.
+  Part(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
   Call {
     callee: Ident,
     args: Vec<Arg>,

@@ -14,8 +14,13 @@
 //! collide with a C keyword, macro or library function. Each instance of a
 //! generic type or function gets its own C name.
 //!
-//! A `Vec[T]` is a pointer to a buffer `{ count, len, cap, data[] }`, null
-//! when empty. For every type that holds such a pointer the emitter writes a
+//! A `Vec[T]` is a pointer to a buffer `{ count, len, cap, data, items[] }`,
+//! null when empty, whose `data` points at its own `items`. A view of part
+//! of a buffer, `v[a..b]`, is a pointer to a header on the stack, whose
+//! `data` points into the other buffer and whose `count` is
+//! `PITHY_BORROWED`: `release` leaves it alone, and `retain`, which runs
+//! where a value is stored, gives the handle a buffer of its own instead,
+//! so a stored part is a copy. For every type that holds such a pointer the emitter writes a
 //! `retain` and a `release` function, and for every `Vec` type its operations.
 //! A `String` is a `Vec[u8]` in C: it has the same C type and shares those
 //! functions, and adds a few of its own.
@@ -1067,7 +1072,11 @@ impl Gen<'_> {
           self.define(elem);
           let name = &self.type_names[&ty];
           let elem = self.c_type(elem);
-          writeln!(bodies, "struct {name}_buf {{ {header} {elem} data[]; }};").unwrap();
+          writeln!(
+            bodies,
+            "struct {name}_buf {{ {header} {elem} *data; {elem} items[]; }};"
+          )
+          .unwrap();
         }
         Ty::Map(key, value) => {
           self.define(key);
@@ -1513,6 +1522,7 @@ static {opt} {upgrade}({n} b) {{
     let lend = h("vec_lend");
     let from_ptr = h("vec_from_ptr");
     let retain_copy = self.count_call("retain", elem, "v->data[i]");
+    let retain_copy_c = self.count_call("retain", elem, "c->data[i]");
     let release_elem = self.count_call("release", elem, "v->data[i]");
     let mut text = format!(
       r#"
@@ -1530,6 +1540,7 @@ static {n} {alloc}(size_t cap) {{
     v->count = 1;
     v->len = 0;
     v->cap = cap;
+    v->data = v->items;
     return v;
 }}
 
@@ -1546,7 +1557,7 @@ static void {unique}({n} *h) {{
         }}
         v->len = old->len;
     }}
-    old->count--;
+    if (old->count != PITHY_BORROWED) old->count--;
     *h = v;
 }}
 
@@ -1582,6 +1593,7 @@ static void {push}({n} *h, {e} value) {{
         size_t cap = pithy_double(v->cap);
         v = pithy_alloc(v, sizeof *v + v->cap * sizeof({e}), sizeof *v, cap, sizeof({e}), __alignof__(*v));
         v->cap = cap;
+        v->data = v->items;
     }}
     v->data[v->len++] = value;
     *h = v;
@@ -1601,6 +1613,7 @@ static void {reserve}({n} *h, int64_t extra) {{
     }} else if (v->cap < need) {{
         v = pithy_alloc(v, sizeof *v + v->cap * sizeof({e}), sizeof *v, need, sizeof({e}), __alignof__(*v));
         v->cap = need;
+        v->data = v->items;
         *h = v;
     }}
 }}
@@ -1630,13 +1643,26 @@ static void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t end) {{
     if (same) {release}(&src);
 }}
 
+// A view of part of another buffer is copied, as it is being stored.
 static void {retain}(const {n} *h) {{
-    if (*h) (*h)->count++;
+    {n} v = *h;
+    if (!v) return;
+    if (v->count != PITHY_BORROWED) {{
+        v->count++;
+        return;
+    }}
+    {n} c = {alloc}(v->len);
+    for (size_t i = 0; i < v->len; i++) {{
+        c->data[i] = v->data[i];
+        {retain_copy_c}
+    }}
+    c->len = v->len;
+    *({n} *)h = c;
 }}
 
 static void {release}({n} *h) {{
     {n} v = *h;
-    if (!v || --v->count > 0) return;
+    if (!v || v->count == PITHY_BORROWED || --v->count > 0) return;
     for (size_t i = 0; i < v->len; i++) {{
         {release_elem}
     }}
@@ -2048,13 +2074,14 @@ static void {append}({n} *h, {n} tail) {{
         v = {alloc}(total);
         if (old) {{
             memcpy(v->data, old->data, len);
-            old->count--;
+            if (old->count != PITHY_BORROWED) old->count--;
         }}
     }} else if (total > old->cap) {{
         size_t cap = pithy_double(old->cap);
         if (cap < total) cap = total;
         v = pithy_alloc(old, sizeof *v + old->cap, sizeof *v, cap, 1, __alignof__(*v));
         v->cap = cap;
+        v->data = v->items;
         if (tail == old) tail = v;
     }}
     memcpy(v->data + len, tail->data, add);
@@ -2095,7 +2122,7 @@ static {n} {from_c}(const uint8_t *p, int line) {{
 static {n} {cstr}({n} s, int line) {{
     size_t len = s ? s->len : 0;
     if (len > 0 && memchr(s->data, 0, len)) pithy_trap("zero byte in C string", line);
-    if (s && s->cap > len) {{
+    if (s && s->cap > len && s->count != PITHY_BORROWED) {{
         s->count++;
         s->data[len] = 0;
         return s;
@@ -3070,6 +3097,58 @@ static {n} {cstr}({n} s, int line) {{
         c_string(text),
         text.len()
       ),
+      Rvalue::Part {
+        src,
+        of,
+        start,
+        end,
+        view,
+      } => {
+        let (base, _) = self.place_typed(f, src, line, false);
+        let (data, len) = match of {
+          PartOf::Vec | PartOf::Str => (
+            format!("({base} ? {base}->data : NULL)"),
+            format!("({base} ? {base}->len : 0)"),
+          ),
+          PartOf::Array(n) => (format!("{base}.data"), format!("{n}")),
+          PartOf::Ptr => (base.clone(), "UINT64_MAX".to_string()),
+        };
+        let s = start.as_ref().map_or("0".to_string(), |o| operand(f, o));
+        let e = match end {
+          Some(o) => operand(f, o),
+          None => len.clone(),
+        };
+        self.line(
+          indent,
+          &format!("uint64_t {name}_s = (uint64_t){s}, {name}_e = (uint64_t){e};"),
+        );
+        self.line(
+          indent,
+          &format!("pithy_range({name}_s, {name}_e, {len}, {line});"),
+        );
+        if *of == PartOf::Str {
+          self.line(
+            indent,
+            &format!("pithy_text_range({data}, {name}_s, {name}_e, {len}, {line});"),
+          );
+        }
+        // The header lives in this frame; see the top of this file.
+        self.line(
+          indent,
+          &format!(
+            "struct {c_ty}_buf {name}_h = {{ .count = PITHY_BORROWED, .len = {name}_e - {name}_s, .cap = {name}_e - {name}_s, .data = {name}_e > {name}_s ? {data} + {name}_s : NULL }};"
+          ),
+        );
+        self.line(
+          indent,
+          &format!("{c_ty} {name} = {name}_e > {name}_s ? &{name}_h : NULL;"),
+        );
+        if !view {
+          // A copy: `retain` gives a view a buffer of its own.
+          self.line(indent, &format!("{}(&{name});", self.helper("retain", ty)));
+        }
+        return;
+      }
       Rvalue::Len(place) => {
         let (vec, vec_ty) = self.place_typed(f, place, line, false);
         let kind = if matches!(vec_ty, Ty::Map(..)) {

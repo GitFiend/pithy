@@ -147,6 +147,10 @@ PITHY_SHARED char **pithy_argv;
 // even with a length of zero.
 PITHY_SHARED _Alignas(4096) unsigned char pithy_empty[1];
 
+// The count of a view's header, which borrows part of another buffer for
+// a call and lives in the caller's frame; see the C emitter.
+#define PITHY_BORROWED SIZE_MAX
+
 // Allocates or grows a buffer of a header followed by `cap` elements, at an
 // address that is a multiple of `align`. `old_bytes` is the size of the old
 // buffer, if there is one.
@@ -178,6 +182,19 @@ static inline size_t pithy_double(size_t cap) {
     size_t doubled;
     if (__builtin_mul_overflow(cap, (size_t)2, &doubled)) pithy_out_of_memory();
     return doubled;
+}
+
+// Checks the range `start..end` of `v[start..end]`, where `v` has `len`
+// elements. A negative bound, converted, is too large.
+static inline void pithy_range(uint64_t start, uint64_t end, uint64_t len, int line) {
+    if (start > end || end > len) pithy_trap("range out of bounds", line);
+}
+
+// Checks that neither end of a range of text falls inside a character.
+static inline void pithy_text_range(const uint8_t *data, uint64_t start, uint64_t end, uint64_t len, int line) {
+    if ((start < len && (data[start] & 0xC0) == 0x80) || (end < len && (data[end] & 0xC0) == 0x80)) {
+        pithy_trap("range splits a character", line);
+    }
 }
 
 static inline size_t pithy_idx(uint64_t i, uint64_t len, int line) {

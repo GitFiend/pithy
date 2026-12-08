@@ -459,7 +459,11 @@ impl Parser {
           let field = self.ident("a field name")?;
           self.expect(Tok::Colon)?;
           fields.push((field, self.type_expr()?));
-          field_defaults.push(if self.eat(&Tok::Eq) { Some(self.expr()?) } else { None });
+          field_defaults.push(if self.eat(&Tok::Eq) {
+            Some(self.expr()?)
+          } else {
+            None
+          });
           field_spans.push(self.span_from(field_start));
           field_aligns.push(take_align(&mut field_attrs)?);
           no_attrs(&field_attrs, "a field")?;
@@ -1473,7 +1477,28 @@ impl Parser {
       }
       if *self.peek() == Tok::LBracket {
         self.bump();
-        let index = self.nested_expr()?;
+        // `v[a..b]`, `v[a..]` and `v[..b]`.
+        let from = if *self.peek() == Tok::DotDot {
+          None
+        } else {
+          Some(self.nested_expr()?)
+        };
+        if self.eat(&Tok::DotDot) {
+          let to = if *self.peek() == Tok::RBracket {
+            None
+          } else {
+            Some(Box::new(self.nested_expr()?))
+          };
+          self.expect(Tok::RBracket)?;
+          let span = self.span_from(e.span);
+          e = Expr {
+            kind: ExprKind::Part(Box::new(e), from.map(Box::new), to),
+            span,
+          };
+          continue;
+        }
+        // Without a start, the `..` was there.
+        let index = from.expect("an index");
         // `map[key else fallback]`
         let fallback = if self.eat(&Tok::Else) {
           Some(Box::new(self.nested_expr()?))

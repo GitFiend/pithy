@@ -17,6 +17,11 @@
 //!   change the place before the call returns. See `lent_temps`.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
+//! - A view of part of a buffer, `v[a..b]` lent to a call, is borrowed as
+//!   a parameter is: it is never dropped, and storing it copies it. It
+//!   counts as a use of the local it views, as a pointer does. The copy
+//!   replaces the view's handle, so a later use of the same local would
+//!   read the copy that the store owns; sema makes each view for one use.
 //! - A pointer into a place counts as a use of the local the place starts
 //!   from. That local can be a temporary holding a `Shared`, which is then
 //!   kept, and its box stays locked, until the pointer's last use.
@@ -185,6 +190,8 @@ impl Cx {
 
       let declared = match &stmt.kind {
         StmtKind::Let(id, _) if lent.contains(id) => None,
+        // A view is borrowed, and owns nothing.
+        StmtKind::Let(_, Rvalue::Part { view: true, .. }) => None,
         StmtKind::Let(id, rv) if self.managed[*id] => {
           Some((*id, matches!(rv, Rvalue::Read(_) | Rvalue::Global(_))))
         }
@@ -343,6 +350,17 @@ fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
         reached.extend(out.get(lent).into_iter().flatten());
         out.insert(*id, reached);
       }
+      // A view of part of a buffer, until its last use.
+      StmtKind::Let(
+        id,
+        Rvalue::Part {
+          src, view: true, ..
+        },
+      ) => {
+        let mut reached = vec![src.local];
+        reached.extend(out.get(&src.local).into_iter().flatten());
+        out.insert(*id, reached);
+      }
       StmtKind::Let(id, Rvalue::Struct(ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops)) => {
         let reached: Vec<LocalId> = (ops.iter())
           .filter_map(|op| match op {
@@ -490,6 +508,14 @@ fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
     | Rvalue::MapLive(place, op) => {
       count_place(place, c);
       count_operand(op, c);
+    }
+    Rvalue::Part {
+      src, start, end, ..
+    } => {
+      count_place(src, c);
+      for op in [start, end].into_iter().flatten() {
+        count_operand(op, c);
+      }
     }
     Rvalue::MapNew(entries) => {
       for (key, value) in entries {

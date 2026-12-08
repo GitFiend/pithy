@@ -110,7 +110,7 @@ fn main() {
   // parameter, or a value to lend.
   print(sum_bytes(null(), 0))                    // expect: 0
   print(sum_bytes(ones(3), 3))                   // expect: 3
-  print(sum_bytes(ones(4).slice(1, 3), 2))       // expect: 2
+  print(sum_bytes(ones(4)[1..3], 2))       // expect: 2
   print(sum_bytes(twice(5 as u8), 2))            // expect: 10
   print((raw as usize) % 8)                      // expect: 0
   let back = unsafe { (raw as usize) as ptr[u8] }

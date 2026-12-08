@@ -75,8 +75,8 @@ pub fn append[T](mut v: Vec[T], more: Vec[T]) {
 
 // Copies the elements of `w` over those of `v` from index `at` on, as
 // `v[at + i] = w[i]` for each `i`, at once. They must fit: `at + w.len` is
-// at most `v.len`. With `slice`, it copies part of one `Vec` into another:
-// `v.overwrite(at, w.slice(start, end))`.
+// at most `v.len`. With a part, it copies part of one `Vec` into another:
+// `v.overwrite(at, w[start..end])`.
 pub fn overwrite[T](mut v: Vec[T], at: i64, w: Vec[T]) {
   if at < 0 || at + w.len > v.len {
     let check = v[v.len] // traps: index out of bounds
@@ -131,16 +131,6 @@ pub fn remove[T](mut v: Vec[T], i: i64): T {
   }
   v.pop()
   return x
-}
-
-// The elements from `start` up to `end`, as a new `Vec`.
-pub fn slice[T](v: Vec[T], start: i64, end: i64): Vec[T] {
-  if start < 0 || start > end || end > v.len {
-    let check = v[v.len] // traps: index out of bounds
-  }
-  var out: Vec[T] = []
-  copy_range(mut out, 0, v, start, end)
-  return out
 }
 
 // Exchanges the elements at `i` and `j`, which may be the same.

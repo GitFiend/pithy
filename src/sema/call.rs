@@ -19,9 +19,8 @@ impl<'a> FnCx<'a> {
   /// can import by name or call by the package's name.
   fn elsewhere_hint(&self, span: Span, name: &str, ty: &Ty) -> Option<String> {
     let g = self.g;
-    let takes = |_, id| {
-      g.pub_fns.contains(&id) && g.sigs[id].params.first().is_some_and(|q| q.ty == *ty)
-    };
+    let takes =
+      |_, id| g.pub_fns.contains(&id) && g.sigs[id].params.first().is_some_and(|q| q.ty == *ty);
     let p = g.pkgs_with_fn(name, takes).next()?;
     let pkg = &g.pkgs.names[p];
     let path = &g.pkgs.paths[p];
@@ -48,7 +47,10 @@ impl<'a> FnCx<'a> {
       )
     } else {
       (
-        format!("the `{name}` imported from package `{}`", g.pkgs.names[mine]),
+        format!(
+          "the `{name}` imported from package `{}`",
+          g.pkgs.names[mine]
+        ),
         "rename the import with `as`".to_string(),
       )
     };
@@ -322,7 +324,8 @@ impl<'a> FnCx<'a> {
     let mut first_hint: Option<Ty> = None;
     let by_type = !method && !fns.is_empty() && fns.len() < 2 && !args.is_empty() && {
       let param = fns.first().and_then(|&(_, id)| g.sigs[id].params.first());
-      let plain = param.is_none_or(|p| !matches!(p.ty, Ty::Fn(_) | Ty::CFn(_) | Ty::Ptr(_) | Ty::CStr));
+      let plain =
+        param.is_none_or(|p| !matches!(p.ty, Ty::Fn(_) | Ty::CFn(_) | Ty::Ptr(_) | Ty::CStr));
       if let Some(p) = param
         && !p.ty.has_params()
         && !args[0].is_mut
@@ -383,7 +386,11 @@ impl<'a> FnCx<'a> {
     } else if let Some(base) = recv
       && method
     {
-      let Some(mut pi) = self.lower_place(base, later_calls, out) else {
+      // A receiver `v[a..b]` is a view, as an argument is.
+      self.view = super::expr::is_part(base);
+      let pi = self.lower_place(base, later_calls, out);
+      self.view = false;
+      let Some(mut pi) = pi else {
         return bad();
       };
       let mut ty = &pi.ty;
@@ -469,7 +476,9 @@ impl<'a> FnCx<'a> {
     } else if !by_first_arg {
       // A call with no arguments has no type to look in another package
       // by, but may have meant a function there.
-      let there = g.pkgs_with_fn(name, |_, id| g.pub_fns.contains(&id)).find(|&p| p != here);
+      let there = g
+        .pkgs_with_fn(name, |_, id| g.pub_fns.contains(&id))
+        .find(|&p| p != here);
       let alias = there.and_then(|p| g.alias_of(callee.span, p));
       // A function with a parameter is reached through its type.
       let by_type = there.is_some_and(|p| {
@@ -523,10 +532,15 @@ impl<'a> FnCx<'a> {
             None => return bad(),
           }
         }
-        (None, None) => match self.lower_place(arg, later_calls, out) {
-          Some(pi) => pi,
-          None => return bad(),
-        },
+        (None, None) => {
+          self.view = super::expr::is_part(arg);
+          let pi = self.lower_place(arg, later_calls, out);
+          self.view = false;
+          match pi {
+            Some(pi) => pi,
+            None => return bad(),
+          }
+        }
       };
       if let Ty::Fn(_) = pi.ty {
         let msg = format!(
@@ -789,7 +803,16 @@ impl<'a> FnCx<'a> {
             };
             self.into_shared = new_box;
             self.lending = is_extern;
-            let r = self.expr(arg, Some(&want), out);
+            self.view = true;
+            // A `[...]` for a `Vec` parameter is a fixed array in this
+            // function's frame, passed as a view.
+            let to_vec = !is_extern && !new_box && matches!(param.ty, Ty::Vec(_));
+            self.fixed = to_vec && super::expr::literal_len(arg).is_some();
+            let mut r = self.expr(arg, Some(&want), out);
+            self.fixed = false;
+            if to_vec && let Ty::Array(elem, n) = r.1.clone() {
+              r = self.array_view(r.0, &elem, n, arg.span, out);
+            }
             self.into_shared = false;
             if new_box && self.g.has_drop(&r.1) && !self.is_literal(arg) {
               let ty = self.name(&r.1);
@@ -814,6 +837,14 @@ impl<'a> FnCx<'a> {
         // first, so `push(mut v, v)` passes the value `v` had before.
         let aliased = matches!(op, Operand::Local(id) if mut_roots.contains(&id));
         let mut op = self.pin(op, &ty, later_calls || aliased, arg.span, out);
+        // So is a view of one, which a copy then replaces.
+        if let Operand::Local(id) = op
+          && let Some(root) = self.f.view_roots.get(&id).map(|p| p.root)
+          && self.f.vars[root].is_some_and(VarKind::writable)
+          && (later_calls || mut_roots.contains(&root))
+        {
+          op = self.temp(out, ty.clone(), Rvalue::Use(op), arg.span);
+        }
         if lends {
           op = self.lend_operand(op, &ty, &param.ty, arg.span, out);
         }

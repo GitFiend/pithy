@@ -17,7 +17,11 @@ fn main_c(name: &str, program: &str) -> String {
     .arg(&file)
     .output()
     .unwrap();
-  assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+  assert!(
+    out.status.success(),
+    "{}",
+    String::from_utf8_lossy(&out.stderr)
+  );
   let c = String::from_utf8(out.stdout).unwrap();
   let start = c.find("void p_main(void) {").expect("a `main`");
   let end = start + c[start..].find("\n}\n").unwrap();
@@ -64,4 +68,59 @@ fn main() {
 "#,
   );
   assert!(!body.contains("vec_alloc"), "{body}");
+}
+
+#[test]
+fn a_part_read_in_its_statement_is_a_view() {
+  let body = main_c(
+    "views",
+    r#"
+extern fn data(): ptr[i64]
+
+fn total(v: Vec[i64]): i64 {
+  var t = 0
+  for x in v {
+    t += x
+  }
+  return t
+}
+
+fn main() {
+  var v: Vec[i64] = []
+  let p = data()
+  v.append(unsafe { p[0..4] })
+  for i in 0..10 {
+    v.push(i)
+  }
+  print(total(v[2..5]))
+  print(v[1..].contains(3))
+  for x in v[..4] {
+    print(x)
+  }
+  print(v[3..].len)
+  print(v[1..3] == v[2..4])
+  let fixed: [i64; 2] = [1, 2]
+  print(total(fixed))
+  print(total([3, 4, 5]))
+}
+"#,
+  );
+  assert!(!body.contains("vec_alloc"), "{body}");
+  assert!(!body.contains("retain"), "{body}");
+  assert!(body.contains("PITHY_BORROWED"), "{body}");
+}
+
+#[test]
+fn a_stored_part_is_a_copy() {
+  let body = main_c(
+    "stored",
+    r#"
+fn main() {
+  let v = [1, 2, 3]
+  let w = v[1..]
+  print(w)
+}
+"#,
+  );
+  assert!(body.contains("retain_Vec_i64(&"), "{body}");
 }

@@ -1,0 +1,6 @@
+// The ends of a part must be in order and inside the collection.
+fn main() {
+  let v = [1, 2, 3]
+  let a = 2
+  print(v[a..1])                       // trap: range out of bounds at
+}

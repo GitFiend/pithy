@@ -310,7 +310,7 @@ impl<'a> FnCx<'a> {
     let pi = if is_call(iter) {
       self.for_call(&[(var, is_mut)], iter, body, out)
     } else {
-      self.loop_place(iter, out)
+      self.loop_place(iter, is_mut, out)
     };
     let Some(pi) = pi else {
       return;
@@ -321,7 +321,26 @@ impl<'a> FnCx<'a> {
   /// The place of the collection a loop goes over. A `[...]` written there
   /// is only looped over, so it is a fixed array in this function's frame
   /// rather than a `Vec` on the heap.
-  fn loop_place(&mut self, iter: &Expr, out: &mut Vec<ir::Stmt>) -> Option<PlaceInfo> {
+  fn loop_place(
+    &mut self,
+    iter: &Expr,
+    is_mut: bool,
+    out: &mut Vec<ir::Stmt>,
+  ) -> Option<PlaceInfo> {
+    // A loop over `v[a..b]` views the elements, and `v` is borrowed by
+    // the loop as it would be by a loop over `v`.
+    if super::expr::is_part(iter) {
+      if is_mut {
+        self.err(
+          iter.span,
+          "`v[a..b]` is read-only; a `for mut` loop over part of a `Vec` changes it by index: `for i in a..b { v[i] = ... }`",
+        );
+        return None;
+      }
+      self.view = true;
+      let (op, ty) = self.expr(iter, None, out);
+      return self.temp_place(op, ty, iter.span, out);
+    }
     if super::expr::literal_len(iter).is_none() {
       return self.lower_place(iter, false, out);
     }
@@ -384,11 +403,16 @@ impl<'a> FnCx<'a> {
     } else if is_mut {
       self.check_writable(&pi, iter.span, "mutably borrow");
     }
-    let borrowed = pi.var.is_some();
+    // A view's place is the one it views.
+    let viewed = (pi.place.proj.is_empty())
+      .then(|| self.f.view_roots.get(&pi.place.local).cloned())
+      .flatten();
+    let borrowed = pi.var.is_some() || viewed.is_some();
+    let path = viewed.unwrap_or_else(|| pi.path.clone());
     if borrowed && is_mut {
-      self.f.locked.push((pi.path.clone(), ELEMENT_LOOP));
+      self.f.locked.push((path, ELEMENT_LOOP));
     } else if borrowed {
-      self.f.frozen.push((pi.path.clone(), "for"));
+      self.f.frozen.push((path, "for"));
     }
 
     let counter = self.new_local(None, usize_ty.clone(), None);
@@ -459,7 +483,7 @@ impl<'a> FnCx<'a> {
     let pi = if is_call(iter) {
       self.for_call(&[(key, false), (value, is_mut)], iter, body, out)
     } else {
-      self.loop_place(iter, out)
+      self.loop_place(iter, is_mut, out)
     };
     let Some(mut pi) = pi else {
       return;

@@ -382,6 +382,18 @@ pub enum Rvalue {
   Upgrade(Operand),
   /// A new `String` holding the text of a literal.
   Str(String),
+  /// The elements from `start`, or 0, up to `end`, or the end, of what is at
+  /// the place, as a `Vec` or `String`. As a view it borrows them, in a
+  /// header in this function's frame that `release` leaves alone and that
+  /// `retain` replaces with a copy; otherwise it is a copy. The bounds are
+  /// checked, and for a `String` that both ends fall between characters.
+  Part {
+    src: Place,
+    of: PartOf,
+    start: Option<Operand>,
+    end: Option<Operand>,
+    view: bool,
+  },
   /// The number of elements of the `Vec`, `String` or `Map` at the place.
   Len(Place),
   /// Removes the last element of the `Vec` at the place, as an `Option`.
@@ -399,6 +411,17 @@ pub enum Rvalue {
   MapSlots(Place),
   /// Whether a slot of the `Map` at the place holds an entry.
   MapLive(Place, Operand),
+}
+
+/// What a `Part` is taken of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PartOf {
+  Vec,
+  Str,
+  /// A fixed array of this length.
+  Array(u64),
+  /// A `ptr`, which needs an end.
+  Ptr,
 }
 
 #[derive(Clone)]

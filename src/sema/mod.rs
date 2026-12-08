@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::{Diag, SourceMap, Span};
-use crate::ir::{self, LocalId, Operand, Place, Proj, Rvalue};
+use crate::ir::{self, LocalId, Operand, PartOf, Place, Proj, Rvalue};
 use crate::types::*;
 
 mod call;
@@ -575,7 +575,13 @@ impl Globals<'_> {
       None => match self.named(span, name) {
         Some(named) if self.fns_named(span, name).is_empty() => {
           let named_pkg = Some(named.pkg);
-          (Reach::Call { here, named: named_pkg }, named.name.name.as_str())
+          (
+            Reach::Call {
+              here,
+              named: named_pkg,
+            },
+            named.name.name.as_str(),
+          )
         }
         _ => (Reach::Call { here, named: None }, name),
       },
@@ -613,9 +619,8 @@ impl Globals<'_> {
   ) -> impl Iterator<Item = usize> {
     let mut pkgs = self.fn_name_pkgs.get(name).cloned().unwrap_or_default();
     pkgs.sort();
-    pkgs.retain(|&p| {
-      (self.overloads.named(&key(p, name)).iter()).any(|&(head, id)| keep(head, id))
-    });
+    pkgs
+      .retain(|&p| (self.overloads.named(&key(p, name)).iter()).any(|&(head, id)| keep(head, id)));
     pkgs.into_iter()
   }
 
@@ -879,8 +884,12 @@ fn check_with<'a>(
         let mut field_aligns = Vec::new();
         let mut field_pubs = Vec::new();
         let mut defaults = Vec::new();
-        for ((((fname, fty), align), is_pub), default) in
-          s.fields.iter().zip(&s.field_aligns).zip(&s.field_pubs).zip(&s.field_defaults)
+        for ((((fname, fty), align), is_pub), default) in s
+          .fields
+          .iter()
+          .zip(&s.field_aligns)
+          .zip(&s.field_pubs)
+          .zip(&s.field_defaults)
         {
           if fields.iter().any(|(n, _)| *n == fname.name) {
             diags.push(Diag::new(
@@ -1247,7 +1256,11 @@ fn check_with<'a>(
     } else if let Some(h) = head
       && let Some(other) = others.iter().find_map(|(o, _)| o.filter(|o| o.overlaps(h)))
     {
-      let shown = if other == h { h } else { Head::Ptr(Pointee::Any) };
+      let shown = if other == h {
+        h
+      } else {
+        Head::Ptr(Pointee::Any)
+      };
       Some(format!(" for `{}`", head_name(&g.tt, shown)))
     } else if !others.is_empty()
       && first != Some(&Ty::Error)

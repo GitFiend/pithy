@@ -188,7 +188,7 @@ fn cheapest(g: Grid, start: i64, end: i64): Option[Route] {
 fn str(g: Grid): String {
   var rows: Vec[String] = []
   for y in 0..g.height {
-    rows.push(g.cells.slice(y * g.width, (y + 1) * g.width).utf8())
+    rows.push(g.cells[y * g.width..(y + 1) * g.width].utf8())
   }
   return rows.join("\n")
 }

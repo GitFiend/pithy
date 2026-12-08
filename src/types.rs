@@ -465,7 +465,9 @@ impl Overloads {
     // A `ptr[T]` takes any pointer.
     let any_ptr = || {
       let is_ptr = matches!(head, Some(Head::Ptr(_)));
-      fns.iter().find(|(h, _)| is_ptr && *h == Some(Head::Ptr(Pointee::Any)))
+      fns
+        .iter()
+        .find(|(h, _)| is_ptr && *h == Some(Head::Ptr(Pointee::Any)))
     };
     exact
       .or_else(any_ptr)

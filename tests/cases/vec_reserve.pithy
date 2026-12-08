@@ -38,8 +38,8 @@ fn main() {
   var ks = m.keys()
   ks.sort()
   print(ks.len)                       // expect: 2
-  print([1, 2, 3, 4].slice(1, 3).len) // expect: 2
-  print("abcdef".slice(2, 5))         // expect: cde
+  print([1, 2, 3, 4][1..3].len) // expect: 2
+  print("abcdef"[2..5])         // expect: cde
   let none: Vec[String] = []
   print(none.join(", ").len)  // expect: 0
 }

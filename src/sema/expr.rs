@@ -42,7 +42,11 @@ impl<'a> FnCx<'a> {
   ) -> (Operand, Ty) {
     let lending = std::mem::take(&mut self.lending);
     let fixed = std::mem::take(&mut self.fixed);
+    let view = std::mem::take(&mut self.view);
     match &e.kind {
+      ExprKind::Part(base, start, end) => {
+        self.part(e, base, start.as_deref(), end.as_deref(), view, out)
+      }
       // A closure written anywhere but as an argument is one that can be stored.
       ExprKind::Closure { params, ret, body } => {
         let want = match hint {
@@ -189,7 +193,11 @@ impl<'a> FnCx<'a> {
           let ((l, lty), (r, rty)) = self.pair_right(l, lty, lhs.span, rhs, hint, out);
           return self.bin_result(*op, l, &lty, r, &rty, at, out);
         }
+        // `v[a..b] == w` compares in place when nothing can change `v`
+        // before the comparison is done.
+        self.view_operands = op.is_comparison() && !has_call(lhs) && !has_call(rhs);
         let ((l, lty), (r, rty)) = self.pair(lhs, rhs, hint, out);
+        self.view_operands = false;
         self.bin_result(*op, l, &lty, r, &rty, at, out)
       }
       ExprKind::Cast(inner, ty) => {
@@ -279,6 +287,15 @@ impl<'a> FnCx<'a> {
         els,
       } => self.if_value(binds.as_deref(), cond, then, els, hint, e.span, out),
       ExprKind::Try(inner) => self.try_expr(inner, hint, e.span, out),
+      // `unsafe { p[a..b] }` alone is lowered in place, so that it can
+      // still be a view.
+      ExprKind::Unsafe(b) if let Some(inner) = unsafe_part(b) => {
+        self.unsafe_depth += 1;
+        self.view = view;
+        let r = self.expr(inner, hint, out);
+        self.unsafe_depth -= 1;
+        r
+      }
       ExprKind::Unsafe(b) => self.unsafe_value(b, hint.cloned(), e.span, out),
       ExprKind::Match {
         scrutinee,
@@ -320,7 +337,7 @@ impl<'a> FnCx<'a> {
         // The required type decides between a fixed array and a `Vec`.
         let (elem_hint, as_vec) = match hint {
           Some(Ty::Array(elem, _)) => (Some((**elem).clone()), false),
-          Some(Ty::Vec(elem)) => (Some((**elem).clone()), true),
+          Some(Ty::Vec(elem)) => (Some((**elem).clone()), !fixed),
           _ => (None, !fixed),
         };
         let Some((first, rest)) = elems.split_first() else {
@@ -387,7 +404,7 @@ impl<'a> FnCx<'a> {
       ExprKind::ArrayRepeat(value, len) => {
         let (elem_hint, as_vec) = match hint {
           Some(Ty::Array(elem, _)) => (Some((**elem).clone()), false),
-          Some(Ty::Vec(elem)) => (Some((**elem).clone()), true),
+          Some(Ty::Vec(elem)) => (Some((**elem).clone()), !fixed),
           _ => (None, true),
         };
         // A `Vec`'s length can be worked out when the program runs. A
@@ -548,15 +565,20 @@ impl<'a> FnCx<'a> {
         Some(ty.clone())
       }
     };
+    let views = self.view_operands;
     if untyped(lhs).is_some() && untyped(rhs).is_none() {
       // Type the right side first, but keep its code after the left side's.
       let mut rhs_ir = Vec::new();
+      self.view = views;
       let r = self.expr(rhs, hint, &mut rhs_ir);
+      self.view = views;
       let l = self.expr(lhs, or_hint(&r.1).as_ref(), out);
       out.append(&mut rhs_ir);
       (l, r)
     } else {
+      self.view = views;
       let (l, lty) = self.expr(lhs, hint, out);
+      self.view = views;
       self.pair_right(l, lty, lhs.span, rhs, hint, out)
     }
   }
@@ -1635,6 +1657,29 @@ impl<'a> FnCx<'a> {
 /// over, which can then be a fixed array in the function's frame rather
 /// than a `Vec`: one with elements. An empty one stays a `Vec`, which lends
 /// a pointer that is not null.
+/// Whether the expression is `v[a..b]`, or `unsafe { p[a..b] }`, which can
+/// be a view where it is written.
+pub(super) fn is_part(e: &Expr) -> bool {
+  match &e.kind {
+    ExprKind::Part(..) => true,
+    ExprKind::Unsafe(b) => unsafe_part(b).is_some(),
+    _ => false,
+  }
+}
+
+/// The part that is all an `unsafe` block holds.
+fn unsafe_part(b: &Block) -> Option<&Expr> {
+  match &b.stmts[..] {
+    [
+      crate::ast::Stmt {
+        kind: StmtKind::Expr(inner),
+        ..
+      },
+    ] if matches!(inner.kind, ExprKind::Part(..)) => Some(inner),
+    _ => None,
+  }
+}
+
 pub(super) fn literal_len(e: &Expr) -> Option<u64> {
   match &e.kind {
     ExprKind::ArrayLit(elems) if !elems.is_empty() => Some(elems.len() as u64),

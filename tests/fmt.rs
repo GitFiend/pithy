@@ -82,6 +82,12 @@ fn spaces() {
     "fn f() {\nfor i in 0 .. -n {g( mut x,! y,Point{x:1,y:2})}\nlet m=[ \"a\" :1,\"b\":- 2 ]\nlet c=fn( x ) { }\nlet d=try( e() )as[u8;2]\nlet u=( )\nx<<=1;y=m[k else[ ]]\n}\n",
     "fn f() {\n  for i in 0..-n { g(mut x, !y, Point { x: 1, y: 2 }) }\n  let m = [\"a\": 1, \"b\": -2]\n  let c = fn(x) {}\n  let d = try (e()) as [u8; 2]\n  let u = ()\n  x <<= 1; y = m[k else []]\n}\n",
   );
+  // `in` is a keyword, so a `[` after it starts a literal; a part's `..`
+  // has no spaces.
+  check(
+    "fn f() {\nfor x in[1, 2] {print(v[ 1 .. n ]+v[ ..2 ]+v[a .. ])}\n}\n",
+    "fn f() {\n  for x in [1, 2] { print(v[1..n] + v[..2] + v[a..]) }\n}\n",
+  );
   check(
     "@ name( \"x\" )pub extern fn f( )\n",
     "@name(\"x\") pub extern fn f()\n",

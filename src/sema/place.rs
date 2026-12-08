@@ -282,7 +282,11 @@ impl<'a> FnCx<'a> {
       // The easy way out, a copy made before the loop, copies every
       // element when the loop first changes one.
       if *by == ELEMENT_LOOP {
-        let v = if path.steps.is_empty() { name.as_str() } else { "v" };
+        let v = if path.steps.is_empty() {
+          name.as_str()
+        } else {
+          "v"
+        };
         msg += &format!(
           "; to read it while changing its elements, loop over the indices, `for i in 0..{v}.len`, and change `{v}[i]`, which copies nothing (a copy made before the loop would copy every element)"
         );
@@ -346,7 +350,10 @@ impl<'a> FnCx<'a> {
           let (op, ty) = self.variant(eid, field, &[], None, e.span, out);
           return self.temp_place(op, ty, e.span, out);
         }
+        // `v[a..b].len` reads the part at once, so it can be a view.
+        self.view = super::expr::is_part(base);
         let mut pi = self.place_steps(base, pin_indices, out)?;
+        self.view = false;
         unbox(&mut pi);
         g.note_builtin_field(&pi.ty, field);
         if let Ty::Ptr(inner) = pi.ty.clone() {
@@ -466,7 +473,10 @@ impl<'a> FnCx<'a> {
         }
       }
       ExprKind::Index(base, index, fallback) => {
+        // As does `v[a..b][i]`, unless working out `i` could change `v`.
+        self.view = super::expr::is_part(base) && !has_call(index);
         let mut pi = self.place_steps(base, pin_indices, out)?;
+        self.view = false;
         unbox(&mut pi);
         if let Ty::Ptr(inner) = pi.ty.clone()
           && fallback.is_none()
@@ -666,5 +676,134 @@ fn not_a_variable(g: &Globals, n: &str, span: Span, meaning: Meaning) -> String 
       Some(why) => format!("unknown variable `{n}`; {why}"),
       None => format!("unknown variable `{n}`"),
     },
+  }
+}
+
+impl FnCx<'_> {
+  /// `base[start..end]`, `base[start..]` or `base[..end]`: the elements of a
+  /// `Vec`, a `String`, a fixed array, or, in `unsafe`, those a `ptr` points
+  /// at. With `view`, the value is only read until the statement is done,
+  /// and is a view that borrows the elements; otherwise it is a copy.
+  pub(super) fn part(
+    &mut self,
+    e: &Expr,
+    base: &Expr,
+    start: Option<&Expr>,
+    end: Option<&Expr>,
+    view: bool,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let Some(mut pi) = self.lower_place(base, false, out) else {
+      return bad();
+    };
+    unbox(&mut pi);
+    let (of, ty) = match &pi.ty {
+      Ty::Vec(elem) => (PartOf::Vec, Ty::Vec(elem.clone())),
+      Ty::Str => (PartOf::Str, Ty::Str),
+      Ty::Array(elem, n) => (PartOf::Array(*n), Ty::Vec(elem.clone())),
+      Ty::Ptr(elem) => {
+        self.require_unsafe(e.span, "taking the elements a `ptr` points at");
+        if end.is_none() {
+          self.err(
+            e.span,
+            "a `ptr` does not know how many elements it points at, so the range needs an end",
+          );
+        }
+        if let Ty::Extern(id) = &**elem {
+          let msg = format!(
+            "`p[a..b]` counts in elements, and the size of the C type `{}` is not known",
+            self.g.tt.externs[*id]
+          );
+          self.err(e.span, msg);
+        }
+        (PartOf::Ptr, Ty::Vec(elem.clone()))
+      }
+      Ty::Error => return bad(),
+      other => {
+        let msg = format!(
+          "`[a..b]` takes part of a `Vec`, a `String`, a fixed array or a `ptr`, not a `{}`",
+          self.name(other)
+        );
+        self.err(base.span, msg);
+        return bad();
+      }
+    };
+    let bound = |cx: &mut Self, b: Option<&Expr>, out: &mut Vec<ir::Stmt>| {
+      let b = b?;
+      let (op, ity) = cx.expr(b, None, out);
+      if !matches!(ity, Ty::Int(_) | Ty::Error) {
+        let msg = format!(
+          "the ends of a range must be integers, found `{}`",
+          cx.name(&ity)
+        );
+        cx.err(b.span, msg);
+      }
+      Some(op)
+    };
+    let start = bound(self, start, out);
+    let end = bound(self, end, out);
+    // A buffer in a box could be changed through another handle while the
+    // view is used, so the view reads it out, which holds a count on it.
+    let root = pi.place.local;
+    let path = pi.path.clone();
+    let src = if pi.shared || pi.place.proj.iter().any(|p| matches!(p, Proj::Deref)) {
+      let (op, _) = self.read(pi, base.span, out);
+      let Operand::Local(id) = op else {
+        unreachable!("a read gives a local")
+      };
+      Place {
+        local: id,
+        proj: Vec::new(),
+      }
+    } else {
+      pi.place
+    };
+    let src_root = src.local;
+    let local = self.new_local(None, ty.clone(), None);
+    let rv = Rvalue::Part {
+      src,
+      of,
+      start,
+      end,
+      view,
+    };
+    self.push(out, e.span, ir::StmtKind::Let(local, rv));
+    if view && src_root == root {
+      self.f.view_roots.insert(local, path);
+    }
+    (Operand::Local(local), ty)
+  }
+
+  /// A fixed array passed for a `Vec` parameter, as a view of all of it.
+  pub(super) fn array_view(
+    &mut self,
+    op: Operand,
+    elem: &Rc<Ty>,
+    n: u64,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let ty = Ty::Vec(elem.clone());
+    let Some(pi) = self.temp_place(op, Ty::Array(elem.clone(), n), span, out) else {
+      return bad();
+    };
+    let root = pi.place.local;
+    let local = self.new_local(None, ty.clone(), None);
+    let rv = Rvalue::Part {
+      src: pi.place,
+      of: PartOf::Array(n),
+      start: None,
+      end: None,
+      view: true,
+    };
+    self.push(out, span, ir::StmtKind::Let(local, rv));
+    if self.f.vars[root].is_some() {
+      let path = Path {
+        root,
+        steps: Vec::new(),
+      };
+      self.f.view_roots.insert(local, path);
+    }
+    (Operand::Local(local), ty)
   }
 }

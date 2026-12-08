@@ -1,0 +1,126 @@
+// `v[a..b]`, `v[a..]` and `v[..b]` take part of a `Vec`, a `String`, a fixed
+// array or, in `unsafe`, the memory a `ptr` points at. Read only until its
+// statement is done, as an argument, a `for` collection, or with `.len` and
+// `[i]`, the part is a view of the elements; stored, it is a copy.
+// link: views.c
+
+extern fn sum_c(p: ptr[i64], n: usize): i64
+extern fn counting(n: usize): ptr[i64]
+extern fn release(p: ptr[i64])
+
+struct Bag { items: Vec[String] }
+
+var globals = [1, 2, 3, 4]
+
+fn total(v: Vec[i64]): i64 {
+  var t = 0
+  for x in v {
+    t += x
+  }
+  return t
+}
+
+fn keep(v: Vec[String]): Vec[String] {
+  return v
+}
+
+fn joined(v: Vec[String]): String {
+  return join(v, ",")
+}
+
+fn add(mut a: Vec[i64], b: Vec[i64]) {
+  for x in b {
+    a.push(x)
+  }
+}
+
+fn bump(mut v: Vec[i64]): i64 {
+  v[0] = 99
+  return 0
+}
+
+fn first_plus(v: Vec[i64], n: i64): i64 {
+  return v[0] + n
+}
+
+fn change_globals(v: Vec[i64]): i64 {
+  globals[1] = 1000
+  globals.push(5)
+  return total(v)
+}
+
+fn grow(mut b: Shared[Bag], v: Vec[String]): i64 {
+  b.value.items.push("z")
+  b.value.items[0] = "changed"
+  return v.len
+}
+
+fn main() {
+  var v = [1, 2, 3, 4, 5]
+  print(total(v[1..3]))                // expect: 5
+  print(total(v[..2]))                 // expect: 3
+  print(total(v[3..]))                 // expect: 9
+  print(total(v[2..2]))                // expect: 0
+  print(v[1..4].contains(4))           // expect: true
+  print(v[1..3].len)                   // expect: 2
+  print(v[2..][0])                     // expect: 3
+
+  // Storing a part copies it.
+  let w = v[1..3]
+  v[1] = 20
+  print(w)                             // expect: [2, 3]
+  let bag = Bag { items: ["a", "b", "c"] }
+  let k = keep(bag.items[..2])
+  print(k)                             // expect: [a, b]
+  print(joined(bag.items[1..]))        // expect: b,c
+
+  // A part of a variable the call also changes, or a later argument
+  // changes, is the part as it was.
+  add(mut v, v[0..2])
+  print(v)                                // expect: [1, 20, 3, 4, 5, 1, 20]
+  print(first_plus(v[0..2], bump(mut v))) // expect: 1
+  // So is one of a global or a `Shared` box, changed during the call.
+  print(change_globals(globals[0..2])) // expect: 3
+  var sb = shared(Bag { items: ["p", "q", "r"] })
+  print(grow(mut sb, sb.value.items[0..2])) // expect: 2
+  print(sb.value.items)                     // expect: [changed, q, r, z]
+
+  var t = 0
+  for x in v[1..3] {
+    t += x
+  }
+  print(t)                             // expect: 23
+  for i, x in v[5..] {
+    print(i * 100 + x)                 // expect: 1
+  }                                    // expect: 120
+
+  // Compared in place.
+  print(v[0..2] == [99, 20])        // expect: true
+  print("key: value"[..3] != "key") // expect: false
+  print([1, 2] < v[..2])            // expect: true
+
+  // A part of a `String` is text: its ends fall between characters.
+  let s = "héllo world"
+  print(s[0..1])                       // expect: h
+  print(s[1..3])                       // expect: é
+  print(s[7..].len)                    // expect: 5
+  for b in s[10..] {
+    print(b)                           // expect: 108
+  }                                    // expect: 100
+
+  // A fixed array, or a `[...]`, is passed to a `Vec` parameter as a view.
+  let fixed: [i64; 3] = [7, 8, 9]
+  print(total(fixed))                  // expect: 24
+  print(total(fixed[1..]))             // expect: 17
+  print(total([10, 20]))               // expect: 30
+  print(keep(["x", "y"]))              // expect: [x, y]
+
+  // Lent to C, a part is a pointer to its first element.
+  print(sum_c(v[1..4], 3))             // expect: 27
+  // And memory C owns can be viewed, or copied out, in `unsafe`.
+  let p = counting(4)
+  print(unsafe { total(p[1..4]) })     // expect: 6
+  let copied = unsafe { p[..2] }
+  release(p)
+  print(copied)                        // expect: [0, 1]
+}

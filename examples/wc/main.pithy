@@ -67,7 +67,7 @@ fn trim_punctuation(word: String): String {
   while end > start && !letter(word[end - 1]) {
     end -= 1
   }
-  return word.slice(start, end)
+  return word[start..end]
 }
 
 // Letters, digits and anything not ASCII count as part of a word.

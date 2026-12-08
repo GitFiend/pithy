@@ -358,6 +358,7 @@ module.exports = grammar({
       $.struct_expression,
       $.field_expression,
       $.index_expression,
+      $.part_expression,
       $.call_expression,
       $.unary_expression,
       $.try_expression,
@@ -433,6 +434,16 @@ module.exports = grammar({
       '[',
       field('index', $._expression),
       optional(seq('else', field('fallback', $._expression))),
+      ']',
+    )),
+
+    // `v[a..b]`, `v[a..]` and `v[..b]`.
+    part_expression: $ => prec(PREC.postfix, seq(
+      field('value', $._expression),
+      '[',
+      optional(field('start', $._expression)),
+      '..',
+      optional(field('end', $._expression)),
       ']',
     )),
 

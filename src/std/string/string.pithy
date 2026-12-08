@@ -43,19 +43,6 @@ pub fn compare(a: String, b: String): Order {
   return a.len.compare(b.len)
 }
 
-// The bytes from `start` up to `end`, as a new `String`.
-pub fn slice(s: String, start: i64, end: i64): String {
-  if start > end {
-    let check = s[s.len] // traps: index out of bounds
-  }
-  var out: Vec[u8] = []
-  out.reserve(end - start)
-  for i in start..end {
-    out.push(s[i])
-  }
-  return out.utf8()
-}
-
 // Where `sub` first appears in `s`, or `None`.
 pub fn find(s: String, sub: String): Option[i64] {
   for i in 0..s.len - sub.len + 1 {
@@ -105,17 +92,17 @@ pub fn trim(s: String): String {
   if start == s.len {
     return ""
   }
-  return s.slice(start, space_start(s))
+  return s[start..space_start(s)]
 }
 
 // `s` without the spaces, tabs and line endings at its start.
 pub fn trim_start(s: String): String {
-  return s.slice(space_end(s), s.len)
+  return s[space_end(s)..]
 }
 
 // `s` without the spaces, tabs and line endings at its end.
 pub fn trim_end(s: String): String {
-  return s.slice(0, space_start(s))
+  return s[..space_start(s)]
 }
 
 fn space(b: u8): bool {
@@ -156,14 +143,14 @@ pub fn split(s: String, sep: String): Vec[String] {
       j += 1
     }
     if j == sep.len {
-      out.push(s.slice(start, i))
+      out.push(s[start..i])
       i += sep.len
       start = i
     } else {
       i += 1
     }
   }
-  out.push(s.slice(start, s.len))
+  out.push(s[start..])
   return out
 }
 
@@ -176,14 +163,14 @@ pub fn words(s: String): Vec[String] {
     let b = s[i]
     let space = b == ' ' || b == '\t' || b == '\n' || b == '\r'
     if space && start >= 0 {
-      out.push(s.slice(start, i))
+      out.push(s[start..i])
       start = -1
     } else if !space && start < 0 {
       start = i
     }
   }
   if start >= 0 {
-    out.push(s.slice(start, s.len))
+    out.push(s[start..])
   }
   return out
 }

@@ -68,7 +68,7 @@ fn main() {
 
 // Tokens, as `src/lexer.rs` has them.
 
-const KEYWORDS = "fn struct enum trait let var const mut if else while for of match return break continue as extern unsafe try pub import"
+const KEYWORDS = "fn struct enum trait let var const mut if else while for in match return break continue as extern unsafe try pub import"
 
 // The operators of more than one character, longest first.
 const OPERATORS = "<<= >>= +%= -%= *%= << >> +% -% *% &= |= ^= == != <= >= && || => .. += -= *= /= %="
@@ -113,12 +113,12 @@ fn lex(s: String): Vec[Tok] {
       while word_byte(byte(s, i)) {
         i += 1
       }
-      kind = if keywords.contains(s.slice(start, i)) { Kind.Keyword } else { Kind.Word }
+      kind = if keywords.contains(s[start..i]) { Kind.Keyword } else { Kind.Word }
     } else {
       i += operator_len(s, i, operators)
     }
     let col = width(s, line_start, start)
-    toks.push(Tok { kind: kind, text: s.slice(start, i).trim(), lines: lines, col: col })
+    toks.push(Tok { kind: kind, text: s[start..i].trim(), lines: lines, col: col })
     lines = 0
   }
   return toks

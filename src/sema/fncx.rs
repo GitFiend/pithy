@@ -59,6 +59,9 @@ pub(super) fn has_call(e: &Expr) -> bool {
     ExprKind::Index(a, b, fallback) => {
       has_call(a) || has_call(b) || fallback.as_deref().is_some_and(has_call)
     }
+    ExprKind::Part(a, start, end) => {
+      has_call(a) || start.as_deref().is_some_and(has_call) || end.as_deref().is_some_and(has_call)
+    }
     ExprKind::StructLit { fields, .. } => fields.iter().any(|(_, v)| has_call(v)),
     ExprKind::ArrayLit(elems) => elems.iter().any(has_call),
     ExprKind::MapLit(entries) => entries.iter().any(|(k, v)| has_call(k) || has_call(v)),
@@ -143,6 +146,12 @@ pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
     ExprKind::Binary(_, _, a, b) => {
       expr_names(a, out);
       expr_names(b, out);
+    }
+    ExprKind::Part(a, start, end) => {
+      expr_names(a, out);
+      for e in [start, end].into_iter().flatten() {
+        expr_names(e, out);
+      }
     }
     ExprKind::Index(a, b, fallback) => {
       expr_names(a, out);
@@ -379,6 +388,9 @@ pub(super) struct FnState {
   pub(super) infer_ret: bool,
   /// In a closure that can be stored: it holds copies of its captures.
   pub(super) boxed: bool,
+  /// Each view, `v[a..b]` read only until its statement is done, and the
+  /// place it views.
+  pub(super) view_roots: HashMap<LocalId, Path>,
   /// Whether the function returns `never`. A closure inside it may return.
   pub(super) never: bool,
   /// In the closure that is a loop's body: what the loop needs.
@@ -404,6 +416,7 @@ impl FnState {
       captures: Vec::new(),
       infer_ret: false,
       boxed: false,
+      view_roots: HashMap::new(),
       never: false,
       loop_body: None,
       from_literal: HashMap::new(),
@@ -444,6 +457,14 @@ pub(super) struct FnCx<'a> {
   /// then a fixed array, whatever its context. Every expression takes the
   /// flag as it starts.
   pub(super) fixed: bool,
+  /// The next expression is read only until the statement it is part of
+  /// is done, as an argument to a non-`mut` parameter is, so a `v[a..b]`
+  /// can be a view that borrows the elements rather than a copy. Every
+  /// expression takes the flag as it starts.
+  pub(super) view: bool,
+  /// The operands of the comparison `pair` is about to lower are only read
+  /// by it, and neither makes a call, so either can be a view.
+  pub(super) view_operands: bool,
   /// The place being lowered is the target of `=`, which can set a field
   /// of a `@union` struct without `unsafe`.
   pub(super) assigning: bool,
@@ -502,6 +523,8 @@ impl<'a> FnCx<'a> {
       into_shared: false,
       lending: false,
       fixed: false,
+      view: false,
+      view_operands: false,
       assigning: false,
       unsafe_depth: 0,
       value_tails: Vec::new(),

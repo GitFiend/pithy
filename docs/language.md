@@ -323,12 +323,39 @@ let last = w.pop()          // Option[i64]
 - A `[...]` or `[x; n]` literal is a `Vec` unless the context requires a fixed array, such as an annotation, a field or a parameter of that type. An empty `[]` always needs a required type.
 - In a `[x; n]` that is a `Vec`, `n` can be any integer worked out when the program runs, as in `[-1; cells.len]`. A negative one traps, as `n as usize` would. A fixed array's length is a [constant](#constants).
 - A `Vec`'s functions are in the standard library's package `vec`, which `pithy doc vec` prints. A call finds them through the type, with no import: `v.push(x)`, or `push(mut v, x)`. With `import "vec"`, a file can also write `vec.push(mut v, x)`; see [Packages](#packages).
-- `v.push(x)` appends, `v.append(w)` appends the elements of another `Vec`, `v.overwrite(at, w)` copies them over the elements from index `at` on, and `v.pop()` removes the last element and returns it as an `Option`. `append`, `overwrite` and `slice` copy a `Vec` of plain data, such as the bytes of an image, as one block of memory; `v.overwrite(at, w.slice(start, end))` copies part of one `Vec` into another.
-- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.slice(start, end)`, a new `Vec` of the elements from `start` up to `end`, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one. `v.filter(keep)` gives a new `Vec` of the elements for which `keep` returns `true`, and `v.retain(keep)` removes the others from `v` in place; both keep the order. `v.truncate(n)` keeps the first `n` elements, changing nothing when there are no more, and `v.clear()` drops them all; both keep the room for later `push`es. `v.reserve(n)` makes room for `n` more elements in one allocation, so that as many `push`es allocate nothing, without changing `v`; `s.reserve(n)` does the same for the bytes of a `String`.
+- `v.push(x)` appends, `v.append(w)` appends the elements of another `Vec`, `v.overwrite(at, w)` copies them over the elements from index `at` on, and `v.pop()` removes the last element and returns it as an `Option`. `append` and `overwrite` copy a `Vec` of plain data, such as the bytes of an image, as one block of memory; `v.overwrite(at, w[start..end])` copies part of one `Vec` into another, and `v.append(w[start..])` adds part of one to the end.
+- `vec` also has `v.insert(i, x)`, `v.remove(i)`, which returns the element, `v.swap(i, j)`, which exchanges two elements, `v.reverse()`, and `v.sort()`, which needs [`compare`](#ordering) for the elements, and `v.sort_by(order)`, which takes a function such as `fn(a, b) { return b.compare(a) }`. Both keep equal elements in order. For an element type with `eq`, `v.find(x)` gives the first index as an `Option`, and `v.contains(x)` says whether there is one. `v.filter(keep)` gives a new `Vec` of the elements for which `keep` returns `true`, and `v.retain(keep)` removes the others from `v` in place; both keep the order. `v.truncate(n)` keeps the first `n` elements, changing nothing when there are no more, and `v.clear()` drops them all; both keep the room for later `push`es. `v.reserve(n)` makes room for `n` more elements in one allocation, so that as many `push`es allocate nothing, without changing `v`; `s.reserve(n)` does the same for the bytes of a `String`.
 - `v[i]` reads or assigns an element and traps if `i` is out of bounds. `v.len` is the length.
+- `v[a..b]` is the part of `v` from index `a` up to `b`, `v[a..]` the part from `a` to the end, and `v[..b]` the part before `b`. Either end traps if it is out of bounds or `a` is past `b`. It works on a `Vec`, a `String` and a fixed array, and gives a `Vec` or a `String`. See [Parts](#parts).
 - A `Vec` is a value. Copying one copies a pointer and adds to a reference count. The elements are copied only when one of the copies is changed while they still share a buffer.
 - The last use of a variable moves its value instead of copying it. After `var d = c`, if `c` is not used again, `d` owns the buffer alone and changes it in place.
 - Memory is freed when the last owner goes away: at the end of a variable's block, or when it is assigned a new value.
+
+## Parts
+
+```
+fn total(v: Vec[i64]): i64 { ... }
+
+let v = [1, 2, 3, 4, 5]
+print(total(v[1..3]))          // 5: the elements at 1 and 2, not copied
+for x in v[3..] { print(x) }   // 4, 5
+print(v[..2].len)              // 2
+let w = v[1..]                 // stored: a new Vec [2, 3, 4, 5]
+let line = "  key = value"
+print(line[2..5])              // key
+print(total([7, 8]))           // a [...] for a `Vec` parameter: no `Vec` made
+```
+
+- `v[a..b]` takes the elements of a `Vec`, a `String` or a fixed array from index `a` up to `b`, leaving out `b`. `v[a..]` goes to the end and `v[..b]` starts at 0. The ends can be any integer type. A part of a `String` is a `String`; of a `Vec` or a fixed array, a `Vec`.
+- Making a part checks its ends: it traps when `a` is past `b` or `b` is past the end, and on a `String`, when either end falls inside a character, so a part of a `String` is always valid text.
+- **A part read where it is written costs nothing.** As an argument for a parameter that is not `mut`, including the receiver of a method call (`line[1..].trim()`, `pixels.append(all[start..end])`), as the collection of a `for`, with `.len` and `[i]`, and compared with `==`, `!=`, `<` and the rest when neither side makes a call, the part is a view of the elements in their buffer. Every function that takes a `Vec` or `String` takes a part.
+- **Storing a part copies it,** into a `let` or `var`, a field, an element, a `push`, a captured variable or a `return`, as storing a parameter would. A part never keeps the rest of its buffer alive.
+- A part is read-only: it cannot be a `mut` argument or the collection of a `for mut`. Change the elements by index, `for i in a..b { v[i] = ... }`.
+- A part of a variable that the same call borrows with `mut`, or that a later argument of the call could change, is copied first, so the callee sees the elements as they were, as for a whole `Vec`. A part of a `Shared` box or a global holds a count on the buffer for the call, so changes made to the box through another handle while it runs leave the part as it was.
+- A loop over `v[a..b]` borrows `v` as a loop over `v` does: the body cannot change `v`.
+- A fixed array, or a `[...]` with elements, passed to a parameter of type `Vec` is passed as a part of all of it, so no `Vec` is made.
+- In `unsafe`, `p[a..b]` on a `ptr[T]` is a part of the memory C owns, `b - a` elements from `p[a]`, which the `unsafe` block promises are there; `p[..b]` starts at `p`. It needs an end, as a `ptr` does not know its length. `pixels.append(unsafe { row[0..width] })` copies a row of an image from C with no `Vec` in between: an `unsafe` block that is only a part is a part where it is written.
+- Lent to C, as an argument for a `ptr[T]` parameter, a part is a pointer to its first element.
 
 ## String
 
@@ -368,7 +395,6 @@ print("width is " + width.str())    // width is 40
   | `s.trim_start()`, `s.trim_end()` | The same at one end only. |
   | `s.find(sub)` | Where `sub` first starts, as an `Option[i64]`. |
   | `s.contains(sub)`, `s.starts_with(p)`, `s.ends_with(p)` | A `bool`. |
-  | `s.slice(start, end)` | The bytes from `start` up to `end`, as a new `String`. |
   | `s.replace(old, new)` | `s` with each `old` replaced. |
   | `s.repeat(n)` | `s` written `n` times in a row. |
   | `s.chars()` | The number of characters, as code points, where `s.len` counts bytes: `"héllo"` has 5 and 6. |
@@ -1010,6 +1036,7 @@ let rest = unsafe { c.copy_to_vec(c.offset(t, 1), 4) }
 | `c.is_null(p)` | Whether it is null | No |
 | `p as usize`, `p as u64` | Its address | No |
 | `p.value`, `p[i]` | What it points at, as a place to read or write. `p[i]` is not bounds-checked, and `i` may be negative | Yes |
+| `p[a..b]`, `p[..b]` | The `b - a` elements from `p[a]`, as a [part](#parts) | Yes |
 | `c.offset(p, n)` | The pointer `n` elements on | Yes |
 | `p as ptr[U]`, `n as ptr[T]` | Another pointer, or one made from an address | Yes |
 | `c.copy_to_vec(p, n)` | A `Vec` holding copies of `n` elements | Yes |
@@ -1171,8 +1198,9 @@ Inference flows from the context into an expression and never from later code:
 ## Not implemented yet
 
 - A `const` that is a `Vec` or a `Map`, a `const` inside a function, and a global whose first value is computed.
-- For strings: slices that share the buffer, and interpolation such as `"{x}"`.
-- A trap inside a function of the standard library, such as `s.slice(a, b)`, names the library's line rather than the caller's.
+- For strings: interpolation such as `"{x}"`.
+- A part that can be kept without a copy: `let w = v[a..b]` and returning a part copy the elements.
+- A trap inside a function of the standard library, such as `s.trim()[..n]`, names the library's line rather than the caller's.
 - Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
 - Callbacks from C, and calling Pithy from C.
 - Type parameters on a trait.

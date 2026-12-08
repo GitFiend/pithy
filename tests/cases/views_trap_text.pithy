@@ -1,0 +1,5 @@
+// A part of a `String` cannot split a character.
+fn main() {
+  let s = "héllo"
+  print(s[0..2])                       // trap: range splits a character at
+}

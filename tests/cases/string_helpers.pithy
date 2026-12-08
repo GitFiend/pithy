@@ -22,7 +22,7 @@ fn main() {
   print(s.contains("world") && !s.contains("xyz"))                   // expect: true
   print("hello".starts_with("he") && !"hello".starts_with("hello!")) // expect: true
   print("hello".ends_with("llo") && !"lo".ends_with("hello"))        // expect: true
-  print("héllo".slice(0, 3))                                         // expect: hé
+  print("héllo"[..3])                                         // expect: hé
   print("a.b.c".replace(".", "::"))                                  // expect: a::b::c
   print("<" + "aaa".replace("a", "") + ">")                          // expect: <>
   let parts: Vec[String] = ["x", "y", "z"]
