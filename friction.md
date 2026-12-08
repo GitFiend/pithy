@@ -39,9 +39,10 @@ The first section is the copies and allocations a program could not avoid, becau
 
 ## Other friction
 
-- [ ] **Method syntax does not reach a package's own functions on a `Vec` of its own type.** `out.quad(corners)` on a `Vec[UiVertex]` looks only in package `vec`, so a helper written in the same file has to be called as `quad(mut out, corners)`.
+- [x] **Method syntax does not reach a package's own functions on a `Vec` of its own type.** `out.quad(corners)` on a `Vec[UiVertex]` looks only in package `vec`, so a helper written in the same file has to be called as `quad(mut out, corners)`.
   - Hit 8 times in two sessions: twice in `tools/wgpugen` and 6 times in `render/overlay.pithy`. Every time it was written as a method first.
   - **design.md:** Methods and bounds. "A type's methods are in the type's package" was decided Dec 2, 2026, so that `x.f()` means one thing from every package. A change would have to keep that, for example by also searching the package of `T` for `Vec[T]`.
+  - **Decided Dec 8, 2026:** `f(x)` and `x.f()` are the same call, looking among the file's names and in the package of the type of `x`; when both have an `f` for `x`, the call is an error. design.md: Methods and bounds.
 - [ ] **A function cannot make a value that lends.** Only the literals written in the call lend, so a helper cannot turn a `String` into the `{data, length}` view C wants.
   - Seen in `render/renderer.pithy`: `wgpu.StringView { data: vs, length: vs.len as usize }` is written out 9 times, for entry points and labels.
   - **design.md:** "Lending pointers to C". A `from`-like conversion applied where a literal lends, or a way for a function's result to borrow its argument for the call, would cover it.

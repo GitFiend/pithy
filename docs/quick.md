@@ -6,7 +6,7 @@ Pithy is a small language that compiles to C. Every type is a value, parameters 
 
 ## Where Pithy differs from what you may expect
 
-- **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`, and finds `f` only in the package that declares `x`'s type. A function of your own for another package's type, `Vec` and `String` included, is called by its name: `total(v)`, not `v.total()`.
+- **No methods inside types.** Functions are declared at the top level. `x.f(a)` means `f(x, a)`: both find `f` among the names the file can see and in the package that declares `x`'s type, so `v.push(x)`, `push(mut v, x)` and your own `v.total()` all work without an import. If both places have an `f` that takes `x`, the call is an error: rename yours, or write `geom.f(x)`. A `ptr[T]` belongs to `T`'s package, so a C object behind a `ptr[Device]` takes method calls, `device.release()`.
 - **Type parameters use square brackets:** `Vec[T]`, `fn first[T](v: Vec[T]): Option[T]`. Type arguments are never written on a call or a struct literal: write `make(1)` and `Box { item: 1 }`. When the arguments do not settle them, give the type on the variable: `let b: Box[i64] = empty()`.
 - **A variant always has its enum's name,** as `Option.Some(x)`, `Option.None` or `Result.Err(e)`, in patterns too.
 - **A package is a directory, with no package clause.** Another package's names have its name in front: `geom.Point`, `geom.area(p)`, and `geom.Shape.Circle(r)` in patterns too. The exception is a name listed in the import, as in `import "game/geom" { Point }`.
@@ -437,4 +437,4 @@ shop/inventory/inventory_test.pithy
 - `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it, and `--filter word` only those whose names contain `word`. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
 - `pithy check shop` reports the compile errors of every package in `shop` and below it, with their test files, and builds nothing. A library package needs no `main` for it.
 - `pithy fmt shop` formats every `.pithy` file below `shop`, so give sample inputs for a program you write another extension.
-- The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` methods need no import.
+- The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` functions need no import.

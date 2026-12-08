@@ -1,0 +1,19 @@
+// A pointer belongs to the package of what it points to, so a C object's
+// functions are its methods from any package, with no import.
+import "app/objects"
+import "c" { is_null }
+
+fn main() {
+  let counter = objects.new_counter(1)
+  counter.bump(4)
+  print(counter.get())     // expect: 5
+  print(get(counter))      // expect: 5
+  print(counter.doubled()) // expect: 10
+  let gauge = objects.new_gauge(7)
+  print(gauge.get())       // expect: 7
+  // `is_null` takes any pointer.
+  print(gauge.is_null())   // expect: false
+  print(is_null(counter))  // expect: false
+  counter.release()
+  release(gauge)
+}

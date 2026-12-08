@@ -17,16 +17,16 @@ pub(super) fn trait_named(g: &Globals, name: &Ident, diags: &mut Vec<Diag>) -> O
 /// Where a function is looked for by name.
 #[derive(Clone, Copy)]
 pub(super) enum Reach {
-  /// For a bound, `==`, a `Map` key or a method call `x.f()`: in the
-  /// package of the type, so that every package finds the same one.
+  /// For a bound, an operator, `==` or a `Map` key: in the package of
+  /// the type, so that every package finds the same one.
   Type,
-  /// For a call `f(x)` written in a package: there.
-  Plain(usize),
+  /// For a call `f(x)` or `x.f()` written in package `here`, where `f` is
+  /// imported by name from package `named` if it is: in the names the file
+  /// can see and in the package of the type of `x`. When both have an `f`
+  /// that takes `x`, the call is an error.
+  Call { here: usize, named: Option<usize> },
   /// For a call `pkg.f(x)`: in that package only.
   In(usize),
-  /// For a call `f(x)` with `f` imported by name from a package: there,
-  /// or a bound's requirement.
-  Named(usize),
 }
 
 /// The meaning of `name` in a call whose first argument has type `first`.
@@ -50,20 +50,24 @@ pub(super) fn find_fn<'g>(
     return Some(Found::Required(req));
   }
   let of_type = g.tt.pkg_of(first);
-  let pkgs = match reach {
-    Reach::Type => vec![of_type],
-    Reach::Plain(here) => vec![here],
-    Reach::In(pkg) | Reach::Named(pkg) => vec![pkg],
+  let in_pkg = |pkg: usize| {
+    (pkg != PRELUDE_PKG)
+      .then(|| g.overloads.find(&key(pkg, name), first))
+      .flatten()
   };
-  for pkg in pkgs {
-    if pkg != PRELUDE_PKG
-      && let Some(fid) = g.overloads.find(&key(pkg, name), first)
-    {
-      return Some(Found::Func(fid));
+  match reach {
+    Reach::In(pkg) => return in_pkg(pkg).map(Found::Func),
+    Reach::Type => {
+      if let Some(fid) = in_pkg(of_type) {
+        return Some(Found::Func(fid));
+      }
     }
-  }
-  if matches!(reach, Reach::In(_) | Reach::Named(_)) {
-    return None;
+    Reach::Call { here, named } => {
+      let scope = named.unwrap_or(here);
+      if let Some(fid) = in_pkg(scope).or_else(|| in_pkg(of_type)) {
+        return Some(Found::Func(fid));
+      }
+    }
   }
   if let Some(fid) = g.overloads.find(name, first) {
     return Some(Found::Func(fid));
@@ -83,6 +87,29 @@ pub(super) fn find_fn<'g>(
     _ => false,
   };
   derived.then_some(Found::Derived)
+}
+
+/// For a call `f(x)` or `x.f()` that reaches `found`, a function the file
+/// can see: another `f` that takes `x`, in the package of the type of
+/// `x`, which makes the call an error. One the file cannot see is no
+/// rival.
+pub(super) fn rival(
+  g: &Globals,
+  name: &str,
+  first: &Ty,
+  reach: Reach,
+  found: ir::FuncId,
+) -> Option<ir::FuncId> {
+  let Reach::Call { here, named } = reach else {
+    return None;
+  };
+  let of_type = g.tt.pkg_of(first);
+  if matches!(first, Ty::Param(..)) || of_type == named.unwrap_or(here) || of_type == PRELUDE_PKG {
+    return None;
+  }
+  g.overloads
+    .find(&key(of_type, name), first)
+    .filter(|&fid| fid != found && (of_type == here || g.pub_fns.contains(&fid)))
 }
 
 /// The requirement whose signature a derived `eq`, `hash` or `compare` has.
@@ -198,17 +225,8 @@ pub(super) fn missing_requirement(
       None => {
         let of_type = g.tt.pkg_of(ty);
         let head = ty.head();
-        let elsewhere = g
-          .fn_name_pkgs
-          .get(&req.name)
-          .into_iter()
-          .flatten()
-          .any(|&p| {
-            g.overloads
-              .named(&key(p, &req.name))
-              .iter()
-              .any(|(h, _)| h.is_some() && *h == head)
-          });
+        let for_type = |h: Option<Head>, _| h.is_some() && h == head;
+        let elsewhere = g.pkgs_with_fn(&req.name, for_type).next().is_some();
         if elsewhere && of_type == PRELUDE_PKG {
           return Some(format!(
             "a bound is met only by functions in the package of the type, and a built-in type's package is the prelude, so its `{}` here does not count",

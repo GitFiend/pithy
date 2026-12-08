@@ -5,7 +5,7 @@ fn make(n: i64): Vec[i64] {
   return [n, n + 1]
 }
 
-fn swap[T](mut a: T, mut b: T) {
+fn exchange[T](mut a: T, mut b: T) {
   let t = a
   a = b
   b = t
@@ -67,10 +67,10 @@ fn main() {
 
   var a = make(1)
   var b = make(10)
-  swap(mut a, mut b)
+  exchange(mut a, mut b)
   print(a[0])                             // expect: 10
   var grid: Vec[Vec[i64]] = [make(5), make(7)]
-  swap(mut grid[0], mut b)
+  exchange(mut grid[0], mut b)
   print(grid[0][0])                       // expect: 1
   print(b[0])                             // expect: 5
 

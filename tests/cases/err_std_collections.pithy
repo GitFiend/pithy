@@ -1,13 +1,13 @@
-// A function here for `Vec` is not a method of it, so a method call does
-// not reach it, and it may share a name with one of `vec`'s.
+// A function here for `Vec` is a method of it here, and cannot be called
+// where `vec` has one of the name for the same first argument.
 fn find(v: Vec[i64], x: i64): bool { return false }
 fn second(v: Vec[i64]): i64 { return v[1] }
 fn eq(a: Vec[i64], b: Vec[i64]): bool { return true }    // error: `eq` for `Vec[i64]` is found in the package of its type, which is not this one; a built-in type has only the language's own
 
 fn main() {
   var v = [1]
-  push(mut v, 2)                      // error: unknown function `push`; package `vec` has one, which `x.push(...)` reaches through the type of `x`
-  print(v.second())                   // error: there is no function `second` for a first argument of type `Vec[i64]`; a method is found only in the package of its type, so this package's `second` is called as `second(x, ...)`
-  print(find(v, 1) || v.find(1) == Option.None)
+  push(mut v, 2)
+  print(v.second() + second(v))
+  print(find(v, 1))                   // error: `find` could be this package's `find` or package `vec`'s, as both take a `Vec[i64]` first; rename this package's, or call the other as `vec.find(...)` after `import "vec"`
   vec.pop(mut v)                      // error: unknown variable `vec`; to use the standard library's package, write `import "vec"`
 }

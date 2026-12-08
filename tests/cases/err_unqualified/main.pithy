@@ -8,7 +8,7 @@ fn other(g: Gadget) {} // error: unknown type `Gadget`
 fn main() {
   let i = make()  // error: unknown function `make`; package `inventory` has one: write `inv.make(...)`
   let j = inv.make()
-  print(weigh(j))  // error: unknown function `weigh`; package `inventory` has one: write `inv.weigh(...)`, or `x.weigh(...)` when `x` is of one of its types
+  print(weigh(j))  // `weigh(j)` finds `inv.weigh` through the type of `j`
   match j.level() {
     Stock.Low => print("low") // error: unknown type `Stock`; write `inv.Stock`
     Nope.Out => print("out")  // error: unknown type `Nope`; the value is an `inventory.Stock`

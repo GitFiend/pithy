@@ -1,6 +1,6 @@
-// A method whose function is in a package other than its type's.
+// A method whose function is in a package the file does not see.
 
 fn main() {
   let path = "/tmp"
-  print(path.exists()) // error: a method is found only in the package of its type, but package `os` has one: write `import "os"` and `os.exists(...)` with the value first
+  print(path.exists()) // error: there is no function `exists` for a first argument of type `String`; package `os` has one: import it by name, as `import "os" { exists }`, or `import "os"` and write `os.exists(...)` with the value first
 }

@@ -1,17 +1,41 @@
-// `x.f()` finds `f` in the package of the type of `x` and nowhere else, so
-// it means the same in every package. `f(x)` finds this package's `f`.
+// `f(x)` and `x.f()` are the same call. Both find `f` among the names the
+// file can see and in the package of the type of `x`.
 import "methods/shapes"
-
-fn area(s: shapes.Square): i64 { return -1 }
+import "methods/measure" { perimeter }
 
 struct Tile { side: i64 }
 
 fn area(t: Tile): i64 { return t.side * 10 }
 
+// A function here for another package's type is a method of it here.
+fn double(s: shapes.Square): i64 { return s.side * 2 }
+
+// `shapes` has a `secret` too, but not a `pub` one, so it is no rival.
+fn secret(s: shapes.Square): i64 { return 7 }
+
+// So is one for a `Vec` of a type of this package.
+fn total(tiles: Vec[Tile]): i64 {
+  var sum = 0
+  for t in tiles {
+    sum += t.area()
+  }
+  return sum
+}
+
 fn main() {
   let s = shapes.Square { side: 3 }
   print(s.area())                // expect: 9
-  print(area(s))                 // expect: -1
+  print(area(s))                 // expect: 9
   print(shapes.area(s))          // expect: 9
   print(Tile { side: 2 }.area()) // expect: 20
+  print(area(Tile { side: 2 }))  // expect: 20
+  print(s.double())              // expect: 6
+  print(double(s))               // expect: 6
+  print(s.perimeter())           // expect: 12
+  print(perimeter(s))            // expect: 12
+  print(s.secret())              // expect: 7
+  var tiles = [Tile { side: 1 }]
+  push(mut tiles, Tile { side: 2 })
+  print(tiles.total())           // expect: 30
+  print(total(tiles))            // expect: 30
 }

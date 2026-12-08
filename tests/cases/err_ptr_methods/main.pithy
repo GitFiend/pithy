@@ -1,0 +1,17 @@
+// A pointer goes with what it points to: its `eq` is in that package, and
+// a function here for it can clash with one there.
+import "app/objects"
+
+fn eq(a: ptr[objects.Counter], b: ptr[objects.Counter]): bool { return true } // error: `eq` for `ptr[objects.Counter]` is found in the package of its type, which is not this one; it goes in package `objects`
+fn eq(a: ptr[u8], b: ptr[u8]): bool { return true }                           // error: a built-in type has only the language's own
+
+fn get(c: ptr[objects.Counter]): i64 { return 0 }
+
+fn main() {
+  let counter = c_counter()
+  print(counter.get()) // error: `get` could be this package's `get` or package `objects`'s, as both take a `ptr[objects.Counter]` first
+}
+
+fn c_counter(): ptr[objects.Counter] {
+  return unsafe { 8 as ptr[objects.Counter] }
+}

@@ -559,8 +559,8 @@ impl Globals<'_> {
   /// The functions a call written `name(...)` at a span may reach, with
   /// where they are looked for and their name there: `pkg.f` in the
   /// package, and `f` in the span's package and the prelude, or else in
-  /// the package the file imports it from by name. A call `x.f(...)` is
-  /// not this, as the type of `x` decides it.
+  /// the package the file imports it from by name. A call `f(x)` or
+  /// `x.f()` looks in the package of the type of `x` as well.
   fn fns_at<'s>(
     &'s self,
     span: Span,
@@ -570,20 +570,53 @@ impl Globals<'_> {
     let (reach, short) = match name.split_once('.') {
       Some((alias, rest)) => match self.scope(span).imports.get(alias) {
         Some(&pkg) => (Reach::In(pkg), rest),
-        None => return (Reach::Plain(here), name, Vec::new()),
+        None => return (Reach::Call { here, named: None }, name, Vec::new()),
       },
       None => match self.named(span, name) {
         Some(named) if self.fns_named(span, name).is_empty() => {
-          (Reach::Named(named.pkg), named.name.name.as_str())
+          let named_pkg = Some(named.pkg);
+          (Reach::Call { here, named: named_pkg }, named.name.name.as_str())
         }
-        _ => (Reach::Plain(here), name),
+        _ => (Reach::Call { here, named: None }, name),
       },
     };
     let fns = match reach {
-      Reach::In(pkg) | Reach::Named(pkg) => self.overloads.named(&key(pkg, short)).to_vec(),
+      Reach::In(pkg)
+      | Reach::Call {
+        named: Some(pkg), ..
+      } => self.overloads.named(&key(pkg, short)).to_vec(),
       _ => self.fns_named(span, name),
     };
     (reach, short, fns)
+  }
+
+  /// Whether a call of `name` with `reach` may find a function in the
+  /// package of its first argument's type: whether a package besides the
+  /// one the file sees it in and the prelude has a `pub` one that takes
+  /// an argument.
+  fn elsewhere(&self, reach: Reach, name: &str) -> bool {
+    let Reach::Call { here, named } = reach else {
+      return false;
+    };
+    let scope = named.unwrap_or(here);
+    let takes_one = |_, id| self.pub_fns.contains(&id) && !self.sigs[id].params.is_empty();
+    self.pkgs_with_fn(name, takes_one).any(|p| p != scope)
+  }
+
+  /// The packages, the prelude aside, with a function of this name for
+  /// which `keep` holds, given its first parameter's head and its id, in
+  /// the order of the packages.
+  fn pkgs_with_fn(
+    &self,
+    name: &str,
+    keep: impl Fn(Option<Head>, ir::FuncId) -> bool,
+  ) -> impl Iterator<Item = usize> {
+    let mut pkgs = self.fn_name_pkgs.get(name).cloned().unwrap_or_default();
+    pkgs.sort();
+    pkgs.retain(|&p| {
+      (self.overloads.named(&key(p, name)).iter()).any(|&(head, id)| keep(head, id))
+    });
+    pkgs.into_iter()
   }
 
   /// The ids of the functions `fns_at` finds.
@@ -1212,9 +1245,10 @@ fn check_with<'a>(
     } else if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
       Some(String::new())
     } else if let Some(h) = head
-      && others.iter().any(|(other, _)| *other == head)
+      && let Some(other) = others.iter().find_map(|(o, _)| o.filter(|o| o.overlaps(h)))
     {
-      Some(format!(" for `{}`", head_name(&g.tt, h)))
+      let shown = if other == h { h } else { Head::Ptr(Pointee::Any) };
+      Some(format!(" for `{}`", head_name(&g.tt, shown)))
     } else if !others.is_empty()
       && first != Some(&Ty::Error)
       && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
@@ -1252,7 +1286,9 @@ fn check_with<'a>(
       && g.tt.pkg_of(&first.ty) != pkg
     {
       let of_type = g.tt.pkg_of(&first.ty);
-      let place = if !first.ty.is_declared() {
+      // A pointer goes with what it reaches.
+      let builtin = !first.ty.is_declared() && !matches!(first.ty, Ty::Ptr(_));
+      let place = if builtin || of_type == PRELUDE_PKG {
         "a built-in type has only the language's own".to_string()
       } else {
         format!("it goes in package `{}`", g.pkgs.names[of_type])

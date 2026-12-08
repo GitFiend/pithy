@@ -2,4 +2,8 @@ pub struct Square { pub side: i64 }
 
 pub fn area(s: Square): i64 { return s.side * s.side }
 
+pub fn show(s: Square): i64 { return 1 }
+
+pub fn scale(s: Square): i64 { return 2 }
+
 fn private_name(s: Square): i64 { return 0 }

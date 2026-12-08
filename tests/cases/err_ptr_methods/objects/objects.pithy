@@ -1,0 +1,10 @@
+pub extern type Counter
+pub extern type Gauge
+
+@name("counter_get") pub extern fn get(c: ptr[Counter]): i64
+@name("gauge_get") pub extern fn get(g: ptr[Gauge]): i64
+
+// `ptr[T]` takes any pointer, so it cannot share a name with one for a
+// pointer to a type.
+fn show[T](p: ptr[T]): i64 { return 0 }
+fn show(c: ptr[Counter]): i64 { return 1 } // error: function `show` is already defined for `ptr[T]`

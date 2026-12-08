@@ -1,0 +1,3 @@
+import "methods/shapes"
+
+pub fn perimeter(s: shapes.Square): i64 { return 4 * s.side }

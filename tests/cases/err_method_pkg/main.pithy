@@ -1,15 +1,20 @@
-// A method is found only in the package of its type. A function here for
-// another package's type is called by its name, and may share a name with
-// one of that package's.
+// A call that could mean a function the file can see or one in the
+// package of the type of its first argument is an error, however it is
+// written.
 import "methods/shapes"
+import "methods/other" { scale }
 
 fn area(s: shapes.Square): i64 { return 0 }
 
-fn double(s: shapes.Square): i64 { return s.side * 2 }
+fn show[T](x: T): i64 { return 0 }
 
 fn main() {
   let s = shapes.Square { side: 2 }
-  print(s.area() + area(s) + double(s))
-  print(s.double())       // error: there is no function `double` for a first argument of type `shapes.Square`; a method is found only in the package of its type, so this package's `double` is called as `double(x, ...)`
+  print(s.area())         // error: `area` could be this package's `area` or package `shapes`'s, as both take a `shapes.Square` first; rename this package's, or call the other as `shapes.area(...)`
+  print(area(s))          // error: `area` could be this package's `area` or package `shapes`'s
+  print(shapes.area(s))
+  print(show(s))          // error: `show` could be this package's `show` or package `shapes`'s
+  print(show(1))
+  print(s.scale())        // error: `scale` could be the `scale` imported from package `other` or package `shapes`'s, as both take a `shapes.Square` first; rename the import with `as`, or call the other as `shapes.scale(...)`
   print(s.private_name()) // error: `private_name` is not `pub` in package `shapes`
 }

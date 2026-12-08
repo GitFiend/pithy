@@ -1,0 +1,19 @@
+// A C library's objects, each a pointer to an `extern type`. A pointer is
+// told apart by what it points to, so both have a `get` and a `release`.
+
+pub extern type Counter
+pub extern type Gauge
+
+@name("counter_new") pub extern fn new_counter(start: i64): ptr[Counter]
+@name("counter_bump") pub extern fn bump(c: ptr[Counter], n: i64)
+@name("counter_get") pub extern fn get(c: ptr[Counter]): i64
+@name("counter_release") pub extern fn release(c: ptr[Counter])
+
+@name("gauge_new") pub extern fn new_gauge(level: i64): ptr[Gauge]
+@name("gauge_get") pub extern fn get(g: ptr[Gauge]): i64
+@name("gauge_release") pub extern fn release(g: ptr[Gauge])
+
+// A Pithy function for a pointer is one of its methods too.
+pub fn doubled(c: ptr[Counter]): i64 {
+  return c.get() * 2
+}

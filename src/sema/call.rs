@@ -14,45 +14,69 @@ struct EarlyArg {
 }
 
 impl<'a> FnCx<'a> {
-  /// For a method with no function in its type's package: a function of
-  /// that name in this package, which a plain call reaches, or another
-  /// package's public one whose first parameter has the type, which can be
-  /// called by the package's name.
+  /// For a call that finds no function for the type of its first
+  /// argument: another package's public one that takes it, which the file
+  /// can import by name or call by the package's name.
   fn elsewhere_hint(&self, span: Span, name: &str, ty: &Ty) -> Option<String> {
     let g = self.g;
-    let takes = |id: &usize| g.sigs[*id].params.first().is_some_and(|q| q.ty == *ty);
-    let here = g.pkg_at(span);
-    if g.overloads.find(&key(here, name), ty).is_some() {
-      return Some(format!(
-        "a method is found only in the package of its type, so this package's `{name}` is called as `{name}(x, ...)`"
-      ));
-    }
-    let mut pkgs = g.fn_name_pkgs.get(name)?.to_vec();
-    pkgs.sort();
-    let p = pkgs.into_iter().find(|&p| {
-      g.overloads
-        .named(&key(p, name))
-        .iter()
-        .any(|(_, id)| g.pub_fns.contains(id) && takes(id))
-    })?;
+    let takes = |_, id| {
+      g.pub_fns.contains(&id) && g.sigs[id].params.first().is_some_and(|q| q.ty == *ty)
+    };
+    let p = g.pkgs_with_fn(name, takes).next()?;
     let pkg = &g.pkgs.names[p];
-    let write = match g.alias_of(span, p) {
-      Some(alias) => format!("`{alias}.{name}(...)`"),
-      None => format!("`import \"{}\"` and `{pkg}.{name}(...)`", g.pkgs.paths[p]),
+    let path = &g.pkgs.paths[p];
+    let qualified = match g.alias_of(span, p) {
+      Some(alias) => format!("write `{alias}.{name}(...)` with the value first"),
+      None => format!("`import \"{path}\"` and write `{pkg}.{name}(...)` with the value first"),
     };
     Some(format!(
-      "a method is found only in the package of its type, but package `{pkg}` has one: write {write} with the value first"
+      "package `{pkg}` has one: import it by name, as `import \"{path}\" {{ {name} }}`, or {qualified}"
     ))
+  }
+
+  /// The error for a call that could mean `found`, which the file sees,
+  /// or `other`, in the package of the type of its first argument.
+  fn clash(&mut self, span: Span, name: &str, ty: &Ty, found: ir::FuncId, other: ir::FuncId) {
+    let g = self.g;
+    let here = g.pkg_at(span);
+    let mine = g.fn_pkgs.get(&found).copied().unwrap_or(here);
+    let theirs = g.fn_pkgs.get(&other).copied().unwrap_or(here);
+    let (seen, rename) = if mine == here {
+      (
+        format!("this package's `{name}`"),
+        "rename this package's".to_string(),
+      )
+    } else {
+      (
+        format!("the `{name}` imported from package `{}`", g.pkgs.names[mine]),
+        "rename the import with `as`".to_string(),
+      )
+    };
+    let pkg = &g.pkgs.names[theirs];
+    let call = match g.alias_of(span, theirs) {
+      Some(alias) => format!("`{alias}.{name}(...)`"),
+      None => format!(
+        "`{pkg}.{name}(...)` after `import \"{}\"`",
+        g.pkgs.paths[theirs]
+      ),
+    };
+    let msg = format!(
+      "`{name}` could be {seen} or package `{pkg}`'s, as both take {} `{}` first; {rename}, or call the other as {call}",
+      super::pattern::article(&self.name(ty)),
+      self.name(ty),
+    );
+    self.err(span, msg);
   }
 
   /// For a call whose first argument has a type that no function of the
   /// name takes first, which is often a call with its arguments out of
   /// order: which parameter takes that type, or else what goes first.
-  fn order_hint(&self, span: Span, name: &str, ty: &Ty, reach: Reach) -> Option<String> {
+  fn order_hint(&self, name: &str, ty: &Ty, reach: Reach) -> Option<String> {
     let g = self.g;
     let mut pkgs = match reach {
-      Reach::Type => vec![g.tt.pkg_of(ty), g.pkg_at(span)],
-      Reach::Plain(p) | Reach::In(p) | Reach::Named(p) => vec![p],
+      Reach::Type => vec![g.tt.pkg_of(ty)],
+      Reach::Call { here, named } => vec![g.tt.pkg_of(ty), named.unwrap_or(here)],
+      Reach::In(p) => vec![p],
     };
     pkgs.dedup();
     let fns: Vec<usize> = pkgs
@@ -250,15 +274,12 @@ impl<'a> FnCx<'a> {
       return bad();
     }
 
-    // `pkg.f` is in that package, and `f` in this one or the prelude.
-    // `x.f` is in the package of the type of `x`, or the prelude, which
-    // only the type of `x` can tell, so it is found by that type.
+    // `pkg.f` is in that package. `f(x)` and `x.f()` are the same call:
+    // `f` is what the file can see, or is in the package of the type of
+    // `x`, which only that type can tell.
     let here = g.pkg_at(callee.span);
-    let (reach, short, fns) = match recv {
-      Some(_) if !name.contains('.') => (Reach::Type, name, Vec::new()),
-      _ => g.fns_at(callee.span, name),
-    };
-    let method = matches!(reach, Reach::Type);
+    let (reach, short, fns) = g.fns_at(callee.span, name);
+    let method = recv.is_some();
     // `c.null()` and `c.is_null(p)` work on a C function pointer as on a
     // `ptr`, which their signatures cannot say.
     if let &[(_, fid)] = &fns[..]
@@ -294,7 +315,28 @@ impl<'a> FnCx<'a> {
         _ => {}
       }
     }
-    let by_first_arg = fns.len() > 1 || g.required.contains(short) || method;
+    // A plain call of a name another package uses as well may reach that
+    // package through the type of its first argument. With one function
+    // here, that function's first parameter gives the argument a type
+    // when it has none of its own, as `[]` does.
+    let mut first_hint: Option<Ty> = None;
+    let by_type = !method && !fns.is_empty() && fns.len() < 2 && !args.is_empty() && {
+      let param = fns.first().and_then(|&(_, id)| g.sigs[id].params.first());
+      let plain = param.is_none_or(|p| !matches!(p.ty, Ty::Fn(_) | Ty::CFn(_) | Ty::Ptr(_) | Ty::CStr));
+      if let Some(p) = param
+        && !p.ty.has_params()
+        && !args[0].is_mut
+        && !self.self_typed(&args[0].expr)
+      {
+        first_hint = Some(p.ty.clone());
+      }
+      plain && g.elsewhere(reach, short)
+    };
+    let by_first_arg = fns.len() > 1
+      || g.required.contains(short)
+      || method
+      || by_type
+      || (fns.is_empty() && !args.is_empty() && g.elsewhere(reach, short));
     // A function-typed variable of this name is what `f(x)` reaches.
     // `x.f(a)` calls the function stored in field `f` of `x`, unless the
     // type of `x` has a function `f` too, which is an error.
@@ -363,7 +405,7 @@ impl<'a> FnCx<'a> {
       };
       if let Some((sid, idx, f)) = field {
         if let Some(Found::Func(_) | Found::Required(_)) =
-          find_fn(g, self.bounds, short, &pi.ty, Reach::Type)
+          find_fn(g, self.bounds, short, &pi.ty, reach)
         {
           self.field_call_clash(&pi.ty, callee);
         }
@@ -425,36 +467,27 @@ impl<'a> FnCx<'a> {
       g.note_func(callee.span, *fid);
       (Callee::User(*fid), &g.sigs[*fid])
     } else if !by_first_arg {
-      // A plain call does not look in other packages, but may have
-      // meant a function of the first argument's type.
-      let there = g.fn_name_pkgs.get(name).into_iter().flatten().find(|&&p| {
-        p != here
-          && g
-            .overloads
-            .named(&key(p, name))
-            .iter()
-            .any(|(_, id)| g.pub_fns.contains(id))
+      // A call with no arguments has no type to look in another package
+      // by, but may have meant a function there.
+      let there = g.pkgs_with_fn(name, |_, id| g.pub_fns.contains(&id)).find(|&p| p != here);
+      let alias = there.and_then(|p| g.alias_of(callee.span, p));
+      // A function with a parameter is reached through its type.
+      let by_type = there.is_some_and(|p| {
+        (g.overloads.named(&key(p, name)).iter())
+          .any(|&(_, id)| g.pub_fns.contains(&id) && !g.sigs[id].params.is_empty())
       });
-      let alias = there.and_then(|&p| g.alias_of(callee.span, p));
-      // A function with a parameter can also be reached as a method.
-      let method = there.is_some_and(|&p| {
-        g.overloads
-          .named(&key(p, name))
-          .iter()
-          .any(|(_, id)| g.pub_fns.contains(id) && !g.sigs[*id].params.is_empty())
-      });
+      let through = if by_type {
+        format!(", or `{name}(x, ...)` when `x` is of one of its types")
+      } else {
+        String::new()
+      };
       let msg = match (there, alias) {
-        (Some(&p), Some(alias)) if !name.contains('.') => format!(
-          "unknown function `{name}`; package `{}` has one: write `{alias}.{name}(...)`{}",
+        (Some(p), Some(alias)) if !name.contains('.') => format!(
+          "unknown function `{name}`; package `{}` has one: write `{alias}.{name}(...)`{through}",
           g.pkgs.names[p],
-          if method {
-            format!(", or `x.{name}(...)` when `x` is of one of its types")
-          } else {
-            String::new()
-          },
         ),
-        (Some(&p), None) if !name.contains('.') => format!(
-          "unknown function `{name}`; package `{}` has one, which `x.{name}(...)` reaches through the type of `x`",
+        (Some(p), None) if !name.contains('.') && by_type => format!(
+          "unknown function `{name}`; package `{}` has one, which `{name}(x, ...)` reaches through the type of `x`",
           g.pkgs.names[p],
         ),
         _ if g.test_keys.contains(&key(here, name)) => {
@@ -476,7 +509,7 @@ impl<'a> FnCx<'a> {
         return bad();
       };
       let later_calls = all[1..].iter().any(|(_, e)| has_call(e));
-      let mut literal_ty = None;
+      let mut literal_ty = first_hint.take();
       if let Some((arg, taken)) = self.literal_first_arg(&all, &fns) {
         literal_ty = taken.then(|| arg.ty.clone());
         early = Some(arg);
@@ -503,8 +536,20 @@ impl<'a> FnCx<'a> {
         return bad();
       }
       let found = find_fn(g, self.bounds, short, &pi.ty, reach);
+      if let Some(Found::Func(fid)) = found
+        && let Some(other) = rival(g, short, &pi.ty, reach, fid)
+      {
+        self.clash(callee.span, name, &pi.ty, fid, other);
+        return bad();
+      }
       let Some(found) = found else {
-        let msg = if matches!(pi.ty, Ty::Param(..)) {
+        let msg = if !method && fns.is_empty() {
+          let mut msg = format!("unknown function `{name}`");
+          if let Some(hint) = self.elsewhere_hint(callee.span, name, &pi.ty) {
+            msg = format!("{msg}; {hint}");
+          }
+          msg
+        } else if matches!(pi.ty, Ty::Param(..)) {
           format!(
             "no bound of `{}` requires a function `{name}`",
             self.name(&pi.ty)
@@ -527,7 +572,7 @@ impl<'a> FnCx<'a> {
           } else if let Some(hint) = self
             .elsewhere_hint(callee.span, name, ty)
             .or_else(|| self.helper_hint(ty, name))
-            .or_else(|| self.order_hint(callee.span, short, ty, reach))
+            .or_else(|| self.order_hint(short, ty, reach))
           {
             msg = format!("{msg}; {hint}");
           }

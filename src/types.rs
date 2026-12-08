@@ -164,8 +164,27 @@ impl FnTy {
   }
 }
 
-/// The outermost shape of a type, ignoring type arguments. Functions that
-/// share a name are told apart by the head of their first parameter.
+/// What a pointer points to, as far as its head tells: a pointer is
+/// conceptually the value it reaches, so `ptr[Device]` and `ptr[Buffer]`
+/// are told apart, as C's `Device *` and `Buffer *` are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pointee {
+  /// A type parameter: `ptr[T]` takes any pointer.
+  Any,
+  Int(IntTy),
+  Float(FloatTy),
+  Bool,
+  Extern(usize),
+  Struct(usize),
+  Enum(usize),
+  /// Anything else, such as a `Vec` or another pointer, which are not
+  /// told apart.
+  Other,
+}
+
+/// The outermost shape of a type, ignoring type arguments, except that a
+/// pointer has the head of what it points to. Functions that share a name
+/// are told apart by the head of their first parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Head {
   Int(IntTy),
@@ -177,7 +196,7 @@ pub enum Head {
   Rc,
   Shared,
   Weak,
-  Ptr,
+  Ptr(Pointee),
   CFn,
   CStr,
   Extern(usize),
@@ -185,6 +204,18 @@ pub enum Head {
   Array(u64),
   Struct(usize),
   Enum(usize),
+}
+
+impl Head {
+  /// Whether a function with a first parameter of one head could take an
+  /// argument that one of the other takes: when they are the same, or one
+  /// is `ptr[T]` and the other a pointer.
+  pub fn overlaps(self, other: Head) -> bool {
+    let any = Head::Ptr(Pointee::Any);
+    self == other
+      || (self == any && matches!(other, Head::Ptr(_)))
+      || (other == any && matches!(self, Head::Ptr(_)))
+  }
 }
 
 impl Ty {
@@ -210,7 +241,16 @@ impl Ty {
       Ty::Rc(_) => Head::Rc,
       Ty::Shared(_) => Head::Shared,
       Ty::Weak(_) => Head::Weak,
-      Ty::Ptr(_) => Head::Ptr,
+      Ty::Ptr(inner) => Head::Ptr(match &**inner {
+        Ty::Param(..) => Pointee::Any,
+        Ty::Int(t) => Pointee::Int(*t),
+        Ty::Float(t) => Pointee::Float(*t),
+        Ty::Bool => Pointee::Bool,
+        Ty::Extern(id) => Pointee::Extern(*id),
+        Ty::Struct(id, _) => Pointee::Struct(*id),
+        Ty::Enum(id, _) => Pointee::Enum(*id),
+        _ => Pointee::Other,
+      }),
       Ty::CFn(_) => Head::CFn,
       Ty::CStr => Head::CStr,
       Ty::Extern(id) => Head::Extern(*id),
@@ -422,7 +462,13 @@ impl Overloads {
     let fns = self.named(name);
     let head = first.head();
     let exact = fns.iter().find(|(h, _)| h.is_some() && *h == head);
+    // A `ptr[T]` takes any pointer.
+    let any_ptr = || {
+      let is_ptr = matches!(head, Some(Head::Ptr(_)));
+      fns.iter().find(|(h, _)| is_ptr && *h == Some(Head::Ptr(Pointee::Any)))
+    };
     exact
+      .or_else(any_ptr)
       .or_else(|| fns.iter().find(|(h, _)| h.is_none()))
       .map(|(_, id)| *id)
   }
@@ -515,7 +561,9 @@ impl TypeTable {
       Ty::Struct(id, _) => self.structs[*id].pkg,
       Ty::Enum(id, _) => self.enums[*id].pkg,
       Ty::Extern(id) => self.extern_pkgs[*id],
-      Ty::Rc(inner) => self.pkg_of(inner),
+      // A pointer is conceptually what it reaches, so `ptr[Device]` has
+      // the functions of package `wgpu`, and `ptr[u8]` the prelude's.
+      Ty::Rc(inner) | Ty::Ptr(inner) => self.pkg_of(inner),
       Ty::Vec(_) => self.vec_pkg,
       Ty::Str => self.string_pkg,
       Ty::Map(..) => self.map_pkg,

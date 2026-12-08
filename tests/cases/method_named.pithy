@@ -1,0 +1,9 @@
+// A function imported by name is reached by a method call as by a plain
+// one, through the names the file can see.
+import "os" { exists }
+
+fn main() {
+  let path = "/"
+  print(path.exists()) // expect: true
+  print(exists(path))  // expect: true
+}
