@@ -1,0 +1,233 @@
+// ECS: an entity-component system written the way a game would first write
+// it. Each component lives in a store of its own, a dense `Vec` with a
+// table from entity to slot, and entities are ids with a generation, reused
+// from a free list. Each frame moves what has a velocity, lets attackers
+// hurt their targets, removes the dead and spawns new entities in their
+// place. Lookups through ids, swap-removal, `Option` components, `String`s
+// in components, and writing one store while reading another.
+
+const ENTITIES = 20000
+const FRAMES = 1000
+const SIZE = 1000.0
+const DT = 0.016
+const RANGE = 150.0
+
+struct Vec2 { x: f64, y: f64 }
+
+struct Entity { index: i64, generation: i64 }
+
+// One kind of component: `dense[i]` belongs to entity `owners[i]`, and
+// `slot[e]` is where entity `e`'s is, or -1.
+struct Store[T] { dense: Vec[T], owners: Vec[i64], slot: Vec[i64] }
+
+struct Rng { state: u64 }
+
+struct World {
+  generations: Vec[i64]
+  alive: Vec[bool]
+  free: Vec[i64]
+  pos: Store[Vec2]
+  vel: Store[Vec2]
+  health: Store[i64]
+  name: Store[String]
+  target: Store[Entity]
+  rng: Rng
+  spawned: i64
+  despawned: i64
+}
+
+fn next(mut r: Rng, n: i64): i64 {
+  r.state = r.state *% 6364136223846793005 +% 1442695040888963407
+  return ((r.state >> 33) % (n as u64)) as i64
+}
+
+fn store[T](): Store[T] {
+  return Store { dense: [], owners: [], slot: [] }
+}
+
+fn insert[T](mut s: Store[T], e: i64, value: T) {
+  while s.slot.len <= e {
+    s.slot.push(-1)
+  }
+  if s.slot[e] >= 0 {
+    s.dense[s.slot[e]] = value
+    return
+  }
+  s.slot[e] = s.dense.len
+  s.dense.push(value)
+  s.owners.push(e)
+}
+
+fn get[T](s: Store[T], e: i64): Option[T] {
+  if e >= s.slot.len || s.slot[e] < 0 {
+    return Option.None
+  }
+  return Option.Some(s.dense[s.slot[e]])
+}
+
+// Takes entity `e`'s component out, moving the last one into its slot.
+fn remove[T](mut s: Store[T], e: i64) {
+  if e >= s.slot.len || s.slot[e] < 0 {
+    return
+  }
+  let at = s.slot[e]
+  let last = s.dense.len - 1
+  if at != last {
+    s.dense.swap(at, last)
+    s.owners.swap(at, last)
+    s.slot[s.owners[at]] = at
+  }
+  let _ = s.dense.pop()
+  let _ = s.owners.pop()
+  s.slot[e] = -1
+}
+
+fn is_alive(w: World, e: Entity): bool {
+  return w.alive[e.index] && w.generations[e.index] == e.generation
+}
+
+// A living entity picked at random, if one turns up in a few tries.
+fn pick(mut w: World): Option[Entity] {
+  for _ in 0..8 {
+    let i = w.rng.next(w.generations.len)
+    if w.alive[i] {
+      return Option.Some(Entity { index: i, generation: w.generations[i] })
+    }
+  }
+  return Option.None
+}
+
+fn spawn(mut w: World) {
+  var index = w.generations.len
+  if let Option.Some(i) = w.free.pop() {
+    index = i
+  } else {
+    w.generations.push(0)
+    w.alive.push(false)
+  }
+  w.alive[index] = true
+  w.spawned += 1
+  let p = Vec2 { x: w.rng.next(1000) as f64, y: w.rng.next(1000) as f64 }
+  w.pos.insert(index, p)
+  if w.rng.next(10) != 0 {
+    let v = Vec2 { x: (w.rng.next(201) - 100) as f64, y: (w.rng.next(201) - 100) as f64 }
+    w.vel.insert(index, v)
+  }
+  w.health.insert(index, 50 + w.rng.next(51))
+  if w.rng.next(3) == 0 {
+    w.name.insert(index, "unit-" + w.generations[index].str() + "-" + index.str())
+  }
+  if w.rng.next(2) == 0 {
+    if let Option.Some(t) = w.pick() {
+      w.target.insert(index, t)
+    }
+  }
+}
+
+fn despawn(mut w: World, e: i64) {
+  w.pos.remove(e)
+  w.vel.remove(e)
+  w.health.remove(e)
+  w.name.remove(e)
+  w.target.remove(e)
+  w.alive[e] = false
+  w.generations[e] += 1
+  w.free.push(e)
+  w.despawned += 1
+}
+
+fn movement(mut w: World) {
+  for i, mut p in w.pos.dense {
+    let Option.Some(v) = w.vel.get(w.pos.owners[i]) else { continue }
+    p.x += v.x * DT
+    p.y += v.y * DT
+    if p.x < 0.0 { p.x += SIZE } else if p.x >= SIZE { p.x -= SIZE }
+    if p.y < 0.0 { p.y += SIZE } else if p.y >= SIZE { p.y -= SIZE }
+  }
+}
+
+fn damage(mut w: World) {
+  for i in 0..w.target.dense.len {
+    let attacker = w.target.owners[i]
+    var t = w.target.dense[i]
+    if !w.is_alive(t) {
+      let Option.Some(other) = w.pick() else { continue }
+      w.target.dense[i] = other
+      t = other
+    }
+    let Option.Some(a) = w.pos.get(attacker) else { continue }
+    let Option.Some(b) = w.pos.get(t.index) else { continue }
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    if dx * dx + dy * dy < RANGE * RANGE {
+      let at = w.health.slot[t.index]
+      w.health.dense[at] -= 30
+    } else if w.rng.next(4) == 0 {
+      // Out of range: look for another.
+      if let Option.Some(other) = w.pick() {
+        w.target.dense[i] = other
+      }
+    }
+  }
+}
+
+fn regen(mut w: World) {
+  for mut h in w.health.dense {
+    if h < 100 { h += 1 }
+  }
+}
+
+fn cleanup(mut w: World) {
+  var dead: Vec[i64] = []
+  for i, h in w.health.dense {
+    if h <= 0 { dead.push(w.health.owners[i]) }
+  }
+  for e in dead { w.despawn(e) }
+}
+
+// The length of the names of the healthy entities whose names end in 7.
+fn roll_call(w: World): i64 {
+  var total = 0
+  for i, name in w.name.dense {
+    let Option.Some(h) = w.health.get(w.name.owners[i]) else { continue }
+    if h > 50 && name.ends_with("7") { total += name.len }
+  }
+  return total
+}
+
+fn main() {
+  var w = World {
+    generations: []
+    alive: []
+    free: []
+    pos: store()
+    vel: store()
+    health: store()
+    name: store()
+    target: store()
+    rng: Rng { state: 11 }
+    spawned: 0
+    despawned: 0
+  }
+  for _ in 0..ENTITIES { w.spawn() }
+  var names = 0
+  for frame in 0..FRAMES {
+    w.movement()
+    w.damage()
+    w.regen()
+    w.cleanup()
+    while w.pos.dense.len < ENTITIES { w.spawn() }
+    if frame % 10 == 0 { names += w.roll_call() }
+  }
+  var xs = 0
+  var ys = 0
+  for p in w.pos.dense {
+    xs += (p.x * 100.0) as i64
+    ys += (p.y * 100.0) as i64
+  }
+  var health = 0
+  for h in w.health.dense { health += h }
+  print("spawned " + w.spawned.str() + ", despawned " + w.despawned.str() + ", ids " + w.generations.len.str())
+  print("positions " + xs.str() + " " + ys.str())
+  print("health " + health.str() + ", targets " + w.target.dense.len.str() + ", names " + names.str())
+}
