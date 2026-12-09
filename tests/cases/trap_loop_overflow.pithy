@@ -1,0 +1,15 @@
+// An index whose arithmetic overflows on a later pass of a loop.
+
+fn main() {
+  let v = [1, 2, 3]
+  let big = 9223372036854775806
+  // expect: 0
+  // expect: 1
+  // expect: 1
+  // expect: 2
+  // expect: 2
+  for i in 0..3 {
+    print(i)
+    print(v[big + i - big])         // trap: integer overflow at
+  }
+}

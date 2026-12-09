@@ -39,16 +39,16 @@ pub fn hoist(program: &mut Program) {
   }
 }
 
-/// A `Vec` a loop writes elements of: a local and the fields from it.
+/// A `Vec` a loop uses elements of: a local and the fields from it.
 #[derive(Clone, PartialEq)]
-struct Target {
-  local: LocalId,
-  fields: Vec<usize>,
+pub(crate) struct Target {
+  pub(crate) local: LocalId,
+  pub(crate) fields: Vec<usize>,
 }
 
 /// How a place stands to a target.
 #[derive(PartialEq)]
-enum Relation {
+pub(crate) enum Relation {
   /// It starts from another local.
   Unrelated,
   /// An element of the target, or something inside one.
@@ -62,14 +62,14 @@ enum Relation {
 }
 
 impl Target {
-  fn place(&self) -> Place {
+  pub(crate) fn place(&self) -> Place {
     Place {
       local: self.local,
       proj: self.fields.iter().map(|&i| Proj::Field(i)).collect(),
     }
   }
 
-  fn relation(&self, place: &Place) -> Relation {
+  pub(crate) fn relation(&self, place: &Place) -> Relation {
     if place.local != self.local {
       return Relation::Unrelated;
     }
@@ -82,7 +82,7 @@ impl Target {
     }
     match place.proj.get(self.fields.len()) {
       None => Relation::Whole,
-      Some(Proj::Index(_) | Proj::UniqueIndex(_)) => Relation::Element,
+      Some(Proj::Index(_) | Proj::UniqueIndex(_) | Proj::InBounds(_)) => Relation::Element,
       Some(_) => Relation::Overlaps,
     }
   }
@@ -134,15 +134,16 @@ impl Target {
     }
   }
 
-  /// Whether nothing in the loop body can share the target's buffer.
-  fn stays_unique(&self, body: &[Stmt]) -> bool {
+  /// Whether every mention of the target's local in the loop body is one
+  /// that `harmless` counts.
+  pub(crate) fn only(&self, body: &[Stmt], harmless: impl Fn(&StmtKind) -> usize) -> bool {
     let mut ok = true;
     walk(body, &mut |stmt| {
       let mut mentions = 0;
       stmt
         .kind
         .each_local(&mut |id| mentions += usize::from(id == self.local));
-      ok &= mentions == self.harmless(&stmt.kind);
+      ok &= mentions == harmless(&stmt.kind);
     });
     ok
   }
@@ -156,7 +157,7 @@ fn hoist_block(stmts: &mut Vec<Stmt>, locals: &[Local], types: &TypeTable) {
       let body = stmts[i].kind.blocks_mut().pop().unwrap();
       let hoisted: Vec<Target> = targets(body, locals, types)
         .into_iter()
-        .filter(|t| t.stays_unique(body))
+        .filter(|t| t.only(body, |kind| t.harmless(kind)))
         .collect();
       for target in &hoisted {
         mark(body, target);

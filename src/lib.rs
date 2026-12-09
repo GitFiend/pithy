@@ -2,6 +2,7 @@
 
 pub mod abi;
 pub mod ast;
+pub mod bounds;
 pub mod cc;
 pub mod cgen;
 pub mod diag;
@@ -219,6 +220,7 @@ pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<
   own::insert(&mut program_ir);
   unique::hoist(&mut program_ir);
   abi::choose(&mut program_ir);
+  bounds::version(&mut program_ir);
   let names: Vec<&str> = sm.names().collect();
   let std_c: Vec<(String, &str)> = STD
     .iter()

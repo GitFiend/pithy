@@ -249,6 +249,41 @@ pub struct Static {
   pub value: Const,
 }
 
+/// An `i64` worked out from numbers and locals, for a `Fact`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sym {
+  Int(i64),
+  Local(LocalId),
+  Add(Box<Sym>, Box<Sym>),
+  Sub(Box<Sym>, Box<Sym>),
+  Mul(Box<Sym>, Box<Sym>),
+}
+
+impl Sym {
+  fn each_local(&self, visit: &mut impl FnMut(LocalId)) {
+    match self {
+      Sym::Int(_) => {}
+      Sym::Local(id) => visit(*id),
+      Sym::Add(a, b) | Sym::Sub(a, b) | Sym::Mul(a, b) => {
+        a.each_local(visit);
+        b.each_local(visit);
+      }
+    }
+  }
+}
+
+/// Something checked before a loop, in `Rvalue::LoopFacts`.
+#[derive(Clone)]
+pub enum Fact {
+  /// Working the value out overflows at no step.
+  Fits(Sym),
+  /// The value fits, and is an index of the `Vec` or `String` at the
+  /// place, which is a local and fields from it.
+  InLen(Sym, Place),
+  /// The value fits, and is at least 0 and less than the number.
+  Below(Sym, u64),
+}
+
 #[derive(Clone)]
 pub enum Operand {
   /// A local that is not `by_ref`.
@@ -274,6 +309,10 @@ pub enum Proj {
   /// that nothing since can have shared. Bounds-checked like `Index`, but
   /// a write makes no copy and needs no check.
   UniqueIndex(Operand),
+  /// An element of an array, `Vec` or `String` at an index a check before
+  /// the loop showed to be in bounds: see `bounds.rs`. Used only where an
+  /// `Index` step is read, or in place of a `UniqueIndex`.
+  InBounds(Operand),
   Payload {
     variant: usize,
     field: usize,
@@ -302,6 +341,7 @@ impl Proj {
       Proj::Field(_) | Proj::Payload { .. } | Proj::Deref => Vec::new(),
       Proj::Index(a)
       | Proj::UniqueIndex(a)
+      | Proj::InBounds(a)
       | Proj::Key(a)
       | Proj::SlotKey(a)
       | Proj::SlotValue(a) => vec![a],
@@ -341,6 +381,9 @@ pub enum Rvalue {
   Tag(Place),
   /// The type is that of the operands.
   Bin(BinOp, Operand, Operand, Ty),
+  /// Whether all of the facts hold, which a copy of a loop without some of
+  /// its checks relies on: see `bounds.rs`. A `bool`.
+  LoopFacts(Vec<Fact>),
   Neg(Operand, Ty),
   Not(Operand),
   Cast {
@@ -613,6 +656,13 @@ impl Rvalue {
       | Rvalue::MapRemove(place, _)
       | Rvalue::MapLive(place, _)
       | Rvalue::Part { src: place, .. } => visit(place),
+      Rvalue::LoopFacts(facts) => {
+        for fact in facts {
+          if let Fact::InLen(_, place) = fact {
+            visit(place);
+          }
+        }
+      }
       Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
         args.iter_mut().for_each(|arg| arg.each_place_mut(visit))
       }
@@ -680,6 +730,17 @@ impl Rvalue {
       | Rvalue::Array(items)
       | Rvalue::VecNew(items) => ops(&mut items.iter(), visit),
       Rvalue::Closure(_, _, captures, _) => captures.iter().for_each(|id| visit(*id)),
+      Rvalue::LoopFacts(facts) => {
+        for fact in facts {
+          match fact {
+            Fact::Fits(sym) | Fact::Below(sym, _) => sym.each_local(visit),
+            Fact::InLen(sym, place) => {
+              sym.each_local(visit);
+              place.each_local(visit);
+            }
+          }
+        }
+      }
       Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
         args.iter().for_each(|arg| arg.each_local(visit))
       }

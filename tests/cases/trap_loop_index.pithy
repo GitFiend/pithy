@@ -1,0 +1,13 @@
+// An index out of bounds on the last pass of a loop: the passes before it
+// run, and print, before the loop traps there.
+
+fn main() {
+  let v = [1, 2, 3]
+  print("start")                    // expect: start
+  // expect: 1
+  // expect: 2
+  // expect: 3
+  for i in 0..4 {
+    print(v[i])                     // trap: index out of bounds at
+  }
+}

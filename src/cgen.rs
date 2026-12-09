@@ -2248,6 +2248,19 @@ static {n} {cstr}({n} s, int line) {{
           };
           elem
         }
+        (Proj::InBounds(index), Ty::Array(elem, _)) => {
+          write!(s, ".data[(uint64_t){}]", operand(f, index)).unwrap();
+          (**elem).clone()
+        }
+        // Only read, or made unique before the loop: no check either way.
+        (Proj::InBounds(index), Ty::Vec(_) | Ty::Str) => {
+          let elem = match &ty {
+            Ty::Vec(elem) => (**elem).clone(),
+            _ => Ty::Int(IntTy::U8),
+          };
+          s = format!("{s}->data[(uint64_t){}]", operand(f, index));
+          elem
+        }
         (Proj::UniqueIndex(index), Ty::Vec(elem)) => {
           let index = operand(f, index);
           s = format!(
@@ -2724,6 +2737,41 @@ static {n} {cstr}({n} s, int line) {{
     name
   }
 
+  /// The C value of a `Sym` of `LoopFacts`, worked out in variables
+  /// named after `flag`, which each overflow clears. `known` holds those
+  /// worked out already.
+  fn sym(
+    &mut self,
+    f: &Func,
+    sym: &Sym,
+    flag: &str,
+    known: &mut HashMap<String, String>,
+    indent: usize,
+  ) -> String {
+    let (builtin, a, b) = match sym {
+      Sym::Int(n) => return int_const(i128::from(*n), IntTy::I64),
+      Sym::Local(id) => return local_name(f, *id),
+      Sym::Add(a, b) => ("add", a, b),
+      Sym::Sub(a, b) => ("sub", a, b),
+      Sym::Mul(a, b) => ("mul", a, b),
+    };
+    let key = format!("{sym:?}");
+    if let Some(value) = known.get(&key) {
+      return value.clone();
+    }
+    let (a, b) = (
+      self.sym(f, a, flag, known, indent),
+      self.sym(f, b, flag, known, indent),
+    );
+    let value = format!("{flag}_{}", known.len());
+    self.line(
+      indent,
+      &format!("int64_t {value}; {flag} &= !__builtin_{builtin}_overflow({a}, {b}, &{value});"),
+    );
+    known.insert(key, value.clone());
+    value
+  }
+
   /// A call to a function value, which gets its captures first.
   fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: u32) -> String {
     let value = self.place(f, place, line);
@@ -2882,6 +2930,30 @@ static {n} {cstr}({n} s, int line) {{
           }
           _ => format!("({c_ty}){v}"),
         }
+      }
+      Rvalue::LoopFacts(facts) => {
+        self.line(indent, &format!("{c_ty} {name} = true;"));
+        let mut known = HashMap::new();
+        let mut checked = HashSet::new();
+        for fact in facts {
+          let (sym, bound) = match fact {
+            Fact::Fits(sym) => (sym, None),
+            Fact::InLen(sym, place) => {
+              let (vec, vec_ty) = self.place_typed(f, place, line, false);
+              (sym, Some(format!("{}({vec})", self.helper("vec_len", &vec_ty))))
+            }
+            Fact::Below(sym, n) => (sym, Some(format!("{n}ull"))),
+          };
+          let value = self.sym(f, sym, &name, &mut known, indent);
+          if let Some(bound) = bound {
+            // A negative value is a large one as a `uint64_t`.
+            let text = format!("{name} &= (uint64_t){value} < (uint64_t){bound};");
+            if checked.insert(text.clone()) {
+              self.line(indent, &text);
+            }
+          }
+        }
+        return;
       }
       Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
       Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
