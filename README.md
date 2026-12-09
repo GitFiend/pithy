@@ -30,11 +30,12 @@ The language is described in [the language guide](docs/language.md), and the rea
 
 In priority order:
 
-1. **Small.** The whole language fits in a model's context window with room to spare, and one person can hold it in their head. A feature that does not earn its size is left out.
-2. **Safe.** No undefined behaviour in safe code. Overflow, out-of-range indexing and lossy conversions trap instead of continuing.
-3. **Easy to review.** A reader can tell what a line does without looking elsewhere: values copy, mutation is marked with `mut` at the call, and function signatures are always written.
-4. **Compatible with C.** The compiler emits C, and calling C and being called from C should take no glue code.
-5. **Efficient.** Data is laid out contiguously, memory is freed deterministically with no collector pauses, and a copy costs only a reference count until something writes to it. Peak performance gives way to the goals above when they conflict.
+1. **Small.** The whole language fits in a model's context window with room to spare: the quick reference is all a model needs to write working code, and one person can hold the language in their head. A feature that does not earn its size is left out.
+2. **Safe.** Types are sound and memory is safe everywhere outside `unsafe`. Safe code has no undefined behaviour: overflow, out-of-range indexing and lossy conversions trap instead of continuing.
+3. **Local and explicit.** A reader can tell what a line does without looking elsewhere: values copy, mutation is marked with `mut` at the call, and function signatures are always written. Implicit, clever behaviour and action at a distance are left out, and the syntax is simple to parse, for people, models and the compiler alike.
+4. **Fast and predictable.** Memory layout is yours to control, and what you write is close to what runs: a struct's fields sit side by side, a `Vec` of structs is one contiguous block, values live on the stack, and the heap is used where it earns its cost. Lay data out well and the code is fast, unlike managed languages where layout is hidden and performance is hard to predict. Memory is freed deterministically with no garbage collector, and a copy costs only a reference count until something writes to it. As a guide, code should run at around 80% of the speed of the same code in Rust: some as fast, some slower. Peak performance gives way to the goals above when they conflict.
+5. **Compatible with C.** The compiler emits C, and calling C libraries and GPU APIs, or being called from C, should take no glue code.
+6. **Quick to compile.** The compiler is fast, so the loop from an edit to a running program stays short.
 
 ## Install
 

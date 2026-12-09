@@ -35,10 +35,12 @@ The design trades some peak performance for a small surface: one annotation (`mu
 
 **Goals**
 
-- Memory safety outside `unsafe`: no use-after-free, no dangling references, no data races.
-- A small surface. A user learns three ideas: values, `mut` borrows, and `Shared`.
-- Predictable performance: contiguous data, deterministic destruction, no collector pauses.
-- Direct C and GPU interop: plain structs and arrays with C layout.
+- Type and memory safety outside `unsafe`: sound types, no use-after-free, no dangling references, no data races.
+- A small surface. A user learns three ideas: values, `mut` borrows, and `Shared`, and the quick reference is enough for a model to write working code.
+- Locality. What a line does can be seen from the line and the signatures it uses, with no implicit or clever behaviour and no action at a distance. The syntax is simple to parse, for people, models and the compiler.
+- Predictable performance. The programmer controls memory layout, and well-laid-out data gives fast code: contiguous data, values on the stack and the heap only where it earns its cost, deterministic destruction, no garbage collector. The design target is around 80% of Rust's speed overall, with some code matching it and some slower.
+- Direct C and GPU interop: plain structs and arrays with C layout, so libraries and GPU APIs are called without glue.
+- A fast compiler, for quick iteration.
 
 **Non-goals**
 
