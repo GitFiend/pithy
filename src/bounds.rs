@@ -21,8 +21,9 @@
 //! what it always did. The copy without checks runs only when none could.
 //!
 //! What it covers:
-//! - Innermost `for` loops over a range, whose bodies hold no loop, so
-//!   that the copies stay small.
+//! - Innermost loops, whose bodies hold no loop, so that the copies stay
+//!   small: `for` over a range, and `while m <= n { ...; m += step }`,
+//!   which counts as a range does (`induction`).
 //! - An index of an array, or of a `Vec` or `String` that a local reaches
 //!   through fields only, whose length the loop cannot change (`loops.rs`
 //!   finds what the loop does with it). An index of a `Vec` is left checked where the place
@@ -55,7 +56,7 @@ pub fn version(program: &mut Program) {
 fn version_block(stmts: &mut Vec<Stmt>, locals: &mut Vec<Local>, types: &TypeTable) {
   let mut i = 0;
   while i < stmts.len() {
-    if let StmtKind::ForRange { body, .. } = &stmts[i].kind
+    if let StmtKind::ForRange { body, .. } | StmtKind::Loop(body) = &stmts[i].kind
       && !has_loop(body)
       && let Some((facts, fast)) = plan(&stmts[i], locals, types)
     {
@@ -97,17 +98,11 @@ fn has_loop(body: &[Stmt]) -> bool {
 /// The checks for the loop `stmt`, and its copy that relies on them, or
 /// `None` when it has no check to take out.
 fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, Stmt)> {
-  let StmtKind::ForRange {
-    var,
-    start,
-    end,
-    body,
-  } = &stmt.kind
-  else {
+  let (StmtKind::ForRange { body, .. } | StmtKind::Loop(body)) = &stmt.kind else {
     return None;
   };
   let mut cx = Cx {
-    var: *var,
+    var: 0,
     locals,
     written: written(body),
     defs: defs(body),
@@ -116,26 +111,33 @@ fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, 
     facts: Vec::new(),
     proven: HashSet::new(),
   };
-  if cx.written.contains(var) {
-    return None;
+  let mut changed = false;
+  match &stmt.kind {
+    StmtKind::ForRange {
+      var, start, end, ..
+    } => {
+      if cx.written.contains(var) {
+        return None;
+      }
+      cx.var = *var;
+      cx.start = cx.fixed(start)?;
+      let end = cx.fixed(end)?;
+      cx.last = Sym::Sub(Box::new(end.clone()), Box::new(Sym::Int(1)));
+      // The number of passes, when the loop makes any.
+      let passes = match &cx.start {
+        Sym::Int(0) => end,
+        start => Sym::Sub(Box::new(end), Box::new(start.clone())),
+      };
+      changed |= cx.counters(body, &passes);
+    }
+    _ => changed |= cx.induction(body)?,
   }
-  cx.start = cx.fixed(start)?;
-  let end = cx.fixed(end)?;
-  cx.last = Sym::Sub(Box::new(end.clone()), Box::new(Sym::Int(1)));
-  // The number of passes, when the loop makes any.
-  let passes = match &cx.start {
-    Sym::Int(0) => end,
-    start => Sym::Sub(Box::new(end), Box::new(start.clone())),
-  };
 
   let mut fast = stmt.clone();
-  let StmtKind::ForRange {
-    body: fast_body, ..
-  } = &mut fast.kind
+  let (StmtKind::ForRange { body: fast_body, .. } | StmtKind::Loop(fast_body)) = &mut fast.kind
   else {
     unreachable!()
   };
-  let mut changed = cx.counters(body, &passes);
   let _ = try_walk_mut(fast_body, &mut |s| -> Result<(), ()> {
     s.kind.each_access_mut(&mut |place, access| {
       changed |= cx.place(place, access == Access::Read, body, types);
@@ -236,6 +238,103 @@ impl Cx<'_> {
       }
       _ => None,
     }
+  }
+
+  /// Makes the variable of a `while` loop the loop's variable, when the
+  /// loop counts with it: `while m <= n { ...; m += step }`. The body must
+  /// start with the test, against a bound and with a step that the loop
+  /// does not change, and change `m` only with `m += step` in a statement
+  /// of its own after which nothing in the pass mentions `m`. Every other
+  /// use of `m` then sees a value from its first one up to the bound, as
+  /// in a range, when the step is not negative, which a fact checks. The
+  /// step itself cannot overflow when the bound plus the step fits.
+  /// `None` when the loop does not count so; otherwise whether the step
+  /// no longer needs its check, which it always does.
+  fn induction(&mut self, body: &[Stmt]) -> Option<bool> {
+    let [test, exit, rest @ ..] = body else {
+      return None;
+    };
+    let StmtKind::Let(cond, Rvalue::Bin(cmp, a, b, Ty::Int(IntTy::I64))) = &test.kind else {
+      return None;
+    };
+    let StmtKind::If(Operand::Local(c), then, els) = &exit.kind else {
+      return None;
+    };
+    if c != cond || !then.is_empty() || !matches!(els[..], [Stmt { kind: StmtKind::Break, .. }]) {
+      return None;
+    }
+    // `m < n` or `n > m`, and the same with `<=` and `>=`.
+    let (m, bound, inclusive) = match (cmp, a, b) {
+      (BinOp::Lt | BinOp::Le, Operand::Local(m), bound) => (*m, bound, *cmp == BinOp::Le),
+      (BinOp::Gt | BinOp::Ge, bound, Operand::Local(m)) => (*m, bound, *cmp == BinOp::Ge),
+      _ => return None,
+    };
+    let local = &self.locals[m];
+    if local.global || local.ty != Ty::Int(IntTy::I64) || declared(body).contains(&m) {
+      return None;
+    }
+    let bound = self.fixed(bound)?;
+    // The one statement that changes `m`, and what it stores.
+    let mut at = None;
+    for (k, stmt) in rest.iter().enumerate() {
+      if let StmtKind::Assign(Place { local, proj }, Operand::Local(value)) = &stmt.kind
+        && *local == m
+        && proj.is_empty()
+      {
+        if at.is_some() {
+          return None;
+        }
+        at = Some((k, *value));
+      }
+    }
+    let (k, value) = at?;
+    let mut later = false;
+    walk(&rest[k + 1..], &mut |stmt| {
+      stmt.kind.each_local(&mut |id| later |= id == m);
+    });
+    // Anything else that could change `m`: a write, a `mut` lend, a
+    // borrow, or a capture.
+    let mut changes = 0;
+    walk(rest, &mut |stmt| {
+      stmt.kind.each_access(&mut |place, access| {
+        if place.local == m && !matches!(access, Access::Read | Access::Len) {
+          changes += 1;
+        }
+      });
+      if let StmtKind::Let(_, Rvalue::Closure(_, _, captures, _))
+      | StmtKind::Eval(Rvalue::Closure(_, _, captures, _)) = &stmt.kind
+        && captures.contains(&m)
+      {
+        changes += 2;
+      }
+    });
+    if later || changes != 1 {
+      return None;
+    }
+    // `m + step`, from a read of `m`.
+    let Some(Rvalue::Bin(BinOp::Add, Operand::Local(read), step, Ty::Int(IntTy::I64))) =
+      self.defs.get(&value)
+    else {
+      return None;
+    };
+    if !matches!(self.defs.get(read), Some(Rvalue::Use(Operand::Local(id))) if *id == m)
+      && !matches!(self.defs.get(read), Some(Rvalue::Read(Place { local, proj })) if *local == m && proj.is_empty())
+    {
+      return None;
+    }
+    let step = self.fixed(step)?;
+    self.var = m;
+    self.start = Sym::Local(m);
+    self.last = if inclusive {
+      bound
+    } else {
+      Sym::Sub(Box::new(bound), Box::new(Sym::Int(1)))
+    };
+    // The step is not negative, and the last value plus it fits.
+    self.facts.push(Fact::Below(step.clone(), 1 << 63));
+    self.facts.push(Fact::Fits(Sym::Add(Box::new(self.last.clone()), Box::new(step))));
+    self.proven.insert(value);
+    Some(true)
   }
 
   /// Finds the counters of the body: locals from before the loop that it

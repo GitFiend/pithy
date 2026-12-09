@@ -96,6 +96,41 @@ fn main() {
   print(twice)                      // expect: 8
   print(by)                         // expect: 6
 
+  // `while` loops that count, by a constant or a variable step.
+  var marks = [0; 12]
+  var step = 3
+  var m = 2
+  while m <= 11 {
+    marks[m] = 1
+    m += step
+  }
+  print(marks)                      // expect: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]
+  var k = 0
+  var ks = 0
+  while k < 5 {
+    ks += v[k]
+    k += 1
+  }
+  print(ks)                         // expect: 150
+  // A step that is negative: checked each pass, as written.
+  var back = 4
+  var seen = ""
+  var minus = -1
+  while back < 5 {
+    seen += v[back].str() + ","
+    back += minus
+    if back < 0 { break }
+  }
+  print(seen)                       // expect: 50,40,30,20,10,
+  // `m` used after the step in the same pass.
+  var after = 0
+  var sum_after = 0
+  while after < 4 {
+    after += 1
+    sum_after += v[after]
+  }
+  print(sum_after)                  // expect: 140
+
   // An index that would be out of bounds on a pass never taken.
   var q = 0
   for i in 0..5 {

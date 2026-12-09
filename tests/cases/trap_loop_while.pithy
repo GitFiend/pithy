@@ -1,0 +1,14 @@
+// A `while` loop that counts past the end of a `Vec`: the passes before
+// it run, and print, before the loop traps there.
+
+fn main() {
+  let v = [1, 2, 3]
+  var i = 0
+  // expect: 1
+  // expect: 2
+  // expect: 3
+  while i <= 3 {
+    print(v[i])                     // trap: index out of bounds at
+    i += 1
+  }
+}
