@@ -140,3 +140,9 @@ date,commit,machine,runs,bench,impl,median_s,min_s,vs_rust,peak_mb,allocs
 2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,pithy,0.453,0.451,1.97,48.4,7873601
 2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,rust,0.230,0.229,1.00,34.2,3414920
 2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,pithy,0.285,0.284,1.68,46.9,4646719
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,rust,0.170,0.170,1.00,40.6,3226927
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,rust-checked,0.176,0.176,1.03,40.5,3226927
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,pithy,0.337,0.337,1.48,48.3,5475648
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,rust,0.228,0.226,1.00,34.2,3414920
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920

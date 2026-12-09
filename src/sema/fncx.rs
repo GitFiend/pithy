@@ -639,6 +639,34 @@ impl<'a> FnCx<'a> {
     self.g.tt.name(ty)
   }
 
+  /// When `v` is the text of a number or a `bool`, just made by the last
+  /// statement for one use, takes that statement back and gives the value
+  /// and its type, so that the text can be appended with no `String` made.
+  pub(super) fn take_text(&self, out: &mut Vec<ir::Stmt>, v: &Operand) -> Option<(Operand, Ty)> {
+    let Some(ir::Stmt {
+      kind: ir::StmtKind::Let(t, Rvalue::ToStr(value, ty)),
+      ..
+    }) = out.last()
+    else {
+      return None;
+    };
+    if !matches!(v, Operand::Local(l) if l == t) || self.f.locals[*t].name.is_some() {
+      return None;
+    }
+    let taken = (value.clone(), ty.clone());
+    out.pop();
+    Some(taken)
+  }
+
+  /// Appends `v`, a `String`, to the one at the place.
+  pub(super) fn append(&self, out: &mut Vec<ir::Stmt>, span: Span, place: Place, v: Operand) {
+    let kind = match self.take_text(out, &v) {
+      Some((value, ty)) => ir::StmtKind::AppendText(place, value, ty),
+      None => ir::StmtKind::Append(place, v),
+    };
+    self.push(out, span, kind);
+  }
+
   pub(super) fn push(&self, out: &mut Vec<ir::Stmt>, span: Span, kind: ir::StmtKind) {
     out.push(ir::Stmt {
       kind,

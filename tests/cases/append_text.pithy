@@ -1,0 +1,25 @@
+// `s += n.str()` and `s + n.str()` write the text of a number or a `bool`
+// straight into the `String`, with no `String` made for it in between.
+
+fn main() {
+  var s = "n="
+  s += 42.str()
+  s += ","
+  s += (-7).str()
+  let u: u8 = 255
+  s += "," + u.str()
+  s += "," + 1.5.str() + "," + (0.25 as f32).str()
+  s += "," + true.str() + false.str()
+  let big = -9223372036854775807 - 1
+  s += "," + big.str()
+  print(s)
+  let f: fn(i64): String = str
+  print(f(3) + "!")
+  var t = ""
+  for i in 0..3 { t += i.str() }
+  print(t)
+}
+
+// expect: n=42,-7,255,1.5,0.25,truefalse,-9223372036854775808
+// expect: 3!
+// expect: 012

@@ -637,7 +637,7 @@ impl<'a> FnCx<'a> {
         let (v, vty) = self.expr(value, Some(&pi.ty), out);
         self.expect(&vty, &pi.ty, value.span);
         if vty == Ty::Str {
-          self.push(out, span, ir::StmtKind::Append(pi.place, v));
+          self.append(out, span, pi.place, v);
         }
       }
       Some((op, op_span)) => {

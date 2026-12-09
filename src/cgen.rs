@@ -2070,13 +2070,15 @@ static {opt} {name}({n} s) {{
     let numbers = format!(
       r#"
 static {n} {of_int}(long long v) {{
-    char buf[32];
-    return {lit}(buf, (size_t)snprintf(buf, sizeof buf, "%lld", v));
+    char buf[24];
+    size_t len = pithy_int_text(buf, v);
+    return {lit}(buf + sizeof buf - len, len);
 }}
 
 static {n} {of_uint}(unsigned long long v) {{
-    char buf[32];
-    return {lit}(buf, (size_t)snprintf(buf, sizeof buf, "%llu", v));
+    char buf[24];
+    size_t len = pithy_uint_text(buf, v);
+    return {lit}(buf + sizeof buf - len, len);
 }}
 
 static {n} {of_float}(double v, bool single) {{
@@ -2465,6 +2467,34 @@ static {n} {cstr}({n} s, int line) {{
         let (key, value) = (operand(f, key), operand(f, value));
         let text = format!("{}(&{map}, {key}, {value});", self.helper("map_set", &ty));
         self.line(indent, &text);
+      }
+      // The text is written into a buffer in this frame, and appended
+      // through a header that views it, as a literal's is.
+      StmtKind::AppendText(place, value, ty) => {
+        let target = self.place_mut(f, place, s.line);
+        let v = operand(f, value);
+        let (fill, start) = match ty {
+          Ty::Int(t) if t.signed() => (format!("pithy_int_text(b, (long long){v})"), "b + 24 - n"),
+          Ty::Int(_) => (format!("pithy_uint_text(b, (unsigned long long){v})"), "b + 24 - n"),
+          Ty::Float(t) => (
+            format!("pithy_float_text(b, {v}, {})", *t == FloatTy::F32),
+            "b",
+          ),
+          _ => (format!("({v} ? (memcpy(b, \"true\", 4), 4) : (memcpy(b, \"false\", 5), 5))"), "b"),
+        };
+        let n = self.type_names[&Ty::Str].clone();
+        let append = self.helper("str_append", &Ty::Str).to_string();
+        self.line(indent, "{");
+        self.line(indent + 1, "char b[32];");
+        self.line(indent + 1, &format!("size_t n = (size_t){fill};"));
+        self.line(
+          indent + 1,
+          &format!(
+            "struct {n}_buf h = {{ .count = PITHY_BORROWED, .len = n, .cap = n, .data = (uint8_t *)({start}) }};"
+          ),
+        );
+        self.line(indent + 1, &format!("{append}(&{target}, &h);"));
+        self.line(indent, "}");
       }
       StmtKind::Append(place, value) => {
         let (target, ty) = self.place_typed(f, place, s.line, true);

@@ -1,0 +1,24 @@
+// Integers are written out by hand, two digits at a time: the edges of each
+// range, and the numbers where the count of digits changes.
+
+fn main() {
+  let xs: Vec[i64] = [0, 7, -7, 10, 99, 100, -100, 12345, 9223372036854775807, -9223372036854775807 - 1]
+  for x in xs { print(x) }
+  let u: u64 = 18446744073709551615
+  print(u)
+  let small: i8 = -128
+  print(small.str() + "|" + (0 as u8).str())
+}
+
+// expect: 0
+// expect: 7
+// expect: -7
+// expect: 10
+// expect: 99
+// expect: 100
+// expect: -100
+// expect: 12345
+// expect: 9223372036854775807
+// expect: -9223372036854775808
+// expect: 18446744073709551615
+// expect: -128|0

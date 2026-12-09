@@ -210,8 +210,9 @@ const IN_PLACE: [&str; 3] = ["print", "assert", "assert_eq"];
 
 /// A `@builtin fn` of the standard library that a call does where it is
 /// written, rather than calling a function: so that a trap in it reports the
-/// line of the call, and so that `bytes` and `utf8` share the buffer they
-/// are given rather than copy it.
+/// line of the call, so that `bytes` and `utf8` share the buffer they
+/// are given rather than copy it, and so that the text of a number can be
+/// appended without making a `String` of it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InPlace {
   Null,
@@ -222,6 +223,9 @@ enum InPlace {
   Bytes,
   Utf8,
   Unwrap,
+  /// `str` on a number or a `bool`, so that `s += n.str()` can write the
+  /// digits straight into `s`.
+  ToStr,
 }
 
 impl InPlace {
@@ -235,6 +239,7 @@ impl InPlace {
       "bytes" => InPlace::Bytes,
       "utf8" => InPlace::Utf8,
       "unwrap" => InPlace::Unwrap,
+      "str" => InPlace::ToStr,
       _ => return None,
     })
   }

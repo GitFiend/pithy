@@ -178,6 +178,40 @@ static void *pithy_alloc(void *old, size_t old_bytes, size_t header, size_t cap,
     return p;
 }
 
+// Writes the decimal digits of `v` at the end of the 24 bytes at `buf`,
+// two at a time, and returns how many there are.
+static inline size_t pithy_uint_text(char *buf, unsigned long long v) {
+    static const char pairs[] =
+        "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+        "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+        "8081828384858687888990919293949596979899";
+    char *p = buf + 24;
+    while (v >= 100) {
+        unsigned i = (unsigned)(v % 100) * 2;
+        v /= 100;
+        *--p = pairs[i + 1];
+        *--p = pairs[i];
+    }
+    if (v >= 10) {
+        *--p = pairs[v * 2 + 1];
+        *--p = pairs[v * 2];
+    } else {
+        *--p = (char)('0' + v);
+    }
+    return (size_t)(buf + 24 - p);
+}
+
+// The same for a signed number, with a `-` in front of a negative one.
+static inline size_t pithy_int_text(char *buf, long long v) {
+    unsigned long long u = v < 0 ? 0ULL - (unsigned long long)v : (unsigned long long)v;
+    size_t len = pithy_uint_text(buf, u);
+    if (v < 0) {
+        buf[23 - len] = '-';
+        len++;
+    }
+    return len;
+}
+
 static inline size_t pithy_double(size_t cap) {
     size_t doubled;
     if (__builtin_mul_overflow(cap, (size_t)2, &doubled)) pithy_out_of_memory();

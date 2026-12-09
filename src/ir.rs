@@ -192,6 +192,10 @@ pub enum StmtKind {
   /// Stores the value under the key in the `Map` at the place, replacing the
   /// value of an equal key.
   MapSet(Place, Operand, Operand),
+  /// Appends the text of the number or `bool` operand, of the type, to the
+  /// `String` at the place, as `s += n.str()` would without the `String`
+  /// in between.
+  AppendText(Place, Operand, Ty),
   /// Appends the bytes of the `String` operand to the `String` at the place.
   Append(Place, Operand),
   /// Traps unless the `Vec[u8]` operand holds valid UTF-8.
@@ -605,6 +609,7 @@ impl StmtKind {
       | StmtKind::Reserve(place, op)
       | StmtKind::Truncate(place, op)
       | StmtKind::VecPermute(place, op)
+      | StmtKind::AppendText(place, op, _)
       | StmtKind::Append(place, op) => {
         place.each_local(visit);
         op.each_local(visit);
@@ -684,6 +689,7 @@ macro_rules! each_access {
           | StmtKind::MapSet(place, ..)
           | StmtKind::VecCopy(place, ..)
           | StmtKind::VecPermute(place, _)
+          | StmtKind::AppendText(place, ..)
           | StmtKind::Borrow(_, place) => visit(place, Access::Write),
           StmtKind::Push(place, _) => visit(place, Access::Push),
           StmtKind::Reserve(place, _) => visit(place, Access::Reserve),

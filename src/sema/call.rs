@@ -980,6 +980,7 @@ impl<'a> FnCx<'a> {
             let arg_ty = sig.params[0].ty.subst(&type_args);
             self.unwrap(value(0), arg_ty, span, out)
           }
+          Some(InPlace::ToStr) => Rvalue::ToStr(value(0), sig.params[0].ty.clone()),
         }
       }
       Callee::Value(place) => Rvalue::CallValue(place, ir_args),

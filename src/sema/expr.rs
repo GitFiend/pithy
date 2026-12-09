@@ -683,21 +683,20 @@ impl<'a> FnCx<'a> {
     if op == BinOp::Add && *lty == Ty::Str {
       // A new string that starts as the left side. The append copies
       // the buffer, unless this was the left side's last use.
+      let text = self.take_text(out, &r);
       let joined = self.temp(out, Ty::Str, Rvalue::Use(l), span);
       let Operand::Local(local) = joined else {
         unreachable!()
       };
-      self.push(
-        out,
-        span,
-        ir::StmtKind::Append(
-          Place {
-            local,
-            proj: Vec::new(),
-          },
-          r,
-        ),
-      );
+      let place = Place {
+        local,
+        proj: Vec::new(),
+      };
+      let kind = match text {
+        Some((value, ty)) => ir::StmtKind::AppendText(place, value, ty),
+        None => ir::StmtKind::Append(place, r),
+      };
+      self.push(out, span, kind);
       return (joined, Ty::Str);
     }
     let result = if op.is_comparison() {

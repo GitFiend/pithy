@@ -177,6 +177,8 @@ A `String` is a `Vec[u8]` with its own type: the same buffer, the same copy-on-w
 
 A string literal is a view of its static bytes (built Dec 9, 2026): a header in the frame, as for a part, whose `data` points at the literal. So reading one, as in `s += " "` or `f("name")`, allocates nothing, and storing one copies it, as storing a part does. Before, each use allocated a `String` and freed it; a word count that appended a space after each word made 8 million allocations for it. Its bytes can be read but not assigned, and `b.utf8()` on a `Vec[u8]` checks that the bytes are UTF-8, so a `String` is always valid text.
 
+The text of a number or a `bool` appended to a `String`, `s += n.str()` or `s + n.str()`, is written into a buffer in the frame and appended from there, with no `String` made for it (built Dec 10, 2026). Integers are written two digits at a time rather than with `snprintf`. `bench/orders` writes 1.4 million numbers into its input and went from 2.00 times Rust's time to 1.46, and `bench/json` from 1.86 to 1.68; Rust's `write!` formats into the buffer it is given in the same way.
+
 ## Shared mutable state
 
 `Shared[T]` is the one type where two handles see each other's mutations. It is the escape hatch for graphs, UI trees, observers, caches, and state captured by stored callbacks.
