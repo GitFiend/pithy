@@ -12,9 +12,11 @@
 //! - Passing a local as a call argument lends it and changes nothing. The
 //!   same goes for the `String` appended to another, whose bytes are copied,
 //!   and for a key that is looked up in a `Map`.
-//! - A temporary that copies a value out of a place only to lend it to one
-//!   call shares the place's count instead of taking one: nothing can
-//!   change the place before the call returns. See `lent_temps`.
+//! - A local that copies a value out of a place shares the place's count
+//!   instead of taking one when nothing can change the place, or the local,
+//!   while the local is used: `let x = v[i]`, a `for` element or a `match`
+//!   binding that is only read. It is borrowed as a parameter is. See
+//!   `borrowed`.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
 //! - A view of part of a buffer, `v[a..b]` lent to a call, and a string
@@ -45,6 +47,7 @@ pub fn insert(program: &mut Program) {
         .map(|l| !l.by_ref && types.managed(&l.ty))
         .collect(),
       is_var: f.locals.iter().map(|l| l.name.is_some()).collect(),
+      guard: f.locals.iter().map(|l| l.guard).collect(),
       views: HashSet::new(),
       frames: Vec::new(),
     };
@@ -73,6 +76,8 @@ struct Cx {
   managed: Vec<bool>,
   /// Whether each local is a source variable rather than a temporary.
   is_var: Vec<bool>,
+  /// Whether each local is a guard, whose drop unlocks a box.
+  guard: Vec<bool>,
   /// The views declared so far, to check that storing one is its last use.
   views: HashSet<LocalId>,
   frames: Vec<Frame>,
@@ -108,7 +113,7 @@ impl Cx {
       }
     }
 
-    let lent = self.lent_temps(&stmts, &counts, &last);
+    let lent = self.borrowed(&stmts, &counts, &last);
 
     self.frames.push(Frame {
       owned: Vec::new(),
@@ -246,77 +251,99 @@ impl Cx {
 }
 
 impl Cx {
-  /// The temporaries of the block that copy a value out of a place only to
-  /// lend it to one call, which need no count of their own because the
-  /// place keeps the value alive until the call returns. That holds when:
+  /// The locals of the block that copy a value out of a place and can share
+  /// the place's count instead of taking one of their own, because the
+  /// place keeps the value alive, unchanged, for as long as the local is
+  /// used. This covers `let x = v[i]`, a `for` loop's element and a
+  /// `match` arm's binding, and the temporaries that read a field to lend
+  /// it. Such a local is never dropped, and storing it retains it, as for
+  /// a parameter. That holds when:
   ///
-  /// - the place is a field, element, payload or entry of a local, and not
-  ///   in a box, where a `Shared` could be changed through another handle,
-  ///   nor reached through a pointer, nor a fallback for a missing key;
-  /// - the temporary's one use is as an argument of a call, later in the
-  ///   same block;
-  /// - the call does not mention the local the place starts from, which a
-  ///   `mut` argument or a closure that uses it would; a function can
-  ///   reach a local in no other way;
-  /// - the statements in between only read other values out of that local;
-  /// - that local still holds its value when the call runs.
-  fn lent_temps(
+  /// - the place is a field, element, payload or entry of a local `root`,
+  ///   and not in a box, where a `Shared` could be changed through another
+  ///   handle, nor a fallback for a missing key;
+  /// - from the local's `let` to its last use in the block, no statement
+  ///   writes `root` or the local, moves `root` away, or uses a closure or
+  ///   pointer that reaches either; a function can reach a local in no
+  ///   other way, and a global or a `Shared` lent for a call is read as a
+  ///   copy or locked;
+  /// - `root` holds its value until the local's last use: it is a
+  ///   parameter, a variable, a local of an enclosing block, or a
+  ///   temporary of this block used at least as long. When `root` itself
+  ///   shares a count, its own last use must come no earlier, so that what
+  ///   it borrows from is watched for as long.
+  fn borrowed(
     &self,
     stmts: &[Stmt],
     counts: &[HashMap<LocalId, usize>],
     last: &HashMap<LocalId, usize>,
   ) -> HashSet<LocalId> {
-    let mut lent = HashSet::new();
+    let mut borrowed = HashSet::new();
+    let mut declared = HashSet::new();
     for (i, stmt) in stmts.iter().enumerate() {
+      if let StmtKind::Let(id, _) | StmtKind::Declare(id) = &stmt.kind {
+        declared.insert(*id);
+      }
       let StmtKind::Let(id, Rvalue::Read(place)) = &stmt.kind else {
         continue;
       };
-      let root = place.local;
+      let (id, root) = (*id, place.local);
       let plain = place
         .proj
         .iter()
         .all(|p| !matches!(p, Proj::Deref | Proj::KeyOr(..)));
-      if !self.managed[*id]
-        || self.is_var[*id]
-        || root == *id
+      if !self.managed[id]
+        || self.guard[id]
+        || root == id
         || !plain
         || self.closures.contains_key(&root)
+        || self.closures.contains_key(&id)
       {
         continue;
       }
-      let Some(&j) = last.get(id) else { continue };
-      if j <= i || counts[j].get(id) != Some(&1) || counts[j].contains_key(&root) {
+      let j = last.get(&id).copied().unwrap_or(i);
+      let outlives = |l: LocalId| last.get(&l).is_some_and(|&r| r >= j);
+      if (borrowed.contains(&root) || (declared.contains(&root) && !self.is_var[root])) && !outlives(root) {
         continue;
       }
-      let args = match &stmts[j].kind {
-        StmtKind::Let(_, Rvalue::Call(_, _, args) | Rvalue::CallValue(_, args))
-        | StmtKind::Eval(Rvalue::Call(_, _, args) | Rvalue::CallValue(_, args)) => args,
-        _ => continue,
-      };
-      if !args
-        .iter()
-        .any(|a| matches!(a, Arg::Value(Operand::Local(l)) if l == id))
-      {
-        continue;
-      }
-      // A temporary of this block is dropped after its last use, which
-      // must not come before the call.
-      let declared_here = stmts[..i]
-        .iter()
-        .any(|s| matches!(s.kind, StmtKind::Let(l, _) | StmtKind::Declare(l) if l == root));
-      if declared_here && !self.is_var[root] && last.get(&root).is_none_or(|&l| l <= j) {
-        continue;
-      }
-      let quiet = (i + 1..j).all(|k| {
-        !counts[k].contains_key(id)
-          && (!counts[k].contains_key(&root)
-            || matches!(stmts[k].kind, StmtKind::Let(_, Rvalue::Read(_))))
+      let quiet = (i + 1..=j).all(|k| {
+        (counts[k].contains_key(&id) || counts[k].contains_key(&root))
+          .then(|| !self.disturbs(&stmts[k], id, root))
+          .unwrap_or(true)
       });
       if quiet {
-        lent.insert(*id);
+        borrowed.insert(id);
       }
     }
-    lent
+    borrowed
+  }
+
+  /// Whether the statement, or one nested in it, could change `id` or
+  /// `root`, or move `root` away.
+  fn disturbs(&self, stmt: &Stmt, id: LocalId, root: LocalId) -> bool {
+    let watched = |l: LocalId| l == id || l == root;
+    let mut found = false;
+    walk(std::slice::from_ref(stmt), &mut |s| {
+      s.kind.each_access(&mut |place, access| {
+        if watched(place.local) && !matches!(access, Access::Read | Access::Len) {
+          found = true;
+        }
+      });
+      if let StmtKind::Init(target, _) = s.kind
+        && watched(target)
+      {
+        found = true;
+      }
+      if consumed(&s.kind).contains(&root) {
+        found = true;
+      }
+      s.kind.each_local(&mut |l| {
+        if self.closures.get(&l).is_some_and(|r| r.iter().any(|r| watched(*r))) {
+          found = true;
+        }
+      });
+    });
+    found
   }
 }
 

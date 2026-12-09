@@ -77,6 +77,10 @@ d.push(4)          // mutates in place
 
 The language guarantees a move for the last use of a local, in the block that declares it, and for temporaries. Users can rely on this to avoid buffer copies.
 
+### Reads that share the place's count
+
+A value read out of a place, by `let x = v[i]`, a `for` element, a `match` or `let ... else` binding, or a temporary that reads a field to lend it, takes no count of its own when nothing can change the place while it is used (built Dec 9, 2026). The ownership pass treats it as it treats a parameter: borrowed, never dropped, and retained only where it is stored. That holds when, from the read to the binding's last use, no statement writes, moves or reaches through a closure or pointer the local the place starts from, nor writes the binding, and that local keeps its value for as long. A place in a `Shared` box or a global is excluded, since another handle can change it; a read there is a copy, as before. A function can reach a caller's local only through its arguments, so the check needs nothing beyond the statements in between. In `bench/json`, a tree walk then counts nothing per node, and the benchmark went from 2.63 times Rust's time to 1.95. Rust gets the same from `&` borrows of elements.
+
 ## Heap types
 
 Every heap type is a handle to a reference-counted buffer and behaves as a value. Mutation happens in place when the count is 1 and copies the buffer first otherwise.

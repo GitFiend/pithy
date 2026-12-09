@@ -1,0 +1,129 @@
+// A value read out of a place, by `let`, a `for` element or a `match`
+// binding, shares the place's count while nothing can change the place.
+// Each function here changes, moves or frees the place, or changes the
+// binding, while the binding is still used, so the binding must own its
+// value: under the sanitizer a wrong borrow reads freed memory.
+
+struct Item { name: String, tags: Vec[String] }
+
+enum Slot { Full(Vec[String]), Empty }
+
+fn words(n: i64): Vec[String] {
+  var v: Vec[String] = []
+  for i in 0..n { v.push("w" + i.str()) }
+  return v
+}
+
+fn item(n: i64): Item {
+  return Item { name: "item" + n.str(), tags: words(n) }
+}
+
+fn cleared(): String {
+  var v = words(3)
+  let x = v[0]
+  v.clear()
+  return x
+}
+
+fn chained(): i64 {
+  var v = [item(2), item(3)]
+  let a = v[1]
+  let b = a.tags
+  v[1] = item(1)
+  return b.len + b[2].len
+}
+
+fn pushed_inside(): i64 {
+  var v = words(2)
+  for i in 0..2 {
+    let w = v[0]
+    v.push("!")
+    v.clear()
+    v.push(w + "!")
+  }
+  return v.len + v[0].len
+}
+
+fn stored(): Vec[String] {
+  let v = words(3)
+  var out: Vec[String] = []
+  for w in v { out.push(w) }
+  return out
+}
+
+fn replaced(): String {
+  var s = Slot.Full(words(2))
+  let Slot.Full(items) = s else { return "" }
+  s = Slot.Empty
+  return items[1]
+}
+
+fn changed_copy(): String {
+  let v = [item(1)]
+  var x = v[0]
+  x.name += "?"
+  x.tags.push("t")
+  return v[0].name + " " + v[0].tags.len.str() + " " + x.name + " " + x.tags.len.str()
+}
+
+fn first(v: Vec[Item]): Item {
+  let x = v[0]
+  return x
+}
+
+fn run(f: fn()) { f() }
+
+fn through_closure(): String {
+  var v = words(2)
+  let x = v[1]
+  run(fn() { v.clear() })
+  return x + " " + v.len.str()
+}
+
+fn through_mut(mut v: Vec[String]): String {
+  let x = v[0]
+  v = words(1)
+  v.clear()
+  return x
+}
+
+fn from_temp(): String {
+  let x = words(4)[3]
+  return x
+}
+
+fn read_only(v: Vec[Item]): i64 {
+  var n = 0
+  for it in v {
+    for t in it.tags { n += t.len }
+    n += it.name.len
+  }
+  return n
+}
+
+fn main() {
+  print(cleared())
+  print(chained())
+  print(pushed_inside())
+  print(stored().join(","))
+  print(replaced())
+  print(changed_copy())
+  print(first([item(2)]).tags.join(","))
+  print(through_closure())
+  var v = words(2)
+  print(through_mut(mut v))
+  print(from_temp())
+  print(read_only([item(2), item(3)]))
+}
+
+// expect: w0
+// expect: 5
+// expect: 5
+// expect: w0,w1,w2
+// expect: w1
+// expect: item1 1 item1? 2
+// expect: w0,w1
+// expect: w1 0
+// expect: w0
+// expect: w3
+// expect: 20
