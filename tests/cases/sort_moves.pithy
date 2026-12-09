@@ -1,4 +1,4 @@
-// `sort_by` sorts the indexes of the elements and then moves each element
+// `swap` exchanges two elements, and `sort_by` sorts the indexes of the elements and then moves each element
 // once, without counting it. A copy made before the sort keeps its order,
 // equal elements keep theirs, and elements holding heap values are neither
 // lost nor shared (the sanitizer would see either).
@@ -38,6 +38,12 @@ fn main() {
   var nested = [[3, 1], [2], [3, 0], []]
   nested.sort()
   print(nested)
+
+  var pair = [person(1), person(2)]
+  let kept = pair
+  pair.swap(0, 1)
+  pair.swap(1, 1)
+  print(names(pair) + " | " + names(kept))
 }
 
 // expect: p0/t0 p9/t7 p6/t8 p3/t9 p7/t1 p4/t2 p1/t3 p8/t4 p5/t5 p2/t6
@@ -47,3 +53,4 @@ fn main() {
 // expect: [solo]
 // expect: 0
 // expect: [[], [2], [3, 0], [3, 1]]
+// expect: p4/t2 p7/t1 | p7/t1 p4/t2

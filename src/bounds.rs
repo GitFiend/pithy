@@ -68,6 +68,7 @@ fn version_block(stmts: &mut Vec<Stmt>, locals: &mut Vec<Local>, types: &TypeTab
         guard: false,
         global: false,
         by_addr: false,
+        place_arg: false,
       });
       let ok = locals.len() - 1;
       let slow = stmts[i].clone();

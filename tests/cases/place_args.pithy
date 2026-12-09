@@ -1,0 +1,48 @@
+// A large read-only argument that is a place is passed as the place's own
+// address, with no copy, when nothing can change the place during the
+// call. Where something can, the callee still sees the value as it was
+// when the call began.
+
+struct Big { a: i64, b: i64, c: i64, d: i64, name: String }
+
+struct Holder { big: Big, others: Vec[Big] }
+
+fn big(n: i64): Big {
+  return Big { a: n, b: n + 1, c: n + 2, d: n + 3, name: "b" + n.str() }
+}
+
+fn total(x: Big): i64 {
+  return x.a + x.b + x.c + x.d
+}
+
+// Changes the box through its own handle while reading `x`.
+fn bump(x: Big, s: Shared[Big]): i64 {
+  let before = x.a
+  s.value = big(100)
+  return before * 1000 + x.a
+}
+
+// Calls `f`, which changes what `x` was read from, then reads `x`.
+fn after(x: Big, f: fn()): i64 {
+  f()
+  return x.a
+}
+
+fn main() {
+  var h = Holder { big: big(1), others: [big(2), big(3)] }
+  print(total(h.big) + total(h.others[1]))
+  let s = shared(big(5))
+  print(bump(s.value, s))
+  print(s.value.a)
+  print(after(h.big, fn() { h.big = big(9) }))
+  print(h.big.a)
+  let boxed = shared(h)
+  print(total(boxed.value.others[0]))
+}
+
+// expect: 28
+// expect: 5005
+// expect: 100
+// expect: 1
+// expect: 9
+// expect: 14

@@ -534,6 +534,7 @@ impl Derive {
       guard: false,
       global: false,
       by_addr: false,
+      place_arg: false,
     });
     self.locals.len() - 1
   }

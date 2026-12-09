@@ -127,11 +127,7 @@ pub fn remove[T](mut v: Vec[T], i: i64): T {
 }
 
 // Exchanges the elements at `i` and `j`, which may be the same.
-pub fn swap[T](mut v: Vec[T], i: i64, j: i64) {
-  let x = v[i]
-  v[i] = v[j]
-  v[j] = x
-}
+@builtin pub fn swap[T](mut v: Vec[T], i: i64, j: i64)
 
 pub fn reverse[T](mut v: Vec[T]) {
   var i = 0

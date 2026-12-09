@@ -111,6 +111,11 @@ pub struct Local {
   /// passes its address, and the function reads it through the pointer.
   /// Set by `abi.rs`.
   pub by_addr: bool,
+  /// A temporary that reads a place only to pass it to a parameter taken
+  /// by address, when nothing can change the place before the call: the
+  /// call is given the place's address, and the temporary is never made.
+  /// Set by `abi.rs`.
+  pub place_arg: bool,
 }
 
 impl Local {
@@ -189,6 +194,10 @@ pub enum StmtKind {
   /// `order` is a `Vec[i64]` holding each index once. Moving elements
   /// changes no count: `permute(mut v, order)`, which `sort_by` uses.
   VecPermute(Place, Operand),
+  /// Swaps the elements of the `Vec` at the place at the two indexes,
+  /// trapping if either is out of bounds. Moving elements changes no
+  /// count: `swap(mut v, i, j)`.
+  VecSwap(Place, Operand, Operand),
   /// Stores the value under the key in the `Map` at the place, replacing the
   /// value of an equal key.
   MapSet(Place, Operand, Operand),
@@ -622,6 +631,10 @@ impl StmtKind {
         place.each_local(visit);
         ops(&[at, from, start, end], visit);
       }
+      StmtKind::VecSwap(place, i, j) => {
+        place.each_local(visit);
+        ops(&[i, j], visit);
+      }
       StmtKind::Borrow(_, place) | StmtKind::MakeUnique(place) => place.each_local(visit),
       StmtKind::If(op, ..)
       | StmtKind::Switch { tag: op, .. }
@@ -689,6 +702,7 @@ macro_rules! each_access {
           | StmtKind::MapSet(place, ..)
           | StmtKind::VecCopy(place, ..)
           | StmtKind::VecPermute(place, _)
+          | StmtKind::VecSwap(place, ..)
           | StmtKind::AppendText(place, ..)
           | StmtKind::Borrow(_, place) => visit(place, Access::Write),
           StmtKind::Push(place, _) => visit(place, Access::Push),

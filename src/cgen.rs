@@ -44,6 +44,7 @@
 //! to, and removing an entry moves later ones back, so a lookup can stop at
 //! the first empty slot.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -137,6 +138,7 @@ pub fn emit(
       .map(|files| files.iter().map(|f| c_string(f)).collect()),
     loc: 0,
     next_loc: None,
+    place_args: RefCell::new(HashMap::new()),
   };
   let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
   let names: Vec<String> = files.iter().map(|f| quote(f)).collect();
@@ -464,6 +466,9 @@ static int32_t pithy_run_tests(int n, const char *const *names, void (*const *te
 
 struct Gen<'a> {
   p: &'a Program,
+  /// The C place each `Local::place_arg` temporary stands for, given to
+  /// the call in its place.
+  place_args: RefCell<HashMap<LocalId, String>>,
   out: String,
   /// C name of every struct, enum, array and `Vec` type defined so far.
   type_names: HashMap<Ty, String>,
@@ -549,7 +554,7 @@ fn c_string(text: &str) -> String {
   s
 }
 
-const VEC_HELPERS: [&str; 15] = [
+const VEC_HELPERS: [&str; 16] = [
   "retain",
   "release",
   "vec_len",
@@ -562,6 +567,7 @@ const VEC_HELPERS: [&str; 15] = [
   "vec_truncate",
   "vec_copy",
   "vec_permute",
+  "vec_swap",
   "vec_pop",
   "vec_lend",
   "vec_from_ptr",
@@ -1510,6 +1516,7 @@ static {opt} {upgrade}({n} b) {{
     let truncate = h("vec_truncate");
     let copy = h("vec_copy");
     let permute = h("vec_permute");
+    let swap = h("vec_swap");
     let (retain, release) = (h("retain"), h("release"));
     // Elements with no counts are copied as bytes; others one by one, the
     // new taking a count and the old giving one up.
@@ -1656,6 +1663,18 @@ static void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t end) {{
     {copy_elems}
     if (need > len) v->len = need;
     if (same) {release}(&src);
+}}
+
+// Swaps two elements. Each keeps its one owner, so no count changes.
+static void {swap}({n} *h, int64_t i, int64_t j, int line) {{
+    size_t len = {len}(*h);
+    if ((uint64_t)i >= len || (uint64_t)j >= len) pithy_trap("index out of bounds", line);
+    if (i == j) return;
+    {unique}(h);
+    {n} v = *h;
+    {e} x = v->data[i];
+    v->data[i] = v->data[j];
+    v->data[j] = x;
 }}
 
 // Moves element `order[i]` to `i`, for each `i`. Each element still has
@@ -2400,6 +2419,10 @@ static {n} {cstr}({n} s, int line) {{
       self.loc = s.line;
     }
     match &s.kind {
+      StmtKind::Let(id, Rvalue::Read(place)) if f.locals[*id].place_arg => {
+        let place = self.place(f, place, s.line);
+        self.place_args.borrow_mut().insert(*id, place);
+      }
       StmtKind::Let(id, rv) => self.let_stmt(f, *id, rv, s.line, indent),
       StmtKind::Assign(place, value) => {
         let (slot, ty) = self.place_typed(f, place, s.line, true);
@@ -2438,6 +2461,17 @@ static {n} {cstr}({n} s, int line) {{
           "{}(&{vec}, {});",
           self.helper("vec_truncate", &ty),
           operand(f, n)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::VecSwap(place, i, j) => {
+        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!(
+          "{}(&{vec}, {}, {}, {});",
+          self.helper("vec_swap", &ty),
+          operand(f, i),
+          operand(f, j),
+          s.line
         );
         self.line(indent, &text);
       }
@@ -2707,9 +2741,12 @@ static {n} {cstr}({n} s, int line) {{
       .iter()
       .enumerate()
       .map(|(i, a)| match a {
-        Arg::Value(op) if callee.is_some_and(|c| c.locals[i].by_addr) => {
-          format!("&{}", operand(f, op))
-        }
+        Arg::Value(op) if callee.is_some_and(|c| c.locals[i].by_addr) => match op {
+          Operand::Local(id) if f.locals[*id].place_arg => {
+            format!("&{}", self.place_args.borrow()[id])
+          }
+          _ => format!("&{}", operand(f, op)),
+        },
         Arg::Value(op) => operand(f, op),
         Arg::Mut(place) => format!("&{}", self.place_mut(f, place, line)),
       })

@@ -682,6 +682,7 @@ impl<'a> FnCx<'a> {
       guard: false,
       global: false,
       by_addr: false,
+      place_arg: false,
     });
     self.f.vars.push(var);
     self.f.local_spans.push(Span { start: 0, end: 0 });

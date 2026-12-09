@@ -19,6 +19,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       guard: false,
       global: false,
       by_addr: false,
+      place_arg: false,
     })
     .collect();
   let stmt = |kind| ir::Stmt { kind, line: 0 };
@@ -32,6 +33,9 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
     // Never called: each call is written where it is, even through a
     // function value, whose closure makes the call.
     vec![stmt(ir::StmtKind::Unreachable)]
+  } else if f.name.name == "swap" {
+    let swap = ir::StmtKind::VecSwap(first, second, Operand::Local(2));
+    vec![stmt(swap), stmt(ir::StmtKind::Return(None))]
   } else if f.name.name == "copy_range" {
     let copy = ir::StmtKind::VecCopy(
       first,
@@ -97,6 +101,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       guard: false,
       global: false,
       by_addr: false,
+      place_arg: false,
     });
     vec![
       stmt(ir::StmtKind::Let(result, rv)),
@@ -136,6 +141,7 @@ pub(super) fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func
       guard: false,
       global: false,
       by_addr: false,
+      place_arg: false,
     })
     .collect();
   ir::Func {
