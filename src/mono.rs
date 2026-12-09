@@ -602,26 +602,8 @@ fn retarget_calls(
   stmts: &mut [Stmt],
   visit: &mut impl FnMut(&mut Rvalue) -> Result<(), Diag>,
 ) -> Result<(), Diag> {
-  for stmt in stmts {
-    match &mut stmt.kind {
-      StmtKind::Let(_, rv) | StmtKind::Eval(rv) => visit(rv)?,
-      StmtKind::If(_, then, els) => {
-        retarget_calls(then, visit)?;
-        retarget_calls(els, visit)?;
-      }
-      StmtKind::Loop(body) | StmtKind::ForRange { body, .. } | StmtKind::Block(body) => {
-        retarget_calls(body, visit)?
-      }
-      StmtKind::Switch { arms, default, .. } => {
-        for (_, body) in arms {
-          retarget_calls(body, visit)?;
-        }
-        if let Some(body) = default {
-          retarget_calls(body, visit)?;
-        }
-      }
-      _ => {}
-    }
-  }
-  Ok(())
+  try_walk_mut(stmts, &mut |stmt| match &mut stmt.kind {
+    StmtKind::Let(_, rv) | StmtKind::Eval(rv) => visit(rv),
+    _ => Ok(()),
+  })
 }

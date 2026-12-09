@@ -768,31 +768,16 @@ impl Gen<'_> {
   /// `Vec`. It builds the value the first time, keeps it, and gives one
   /// more owner of it each time.
   fn emit_statics(&mut self) {
-    fn find(stmts: &[Stmt], used: &mut HashSet<usize>) {
-      for stmt in stmts {
-        match &stmt.kind {
-          StmtKind::Let(_, Rvalue::Static(id)) => {
-            used.insert(*id);
-          }
-          StmtKind::If(_, a, b) => {
-            find(a, used);
-            find(b, used);
-          }
-          StmtKind::Block(body) | StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => {
-            find(body, used)
-          }
-          StmtKind::Switch { arms, default, .. } => {
-            arms.iter().for_each(|(_, body)| find(body, used));
-            default.iter().for_each(|body| find(body, used));
-          }
-          _ => {}
-        }
-      }
-    }
     let p = self.p;
     // Only the constants that a function the program keeps uses.
     let mut used = HashSet::new();
-    p.funcs.iter().for_each(|f| find(&f.body, &mut used));
+    for f in &p.funcs {
+      walk(&f.body, &mut |stmt| {
+        if let StmtKind::Let(_, Rvalue::Static(id)) = &stmt.kind {
+          used.insert(*id);
+        }
+      });
+    }
     for (id, s) in p.statics.iter().enumerate() {
       if !used.contains(&id) {
         self.static_names.push(String::new());

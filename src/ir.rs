@@ -434,3 +434,229 @@ pub enum Arg {
   /// A `mut` borrow: the callee receives the address of the place.
   Mut(Place),
 }
+
+// Walking the IR. A pass that looks at every statement, or at every local a
+// statement mentions, goes through these rather than matching each kind
+// itself, so that a new kind of statement or value is added here once.
+
+/// Calls `visit` on each statement and on every statement nested in it,
+/// each before the ones nested in it, in order.
+pub fn walk(stmts: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
+  for stmt in stmts {
+    visit(stmt);
+    for block in stmt.kind.blocks() {
+      walk(block, visit);
+    }
+  }
+}
+
+/// `walk` for changing the statements, stopping at the first error.
+/// `visit` sees a statement before the ones nested in it, and may replace
+/// those.
+pub fn try_walk_mut<E>(
+  stmts: &mut [Stmt],
+  visit: &mut impl FnMut(&mut Stmt) -> Result<(), E>,
+) -> Result<(), E> {
+  for stmt in stmts {
+    visit(stmt)?;
+    for block in stmt.kind.blocks_mut() {
+      try_walk_mut(block, visit)?;
+    }
+  }
+  Ok(())
+}
+
+impl StmtKind {
+  /// The blocks nested directly in the statement, in order.
+  pub fn blocks(&self) -> Vec<&Vec<Stmt>> {
+    match self {
+      StmtKind::If(_, then, els) => vec![then, els],
+      StmtKind::Loop(body) | StmtKind::Block(body) | StmtKind::ForRange { body, .. } => vec![body],
+      StmtKind::Switch { arms, default, .. } => {
+        arms.iter().map(|(_, body)| body).chain(default).collect()
+      }
+      _ => Vec::new(),
+    }
+  }
+
+  /// `blocks`, to change.
+  pub fn blocks_mut(&mut self) -> Vec<&mut Vec<Stmt>> {
+    match self {
+      StmtKind::If(_, then, els) => vec![then, els],
+      StmtKind::Loop(body) | StmtKind::Block(body) | StmtKind::ForRange { body, .. } => vec![body],
+      StmtKind::Switch { arms, default, .. } => arms
+        .iter_mut()
+        .map(|(_, body)| body)
+        .chain(default)
+        .collect(),
+      _ => Vec::new(),
+    }
+  }
+
+  /// Calls `visit` with each mention of a local in the statement, not
+  /// counting its nested blocks: once for each operand, place, capture and
+  /// target. The local that a `Let`, a `Borrow` or a `ForRange` declares
+  /// is not a mention; that of a `Declare` or an `Init` is.
+  pub fn each_local(&self, visit: &mut impl FnMut(LocalId)) {
+    let ops = |ops: &[&Operand], visit: &mut dyn FnMut(LocalId)| {
+      for op in ops {
+        op.each_local(visit);
+      }
+    };
+    match self {
+      StmtKind::Let(_, rv) | StmtKind::Eval(rv) => rv.each_local(visit),
+      StmtKind::Assign(place, op)
+      | StmtKind::Push(place, op)
+      | StmtKind::Reserve(place, op)
+      | StmtKind::Truncate(place, op)
+      | StmtKind::Append(place, op) => {
+        place.each_local(visit);
+        op.each_local(visit);
+      }
+      StmtKind::MapSet(place, key, value) => {
+        place.each_local(visit);
+        ops(&[key, value], visit);
+      }
+      StmtKind::VecCopy(place, at, from, start, end) => {
+        place.each_local(visit);
+        ops(&[at, from, start, end], visit);
+      }
+      StmtKind::Borrow(_, place) => place.each_local(visit),
+      StmtKind::If(op, ..)
+      | StmtKind::Switch { tag: op, .. }
+      | StmtKind::Return(Some(op))
+      | StmtKind::Print(op, _)
+      | StmtKind::CheckUtf8(op)
+      | StmtKind::Trap {
+        error: Some(op), ..
+      }
+      | StmtKind::GlobalInit(_, op) => op.each_local(visit),
+      StmtKind::ForRange { start, end, .. } => ops(&[start, end], visit),
+      StmtKind::AssertFail {
+        shown: Some((l, r, _)),
+        ..
+      } => ops(&[l, r], visit),
+      StmtKind::Retain(id) | StmtKind::Drop(id) | StmtKind::Lock(id) | StmtKind::Declare(id) => {
+        visit(*id)
+      }
+      StmtKind::Init(id, op) => {
+        visit(*id);
+        op.each_local(visit);
+      }
+      StmtKind::Loop(_)
+      | StmtKind::Block(_)
+      | StmtKind::AssertFail { shown: None, .. }
+      | StmtKind::Trap { error: None, .. }
+      | StmtKind::Return(None)
+      | StmtKind::Break
+      | StmtKind::Continue
+      | StmtKind::StackCheck
+      | StmtKind::Unreachable => {}
+    }
+  }
+}
+
+impl Rvalue {
+  /// Calls `visit` with each mention of a local in the value: once for
+  /// each operand, place and capture.
+  pub fn each_local(&self, visit: &mut impl FnMut(LocalId)) {
+    let ops = |ops: &mut dyn Iterator<Item = &Operand>, visit: &mut dyn FnMut(LocalId)| {
+      for op in ops {
+        op.each_local(visit);
+      }
+    };
+    match self {
+      Rvalue::Use(op)
+      | Rvalue::Neg(op, _)
+      | Rvalue::Not(op)
+      | Rvalue::Repeat(op, _)
+      | Rvalue::RcNew(op)
+      | Rvalue::SharedNew(op)
+      | Rvalue::WeakNew(op)
+      | Rvalue::Upgrade(op)
+      | Rvalue::ToCStr(op)
+      | Rvalue::PtrIsNull(op)
+      | Rvalue::FromCStr(op)
+      | Rvalue::ToStr(op, _)
+      | Rvalue::ParseInt(op)
+      | Rvalue::ParseFloat(op)
+      | Rvalue::Cast { value: op, .. }
+      | Rvalue::Hash(op, _)
+      | Rvalue::Lend(op, _)
+      | Rvalue::Union(_, op) => op.each_local(visit),
+      Rvalue::PtrOffset(a, b)
+      | Rvalue::PtrToVec(a, b)
+      | Rvalue::VecRepeat(a, b)
+      | Rvalue::Bin(_, a, b, _)
+      | Rvalue::HashMix(a, b) => ops(&mut [a, b].into_iter(), visit),
+      Rvalue::Read(place)
+      | Rvalue::Tag(place)
+      | Rvalue::Len(place)
+      | Rvalue::Pop(place)
+      | Rvalue::MapSlots(place) => place.each_local(visit),
+      Rvalue::MapGet(place, op)
+      | Rvalue::MapHas(place, op)
+      | Rvalue::MapRemove(place, op)
+      | Rvalue::MapLive(place, op) => {
+        place.each_local(visit);
+        op.each_local(visit);
+      }
+      Rvalue::Part {
+        src, start, end, ..
+      } => {
+        src.each_local(visit);
+        ops(&mut [start, end].into_iter().flatten(), visit);
+      }
+      Rvalue::MapNew(entries) => ops(&mut entries.iter().flat_map(|(k, v)| [k, v]), visit),
+      Rvalue::Struct(items)
+      | Rvalue::Variant(_, items)
+      | Rvalue::Array(items)
+      | Rvalue::VecNew(items) => ops(&mut items.iter(), visit),
+      Rvalue::Closure(_, _, captures, _) => captures.iter().for_each(|id| visit(*id)),
+      Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
+        args.iter().for_each(|arg| arg.each_local(visit))
+      }
+      Rvalue::CallValue(place, args) => {
+        place.each_local(visit);
+        args.iter().for_each(|arg| arg.each_local(visit));
+      }
+      Rvalue::Str(_)
+      | Rvalue::CLit(_)
+      | Rvalue::CFn(..)
+      | Rvalue::PtrNull
+      | Rvalue::Global(_)
+      | Rvalue::VecConst(_)
+      | Rvalue::Static(_) => {}
+    }
+  }
+}
+
+impl Place {
+  /// Calls `visit` with the local the place starts from, then with each
+  /// local its steps evaluate.
+  pub fn each_local(&self, visit: &mut (impl FnMut(LocalId) + ?Sized)) {
+    visit(self.local);
+    for op in self.proj.iter().flat_map(Proj::operands) {
+      op.each_local(visit);
+    }
+  }
+}
+
+impl Arg {
+  /// Calls `visit` with each local the argument mentions.
+  pub fn each_local(&self, visit: &mut (impl FnMut(LocalId) + ?Sized)) {
+    match self {
+      Arg::Value(op) => op.each_local(visit),
+      Arg::Mut(place) => place.each_local(visit),
+    }
+  }
+}
+
+impl Operand {
+  /// Calls `visit` with the local, if the operand is one.
+  pub fn each_local(&self, visit: &mut (impl FnMut(LocalId) + ?Sized)) {
+    if let Operand::Local(id) = self {
+      visit(*id);
+    }
+  }
+}

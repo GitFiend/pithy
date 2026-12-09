@@ -142,24 +142,9 @@ impl Cx {
         }
       }
 
-      match &mut stmt.kind {
-        StmtKind::If(_, then, els) => {
-          *then = self.block(take(then), false);
-          *els = self.block(take(els), false);
-        }
-        StmtKind::Loop(body) | StmtKind::ForRange { body, .. } => {
-          *body = self.block(take(body), true)
-        }
-        StmtKind::Block(body) => *body = self.block(take(body), false),
-        StmtKind::Switch { arms, default, .. } => {
-          for (_, body) in arms {
-            *body = self.block(take(body), false);
-          }
-          if let Some(body) = default {
-            *body = self.block(take(body), false);
-          }
-        }
-        _ => {}
+      let is_loop = matches!(stmt.kind, StmtKind::Loop(_) | StmtKind::ForRange { .. });
+      for body in stmt.kind.blocks_mut() {
+        *body = self.block(take(body), is_loop);
       }
 
       // Leaving early drops everything still owned in the scopes being left.
@@ -337,7 +322,7 @@ impl Cx {
 /// Records the captures of every closure value made in the statements, and
 /// the local behind every pointer.
 fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
-  for stmt in stmts {
+  walk(stmts, &mut |stmt| {
     match &stmt.kind {
       // One that owns copies of its captures reaches nothing.
       StmtKind::Let(id, Rvalue::Closure(_, _, captures, false)) => {
@@ -385,37 +370,17 @@ fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
           out.insert(*id, reached);
         }
       }
-      StmtKind::If(_, then, els) => {
-        find_closures(then, out);
-        find_closures(els, out);
-      }
-      StmtKind::Loop(body) | StmtKind::ForRange { body, .. } | StmtKind::Block(body) => {
-        find_closures(body, out)
-      }
-      StmtKind::Switch { arms, default, .. } => {
-        for (_, body) in arms {
-          find_closures(body, out);
-        }
-        if let Some(body) = default {
-          find_closures(body, out);
-        }
-      }
       _ => {}
     }
-  }
+  });
 }
 
 /// Whether the statements give the local declared with `Declare` its value.
 fn gives(stmts: &[Stmt], id: LocalId) -> bool {
   stmts.iter().any(|s| match &s.kind {
     StmtKind::Init(target, _) => *target == id,
-    StmtKind::If(_, then, els) => gives(then, id) || gives(els, id),
-    StmtKind::Block(body) => gives(body, id),
-    StmtKind::Switch { arms, default, .. } => {
-      arms.iter().any(|(_, body)| gives(body, id))
-        || default.as_ref().is_some_and(|body| gives(body, id))
-    }
-    _ => false,
+    StmtKind::Loop(_) | StmtKind::ForRange { .. } => false,
+    kind => kind.blocks().into_iter().any(|body| gives(body, id)),
   })
 }
 
@@ -469,183 +434,9 @@ fn consumed(kind: &StmtKind) -> Vec<LocalId> {
     .collect()
 }
 
-type Counts = HashMap<LocalId, usize>;
-
-fn count_operand(op: &Operand, c: &mut Counts) {
-  if let Operand::Local(id) = op {
-    *c.entry(*id).or_insert(0) += 1;
-  }
-}
-
-fn count_place(place: &Place, c: &mut Counts) {
-  *c.entry(place.local).or_insert(0) += 1;
-  for op in place.proj.iter().flat_map(Proj::operands) {
-    count_operand(op, c);
-  }
-}
-
-fn count_rvalue(rv: &Rvalue, c: &mut Counts) {
-  match rv {
-    Rvalue::Use(op)
-    | Rvalue::Neg(op, _)
-    | Rvalue::Not(op)
-    | Rvalue::Repeat(op, _)
-    | Rvalue::RcNew(op)
-    | Rvalue::SharedNew(op)
-    | Rvalue::WeakNew(op)
-    | Rvalue::Upgrade(op)
-    | Rvalue::ToCStr(op)
-    | Rvalue::PtrIsNull(op)
-    | Rvalue::FromCStr(op)
-    | Rvalue::ToStr(op, _)
-    | Rvalue::ParseInt(op)
-    | Rvalue::ParseFloat(op) => count_operand(op, c),
-    Rvalue::PtrOffset(a, b) | Rvalue::PtrToVec(a, b) | Rvalue::VecRepeat(a, b) => {
-      count_operand(a, c);
-      count_operand(b, c);
-    }
-    Rvalue::Cast { value, .. }
-    | Rvalue::Hash(value, _)
-    | Rvalue::Lend(value, _)
-    | Rvalue::Union(_, value) => count_operand(value, c),
-    Rvalue::Read(place)
-    | Rvalue::Tag(place)
-    | Rvalue::Len(place)
-    | Rvalue::Pop(place)
-    | Rvalue::MapSlots(place) => count_place(place, c),
-    Rvalue::MapGet(place, op)
-    | Rvalue::MapHas(place, op)
-    | Rvalue::MapRemove(place, op)
-    | Rvalue::MapLive(place, op) => {
-      count_place(place, c);
-      count_operand(op, c);
-    }
-    Rvalue::Part {
-      src, start, end, ..
-    } => {
-      count_place(src, c);
-      for op in [start, end].into_iter().flatten() {
-        count_operand(op, c);
-      }
-    }
-    Rvalue::MapNew(entries) => {
-      for (key, value) in entries {
-        count_operand(key, c);
-        count_operand(value, c);
-      }
-    }
-    Rvalue::Bin(_, a, b, _) | Rvalue::HashMix(a, b) => {
-      count_operand(a, c);
-      count_operand(b, c);
-    }
-    Rvalue::Str(_)
-    | Rvalue::CLit(_)
-    | Rvalue::CFn(..)
-    | Rvalue::PtrNull
-    | Rvalue::Global(_)
-    | Rvalue::VecConst(_)
-    | Rvalue::Static(_) => {}
-    Rvalue::Closure(_, _, captures, _) => {
-      for id in captures {
-        *c.entry(*id).or_insert(0) += 1;
-      }
-    }
-    Rvalue::CallValue(_, args) | Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
-      if let Rvalue::CallValue(place, _) = rv {
-        count_place(place, c);
-      }
-      for arg in args {
-        match arg {
-          Arg::Value(op) => count_operand(op, c),
-          Arg::Mut(place) => count_place(place, c),
-        }
-      }
-    }
-    Rvalue::Struct(ops) | Rvalue::Variant(_, ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops) => {
-      for op in ops {
-        count_operand(op, c);
-      }
-    }
-  }
-}
-
 /// Counts every mention of a local in a statement, including nested blocks.
-fn count_stmt(stmt: &Stmt, c: &mut Counts) {
-  let count_block = |stmts: &[Stmt], c: &mut Counts| {
-    for s in stmts {
-      count_stmt(s, c);
-    }
-  };
-  match &stmt.kind {
-    StmtKind::Let(_, rv) | StmtKind::Eval(rv) => count_rvalue(rv, c),
-    StmtKind::Assign(place, op)
-    | StmtKind::Push(place, op)
-    | StmtKind::Reserve(place, op)
-    | StmtKind::Truncate(place, op)
-    | StmtKind::Append(place, op) => {
-      count_place(place, c);
-      count_operand(op, c);
-    }
-    StmtKind::MapSet(place, key, value) => {
-      count_place(place, c);
-      count_operand(key, c);
-      count_operand(value, c);
-    }
-    StmtKind::VecCopy(place, at, from, start, end) => {
-      count_place(place, c);
-      for op in [at, from, start, end] {
-        count_operand(op, c);
-      }
-    }
-    StmtKind::If(cond, then, els) => {
-      count_operand(cond, c);
-      count_block(then, c);
-      count_block(els, c);
-    }
-    StmtKind::Loop(body) | StmtKind::Block(body) => count_block(body, c),
-    StmtKind::ForRange {
-      start, end, body, ..
-    } => {
-      count_operand(start, c);
-      count_operand(end, c);
-      count_block(body, c);
-    }
-    StmtKind::Switch { tag, arms, default } => {
-      count_operand(tag, c);
-      for (_, body) in arms {
-        count_block(body, c);
-      }
-      if let Some(body) = default {
-        count_block(body, c);
-      }
-    }
-    StmtKind::AssertFail {
-      shown: Some((l, r, _)),
-      ..
-    } => {
-      count_operand(l, c);
-      count_operand(r, c);
-    }
-    StmtKind::AssertFail { shown: None, .. } | StmtKind::Trap { error: None, .. } => {}
-    StmtKind::Return(Some(op))
-    | StmtKind::Print(op, _)
-    | StmtKind::CheckUtf8(op)
-    | StmtKind::Trap {
-      error: Some(op), ..
-    }
-    | StmtKind::GlobalInit(_, op) => count_operand(op, c),
-    StmtKind::Borrow(_, place) => count_place(place, c),
-    StmtKind::Retain(id) | StmtKind::Drop(id) | StmtKind::Lock(id) | StmtKind::Declare(id) => {
-      *c.entry(*id).or_insert(0) += 1
-    }
-    StmtKind::Init(id, op) => {
-      *c.entry(*id).or_insert(0) += 1;
-      count_operand(op, c);
-    }
-    StmtKind::Return(None)
-    | StmtKind::Break
-    | StmtKind::Continue
-    | StmtKind::StackCheck
-    | StmtKind::Unreachable => {}
-  }
+fn count_stmt(stmt: &Stmt, c: &mut HashMap<LocalId, usize>) {
+  walk(std::slice::from_ref(stmt), &mut |s| {
+    s.kind.each_local(&mut |id| *c.entry(id).or_insert(0) += 1)
+  });
 }
