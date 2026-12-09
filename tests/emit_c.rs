@@ -1,5 +1,6 @@
-//! What the C that `pithy emit-c` writes allocates: places where a value
-//! the program cannot keep is put in the function's frame, not on the heap.
+//! What the C that `pithy emit-c` writes allocates and checks: places where a
+//! value the program cannot keep is put in the function's frame, not on the
+//! heap, and checks that move out of loops.
 
 use std::fs;
 use std::path::PathBuf;
@@ -123,4 +124,46 @@ fn main() {
 "#,
   );
   assert!(body.contains("retain_Vec_i64(&"), "{body}");
+}
+
+#[test]
+fn a_loop_writing_elements_makes_the_buffer_unique_once() {
+  let body = main_c(
+    "unique_once",
+    r#"
+fn main() {
+  var v = [1, 2, 3]
+  for i in 0..v.len { v[i] = v[i] * 2 }
+  print(v[0])
+}
+"#,
+  );
+  let unique = body.find("vec_unique_Vec_i64(&v").expect(&body);
+  assert!(unique < body.find("for (").unwrap(), "{body}");
+  assert!(!body.contains("vec_at_mut"), "{body}");
+}
+
+#[test]
+fn a_loop_that_could_share_the_buffer_checks_each_write() {
+  let body = main_c(
+    "unique_each",
+    r#"
+var kept: Vec[Vec[i64]] = []
+
+fn keep(v: Vec[i64]) {
+  kept.push(v)
+}
+
+fn main() {
+  var v = [1, 2, 3]
+  for i in 0..v.len {
+    keep(v)
+    v[i] = 0
+  }
+  print(kept.len)
+}
+"#,
+  );
+  assert!(!body.contains("vec_unique"), "{body}");
+  assert!(body.contains("vec_at_mut_Vec_i64(&v"), "{body}");
 }

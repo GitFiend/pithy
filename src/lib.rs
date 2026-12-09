@@ -15,6 +15,7 @@ pub mod own;
 pub mod parser;
 pub mod sema;
 pub mod types;
+pub mod unique;
 
 pub use cgen::CProgram;
 
@@ -215,6 +216,7 @@ pub fn for_this_os(path: &Path) -> bool {
 pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<CProgram, Failure> {
   let (mut program_ir, sm) = analyse(packages, options)?;
   own::insert(&mut program_ir);
+  unique::hoist(&mut program_ir);
   let names: Vec<&str> = sm.names().collect();
   let std_c: Vec<(String, &str)> = STD
     .iter()

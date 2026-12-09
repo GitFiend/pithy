@@ -2240,6 +2240,14 @@ static {n} {cstr}({n} s, int line) {{
           };
           elem
         }
+        (Proj::UniqueIndex(index), Ty::Vec(elem)) => {
+          let index = operand(f, index);
+          s = format!(
+            "(*{}({s}, (uint64_t){index}, {line}))",
+            self.helper("vec_at", &ty)
+          );
+          (**elem).clone()
+        }
         (Proj::Key(key), Ty::Map(_, value)) => {
           let key = operand(f, key);
           s = if write {
@@ -2418,6 +2426,11 @@ static {n} {cstr}({n} s, int line) {{
           operand(f, value),
           s.line
         );
+        self.line(indent, &text);
+      }
+      StmtKind::MakeUnique(place) => {
+        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let text = format!("{}(&{vec});", self.helper("vec_unique", &ty));
         self.line(indent, &text);
       }
       StmtKind::Borrow(id, place) => {

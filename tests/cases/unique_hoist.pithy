@@ -1,0 +1,109 @@
+// Writes to the elements of a `Vec` in a loop: the check that its buffer
+// is its own moves before the loop when nothing in the loop can share it,
+// and stays in the loop otherwise. Either way, copies keep their values.
+
+struct Grid { w: i64, cells: Vec[i64], rows: Vec[Vec[i64]] }
+
+var kept: Vec[Vec[i64]] = []
+
+fn keep(v: Vec[i64]) {
+  kept.push(v)
+}
+
+fn bump(mut v: Vec[i64]) {
+  for i in 0..v.len { v[i] += 1 }
+}
+
+fn main() {
+  // Shared before the loop: the loop's writes go to a copy.
+  var a = [1, 2, 3]
+  let before = a
+  for i in 0..a.len { a[i] *= 10 }
+  print(before[0])  // expect: 1
+  print(a[2])       // expect: 30
+
+  // A copy made in the loop sees the values as they were then.
+  var b = [1, 2, 3]
+  var snaps: Vec[Vec[i64]] = []
+  for i in 0..b.len {
+    snaps.push(b)
+    b[i] = 0
+  }
+  print(snaps[0][0]) // expect: 1
+  print(snaps[1][0]) // expect: 0
+  print(snaps[2][1]) // expect: 0
+  print(snaps[2][2]) // expect: 3
+
+  // A call that keeps the `Vec` shares its buffer.
+  var c = [5, 6]
+  for i in 0..c.len {
+    keep(c)
+    c[i] = -1
+  }
+  print(kept[0][0])  // expect: 5
+  print(kept[1][0])  // expect: -1
+  print(kept[1][1])  // expect: 6
+
+  // Replacing the `Vec` in the loop.
+  var d = [1, 1]
+  let other = [7, 7]
+  for i in 0..2 {
+    d[i] = 2
+    d = other
+  }
+  print(d[0])        // expect: 7
+  print(other[0])    // expect: 7
+
+  // A field of a struct, with the struct copied before the loop.
+  var g = Grid { w: 2, cells: [0, 0, 0, 0], rows: [[0, 0], [0, 0]] }
+  let first = g
+  for i in 0..g.cells.len {
+    g.cells[i] = i * g.w
+  }
+  print(first.cells[3]) // expect: 0
+  print(g.cells[3])     // expect: 6
+
+  // Rows of rows: the outer buffer is made unique once, each row as it is written.
+  let rows_before = g.rows
+  for r in 0..g.rows.len {
+    for col in 0..g.rows[r].len {
+      g.rows[r][col] = r * 10 + col
+    }
+  }
+  print(rows_before[1][1]) // expect: 0
+  print(g.rows[1][1])      // expect: 11
+
+  // `for mut`, with a copy made first.
+  var e = [1, 2, 3]
+  let e0 = e
+  for mut x in e { x += 100 }
+  print(e0[0])       // expect: 1
+  print(e[0])        // expect: 101
+
+  // Pushing in the loop keeps the buffer its own.
+  var f = [0]
+  let f0 = f
+  for i in 0..3 {
+    f.push(i)
+    f[0] += 1
+  }
+  print(f0.len)      // expect: 1
+  print(f[0])        // expect: 3
+  print(f.len)       // expect: 4
+
+  // A `mut` parameter, shared by the caller.
+  var h = [1, 2]
+  let h0 = h
+  bump(mut h)
+  print(h0[0])       // expect: 1
+  print(h[0])        // expect: 2
+
+  // An empty `Vec`: making it unique does nothing, and the loop does not run.
+  var z: Vec[i64] = []
+  for i in 0..z.len { z[i] = 1 }
+  print(z.len)       // expect: 0
+
+  // A loop that writes out of bounds still traps at the write.
+  var t = [1]
+  for i in 0..2 { t[i] = 9 } // trap: index out of bounds at
+}

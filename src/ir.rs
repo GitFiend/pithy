@@ -200,6 +200,10 @@ pub enum StmtKind {
   Unreachable,
   /// Gives a global its first value. Nothing is released: it had none.
   GlobalInit(GlobalId, Operand),
+  /// Makes the buffer of the `Vec` at the place its own, copying it if
+  /// another value shares it. Added before a loop whose element writes
+  /// then need no check: see `unique.rs`.
+  MakeUnique(Place),
   /// Added by the ownership pass: one more owner of the local's heap data.
   Retain(LocalId),
   /// Added by the ownership pass: the local gives up its heap data.
@@ -255,6 +259,10 @@ pub enum Proj {
   /// An element of an array or `Vec`, or a byte of a `String`, bounds-checked
   /// each time the place is used.
   Index(Operand),
+  /// An element of a `Vec` whose buffer a `MakeUnique` made its own, and
+  /// that nothing since can have shared. Bounds-checked like `Index`, but
+  /// a write makes no copy and needs no check.
+  UniqueIndex(Operand),
   Payload {
     variant: usize,
     field: usize,
@@ -281,7 +289,11 @@ impl Proj {
   pub fn operands(&self) -> Vec<&Operand> {
     match self {
       Proj::Field(_) | Proj::Payload { .. } | Proj::Deref => Vec::new(),
-      Proj::Index(a) | Proj::Key(a) | Proj::SlotKey(a) | Proj::SlotValue(a) => vec![a],
+      Proj::Index(a)
+      | Proj::UniqueIndex(a)
+      | Proj::Key(a)
+      | Proj::SlotKey(a)
+      | Proj::SlotValue(a) => vec![a],
       Proj::KeyOr(a, b) => vec![a, b],
     }
   }
@@ -521,7 +533,7 @@ impl StmtKind {
         place.each_local(visit);
         ops(&[at, from, start, end], visit);
       }
-      StmtKind::Borrow(_, place) => place.each_local(visit),
+      StmtKind::Borrow(_, place) | StmtKind::MakeUnique(place) => place.each_local(visit),
       StmtKind::If(op, ..)
       | StmtKind::Switch { tag: op, .. }
       | StmtKind::Return(Some(op))
@@ -556,7 +568,51 @@ impl StmtKind {
   }
 }
 
+impl StmtKind {
+  /// Calls `visit` with each place in the statement, not counting its
+  /// nested blocks.
+  pub fn each_place_mut(&mut self, visit: &mut impl FnMut(&mut Place)) {
+    match self {
+      StmtKind::Let(_, rv) | StmtKind::Eval(rv) => rv.each_place_mut(visit),
+      StmtKind::Assign(place, _)
+      | StmtKind::Push(place, _)
+      | StmtKind::Reserve(place, _)
+      | StmtKind::Truncate(place, _)
+      | StmtKind::Append(place, _)
+      | StmtKind::MapSet(place, ..)
+      | StmtKind::VecCopy(place, ..)
+      | StmtKind::Borrow(_, place)
+      | StmtKind::MakeUnique(place) => visit(place),
+      _ => {}
+    }
+  }
+}
+
 impl Rvalue {
+  /// Calls `visit` with each place in the value.
+  pub fn each_place_mut(&mut self, visit: &mut impl FnMut(&mut Place)) {
+    match self {
+      Rvalue::Read(place)
+      | Rvalue::Tag(place)
+      | Rvalue::Len(place)
+      | Rvalue::Pop(place)
+      | Rvalue::MapSlots(place)
+      | Rvalue::MapGet(place, _)
+      | Rvalue::MapHas(place, _)
+      | Rvalue::MapRemove(place, _)
+      | Rvalue::MapLive(place, _)
+      | Rvalue::Part { src: place, .. } => visit(place),
+      Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
+        args.iter_mut().for_each(|arg| arg.each_place_mut(visit))
+      }
+      Rvalue::CallValue(place, args) => {
+        visit(place);
+        args.iter_mut().for_each(|arg| arg.each_place_mut(visit));
+      }
+      _ => {}
+    }
+  }
+
   /// Calls `visit` with each mention of a local in the value: once for
   /// each operand, place and capture.
   pub fn each_local(&self, visit: &mut impl FnMut(LocalId)) {
@@ -643,6 +699,13 @@ impl Place {
 }
 
 impl Arg {
+  /// Calls `visit` with the place of a `mut` argument.
+  pub fn each_place_mut(&mut self, visit: &mut impl FnMut(&mut Place)) {
+    if let Arg::Mut(place) = self {
+      visit(place);
+    }
+  }
+
   /// Calls `visit` with each local the argument mentions.
   pub fn each_local(&self, visit: &mut (impl FnMut(LocalId) + ?Sized)) {
     match self {

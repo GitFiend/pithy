@@ -91,7 +91,9 @@ Every heap type is a handle to a reference-counted buffer and behaves as a value
 
 ### Uniqueness checks
 
-Each mutating primitive (`push`, index assignment, assignment through the box of a recursive field) checks that the count is 1. The optimizer hoists the check out of loops and merges adjacent checks when no copy of the value can happen in between.
+Each mutating primitive (`push`, index assignment, assignment through the box of a recursive field) checks that the count is 1.
+
+**Hoisted out of loops** (built Dec 9, 2026). When a loop writes elements of a `Vec` that a local reaches through fields only, and nothing in the loop can share its buffer again, the check runs once before the loop and the writes skip it. Sharing again needs the `Vec` used as a whole value: copied, stored, passed to a call, captured or replaced. So the pass (`src/unique.rs`) hoists only when every mention of the local in the loop is an element, a part apart from the `Vec`, or an operation such as `len` that keeps the buffer its own. A loop that sets every element of a million `i64`s 500 times went from 0.37 s to 0.21 s at `-O2`, as the C compiler can vectorize a loop with no check in it. The cost is a copy of a shared buffer before a loop that then writes nothing, which the check in the loop would not have made; programs see no difference. Not yet covered: a call such as `v.push(x)`, which takes `v` as `mut` and so could replace it, keeps the loop's checks until the compiler knows what a function does with its parameters; and a row reached through an index, `rows[r][c]` in a loop over `c`. Merging adjacent checks is not built.
 
 ### Recursive types are boxed by the compiler
 
@@ -837,7 +839,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     3. Named imports (done).
     4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it (done).
     5. The functions of `Vec`, `String` and `Map` moved out of the prelude into the packages `vec`, `string` and `map` (done).
-7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks, by-copy passing of small borrows, and `restrict`.
+7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), by-copy passing of small borrows, and `restrict`.
 8. **Threads.** Isolated threads with send by copy or transfer.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
 
