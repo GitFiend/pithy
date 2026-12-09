@@ -39,7 +39,7 @@
 //!
 //! Runs last, after `unique.rs` has made the steps it can `UniqueIndex`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::BinOp;
 use crate::ir::*;
@@ -106,11 +106,13 @@ fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, 
     locals,
     written: written(body),
     defs: defs(body),
+    steps: BTreeMap::new(),
     start: Sym::Int(0),
     last: Sym::Int(0),
     facts: Vec::new(),
     proven: HashSet::new(),
   };
+  cx.steps = steps(body, locals, &cx.defs);
   let mut changed = false;
   match &stmt.kind {
     StmtKind::ForRange {
@@ -128,13 +130,16 @@ fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, 
         Sym::Int(0) => end,
         start => Sym::Sub(Box::new(end), Box::new(start.clone())),
       };
-      changed |= cx.counters(body, &passes);
+      changed |= cx.counters(&passes);
     }
     _ => changed |= cx.induction(body)?,
   }
 
   let mut fast = stmt.clone();
-  let (StmtKind::ForRange { body: fast_body, .. } | StmtKind::Loop(fast_body)) = &mut fast.kind
+  let (StmtKind::ForRange {
+    body: fast_body, ..
+  }
+  | StmtKind::Loop(fast_body)) = &mut fast.kind
   else {
     unreachable!()
   };
@@ -177,6 +182,8 @@ struct Cx<'a> {
   written: HashSet<LocalId>,
   /// The value each local the body declares once with `let` gets.
   defs: HashMap<LocalId, Rvalue>,
+  /// The locals from before the loop that it changes only by a step.
+  steps: BTreeMap<LocalId, Step>,
   /// The loop variable's first and last values.
   start: Sym,
   last: Sym,
@@ -262,7 +269,16 @@ impl Cx<'_> {
     let StmtKind::If(Operand::Local(c), then, els) = &exit.kind else {
       return None;
     };
-    if c != cond || !then.is_empty() || !matches!(els[..], [Stmt { kind: StmtKind::Break, .. }]) {
+    if c != cond
+      || !then.is_empty()
+      || !matches!(
+        els[..],
+        [Stmt {
+          kind: StmtKind::Break,
+          ..
+        }]
+      )
+    {
       return None;
     }
     // `m < n` or `n > m`, and the same with `<=` and `>=`.
@@ -271,60 +287,22 @@ impl Cx<'_> {
       (BinOp::Gt | BinOp::Ge, bound, Operand::Local(m)) => (*m, bound, *cmp == BinOp::Ge),
       _ => return None,
     };
-    let local = &self.locals[m];
-    if local.global || local.ty != Ty::Int(IntTy::I64) || declared(body).contains(&m) {
-      return None;
-    }
     let bound = self.fixed(bound)?;
-    // The one statement that changes `m`, and what it stores.
-    let mut at = None;
-    for (k, stmt) in rest.iter().enumerate() {
-      if let StmtKind::Assign(Place { local, proj }, Operand::Local(value)) = &stmt.kind
-        && *local == m
-        && proj.is_empty()
-      {
-        if at.is_some() {
-          return None;
-        }
-        at = Some((k, *value));
-      }
-    }
-    let (k, value) = at?;
+    let step = self.steps.get(&m).filter(|step| step.add)?.clone();
+    // The step must be a statement of the body itself, so that it runs
+    // once a pass, and the last to mention `m`.
+    let k = rest.iter().position(|stmt| {
+      matches!(&stmt.kind, StmtKind::Assign(Place { local, proj }, _) if *local == m && proj.is_empty())
+    })?;
     let mut later = false;
     walk(&rest[k + 1..], &mut |stmt| {
       stmt.kind.each_local(&mut |id| later |= id == m);
     });
-    // Anything else that could change `m`: a write, a `mut` lend, a
-    // borrow, or a capture.
-    let mut changes = 0;
-    walk(rest, &mut |stmt| {
-      stmt.kind.each_access(&mut |place, access| {
-        if place.local == m && !matches!(access, Access::Read | Access::Len) {
-          changes += 1;
-        }
-      });
-      if let StmtKind::Let(_, Rvalue::Closure(_, _, captures, _))
-      | StmtKind::Eval(Rvalue::Closure(_, _, captures, _)) = &stmt.kind
-        && captures.contains(&m)
-      {
-        changes += 2;
-      }
-    });
-    if later || changes != 1 {
+    if later {
       return None;
     }
-    // `m + step`, from a read of `m`.
-    let Some(Rvalue::Bin(BinOp::Add, Operand::Local(read), step, Ty::Int(IntTy::I64))) =
-      self.defs.get(&value)
-    else {
-      return None;
-    };
-    if !matches!(self.defs.get(read), Some(Rvalue::Use(Operand::Local(id))) if *id == m)
-      && !matches!(self.defs.get(read), Some(Rvalue::Read(Place { local, proj })) if *local == m && proj.is_empty())
-    {
-      return None;
-    }
-    let step = self.fixed(step)?;
+    let value = step.value;
+    let step = self.fixed(&step.by)?;
     self.var = m;
     self.start = Sym::Local(m);
     self.last = if inclusive {
@@ -334,7 +312,10 @@ impl Cx<'_> {
     };
     // The step is not negative, and the last value plus it fits.
     self.facts.push(Fact::Below(step.clone(), 1 << 63));
-    self.facts.push(Fact::Fits(Sym::Add(Box::new(self.last.clone()), Box::new(step))));
+    self.facts.push(Fact::Fits(Sym::Add(
+      Box::new(self.last.clone()),
+      Box::new(step),
+    )));
     self.proven.insert(value);
     Some(true)
   }
@@ -345,75 +326,30 @@ impl Cx<'_> {
   /// it starts, at its first value plus the constant times the number of
   /// passes, so when that fits, its arithmetic needs no check. Whether it
   /// found one.
-  fn counters(&mut self, body: &[Stmt], passes: &Sym) -> bool {
+  fn counters(&mut self, passes: &Sym) -> bool {
     let mut found = false;
-    // The locals the body changes in any way but by one `Assign` of all
-    // of the local, and those it assigns.
-    let mut other = declared(body);
-    let mut assigns: HashMap<LocalId, Vec<LocalId>> = HashMap::new();
-    walk(body, &mut |stmt| {
-      match &stmt.kind {
-        StmtKind::Assign(Place { local, proj }, Operand::Local(value)) if proj.is_empty() => {
-          assigns.entry(*local).or_default().push(*value);
-          return;
-        }
-        StmtKind::Let(_, Rvalue::Closure(_, _, captures, _))
-        | StmtKind::Eval(Rvalue::Closure(_, _, captures, _)) => other.extend(captures),
-        StmtKind::Lock(id) | StmtKind::Drop(id) => {
-          other.insert(*id);
-        }
-        _ => {}
-      }
-      stmt.kind.each_access(&mut |place, access| {
-        if !matches!(access, Access::Read | Access::Len) {
-          other.insert(place.local);
-        }
-      });
-    });
-    for (x, values) in assigns {
-      let local = &self.locals[x];
-      if values.len() != 1
-        || other.contains(&x)
-        || local.global
-        || local.ty != Ty::Int(IntTy::I64)
-      {
-        continue;
-      }
-      let Some(Rvalue::Bin(op @ (BinOp::Add | BinOp::Sub), a, b, Ty::Int(IntTy::I64))) =
-        self.defs.get(&values[0])
-      else {
-        continue;
-      };
-      // The current value of `x` and the constant, in either order for `+`.
-      let reads_x = |op: &Operand| match op {
-        Operand::Local(r) => matches!(
-          self.defs.get(r),
-          Some(Rvalue::Use(Operand::Local(id))) if *id == x
-        ) || matches!(
-          self.defs.get(r),
-          Some(Rvalue::Read(Place { local, proj })) if *local == x && proj.is_empty()
-        ),
-        _ => false,
-      };
-      let step = |op: &Operand| match op {
-        Operand::Int(n, IntTy::I64) if *n >= 0 => i64::try_from(*n).ok(),
+    let steps: Vec<(LocalId, Step)> = self
+      .steps
+      .iter()
+      .map(|(x, step)| (*x, step.clone()))
+      .collect();
+    for (x, step) in steps {
+      let c = match step.by {
+        Operand::Int(n, IntTy::I64) if n >= 0 => i64::try_from(n).ok(),
         _ => None,
       };
-      let c = match (reads_x(a), step(b), step(a), reads_x(b)) {
-        (true, Some(c), ..) => c,
-        (_, _, Some(c), true) if *op == BinOp::Add => c,
-        _ => continue,
-      };
+      let Some(c) = c else { continue };
       let total = Box::new(match c {
         1 => passes.clone(),
         c => Sym::Mul(Box::new(Sym::Int(c)), Box::new(passes.clone())),
       });
       let start = Box::new(Sym::Local(x));
-      self.facts.push(Fact::Fits(match op {
-        BinOp::Add => Sym::Add(start, total),
-        _ => Sym::Sub(start, total),
+      self.facts.push(Fact::Fits(if step.add {
+        Sym::Add(start, total)
+      } else {
+        Sym::Sub(start, total)
       }));
-      self.proven.insert(values[0]);
+      self.proven.insert(step.value);
       found = true;
     }
     found
@@ -587,6 +523,88 @@ fn written(body: &[Stmt]) -> HashSet<LocalId> {
       _ => {}
     }
   });
+  found
+}
+
+/// How a loop body changes a local from before it, when the only change
+/// is one statement `x = x + by` or `x = x - by`, as `x += by` makes.
+#[derive(Clone)]
+struct Step {
+  /// The local the statement stores, worked out from `x` by a `Bin`.
+  value: LocalId,
+  /// Whether the step adds.
+  add: bool,
+  by: Operand,
+}
+
+/// The `i64` locals the body changes only by a step.
+fn steps(
+  body: &[Stmt],
+  locals: &[Local],
+  defs: &HashMap<LocalId, Rvalue>,
+) -> BTreeMap<LocalId, Step> {
+  // The locals the body changes in any other way, and the values it
+  // stores in all of each local.
+  let mut other = declared(body);
+  let mut assigns: BTreeMap<LocalId, Vec<LocalId>> = BTreeMap::new();
+  walk(body, &mut |stmt| {
+    match &stmt.kind {
+      StmtKind::Assign(Place { local, proj }, Operand::Local(value)) if proj.is_empty() => {
+        assigns.entry(*local).or_default().push(*value);
+        return;
+      }
+      StmtKind::Let(_, Rvalue::Closure(_, _, captures, _))
+      | StmtKind::Eval(Rvalue::Closure(_, _, captures, _)) => other.extend(captures),
+      StmtKind::Lock(id) | StmtKind::Drop(id) => {
+        other.insert(*id);
+      }
+      _ => {}
+    }
+    stmt.kind.each_access(&mut |place, access| {
+      if !matches!(access, Access::Read | Access::Len) {
+        other.insert(place.local);
+      }
+    });
+  });
+  // In the locals' order, so the C is the same on every run.
+  let mut found = BTreeMap::new();
+  for (x, values) in assigns {
+    let local = &locals[x];
+    let [value] = values[..] else { continue };
+    if other.contains(&x) || local.global || local.ty != Ty::Int(IntTy::I64) {
+      continue;
+    }
+    let Some(Rvalue::Bin(op @ (BinOp::Add | BinOp::Sub), a, b, Ty::Int(IntTy::I64))) =
+      defs.get(&value)
+    else {
+      continue;
+    };
+    // A read of `x` as it is before the step.
+    let reads_x = |op: &Operand| match op {
+      Operand::Local(r) => match defs.get(r) {
+        Some(Rvalue::Use(Operand::Local(id))) => *id == x,
+        Some(Rvalue::Read(Place { local, proj })) => *local == x && proj.is_empty(),
+        _ => false,
+      },
+      _ => false,
+    };
+    let by = if reads_x(a) {
+      b
+    } else if *op == BinOp::Add && reads_x(b) {
+      a
+    } else {
+      continue;
+    };
+    let add = *op == BinOp::Add;
+    found.insert(
+      x,
+      Step {
+        value,
+        add,
+        by: by.clone(),
+      },
+    );
+  }
   found
 }
 
