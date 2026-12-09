@@ -1,0 +1,36 @@
+# Benchmarks
+
+Each directory is one program written twice, `main.pithy` and `main.rs`,
+with the same algorithm and the same output. `bench/run.py` builds and runs
+them all, checks that the outputs agree, and prints a table:
+
+```sh
+bench/run.py                 # every benchmark, 5 timed runs each
+bench/run.py nbody words     # only these
+bench/run.py --no-record     # do not add the results to results.csv
+```
+
+Each program is built three ways: Pithy with `pithy build --release` (C at
+`-O2`), Rust with `rustc -C opt-level=3` as Cargo's release profile does,
+and Rust with overflow checks on, since Pithy always traps on overflow. The
+table gives the median and fastest of the timed runs, the median against
+plain Rust's, peak memory, and the number of heap allocations, counted by
+`alloc_count.c`, which the runner loads into each program. Each run adds its
+rows to `results.csv` with the date and commit, so a change to the compiler
+shows up against the runs before it.
+
+| Benchmark | What it stresses |
+| --- | --- |
+| `nbody` | A `Vec` of plain structs, `f64` arithmetic, element writes, `for mut` |
+| `matmul` | Index-heavy inner loops over flat `Vec[f64]`s: bounds checks, aliasing, vectorization |
+| `sieve` | Element writes in tight loops, checked arithmetic, a large `Vec[bool]` |
+| `life` | Rows of rows, `Vec[Vec[u8]]`, written through an index; two grids swapped |
+| `dijkstra` | A binary heap in a `Vec`: `push`, `pop` and swaps through `mut` library calls |
+| `bigstruct` | A 280-byte struct passed read-only to a function called millions of times |
+| `binarytrees` | A recursive enum whose boxes the compiler adds: allocation and release |
+| `words` | `String` building, views of a `String` as `Map` keys, hashing |
+
+The Rust is idiomatic safe Rust: checked indexing, `&` and `&mut` borrows,
+`Box` for trees, the standard `HashMap`. The heap in `dijkstra` is written by
+hand in both, so that both run the same code. Floating-point results are
+printed as integers, so that both languages print them alike.

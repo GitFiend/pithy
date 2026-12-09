@@ -1,0 +1,42 @@
+// Binary trees, as in the Benchmarks Game, to depth 17: many short-lived
+// trees and one long-lived one. A recursive enum, whose boxes the
+// compiler adds and reference-counts, built and released over and over.
+
+const MAX_DEPTH = 17
+const MIN_DEPTH = 4
+
+enum Tree {
+  Leaf
+  Node(Tree, Tree)
+}
+
+fn bottom_up(depth: i64): Tree {
+  if depth == 0 {
+    return Tree.Node(Tree.Leaf, Tree.Leaf)
+  }
+  return Tree.Node(bottom_up(depth - 1), bottom_up(depth - 1))
+}
+
+fn check(t: Tree): i64 {
+  return match t {
+    Tree.Leaf => 0
+    Tree.Node(l, r) => 1 + check(l) + check(r)
+  }
+}
+
+fn main() {
+  let stretch = MAX_DEPTH + 1
+  print("stretch tree of depth " + stretch.str() + "\t check: " + check(bottom_up(stretch)).str())
+  let long_lived = bottom_up(MAX_DEPTH)
+  var depth = MIN_DEPTH
+  while depth <= MAX_DEPTH {
+    let iterations = 1 << (MAX_DEPTH - depth + MIN_DEPTH)
+    var sum = 0
+    for _ in 0..iterations {
+      sum += check(bottom_up(depth))
+    }
+    print(iterations.str() + "\t trees of depth " + depth.str() + "\t check: " + sum.str())
+    depth += 2
+  }
+  print("long lived tree of depth " + MAX_DEPTH.str() + "\t check: " + check(long_lived).str())
+}

@@ -1,0 +1,53 @@
+// Sieve of Eratosthenes up to 50 million, four times over, then a running
+// count of primes in blocks. Element writes in tight loops, bounds checks
+// and checked arithmetic.
+
+const LIMIT = 50000000
+const ROUNDS = 4
+const BLOCK = 1000
+
+fn sieve(n: i64): Vec[bool] {
+  var prime = [true; n + 1]
+  prime[0] = false
+  prime[1] = false
+  var p = 2
+  while p * p <= n {
+    if prime[p] {
+      var m = p * p
+      while m <= n {
+        prime[m] = false
+        m += p
+      }
+    }
+    p += 1
+  }
+  return prime
+}
+
+// How many primes are below the start of each block, as a running total.
+fn block_counts(prime: Vec[bool]): Vec[i64] {
+  var counts = [0; prime.len / BLOCK + 1]
+  var total = 0
+  for i in 0..prime.len {
+    if i % BLOCK == 0 {
+      counts[i / BLOCK] = total
+    }
+    if prime[i] {
+      total += 1
+    }
+  }
+  return counts
+}
+
+fn main() {
+  var found = 0
+  var check = 0
+  for _ in 0..ROUNDS {
+    let prime = sieve(LIMIT)
+    let counts = block_counts(prime)
+    found = counts[counts.len - 1]
+    check +%= counts[counts.len / 2]
+  }
+  print(found)
+  print(check)
+}
