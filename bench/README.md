@@ -29,8 +29,10 @@ shows up against the runs before it.
 | `bigstruct` | A 280-byte struct passed read-only to a function called millions of times |
 | `binarytrees` | A recursive enum whose boxes the compiler adds: allocation and release |
 | `words` | `String` building, views of a `String` as `Map` keys, hashing |
+| `json` | Parse text into a recursive enum, walk it, transform and sort it with closures, write it back: `Result` and `try`, element and payload bindings, string building |
+| `orders` | Comma-separated lines with malformed ones: `split`, `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` records reached from two indexes, `sort_by`, padded report |
 
 The Rust is idiomatic safe Rust: checked indexing, `&` and `&mut` borrows,
-`Box` for trees, the standard `HashMap`. The heap in `dijkstra` is written by
+`Box` for trees, the standard `HashMap`, `Rc<RefCell<_>>` where Pithy has `Shared`. The heap in `dijkstra` is written by
 hand in both, so that both run the same code. Floating-point results are
 printed as integers, so that both languages print them alike.

@@ -34,6 +34,12 @@ The first section is the copies and allocations a program could not avoid, becau
 - [ ] **A part as an operand of `+` is a copy.** `digits[..point] + digits[point + 1..]` copies both parts and then makes the result, where reading them in place would do.
   - Seen in `json/json.pithy`, formatting numbers.
   - **Cost:** two allocations per number written; small.
+- [ ] **Changing a `Map`'s value through a local copies it every time.** `var list = by_region[k else []]; list.push(c); by_region[k] = list` reads like the way to add to a list in a map, but `list` shares its buffer with the map's value, so each `push` copies the whole list.
+  - Seen in `bench/orders`, Dec 9, 2026, writing it the obvious way first. `by_region[k else []].push(c)` changes it in place.
+  - **Cost:** orders ran at 3.9 times Rust's time instead of 2.0; half the time was `vec_unique` and the release of the old copy. Nothing warns, and the slow form is the one a reader of other languages writes.
+- [ ] **`split` makes a `String` for each part.** `line.split(",")` gives a `Vec[String]` of copies, where only reading the parts is needed; Rust's `split` gives views.
+  - Seen in `bench/orders`: six allocations per line, most of the extra 4.5 million allocations against Rust.
+  - **Possible direction:** a `for part in line.split_each(",")` that lends views to the loop body, as parts are lent elsewhere.
 - [x] **`pithy fmt` treated `in` as a name.** Its keyword list still had `of`, so `for x in [1, 2]` became `for x in[1, 2]`, which looks like indexing a variable `in`. Fixed Dec 8, 2026, with a test; pithygame had six such loops. A test now also checks the formatter's list against the lexer's (`tests/fmt.rs`), as one already did for the Sublime syntax.
 - [ ] **No local borrow of a place.** `let g = r.gpu.value` copies the value. For most types that is cheap, but while the copy lives, changing the original copies its buffers. For a type with a `drop` it is an error, so `Gpu`, which holds the GPU's handles, can only be reached through the whole path.
   - Seen in `render/renderer.pithy` and `render/overlay.pithy`: `let gpu = r.gpu`, then `gpu.value.queue`, `gpu.value.device` and so on, about 30 times. It was 7 errors before the pattern was found.

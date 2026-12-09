@@ -1,0 +1,166 @@
+// Orders: parse lines of comma-separated orders, some of them malformed,
+// group them by customer in `Shared` records reached from two indexes, sort
+// with closures over several keys, and print a formatted report. `split`,
+// `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` boxes
+// and their borrow checks, and `sort_by`.
+
+const LINES = 200000
+const ROUNDS = 3
+const PRODUCTS = ["kettle", "toaster", "lamp", "desk", "chair", "mug", "rug", "fan", "clock", "vase"]
+const REGIONS = ["north", "south", "east", "west", "central"]
+
+struct Rng { state: u64 }
+
+fn next(mut r: Rng, n: i64): i64 {
+  r.state = r.state *% 6364136223846793005 +% 1442695040888963407
+  return ((r.state >> 33) % (n as u64)) as i64
+}
+
+struct Sale { id: i64, customer: String, product: String, qty: i64, cents: i64, region: String }
+
+enum LineError {
+  Fields(i64)
+  Number(String)
+}
+
+struct Customer {
+  name: String
+  orders: i64
+  spent: i64
+  products: Map[String, i64]
+  regions: Vec[String]
+}
+
+// One line in 500 has a quantity that is not a number, and one in 700 has
+// no price.
+fn generate(mut r: Rng): String {
+  var out = ""
+  for i in 0..LINES {
+    out += i.str()
+    out += ",cust"
+    out += r.next(5000).str()
+    out += ","
+    out += PRODUCTS[r.next(PRODUCTS.len)]
+    out += ","
+    if r.next(500) == 0 { out += "x" } else { out += (1 + r.next(9)).str() }
+    if r.next(700) != 0 {
+      out += ","
+      out += (99 + r.next(20000)).str()
+    }
+    out += ","
+    out += REGIONS[r.next(REGIONS.len)]
+    out += "\n"
+  }
+  return out
+}
+
+fn number(text: String): Result[i64, LineError] {
+  let Option.Some(n) = text.parse_int() else { return Result.Err(LineError.Number(text)) }
+  return Result.Ok(n)
+}
+
+fn parse_line(line: String): Result[Sale, LineError] {
+  let parts = line.split(",")
+  if parts.len != 6 { return Result.Err(LineError.Fields(parts.len)) }
+  return Result.Ok(Sale {
+    id: try number(parts[0])
+    customer: parts[1]
+    product: parts[2]
+    qty: try number(parts[3])
+    cents: try number(parts[4])
+    region: parts[5]
+  })
+}
+
+fn money(cents: i64): String {
+  let c = cents % 100
+  return (cents / 100).str() + "." + (if c < 10 { "0" } else { "" }) + c.str()
+}
+
+// The product bought most, and the first by name of those bought as much.
+fn favourite(products: Map[String, i64]): String {
+  var names = products.keys()
+  names.sort()
+  var best = ""
+  var most = 0
+  for name in names {
+    if products[name] > most {
+      best = name
+      most = products[name]
+    }
+  }
+  return best
+}
+
+fn report(text: String) {
+  var customers: Map[String, Shared[Customer]] = []
+  var by_region: Map[String, Vec[Shared[Customer]]] = []
+  var product_qty: Map[String, i64] = []
+  var good = 0
+  var bad_fields = 0
+  var bad_numbers = 0
+  var last_id = 0
+  for line in text.split("\n") {
+    if line.len == 0 { continue }
+    match parse_line(line) {
+      Result.Err(LineError.Fields(_)) => bad_fields += 1
+      Result.Err(LineError.Number(_)) => bad_numbers += 1
+      Result.Ok(o) => {
+        good += 1
+        last_id = o.id
+        product_qty[o.product else 0] += o.qty
+        let c = match customers.get(o.customer) {
+          Option.Some(found) => found
+          Option.None => {
+            let made = shared(Customer { name: o.customer, orders: 0, spent: 0, products: [], regions: [] })
+            customers[o.customer] = made
+            made
+          }
+        }
+        c.value.orders += 1
+        c.value.spent += o.qty * o.cents
+        c.value.products[o.product else 0] += o.qty
+        if !c.value.regions.contains(o.region) {
+          c.value.regions.push(o.region)
+          by_region[o.region else []].push(c)
+        }
+      }
+    }
+  }
+  print("orders " + good.str() + ", bad fields " + bad_fields.str() + ", bad numbers " + bad_numbers.str() + ", last id " + last_id.str())
+
+  var all = customers.values()
+  all.sort_by(fn(a, b) {
+    return b.value.spent.compare(a.value.spent).then(a.value.name.compare(b.value.name))
+  })
+  for i in 0..10 {
+    let c = all[i]
+    print(c.value.name.pad_end(10) + money(c.value.spent).pad_start(12) + c.value.orders.str().pad_start(6) + "  " + favourite(c.value.products))
+  }
+
+  var regions = by_region.keys()
+  regions.sort()
+  for region in regions {
+    let list = by_region[region]
+    var spent = 0
+    var biggest = list[0]
+    for c in list {
+      spent += c.value.spent
+      if c.value.spent > biggest.value.spent || (c.value.spent == biggest.value.spent && c.value.name < biggest.value.name) {
+        biggest = c
+      }
+    }
+    print(region.pad_end(8) + list.len.str().pad_start(6) + money(spent).pad_start(14) + "  " + biggest.value.name)
+  }
+
+  var products = product_qty.keys()
+  products.sort_by(fn(a, b) { return product_qty[b].compare(product_qty[a]).then(a.compare(b)) })
+  for p in products { print(p.pad_end(8) + product_qty[p].str().pad_start(8)) }
+}
+
+fn main() {
+  var rng = Rng { state: 7 }
+  for _ in 0..ROUNDS {
+    report(generate(mut rng))
+  }
+}
