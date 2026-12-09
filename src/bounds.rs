@@ -39,8 +39,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::BinOp;
 use crate::ir::*;
-use crate::types::{IntTy, Ty, TypeTable};
 use crate::loops::{Relation, Target, Use, declared};
+use crate::types::{IntTy, Ty, TypeTable};
 
 pub fn version(program: &mut Program) {
   let types = &program.types;
@@ -120,7 +120,10 @@ fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, 
   cx.last = Sym::Sub(Box::new(cx.fixed(end)?), Box::new(Sym::Int(1)));
 
   let mut fast = stmt.clone();
-  let StmtKind::ForRange { body: fast_body, .. } = &mut fast.kind else {
+  let StmtKind::ForRange {
+    body: fast_body, ..
+  } = &mut fast.kind
+  else {
     unreachable!()
   };
   let mut changed = false;
@@ -239,7 +242,9 @@ impl Cx<'_> {
     let at = |end: &Sym| add(value.base.clone(), Some(end.clone())).unwrap_or(Sym::Int(0));
     match value {
       Affine { var: true, .. } => vec![at(&self.start), at(&self.last)],
-      Affine { base: Some(base), .. } => vec![base.clone()],
+      Affine {
+        base: Some(base), ..
+      } => vec![base.clone()],
       Affine { base: None, .. } => Vec::new(),
     }
   }
@@ -406,5 +411,8 @@ fn defs(body: &[Stmt]) -> HashMap<LocalId, Rvalue> {
         .or_insert(Some(rv.clone()));
     }
   });
-  found.into_iter().filter_map(|(id, rv)| Some((id, rv?))).collect()
+  found
+    .into_iter()
+    .filter_map(|(id, rv)| Some((id, rv?)))
+    .collect()
 }

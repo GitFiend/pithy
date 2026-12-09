@@ -1344,25 +1344,26 @@ static {n} {new}({t} value) {{
     return b;
 }}
 
-// The value, for a write. A shared box is copied first.
+// The value, for a write. A shared box is copied first. A static box,
+// counted `PITHY_BORROWED`, is shared by every use and never counted.
 static inline {t} *{as_mut}({n} *h) {{
     {n} old = *h;
     if (old->count > 1) {{
         {n} b = {new}(old->value);
         {retain_copy}
-        old->count--;
+        if (old->count != PITHY_BORROWED) old->count--;
         *h = b;
     }}
     return &(*h)->value;
 }}
 
 static void {retain}(const {n} *h) {{
-    (*h)->count++;
+    if ((*h)->count != PITHY_BORROWED) (*h)->count++;
 }}
 
 static void {release}({n} *h) {{
     {n} b = *h;
-    if (--b->count > 0) return;
+    if (b->count == PITHY_BORROWED || --b->count > 0) return;
     {free_box}
 }}
 "#
@@ -2678,7 +2679,9 @@ static {n} {cstr}({n} s, int line) {{
           self.lend(&value, &ty, true)
         }
         (Ty::Ptr(_) | Ty::CStr, _) => unreachable!("a lend is of a local or a place"),
-        _ => self.args(f, None, std::slice::from_ref(arg), line).remove(0),
+        _ => self
+          .args(f, None, std::slice::from_ref(arg), line)
+          .remove(0),
       })
       .collect();
     format!("{}({})", self.fn_names[fid], args.join(", "))
@@ -2940,7 +2943,10 @@ static {n} {cstr}({n} s, int line) {{
             Fact::Fits(sym) => (sym, None),
             Fact::InLen(sym, place) => {
               let (vec, vec_ty) = self.place_typed(f, place, line, false);
-              (sym, Some(format!("{}({vec})", self.helper("vec_len", &vec_ty))))
+              (
+                sym,
+                Some(format!("{}({vec})", self.helper("vec_len", &vec_ty))),
+              )
             }
             Fact::Below(sym, n) => (sym, Some(format!("{n}ull"))),
           };
@@ -3143,6 +3149,13 @@ static {n} {cstr}({n} s, int line) {{
         return;
       }
       Rvalue::RcNew(value) => format!("{}({})", self.helper("rc_new", ty), op(value)),
+      Rvalue::RcConst(variant) => {
+        let text = format!(
+          "static struct {c_ty}_buf {name}_box = {{ .count = PITHY_BORROWED, .value = {{ .tag = {variant} }} }};"
+        );
+        self.line(indent, &text);
+        format!("&{name}_box")
+      }
       Rvalue::SharedNew(value) => {
         format!("{}({})", self.helper("shared_new", ty), op(value))
       }

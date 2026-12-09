@@ -1076,6 +1076,22 @@ impl<'a> FnCx<'a> {
       return op;
     }
     let rc = Ty::Rc(Rc::new(ty.clone()));
+    // A variant with no payload, `Tree.Leaf`, is in a static box that
+    // every use shares, rather than a box of its own.
+    if let (
+      Operand::Local(id),
+      Some(ir::Stmt {
+        kind: ir::StmtKind::Let(made, Rvalue::Variant(idx, payload)),
+        ..
+      }),
+    ) = (&op, out.last())
+      && made == id
+      && payload.is_empty()
+    {
+      let idx = *idx;
+      out.pop();
+      return self.temp(out, rc, Rvalue::RcConst(idx), span);
+    }
     self.temp(out, rc, Rvalue::RcNew(op), span)
   }
 

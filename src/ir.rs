@@ -442,6 +442,11 @@ pub enum Rvalue {
   VecRepeat(Operand, Operand),
   /// A new `Rc` whose box holds the value.
   RcNew(Operand),
+  /// An `Rc` whose box, in static memory, holds the enum variant with
+  /// this index, which has no payload. Retaining and releasing the box
+  /// leave it alone, and writing through the handle copies it, so it is
+  /// shared by every use and never freed.
+  RcConst(usize),
   /// A new `Shared` whose box holds the value.
   SharedNew(Operand),
   /// A handle to the box of a global, as a `Shared` of the global's type.
@@ -791,7 +796,8 @@ impl Rvalue {
       | Rvalue::PtrNull
       | Rvalue::Global(_)
       | Rvalue::VecConst(_)
-      | Rvalue::Static(_) => {}
+      | Rvalue::Static(_)
+      | Rvalue::RcConst(_) => {}
     }
   }
 }

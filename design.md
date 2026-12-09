@@ -121,6 +121,7 @@ match mut b.next {
 - **Which fields.** The fields are decided one declaration at a time, in order: a field is boxed if its type still reaches the declaring type without passing through a `Vec`, a `Map`, a handle or a box chosen earlier. For two types that reach each other, only the first gets a box.
 - **Access is transparent.** Every use of the field, as a place or a value, goes through the box, and a write makes the box unique first.
 - **No `Rc` type.** An earlier design had a user-visible `Rc[T]` for recursive types and cheap copies of large values. It needed its own rules (fields looked through it but calls did not, `r as T` copied the value out), and a value copy is already cheap: a `memcpy` plus one count increment per heap handle. It was removed on Nov 18, 2026.
+- **A variant with no payload shares a static box** (built Dec 9, 2026). A boxed field holding `Tree.Leaf` or `Option.None` points at a box in static memory, one per place in the code that makes it, counted `PITHY_BORROWED`: retaining and releasing it leave it alone, and a write through it copies it first, as for any shared box. Every other box is still the value's own. In a tree, half the boxes are leaves, so `bench/binarytrees` went from 60 million allocations to 30 million, from 1.19 times Rust's time to 0.80, and from 1.9 times its peak memory to the same. Rust allocates every `Box` it is given, leaves included.
 - **Endless types are rejected.** A type that holds itself with ever larger type arguments, such as `Grow[T]` holding a `Vec[Grow[[T; 2]]]`, would need an endless series of types and is a compile error.
 
 Cycles cannot be built from copy-on-write types. Storing a handle to an object inside itself raises its count to 2, so the store copies the object first. No cycle collector or weak reference is needed for `Vec`, `Map` or the boxes of recursive types.
@@ -373,7 +374,7 @@ There is one reference count and it is non-atomic. Threads are isolated: no heap
 - **Sending copies.** A value sent to another thread is deep-copied. A uniquely owned `Vec` of plain data is transferred without copying.
 - **`Shared` stays home.** A type that contains `Shared` or `Weak` cannot be sent. This is a structural check by the compiler, with no user-visible trait.
 - **Globals are per-thread.** Each thread has its own copy of every mutable global.
-- **Static constants are immortal.** String literals and constant data live in static memory. Retain and release skip them, so any thread can read them. String literals already do: each is a view of its static bytes, which `release` leaves alone and storing copies.
+- **Static constants are immortal.** String literals and constant data live in static memory. Retain and release skip them, so any thread can read them. String literals already do: each is a view of its static bytes, which `release` leaves alone and storing copies. So do the boxes of variants with no payload, such as a `Tree.Leaf` in a boxed field.
 
 This avoids two things: a split between local and atomic counts, and the sendability rules that split would drag into the type system. If shared-memory parallelism is needed later, the options are atomic counts for a sendable subset of types, or biased reference counting.
 

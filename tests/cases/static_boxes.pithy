@@ -1,0 +1,108 @@
+// A boxed field that holds a variant with no payload, `Tree.Leaf` or
+// `Option.None`, points at a static box that every such value shares. It
+// is never counted or freed, and changing one value copies it first, so
+// the values stay independent.
+
+enum Tree { Leaf, Node(TreeNode) }
+struct TreeNode { key: i64, left: Tree, right: Tree }
+
+struct Link { value: i64, next: Option[Link] }
+
+// Here each payload is boxed, so every `Tip` is the static box.
+enum Bin { Tip, Fork(Bin, Bin) }
+
+fn show(t: Bin): String {
+  return match t {
+    Bin.Tip => "."
+    Bin.Fork(l, r) => "(" + show(l) + show(r) + ")"
+  }
+}
+
+fn insert(mut t: Tree, key: i64) {
+  match mut t {
+    Tree.Leaf => { t = Tree.Node(TreeNode { key: key, left: Tree.Leaf, right: Tree.Leaf }) }
+    Tree.Node(n) => {
+      if key < n.key { insert(mut n.left, key) } else { insert(mut n.right, key) }
+    }
+  }
+}
+
+fn keys(t: Tree): String {
+  return match t {
+    Tree.Leaf => "."
+    Tree.Node(n) => "(" + keys(n.left) + n.key.str() + keys(n.right) + ")"
+  }
+}
+
+fn size(t: Tree): i64 {
+  return match t {
+    Tree.Leaf => 0
+    Tree.Node(n) => 1 + size(n.left) + size(n.right)
+  }
+}
+
+fn full(depth: i64): Tree {
+  if depth == 0 { return Tree.Leaf }
+  return Tree.Node(TreeNode { key: depth, left: full(depth - 1), right: full(depth - 1) })
+}
+
+fn length(l: Link): i64 {
+  return match l.next {
+    Option.None => 1
+    Option.Some(rest) => 1 + length(rest)
+  }
+}
+
+fn main() {
+  var a = Tree.Node(TreeNode { key: 5, left: Tree.Leaf, right: Tree.Leaf })
+  var b = Tree.Node(TreeNode { key: 9, left: Tree.Leaf, right: Tree.Leaf })
+  let before = a
+  insert(mut a, 3)
+  insert(mut a, 7)
+  print(keys(a))                    // expect: ((.3.)5(.7.))
+  print(keys(b))                    // expect: (.9.)
+  print(keys(before))               // expect: (.5.)
+  insert(mut b, 1)
+  print(keys(b))                    // expect: ((.1.)9.)
+
+  // Change a field in place, through the box of a shared leaf's parent.
+  match mut a {
+    Tree.Node(n) => { n.right = Tree.Leaf }
+    Tree.Leaf => {}
+  }
+  print(keys(a))                    // expect: ((.3.)5.)
+
+  // Many trees built and dropped, each with half its boxes static.
+  var total = 0
+  for d in 0..12 {
+    total += size(full(d))
+  }
+  print(total)                      // expect: 4083
+
+  // Writing into one shared `Tip` copies it: the others stay as they are.
+  var x = Bin.Fork(Bin.Tip, Bin.Tip)
+  let y = Bin.Fork(Bin.Tip, Bin.Tip)
+  match mut x {
+    Bin.Fork(left, _) => { left = Bin.Fork(Bin.Tip, Bin.Tip) }
+    Bin.Tip => {}
+  }
+  print(show(x))                    // expect: ((..).)
+  print(show(y))                    // expect: (..)
+  match mut x {
+    Bin.Fork(_, right) => {
+      match mut right {
+        Bin.Tip => { right = Bin.Fork(Bin.Tip, Bin.Tip) }
+        Bin.Fork(_, _) => {}
+      }
+    }
+    Bin.Tip => {}
+  }
+  print(show(x))                    // expect: ((..)(..))
+  print(show(Bin.Fork(Bin.Tip, Bin.Tip))) // expect: (..)
+
+  var l = Link { value: 1, next: Option.None }
+  let empty = l
+  l.next = Option.Some(Link { value: 2, next: Option.None })
+  print(length(l))                  // expect: 2
+  print(length(empty))              // expect: 1
+}

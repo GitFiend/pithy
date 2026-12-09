@@ -53,7 +53,12 @@ fn size(types: &TypeTable, ty: &Ty) -> u64 {
     // A tag and the largest variant.
     Ty::Enum(id, args) => {
       let payload = (types.enums[*id].variants.iter())
-        .map(|v| v.payload.iter().map(|t| size(types, &t.subst(args))).sum::<u64>())
+        .map(|v| {
+          v.payload
+            .iter()
+            .map(|t| size(types, &t.subst(args)))
+            .sum::<u64>()
+        })
         .max()
         .unwrap_or(0);
       4 + payload
