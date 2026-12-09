@@ -36,6 +36,16 @@ fn main() {
   for i in 0..s.len { if s[i] == 'l' { n += 1 } }
   print(n)                          // expect: 2
 
+  // A `for` over a `Vec` or a `String` counts with a `usize`.
+  var each = 0
+  for x in v { each += x }
+  print(each)                       // expect: 150
+  var spaces = 0
+  for b in "a b c".bytes() { if b == ' ' { spaces += 1 } }
+  print(spaces)                     // expect: 2
+  var empty: Vec[i64] = []
+  for x in empty { print(x) }
+
   // Empty and backwards ranges run no passes.
   for i in 5..5 { print(v[i]) }
   for i in 9..2 { print(v[i]) }

@@ -187,12 +187,14 @@ struct Cx<'a> {
 
 impl Cx<'_> {
   /// An end of the loop's range as a `Sym`: a number, or a local from
-  /// before the loop that it does not change.
+  /// before the loop that it does not change. Of any integer type, such as
+  /// the `usize` that counts a `for` over a `Vec`: the check works each
+  /// value out exactly, and fails when one does not fit an `i64`.
   fn fixed(&self, op: &Operand) -> Option<Sym> {
     match op {
-      Operand::Int(n, IntTy::I64) => Some(Sym::Int(i64::try_from(*n).ok()?)),
+      Operand::Int(n, _) => Some(Sym::Int(i64::try_from(*n).ok()?)),
       Operand::Local(id)
-        if !self.written.contains(id) && self.locals[*id].ty == Ty::Int(IntTy::I64) =>
+        if !self.written.contains(id) && matches!(self.locals[*id].ty, Ty::Int(_)) =>
       {
         Some(Sym::Local(*id))
       }
