@@ -12,6 +12,7 @@ pub mod ir;
 pub mod lexer;
 pub mod link;
 pub mod log;
+pub mod loops;
 pub mod mono;
 pub mod own;
 pub mod parser;

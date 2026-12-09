@@ -622,58 +622,95 @@ impl StmtKind {
   }
 }
 
-impl StmtKind {
-  /// Calls `visit` with each place in the statement, not counting its
-  /// nested blocks.
-  pub fn each_place_mut(&mut self, visit: &mut impl FnMut(&mut Place)) {
-    match self {
-      StmtKind::Let(_, rv) | StmtKind::Eval(rv) => rv.each_place_mut(visit),
-      StmtKind::Assign(place, _)
-      | StmtKind::Push(place, _)
-      | StmtKind::Reserve(place, _)
-      | StmtKind::Truncate(place, _)
-      | StmtKind::Append(place, _)
-      | StmtKind::MapSet(place, ..)
-      | StmtKind::VecCopy(place, ..)
-      | StmtKind::Borrow(_, place)
-      | StmtKind::MakeUnique(place) => visit(place),
-      _ => {}
-    }
-  }
+/// What a statement does with a place, as `each_access` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+  /// Reads it, or something about it, and changes nothing.
+  Read,
+  /// Reads its length.
+  Len,
+  /// Writes to it, or lends it `mut` or borrows it, which may write.
+  Write,
+  Push,
+  Pop,
+  Reserve,
+  Truncate,
+  /// Makes the buffer of the `Vec` its own.
+  MakeUnique,
 }
 
-impl Rvalue {
-  /// Calls `visit` with each place in the value.
-  pub fn each_place_mut(&mut self, visit: &mut impl FnMut(&mut Place)) {
-    match self {
-      Rvalue::Read(place)
-      | Rvalue::Tag(place)
-      | Rvalue::Len(place)
-      | Rvalue::Pop(place)
-      | Rvalue::MapSlots(place)
-      | Rvalue::MapGet(place, _)
-      | Rvalue::MapHas(place, _)
-      | Rvalue::MapRemove(place, _)
-      | Rvalue::MapLive(place, _)
-      | Rvalue::Part { src: place, .. } => visit(place),
-      Rvalue::LoopFacts(facts) => {
-        for fact in facts {
-          if let Fact::InLen(_, place) = fact {
-            visit(place);
-          }
+/// Defines `each_access` and `each_access_mut` from one body, so the two
+/// cannot disagree about which places a statement has.
+macro_rules! each_access {
+  ($name:ident $(, $m:tt)?) => {
+    impl StmtKind {
+      /// Calls `visit` with each place in the statement, not counting its
+      /// nested blocks, and what the statement does with it.
+      pub fn $name(& $($m)? self, visit: &mut impl FnMut(& $($m)? Place, Access)) {
+        match self {
+          StmtKind::Let(_, rv) | StmtKind::Eval(rv) => rv.$name(visit),
+          StmtKind::Assign(place, _)
+          | StmtKind::Append(place, _)
+          | StmtKind::MapSet(place, ..)
+          | StmtKind::VecCopy(place, ..)
+          | StmtKind::Borrow(_, place) => visit(place, Access::Write),
+          StmtKind::Push(place, _) => visit(place, Access::Push),
+          StmtKind::Reserve(place, _) => visit(place, Access::Reserve),
+          StmtKind::Truncate(place, _) => visit(place, Access::Truncate),
+          StmtKind::MakeUnique(place) => visit(place, Access::MakeUnique),
+          _ => {}
         }
       }
-      Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
-        args.iter_mut().for_each(|arg| arg.each_place_mut(visit))
-      }
-      Rvalue::CallValue(place, args) => {
-        visit(place);
-        args.iter_mut().for_each(|arg| arg.each_place_mut(visit));
-      }
-      _ => {}
     }
-  }
 
+    impl Rvalue {
+      /// Calls `visit` with each place in the value, and what working the
+      /// value out does with it.
+      pub fn $name(& $($m)? self, visit: &mut impl FnMut(& $($m)? Place, Access)) {
+        match self {
+          Rvalue::Read(place)
+          | Rvalue::Tag(place)
+          | Rvalue::MapSlots(place)
+          | Rvalue::MapGet(place, _)
+          | Rvalue::MapHas(place, _)
+          | Rvalue::MapLive(place, _)
+          | Rvalue::Part { src: place, .. } => visit(place, Access::Read),
+          Rvalue::Len(place) => visit(place, Access::Len),
+          Rvalue::Pop(place) => visit(place, Access::Pop),
+          Rvalue::MapRemove(place, _) => visit(place, Access::Write),
+          Rvalue::LoopFacts(facts) => {
+            for fact in facts {
+              if let Fact::InLen(_, place) = fact {
+                visit(place, Access::Len);
+              }
+            }
+          }
+          Rvalue::Call(_, _, args) | Rvalue::Required { args, .. } => {
+            for arg in args {
+              if let Arg::Mut(place) = arg {
+                visit(place, Access::Write);
+              }
+            }
+          }
+          Rvalue::CallValue(place, args) => {
+            visit(place, Access::Read);
+            for arg in args {
+              if let Arg::Mut(place) = arg {
+                visit(place, Access::Write);
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+    }
+  };
+}
+
+each_access!(each_access);
+each_access!(each_access_mut, mut);
+
+impl Rvalue {
   /// Calls `visit` with each mention of a local in the value: once for
   /// each operand, place and capture.
   pub fn each_local(&self, visit: &mut impl FnMut(LocalId)) {
@@ -771,13 +808,6 @@ impl Place {
 }
 
 impl Arg {
-  /// Calls `visit` with the place of a `mut` argument.
-  pub fn each_place_mut(&mut self, visit: &mut impl FnMut(&mut Place)) {
-    if let Arg::Mut(place) = self {
-      visit(place);
-    }
-  }
-
   /// Calls `visit` with each local the argument mentions.
   pub fn each_local(&self, visit: &mut (impl FnMut(LocalId) + ?Sized)) {
     match self {

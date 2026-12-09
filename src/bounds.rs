@@ -24,8 +24,8 @@
 //! - Innermost `for` loops over a range, whose bodies hold no loop, so
 //!   that the copies stay small.
 //! - An index of an array, or of a `Vec` or `String` that a local reaches
-//!   through fields only, whose length the loop cannot change (`only`, as
-//!   in `unique.rs`). An index of a `Vec` is left checked where the place
+//!   through fields only, whose length the loop cannot change (`loops.rs`
+//!   finds what the loop does with it). An index of a `Vec` is left checked where the place
 //!   is written and the buffer was not made unique before the loop, since
 //!   the write must still check that.
 //! - An index worked out with `+`, `-` and `*` on `i64`, from numbers,
@@ -40,7 +40,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::BinOp;
 use crate::ir::*;
 use crate::types::{IntTy, Ty, TypeTable};
-use crate::unique::{Relation, Target};
+use crate::loops::{Relation, Target, Use, declared};
 
 pub fn version(program: &mut Program) {
   let types = &program.types;
@@ -125,15 +125,9 @@ fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, 
   };
   let mut changed = false;
   let _ = try_walk_mut(fast_body, &mut |s| -> Result<(), ()> {
-    if let StmtKind::Let(_, Rvalue::Read(place)) | StmtKind::Eval(Rvalue::Read(place)) =
-      &mut s.kind
-    {
-      changed |= cx.place(place, true, body, types);
-    } else {
-      s.kind.each_place_mut(&mut |place| {
-        changed |= cx.place(place, false, body, types);
-      });
-    }
+    s.kind.each_access_mut(&mut |place, access| {
+      changed |= cx.place(place, access == Access::Read, body, types);
+    });
     Ok(())
   });
   if !changed {
@@ -333,7 +327,7 @@ impl Cx<'_> {
       local,
       fields: fields.to_vec(),
     };
-    target.only(body, |kind| keeps_len(&target, kind))
+    target.only(body, keeps_len)
   }
 }
 
@@ -368,106 +362,35 @@ fn add(a: Option<Sym>, b: Option<Sym>) -> Option<Sym> {
   }
 }
 
-/// How many of the statement's mentions of the target's local are known
-/// to leave the target's length as it is.
-fn keeps_len(target: &Target, kind: &StmtKind) -> usize {
-  let rel = |place: &Place| target.relation(place);
-  // Anything but the target or what holds it.
-  let part = |place: &Place| usize::from(matches!(rel(place), Relation::Element | Relation::Apart));
-  // That, or the target itself.
-  let whole = |place: &Place| {
-    usize::from(matches!(
-      rel(place),
-      Relation::Element | Relation::Apart | Relation::Whole
-    ))
-  };
-  let value = |op: &Operand| usize::from(matches!(op, Operand::Local(id) if *id == target.local));
-  let args = |args: &[Arg]| -> usize {
-    (args.iter())
-      .map(|arg| match arg {
-        Arg::Mut(place) => part(place),
-        Arg::Value(op) => value(op),
-      })
-      .sum()
-  };
-  match kind {
-    StmtKind::Let(_, rv) | StmtKind::Eval(rv) => match rv {
-      Rvalue::Read(place) | Rvalue::Len(place) => whole(place),
-      Rvalue::Tag(place)
-      | Rvalue::Pop(place)
-      | Rvalue::MapSlots(place)
-      | Rvalue::MapGet(place, _)
-      | Rvalue::MapHas(place, _)
-      | Rvalue::MapRemove(place, _)
-      | Rvalue::MapLive(place, _) => part(place),
-      Rvalue::Use(op) => value(op),
-      Rvalue::Call(_, _, a) | Rvalue::Required { args: a, .. } => args(a),
-      Rvalue::CallValue(place, a) => part(place) + args(a),
-      _ => 0,
-    },
-    StmtKind::Assign(place, _)
-    | StmtKind::Append(place, _)
-    | StmtKind::MapSet(place, ..)
-    | StmtKind::VecCopy(place, ..)
-    | StmtKind::Borrow(_, place)
-    | StmtKind::Push(place, _)
-    | StmtKind::Truncate(place, _) => part(place),
-    StmtKind::Reserve(place, _) | StmtKind::MakeUnique(place) => whole(place),
-    StmtKind::Retain(id) => usize::from(*id == target.local),
-    _ => 0,
+/// Whether a use of the target leaves its length as it is: one that reads
+/// or copies it or reserves room in it, or that changes only its elements
+/// or another part of the local.
+fn keeps_len(used: Use) -> bool {
+  match used {
+    Use::Copy => true,
+    Use::At(_, Access::Read | Access::Len | Access::Reserve | Access::MakeUnique) => true,
+    Use::At(relation, _) => matches!(relation, Relation::Element | Relation::Apart),
   }
 }
 
-/// The locals the body declares.
-fn declared(body: &[Stmt]) -> HashSet<LocalId> {
-  let mut found = HashSet::new();
-  walk(body, &mut |stmt| match &stmt.kind {
-    StmtKind::Let(id, _)
-    | StmtKind::Borrow(id, _)
-    | StmtKind::Declare(id)
-    | StmtKind::Init(id, _)
-    | StmtKind::ForRange { var: id, .. } => {
-      found.insert(*id);
-    }
-    _ => {}
-  });
-  found
-}
-
 /// The locals the body declares, or whose value it could change: by
-/// writing to them, lending them `mut`, borrowing them or capturing them.
+/// anything but reading them, or by capturing them.
 fn written(body: &[Stmt]) -> HashSet<LocalId> {
   let mut found = declared(body);
-  walk(body, &mut |stmt| match &stmt.kind {
-    StmtKind::Let(_, rv) | StmtKind::Eval(rv) => match rv {
-      Rvalue::Pop(place) | Rvalue::MapRemove(place, _) => {
+  walk(body, &mut |stmt| {
+    stmt.kind.each_access(&mut |place, access| {
+      if !matches!(access, Access::Read | Access::Len) {
         found.insert(place.local);
       }
-      Rvalue::Call(_, _, args) | Rvalue::CallValue(_, args) | Rvalue::Required { args, .. } => {
-        for arg in args {
-          if let Arg::Mut(place) = arg {
-            found.insert(place.local);
-          }
-        }
+    });
+    match &stmt.kind {
+      StmtKind::Let(_, Rvalue::Closure(_, _, captures, _))
+      | StmtKind::Eval(Rvalue::Closure(_, _, captures, _)) => found.extend(captures),
+      StmtKind::Lock(id) | StmtKind::Drop(id) => {
+        found.insert(*id);
       }
-      Rvalue::Closure(_, _, captures, _) => found.extend(captures),
       _ => {}
-    },
-    StmtKind::Assign(place, _)
-    | StmtKind::Push(place, _)
-    | StmtKind::Reserve(place, _)
-    | StmtKind::Truncate(place, _)
-    | StmtKind::Append(place, _)
-    | StmtKind::MapSet(place, ..)
-    | StmtKind::VecCopy(place, ..)
-    | StmtKind::Borrow(_, place)
-    | StmtKind::MakeUnique(place) => {
-      found.insert(place.local);
     }
-    StmtKind::Lock(id) | StmtKind::Drop(id) => {
-      found.insert(*id);
-    }
-    _ => {}
   });
   found
 }
