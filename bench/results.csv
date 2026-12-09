@@ -1,0 +1,25 @@
+date,commit,machine,runs,bench,impl,median_s,min_s,vs_rust,peak_mb,allocs
+2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,pithy,0.495,0.495,3.81,2.6,72
+2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,rust,0.130,0.129,1.00,2.8,77
+2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,rust-checked,0.130,0.130,1.00,2.8,77
+2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,pithy,1.006,1.004,1.19,35.6,59943729
+2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,rust,0.848,0.840,1.00,18.9,59943675
+2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,rust-checked,0.867,0.860,1.02,18.9,59943675
+2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,pithy,0.386,0.384,1.50,10.9,348
+2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,rust,0.257,0.256,1.00,12.1,353
+2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,rust-checked,0.262,0.259,1.02,12.1,353
+2026-12-09T18:01,cd41328,Darwin arm64,5,life,pithy,0.520,0.519,1.26,2.5,8266
+2026-12-09T18:01,cd41328,Darwin arm64,5,life,rust,0.414,0.411,1.00,2.6,7247
+2026-12-09T18:01,cd41328,Darwin arm64,5,life,rust-checked,0.400,0.397,0.97,2.6,7247
+2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,pithy,1.210,1.209,7.86,25.8,61
+2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,rust,0.154,0.154,1.00,26.0,66
+2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,rust-checked,0.154,0.153,1.00,26.0,66
+2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,pithy,0.427,0.426,1.46,1.7,59
+2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,rust,0.293,0.291,1.00,1.9,64
+2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,rust-checked,0.292,0.289,1.00,1.9,64
+2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,pithy,0.800,0.796,1.27,52.2,66
+2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,rust,0.631,0.627,1.00,52.3,71
+2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,rust-checked,0.730,0.723,1.16,52.3,71
+2026-12-09T18:01,cd41328,Darwin arm64,5,words,pithy,0.441,0.435,1.89,65.4,16008318
+2026-12-09T18:01,cd41328,Darwin arm64,5,words,rust,0.234,0.232,1.00,65.7,4196
+2026-12-09T18:01,cd41328,Darwin arm64,5,words,rust-checked,0.231,0.230,0.99,65.7,4196
