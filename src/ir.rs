@@ -348,6 +348,25 @@ impl Proj {
       Proj::KeyOr(a, b) => vec![a, b],
     }
   }
+
+  /// The type of what the step reaches from a value of type `ty`.
+  pub fn ty(&self, ty: &Ty, types: &TypeTable) -> Ty {
+    match (self, ty) {
+      (Proj::Field(i), Ty::Struct(sid, args)) => types.structs[*sid].fields[*i].1.subst(args),
+      (Proj::Payload { variant, field }, Ty::Enum(eid, args)) => {
+        types.enums[*eid].variants[*variant].payload[*field].subst(args)
+      }
+      (
+        Proj::Index(_) | Proj::UniqueIndex(_) | Proj::InBounds(_),
+        Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Ptr(elem),
+      )
+      | (Proj::Deref, Ty::Rc(elem) | Ty::Shared(elem) | Ty::Ptr(elem)) => (**elem).clone(),
+      (Proj::Index(_) | Proj::UniqueIndex(_) | Proj::InBounds(_), Ty::Str) => Ty::Int(IntTy::U8),
+      (Proj::Key(_) | Proj::KeyOr(..) | Proj::SlotValue(_), Ty::Map(_, value)) => (**value).clone(),
+      (Proj::SlotKey(_), Ty::Map(key, _)) => (**key).clone(),
+      _ => unreachable!("projection does not match the type"),
+    }
+  }
 }
 
 #[derive(Clone)]

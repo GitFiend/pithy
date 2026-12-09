@@ -8,6 +8,35 @@ struct Item { name: String, tags: Vec[String] }
 
 enum Slot { Full(Vec[String]), Empty }
 
+// Each `Node` payload is in a box the compiler adds.
+enum Tree { Leaf, Node(Tree, String, Tree) }
+
+fn tree(n: i64): Tree {
+  if n == 0 { return Tree.Leaf }
+  return Tree.Node(tree(n - 1), "n" + n.str(), tree(n - 1))
+}
+
+fn names(t: Tree): String {
+  return match t {
+    Tree.Leaf => ""
+    Tree.Node(l, name, r) => names(l) + name + names(r)
+  }
+}
+
+fn tree_replaced(): String {
+  var t = tree(3)
+  let Tree.Node(left, name, _) = t else { return "" }
+  t = Tree.Leaf
+  return names(left) + "|" + name
+}
+
+fn tree_changed(): String {
+  var t = tree(2)
+  let Tree.Node(left, _, _) = t else { return "" }
+  if mut Tree.Node(l, _, _) = t { l = Tree.Leaf }
+  return names(left) + "|" + names(t)
+}
+
 fn words(n: i64): Vec[String] {
   var v: Vec[String] = []
   for i in 0..n { v.push("w" + i.str()) }
@@ -114,6 +143,9 @@ fn main() {
   print(through_mut(mut v))
   print(from_temp())
   print(read_only([item(2), item(3)]))
+  print(names(tree(3)))
+  print(tree_replaced())
+  print(tree_changed())
 }
 
 // expect: w0
@@ -127,3 +159,6 @@ fn main() {
 // expect: w0
 // expect: w3
 // expect: 20
+// expect: n1n2n1n3n1n2n1
+// expect: n1n2n1|n3
+// expect: n1|n2n1

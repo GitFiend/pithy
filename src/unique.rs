@@ -96,8 +96,8 @@ fn targets(body: &[Stmt], locals: &[Local], types: &TypeTable) -> Vec<Target> {
       let mut fields = Vec::new();
       for step in &place.proj {
         match (step, &ty) {
-          (Proj::Field(i), Ty::Struct(sid, args)) => {
-            ty = types.structs[*sid].fields[*i].1.subst(args);
+          (Proj::Field(i), Ty::Struct(..)) => {
+            ty = step.ty(&ty, types);
             fields.push(*i);
           }
           (Proj::Index(_), Ty::Vec(_)) => {

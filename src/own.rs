@@ -33,10 +33,12 @@ use std::collections::{HashMap, HashSet};
 use std::mem::take;
 
 use crate::ir::*;
+use crate::types::{Ty, TypeTable};
 
 pub fn insert(program: &mut Program) {
   let types = &program.types;
   for f in &mut program.funcs {
+    let types_of = f.locals.iter().map(|l| l.ty.clone()).collect();
     let mut closures = HashMap::new();
     find_closures(&f.body, &mut closures);
     let mut cx = Cx {
@@ -48,6 +50,8 @@ pub fn insert(program: &mut Program) {
         .collect(),
       is_var: f.locals.iter().map(|l| l.name.is_some()).collect(),
       guard: f.locals.iter().map(|l| l.guard).collect(),
+      types_of,
+      types,
       views: HashSet::new(),
       frames: Vec::new(),
     };
@@ -67,7 +71,7 @@ struct Frame {
   pending: Vec<LocalId>,
 }
 
-struct Cx {
+struct Cx<'a> {
   /// The locals each closure value reaches through its captures, and the
   /// local each pointer points into. A statement that uses the closure or
   /// the pointer may read or change them.
@@ -78,12 +82,15 @@ struct Cx {
   is_var: Vec<bool>,
   /// Whether each local is a guard, whose drop unlocks a box.
   guard: Vec<bool>,
+  /// The type of each local.
+  types_of: Vec<Ty>,
+  types: &'a TypeTable,
   /// The views declared so far, to check that storing one is its last use.
   views: HashSet<LocalId>,
   frames: Vec<Frame>,
 }
 
-impl Cx {
+impl Cx<'_> {
   fn block(&mut self, stmts: Vec<Stmt>, is_loop: bool) -> Vec<Stmt> {
     // How often each statement mentions each local, and the last
     // statement of this block to mention it.
@@ -250,7 +257,7 @@ impl Cx {
   }
 }
 
-impl Cx {
+impl Cx<'_> {
   /// The locals of the block that copy a value out of a place and can share
   /// the place's count instead of taking one of their own, because the
   /// place keeps the value alive, unchanged, for as long as the local is
@@ -260,8 +267,9 @@ impl Cx {
   /// a parameter. That holds when:
   ///
   /// - the place is a field, element, payload or entry of a local `root`,
-  ///   and not in a box, where a `Shared` could be changed through another
-  ///   handle, nor a fallback for a missing key;
+  ///   possibly in a box the compiler made for a recursive field, but not in
+  ///   a `Shared` box or a global, which another handle could change, nor
+  ///   in C memory, nor a fallback for a missing key;
   /// - from the local's `let` to its last use in the block, no statement
   ///   writes `root` or the local, moves `root` away, or uses a closure or
   ///   pointer that reaches either; a function can reach a local in no
@@ -288,10 +296,19 @@ impl Cx {
         continue;
       };
       let (id, root) = (*id, place.local);
-      let plain = place
-        .proj
-        .iter()
-        .all(|p| !matches!(p, Proj::Deref | Proj::KeyOr(..)));
+      // A compiler box can be changed only through the place, but a
+      // `Shared` box or a global through another handle, and C memory by
+      // anything.
+      let mut ty = self.types_of[root].clone();
+      let mut plain = true;
+      for step in &place.proj {
+        plain &= match step {
+          Proj::Deref => matches!(ty, Ty::Rc(_)),
+          Proj::KeyOr(..) => false,
+          _ => true,
+        };
+        ty = step.ty(&ty, self.types);
+      }
       if !self.managed[id]
         || self.guard[id]
         || root == id

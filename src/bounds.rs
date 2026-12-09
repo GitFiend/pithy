@@ -385,11 +385,11 @@ impl Cx<'_> {
     let mut fields = Some(Vec::new());
     for k in 0..place.proj.len() {
       let next = match (&place.proj[k], &ty) {
-        (Proj::Field(i), Ty::Struct(sid, args)) => {
+        (Proj::Field(i), Ty::Struct(..)) => {
           if let Some(fields) = &mut fields {
             fields.push(*i);
           }
-          types.structs[*sid].fields[*i].1.subst(args)
+          place.proj[k].ty(&ty, types)
         }
         (Proj::Index(index), Ty::Array(elem, n)) => {
           if self.in_bounds(index, |sym| Fact::Below(sym, *n)) {
