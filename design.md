@@ -841,7 +841,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     3. Named imports (done).
     4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it (done).
     5. The functions of `Vec`, `String` and `Map` moved out of the prelude into the packages `vec`, `string` and `map` (done).
-7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), passing large borrows by address and small ones by copy (done), and `restrict`.
+7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), passing large borrows by address and small ones by copy (done), and `restrict`. Measured Dec 9, 2026: `restrict` on `mut` parameters changed no benchmark beyond noise, since it covers the handle and not the buffer behind it, and it was left out. What `bench/matmul` needs instead is the bounds and overflow checks out of its inner loop: with both removed by hand from the generated C it runs as fast as Rust (0.16 s against 1.19 s), with either one left it is still four times slower, and `restrict` or `-O3` add little. That means checking an index's range once before a loop when the index is the loop variable plus something the loop does not change.
 8. **Threads.** Isolated threads with send by copy or transfer.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
 
