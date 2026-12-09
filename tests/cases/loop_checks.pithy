@@ -72,6 +72,30 @@ fn main() {
   }
   print(r)                          // expect: 90
 
+  // Counters, which the loop changes only by adding or taking away a
+  // constant, once a pass at most.
+  var evens = 0
+  var down = 100
+  var threes = 0
+  for i in 0..10 {
+    if i % 2 == 0 { evens += 1 }
+    down -= 2
+    threes = threes + 3
+  }
+  print(evens)                      // expect: 5
+  print(down)                       // expect: 80
+  print(threes)                     // expect: 30
+  // Not a counter: it changes twice in a pass, and by a variable amount.
+  var twice = 0
+  var by = 0
+  for i in 0..4 {
+    twice += 1
+    twice += 1
+    by += i
+  }
+  print(twice)                      // expect: 8
+  print(by)                         // expect: 6
+
   // An index that would be out of bounds on a pass never taken.
   var q = 0
   for i in 0..5 {

@@ -1,0 +1,15 @@
+// A counter that overflows on a later pass of a loop: the passes before
+// it run, and print, before the loop traps there.
+
+fn main() {
+  var t = 9223372036854775804
+  // expect: 0
+  // expect: 1
+  // expect: 2
+  // expect: 3
+  for i in 0..10 {
+    print(i)
+    t += 1                          // trap: integer overflow at
+  }
+  print(t)
+}

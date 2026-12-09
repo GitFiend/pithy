@@ -28,6 +28,9 @@
 //!   finds what the loop does with it). An index of a `Vec` is left checked where the place
 //!   is written and the buffer was not made unique before the loop, since
 //!   the write must still check that.
+//! - A counter: a local the loop changes only by `x += c` or `x -= c`,
+//!   with `c` a constant, at most once a pass. Checking its value after
+//!   every pass covers its arithmetic.
 //! - An index worked out with `+`, `-` and `*` on `i64`, from numbers,
 //!   locals the loop does not change, and the loop's variable at most once
 //!   and only added. The arithmetic on the way to such an index needs no
@@ -117,7 +120,13 @@ fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, 
     return None;
   }
   cx.start = cx.fixed(start)?;
-  cx.last = Sym::Sub(Box::new(cx.fixed(end)?), Box::new(Sym::Int(1)));
+  let end = cx.fixed(end)?;
+  cx.last = Sym::Sub(Box::new(end.clone()), Box::new(Sym::Int(1)));
+  // The number of passes, when the loop makes any.
+  let passes = match &cx.start {
+    Sym::Int(0) => end,
+    start => Sym::Sub(Box::new(end), Box::new(start.clone())),
+  };
 
   let mut fast = stmt.clone();
   let StmtKind::ForRange {
@@ -126,7 +135,7 @@ fn plan(stmt: &Stmt, locals: &[Local], types: &TypeTable) -> Option<(Vec<Fact>, 
   else {
     unreachable!()
   };
-  let mut changed = false;
+  let mut changed = cx.counters(body, &passes);
   let _ = try_walk_mut(fast_body, &mut |s| -> Result<(), ()> {
     s.kind.each_access_mut(&mut |place, access| {
       changed |= cx.place(place, access == Access::Read, body, types);
@@ -227,6 +236,86 @@ impl Cx<'_> {
       }
       _ => None,
     }
+  }
+
+  /// Finds the counters of the body: locals from before the loop that it
+  /// changes only by adding a constant to them, or taking one away, at
+  /// most once a pass, `total += 1`. Such a local ends furthest from where
+  /// it starts, at its first value plus the constant times the number of
+  /// passes, so when that fits, its arithmetic needs no check. Whether it
+  /// found one.
+  fn counters(&mut self, body: &[Stmt], passes: &Sym) -> bool {
+    let mut found = false;
+    // The locals the body changes in any way but by one `Assign` of all
+    // of the local, and those it assigns.
+    let mut other = declared(body);
+    let mut assigns: HashMap<LocalId, Vec<LocalId>> = HashMap::new();
+    walk(body, &mut |stmt| {
+      match &stmt.kind {
+        StmtKind::Assign(Place { local, proj }, Operand::Local(value)) if proj.is_empty() => {
+          assigns.entry(*local).or_default().push(*value);
+          return;
+        }
+        StmtKind::Let(_, Rvalue::Closure(_, _, captures, _))
+        | StmtKind::Eval(Rvalue::Closure(_, _, captures, _)) => other.extend(captures),
+        StmtKind::Lock(id) | StmtKind::Drop(id) => {
+          other.insert(*id);
+        }
+        _ => {}
+      }
+      stmt.kind.each_access(&mut |place, access| {
+        if !matches!(access, Access::Read | Access::Len) {
+          other.insert(place.local);
+        }
+      });
+    });
+    for (x, values) in assigns {
+      let local = &self.locals[x];
+      if values.len() != 1
+        || other.contains(&x)
+        || local.global
+        || local.ty != Ty::Int(IntTy::I64)
+      {
+        continue;
+      }
+      let Some(Rvalue::Bin(op @ (BinOp::Add | BinOp::Sub), a, b, Ty::Int(IntTy::I64))) =
+        self.defs.get(&values[0])
+      else {
+        continue;
+      };
+      // The current value of `x` and the constant, in either order for `+`.
+      let reads_x = |op: &Operand| match op {
+        Operand::Local(r) => matches!(
+          self.defs.get(r),
+          Some(Rvalue::Use(Operand::Local(id))) if *id == x
+        ) || matches!(
+          self.defs.get(r),
+          Some(Rvalue::Read(Place { local, proj })) if *local == x && proj.is_empty()
+        ),
+        _ => false,
+      };
+      let step = |op: &Operand| match op {
+        Operand::Int(n, IntTy::I64) if *n >= 0 => i64::try_from(*n).ok(),
+        _ => None,
+      };
+      let c = match (reads_x(a), step(b), step(a), reads_x(b)) {
+        (true, Some(c), ..) => c,
+        (_, _, Some(c), true) if *op == BinOp::Add => c,
+        _ => continue,
+      };
+      let total = Box::new(match c {
+        1 => passes.clone(),
+        c => Sym::Mul(Box::new(Sym::Int(c)), Box::new(passes.clone())),
+      });
+      let start = Box::new(Sym::Local(x));
+      self.facts.push(Fact::Fits(match op {
+        BinOp::Add => Sym::Add(start, total),
+        _ => Sym::Sub(start, total),
+      }));
+      self.proven.insert(values[0]);
+      found = true;
+    }
+    found
   }
 
   /// The facts that show the value fits on every pass: at both ends of the
