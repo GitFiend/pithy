@@ -162,7 +162,7 @@ pub fn emit(
   for f in &program.funcs {
     for id in 0..f.locals.len() {
       if f.locals[id].name.is_some() {
-        g.used.insert(local_name(f, id));
+        g.used.insert(local_ident(f, id));
       }
     }
   }
@@ -271,7 +271,7 @@ pub fn emit(
       let text = format!(
         "{} *{} = ((void **)env_)[{slot}];",
         g.c_type(&f.locals[*local].ty),
-        local_name(f, *local)
+        local_ident(f, *local)
       );
       g.line(1, &text);
     }
@@ -620,11 +620,11 @@ fn local_ident(f: &Func, id: LocalId) -> String {
   }
 }
 
-/// The C lvalue of a local: its variable, or what the variable points at
-/// for a parameter passed by address.
+/// The C lvalue of a local's value: its variable, or what the variable
+/// points at when it is a pointer.
 fn local_name(f: &Func, id: LocalId) -> String {
   let ident = local_ident(f, id);
-  if f.locals[id].by_addr {
+  if f.locals[id].is_pointer() {
     format!("(*{ident})")
   } else {
     ident
@@ -2154,7 +2154,7 @@ static {n} {cstr}({n} s, int line) {{
     let params: Vec<String> = (0..f.params)
       .map(|id| {
         let l = &f.locals[id];
-        let star = if l.by_ref || l.by_addr { "*" } else { "" };
+        let star = if l.is_pointer() { "*" } else { "" };
         format!("{} {star}{}", self.c_type(&l.ty), local_ident(f, id))
       })
       .collect();
@@ -2196,12 +2196,7 @@ static {n} {cstr}({n} s, int line) {{
   /// outermost first, and a `Map` key with a fallback is added if missing.
   fn place_typed(&self, f: &Func, place: &Place, line: u32, write: bool) -> (String, Ty) {
     let root = &f.locals[place.local];
-    let name = local_name(f, place.local);
-    let mut s = if root.by_ref {
-      format!("(*{name})")
-    } else {
-      name
-    };
+    let mut s = local_name(f, place.local);
     let mut ty = root.ty.clone();
     // The handle of a `Shared` box that the place locks while it is found.
     let mut entered = None;
@@ -2448,12 +2443,12 @@ static {n} {cstr}({n} s, int line) {{
       }
       StmtKind::Borrow(id, place) => {
         let (target, ty) = self.place_typed(f, place, s.line, true);
-        let text = format!("{} *{} = &{target};", self.c_type(&ty), local_name(f, *id));
+        let text = format!("{} *{} = &{target};", self.c_type(&ty), local_ident(f, *id));
         self.line(indent, &text);
       }
       StmtKind::Declare(id) => {
         // Zeroed, so the C compiler sees a value on every path.
-        let name = local_name(f, *id);
+        let name = local_ident(f, *id);
         let text = format!(
           "{} {name}; memset(&{name}, 0, sizeof {name});",
           self.c_type(&f.locals[*id].ty)
@@ -2531,7 +2526,7 @@ static {n} {cstr}({n} s, int line) {{
         end,
         body,
       } => {
-        let name = local_name(f, *var);
+        let name = local_ident(f, *var);
         let text = format!(
           "for ({} {name} = {}; {name} < {}; {name}++) {{",
           self.c_type(&f.locals[*var].ty),
@@ -2657,12 +2652,7 @@ static {n} {cstr}({n} s, int line) {{
       .map(|(i, arg)| match (&callee.locals[i].ty, arg) {
         (param, Arg::Value(Operand::Local(id))) if matches!(param, Ty::Ptr(_) | Ty::CStr) => {
           let local = &f.locals[*id];
-          let name = local_name(f, *id);
-          let value = if local.by_ref {
-            format!("(*{name})")
-          } else {
-            name
-          };
+          let value = local_name(f, *id);
           // A pointer is passed as it is.
           if local.ty == *param {
             value
@@ -2714,7 +2704,7 @@ static {n} {cstr}({n} s, int line) {{
       params.push(format!("{}{star} a{i}", self.c_type(ty)));
       // A `mut` parameter is a pointer in both; another that Pithy
       // passes by address is in the wrapper's frame.
-      let by_ref = (callee.locals[i].by_ref || callee.locals[i].by_addr) && !is_mut;
+      let by_ref = callee.locals[i].is_pointer() && !is_mut;
       args.push(format!("{}a{i}", if by_ref { "&" } else { "" }));
     }
     let params = if params.is_empty() {
@@ -2896,12 +2886,7 @@ static {n} {cstr}({n} s, int line) {{
       Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
       Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
       Rvalue::Lend(Operand::Local(id), lent) => {
-        let local = &f.locals[*id];
-        let value = if local.by_ref {
-          format!("(*{})", local_name(f, *id))
-        } else {
-          local_name(f, *id)
-        };
+        let value = local_name(f, *id);
         format!("({c_ty}){}", self.lend(&value, lent, false))
       }
       Rvalue::Lend(..) => unreachable!("a lend is of a local"),
@@ -2939,11 +2924,11 @@ static {n} {cstr}({n} s, int line) {{
           let addrs: Vec<String> = captures
             .iter()
             .map(|id| {
-              format!(
-                "{}{}",
-                if f.locals[*id].by_ref { "" } else { "&" },
-                local_name(f, *id)
-              )
+              if f.locals[*id].is_pointer() {
+                local_ident(f, *id)
+              } else {
+                format!("&{}", local_ident(f, *id))
+              }
             })
             .collect();
           self.line(

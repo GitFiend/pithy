@@ -113,6 +113,13 @@ pub struct Local {
   pub by_addr: bool,
 }
 
+impl Local {
+  /// Whether the local's C variable is a pointer to its value.
+  pub fn is_pointer(&self) -> bool {
+    self.by_ref || self.by_addr
+  }
+}
+
 #[derive(Clone)]
 pub struct Stmt {
   pub kind: StmtKind,
