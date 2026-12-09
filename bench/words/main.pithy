@@ -1,0 +1,59 @@
+// Word frequency: build a text of 8 million words from a vocabulary of
+// 4,096 made-up words, then count each word in a `Map[String, i64]`. The
+// words are read as views of the text, `text[start..i]`, with no copy
+// until a new word is stored. Hashing, `String` building and `Map` writes.
+
+const VOCABULARY = 4096
+const WORDS = 8000000
+
+const SYLLABLES = ["ka", "lo", "mi", "nu", "pe", "ra", "si", "to", "va", "we", "xi", "yo", "za", "be", "du", "fo"]
+
+fn vocabulary(): Vec[String] {
+  var words: Vec[String] = []
+  for k in 0..VOCABULARY {
+    var w = SYLLABLES[k % 16] + SYLLABLES[k / 16 % 16] + SYLLABLES[k / 256]
+    if k % 3 == 0 {
+      w += SYLLABLES[k % 7]
+    }
+    words.push(w)
+  }
+  return words
+}
+
+fn text(words: Vec[String]): String {
+  var state: u64 = 12345
+  var t = ""
+  for _ in 0..WORDS {
+    state = state *% 6364136223846793005 +% 1442695040888963407
+    let r = (state >> 33) as i64
+    // Skewed toward the start of the vocabulary, as real text is.
+    let k = (r % 4096) * (r / 4096 % 4096) / 4096
+    t += words[k]
+    t += " "
+  }
+  return t
+}
+
+fn main() {
+  let t = text(vocabulary())
+  var counts: Map[String, i64] = []
+  var start = 0
+  for i in 0..t.len {
+    if t[i] == ' ' {
+      if i > start {
+        counts[t[start..i] else 0] += 1
+      }
+      start = i + 1
+    }
+  }
+  var best = ""
+  var best_count = 0
+  for word, n in counts {
+    if n > best_count || (n == best_count && word < best) {
+      best = word
+      best_count = n
+    }
+  }
+  print(counts.len)
+  print(best + " " + best_count.str())
+}

@@ -1,0 +1,52 @@
+// Conway's Game of Life on a 512 by 512 grid that wraps at its edges, for
+// 300 generations. Rows of rows, `Vec[Vec[u8]]`, written through an
+// index, and two grids swapped each generation.
+
+const SIZE = 512
+const GENERATIONS = 300
+
+fn seeded(size: i64): Vec[Vec[u8]] {
+  var state: u64 = 42
+  var grid: Vec[Vec[u8]] = []
+  for _ in 0..size {
+    var row: Vec[u8] = []
+    for _ in 0..size {
+      state = state *% 6364136223846793005 +% 1442695040888963407
+      row.push(if (state >> 33) % 3 == 0 { 1 as u8 } else { 0 as u8 })
+    }
+    grid.push(row)
+  }
+  return grid
+}
+
+fn step(cur: Vec[Vec[u8]], mut next: Vec[Vec[u8]]) {
+  let n = cur.len
+  for r in 0..n {
+    let up = (r + n - 1) % n
+    let down = (r + 1) % n
+    for c in 0..n {
+      let left = (c + n - 1) % n
+      let right = (c + 1) % n
+      let alive = cur[up][left] + cur[up][c] + cur[up][right] + cur[r][left] + cur[r][right] + cur[down][left] + cur[down][c] + cur[down][right]
+      next[r][c] = if alive == 3 || (alive == 2 && cur[r][c] == 1) { 1 as u8 } else { 0 as u8 }
+    }
+  }
+}
+
+fn main() {
+  var cur = seeded(SIZE)
+  var next = seeded(SIZE)
+  for _ in 0..GENERATIONS {
+    step(cur, mut next)
+    let done = next
+    next = cur
+    cur = done
+  }
+  var live = 0
+  for row in cur {
+    for cell in row {
+      live += cell as i64
+    }
+  }
+  print(live)
+}

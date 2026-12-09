@@ -1,0 +1,52 @@
+// A large struct passed read-only to a function called for every particle
+// of every step: 20,000 particles for 4,000 steps. `Params` is 280 bytes,
+// which Pithy now copies into each call and Rust passes as `&Params`.
+
+struct Params {
+  weights: [f64; 32],
+  gravity: f64,
+  drag: f64,
+  bounce: f64,
+}
+
+struct Particle { x: f64, y: f64, vx: f64, vy: f64, kind: i64 }
+
+const COUNT = 20000
+const STEPS = 4000
+
+fn force(p: Params, q: Particle, dt: f64): f64 {
+  let w = p.weights[q.kind]
+  var f = -p.gravity * w * dt
+  f -= p.drag * q.vy * dt
+  if q.y + q.vy * dt < 0.0 {
+    f -= (1.0 + p.bounce) * q.vy
+  }
+  return f
+}
+
+fn step(p: Params, mut ps: Vec[Particle], dt: f64) {
+  for mut q in ps {
+    q.vy += force(p, q, dt)
+    q.vx -= p.drag * q.vx * dt
+    q.x += q.vx * dt
+    q.y += q.vy * dt
+  }
+}
+
+fn main() {
+  var weights: [f64; 32] = [0.0; 32]
+  for i in 0..32 {
+    weights[i] = 1.0 + (i % 5) as f64 * 0.25
+  }
+  let p = Params { weights: weights, gravity: 9.8, drag: 0.1, bounce: 0.5 }
+  var ps: Vec[Particle] = []
+  for i in 0..COUNT {
+    ps.push(Particle { x: (i % 100) as f64, y: 10.0 + (i % 37) as f64, vx: 1.0, vy: 0.0, kind: i % 32 })
+  }
+  for _ in 0..STEPS {
+    step(p, mut ps, 0.001)
+  }
+  var sum = 0.0
+  for q in ps { sum += q.y }
+  print((sum * 1000.0) as i64)
+}

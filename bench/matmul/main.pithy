@@ -1,0 +1,40 @@
+// Matrix multiply: two 1000 by 1000 matrices of `f64`, in flat `Vec`s, in
+// the i-k-j order that reads memory in a line. Index-heavy inner loops
+// with bounds checks, which `restrict` and vectorization would speed up.
+
+const N = 1000
+
+fn matrix(n: i64, seed: i64): Vec[f64] {
+  var m: Vec[f64] = []
+  m.reserve(n * n)
+  for i in 0..n {
+    for j in 0..n {
+      m.push(((i * j + seed) % 7) as f64)
+    }
+  }
+  return m
+}
+
+fn multiply(a: Vec[f64], b: Vec[f64], n: i64): Vec[f64] {
+  var c = [0.0; n * n]
+  for i in 0..n {
+    for k in 0..n {
+      let aik = a[i * n + k]
+      for j in 0..n {
+        c[i * n + j] += aik * b[k * n + j]
+      }
+    }
+  }
+  return c
+}
+
+fn main() {
+  let a = matrix(N, 1)
+  let b = matrix(N, 3)
+  let c = multiply(a, b, N)
+  var sum = 0.0
+  for x in c { sum += x }
+  // Every value is a whole number well below 2^53, so the sum is exact.
+  print(sum as i64)
+  print(c[N * N - 1] as i64)
+}
