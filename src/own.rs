@@ -17,8 +17,8 @@
 //!   change the place before the call returns. See `lent_temps`.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
-//! - A view of part of a buffer, `v[a..b]` lent to a call, is borrowed as
-//!   a parameter is: it is never dropped, and storing it copies it. It
+//! - A view of part of a buffer, `v[a..b]` lent to a call, and a string
+//!   literal, a view of static bytes, are borrowed as a parameter is: it is never dropped, and storing it copies it. It
 //!   counts as a use of the local it views, as a pointer does. The copy
 //!   replaces the view's handle, so a later use of the same local would
 //!   read the copy that the store owns. Sema stores a view only as its
@@ -183,8 +183,9 @@ impl Cx {
 
       let declared = match &stmt.kind {
         StmtKind::Let(id, _) if lent.contains(id) => None,
-        // A view is borrowed, and owns nothing.
-        StmtKind::Let(id, Rvalue::Part { view: true, .. }) => {
+        // A view is borrowed, and owns nothing. So is a string literal,
+        // whose bytes are static: storing either copies it.
+        StmtKind::Let(id, Rvalue::Part { view: true, .. } | Rvalue::Str(_)) => {
           self.views.insert(*id);
           None
         }

@@ -20,7 +20,8 @@
 //! `data` points into the other buffer and whose `count` is
 //! `PITHY_BORROWED`: `release` leaves it alone, and `retain`, which runs
 //! where a value is stored, gives the handle a buffer of its own instead,
-//! so a stored part is a copy. For every type that holds such a pointer the emitter writes a
+//! so a stored part is a copy. A string literal is a header of the same
+//! kind whose `data` points at the literal's static bytes. For every type that holds such a pointer the emitter writes a
 //! `retain` and a `release` function, and for every `Vec` type its operations.
 //! A `String` is a `Vec[u8]` in C: it has the same C type and shares those
 //! functions, and adds a few of its own.
@@ -3112,12 +3113,21 @@ static {n} {cstr}({n} s, int line) {{
         )
       }
       Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
-      Rvalue::Str(text) => format!(
-        "{}({}, {})",
-        self.helper("str_lit", ty),
-        c_string(text),
-        text.len()
-      ),
+      // A view of the literal's static bytes, in a header in this frame,
+      // as for a part: reading it allocates nothing, and storing it or
+      // changing it copies it.
+      Rvalue::Str(text) => {
+        self.line(
+          indent,
+          &format!(
+            "struct {c_ty}_buf {name}_h = {{ .count = PITHY_BORROWED, .len = {len}, .cap = {len}, .data = (uint8_t *){} }};",
+            c_string(text),
+            len = text.len()
+          ),
+        );
+        self.line(indent, &format!("{c_ty} {name} = &{name}_h;"));
+        return;
+      }
       Rvalue::Part {
         src,
         of,

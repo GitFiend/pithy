@@ -122,7 +122,7 @@ Cycles cannot be built from copy-on-write types. Storing a handle to an object i
 Until now a part of a `Vec` or `String` was always a copy: `v.slice(a, b)` made a new buffer, and there was nothing else to pass a part with. Porting a game showed what that costs. Saving a 1890 by 978 screenshot copied its 7.4 MB of pixels five times and made 1,957 allocations, where one copy would do, and the JSON and YAML readers allocated for each token they looked at (see `friction.md`). The plan had a `Slice[T]` for this, a value owning a share of the buffer. What was built is smaller: no new type, only a new way to borrow.
 
 - **`v[a..b]` is a read-only borrow of the elements from `a` up to `b`,** on a `Vec`, a `String` or a fixed array; `v[a..]` goes to the end and `v[..b]` starts at 0. Both short forms were wanted (decided with the user). The bounds are checked when it is made, and for a `String` both ends must fall between characters, which looks at two bytes, so that a part of a `String` is always valid text.
-- **It is used where a read-only borrow of a whole one is:** as an argument for a parameter that is not `mut`, including the receiver of a method call, so `line[1..].trim_start()` and `pixels.append(all[start..end])` work with every function there is; lent to C for a `ptr[T]`; as the collection of `for`; on either side of `==`, `!=` and `<`, when neither side makes a call; and with `.len` and `[i]`. A loop over `v[a..b]` borrows `v` as a loop over `v` does.
+- **It is used where a read-only borrow of a whole one is:** as an argument for a parameter that is not `mut`, including the receiver of a method call, so `line[1..].trim_start()` and `pixels.append(all[start..end])` work with every function there is; lent to C for a `ptr[T]`; as the collection of `for`; as a `Map` key, which the map copies only if it adds the key (since Dec 9, 2026; before, every lookup copied the key, two allocations a word in a word count); on either side of `==`, `!=` and `<`, when neither side makes a call; and with `.len` and `[i]`. A loop over `v[a..b]` borrows `v` as a loop over `v` does.
 - **Storing one copies it,** as storing any borrowed parameter does: into a `let`, a `var`, a field, an element, a captured variable, or a return. It is explicit, because it is a store. A part is never stored as a share of its buffer, so a small part cannot keep a large buffer alive.
 - **`slice` is gone** (decided with the user): `let w = v[a..b]` is the copy it made, and two ways to write it would be one too many.
 - **A read-only `Vec` or `String` parameter takes a part with no change to it.** There is no second version of each library function for parts, which a `Slice[T]` type would need or a trait over both would hide.
@@ -156,7 +156,9 @@ Alternatives considered:
 
 ### String
 
-A `String` is a `Vec[u8]` with its own type: the same buffer, the same copy-on-write. `s += t` appends in place while `s` is the only owner. Its bytes can be read but not assigned, and `b.utf8()` on a `Vec[u8]` checks that the bytes are UTF-8, so a `String` is always valid text.
+A `String` is a `Vec[u8]` with its own type: the same buffer, the same copy-on-write. `s += t` appends in place while `s` is the only owner.
+
+A string literal is a view of its static bytes (built Dec 9, 2026): a header in the frame, as for a part, whose `data` points at the literal. So reading one, as in `s += " "` or `f("name")`, allocates nothing, and storing one copies it, as storing a part does. Before, each use allocated a `String` and freed it; a word count that appended a space after each word made 8 million allocations for it. Its bytes can be read but not assigned, and `b.utf8()` on a `Vec[u8]` checks that the bytes are UTF-8, so a `String` is always valid text.
 
 ## Shared mutable state
 
@@ -363,7 +365,7 @@ There is one reference count and it is non-atomic. Threads are isolated: no heap
 - **Sending copies.** A value sent to another thread is deep-copied. A uniquely owned `Vec` of plain data is transferred without copying.
 - **`Shared` stays home.** A type that contains `Shared` or `Weak` cannot be sent. This is a structural check by the compiler, with no user-visible trait.
 - **Globals are per-thread.** Each thread has its own copy of every mutable global.
-- **Static constants are immortal.** String literals and constant data live in static memory. Retain and release skip them, so any thread can read them.
+- **Static constants are immortal.** String literals and constant data live in static memory. Retain and release skip them, so any thread can read them. String literals already do: each is a view of its static bytes, which `release` leaves alone and storing copies.
 
 This avoids two things: a split between local and atomic counts, and the sendability rules that split would drag into the type system. If shared-memory parallelism is needed later, the options are atomic counts for a sendable subset of types, or biased reference counting.
 

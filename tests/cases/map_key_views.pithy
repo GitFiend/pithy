@@ -1,0 +1,39 @@
+// A part used as a `Map` key, `m[s[a..b]]`, is looked up in place; a key
+// the map adds is its own copy, so changing the text later leaves it.
+
+fn grow(mut s: String): i64 {
+  s = "zz" + s
+  return s.len
+}
+
+fn main() {
+  var text = "ab cd ab ef ab"
+  var counts: Map[String, i64] = []
+  var start = 0
+  for i in 0..text.len + 1 {
+    if i == text.len || text[i] == ' ' {
+      counts[text[start..i] else 0] += 1
+      start = i + 1
+    }
+  }
+  print(counts["ab"])            // expect: 3
+  print(counts[text[3..5]])      // expect: 1
+  print(counts.has(text[6..8]))  // expect: true
+
+  // The keys are copies: changing the text changes none of them.
+  text = "xx yy"
+  print(counts["cd"])            // expect: 1
+  print(counts.len)              // expect: 3
+
+  // Code after the key that changes what it views: the key is copied first.
+  var s = "keyed"
+  var m: Map[String, i64] = []
+  m[s[0..3] else 0] += grow(mut s)
+  print(m["key"])                // expect: 7
+  print(m.has("zzk"))            // expect: false
+  print(s)                       // expect: zzkeyed
+
+  // A missing key read with a fallback adds nothing.
+  print(m[s[0..2] else -1])      // expect: -1
+  print(m.len)                   // expect: 1
+}

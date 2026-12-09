@@ -503,7 +503,12 @@ impl<'a> FnCx<'a> {
         }
         if let Ty::Map(key_ty, value_ty) = &pi.ty {
           let (key_ty, value_ty) = ((**key_ty).clone(), (**value_ty).clone());
+          // A key is only looked up, and the map copies it if it adds it,
+          // so a part, `m[s[a..b]]`, is read in place. `pin` below copies
+          // it when code after it could change what it views.
+          self.next.view = super::expr::is_part(index);
           let (key, got) = self.expr(index, Some(&key_ty), out);
+          self.next = Next::default();
           self.expect(&got, &key_ty, index.span);
           let ok = got == key_ty && self.map_key(&key_ty, index.span);
           // The fallback is evaluated whether or not the key is there.

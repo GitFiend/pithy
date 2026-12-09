@@ -1,0 +1,68 @@
+// A string literal is a view of static bytes: reading it allocates
+// nothing, and storing or changing it makes a copy, so no store can
+// change the literal or another copy.
+
+struct Named { name: String }
+
+var greeting = "hello"
+
+fn word(): String {
+  return "word"
+}
+
+fn first(): String {
+  let s = "first"
+  return s
+}
+
+fn pick(c: bool): String {
+  let s = if c { "yes" } else { "no" }
+  return s
+}
+
+fn main() {
+  var a = "abc"
+  a += "def"
+  print(a)                        // expect: abcdef
+  var b = "abc"
+  print(b)                        // expect: abc
+
+  var w = word()
+  w += "s"
+  print(w + " " + word())         // expect: words word
+  print(first() + pick(true) + pick(false)) // expect: firstyesno
+
+  var n = Named { name: "ann" }
+  n.name += "e"
+  print(n.name)                   // expect: anne
+  print(Named { name: "ann" }.name) // expect: ann
+
+  var list: Vec[String] = []
+  for _ in 0..3 { list.push("x") }
+  list[1] += "y"
+  print(list)                     // expect: [x, xy, x]
+
+  var m: Map[String, i64] = []
+  m["k"] = 1
+  m["k"] += 1
+  print(m["k"])                   // expect: 2
+
+  greeting += "!"
+  print(greeting)                 // expect: hello!
+
+  var bytes = "hi".bytes()
+  bytes.push('!')
+  print(bytes.utf8())             // expect: hi!
+
+  let same = "abc" == "abc"
+  print(same)                     // expect: true
+  match b {
+    "abc" => print("matched")     // expect: matched
+    _ => print("no")
+  }
+
+  var t = ""
+  for _ in 0..3 { t += "ab" }
+  print(t)                        // expect: ababab
+  print(t.len)                    // expect: 6
+}
