@@ -228,7 +228,7 @@ scale(mut shapes[i].origin, 3)   // any place expression works
 - **No returning or storing.** A function returns values. Storing a borrowed parameter into a struct or collection copies it.
 - **`mut` arguments must be places.** A place is a `var` local, a field path, an index path, or a path through `Shared` or a boxed recursive field.
 - **The marker is required at the call site.** A reader can see every mutation of a local without opening the callee. The one exception is the receiver of `x.f(a)`, which means `f(x, a)` and borrows `x` mutably when the declaration says so.
-- **The ABI is the compiler's choice.** An immutable borrow of a small value is passed by copy, and of a large value by pointer. Exclusivity makes the two indistinguishable.
+- **The ABI is the compiler's choice.** An immutable borrow of a small value is passed by copy, and of a large value by pointer. Exclusivity makes the two indistinguishable. Built Dec 9, 2026 (`src/abi.rs`): a read-only parameter larger than 16 bytes, what C passes in two registers, is passed by address, except in closures, `extern` functions, and the `hash` and `eq` that the map helpers call by value. Before, C copied a 280-byte struct into every call, which made a benchmark that passes one per particle 3.8 times slower than Rust's `&Params`; it is now level with it.
 - **Returns are moves.** Returning a local transfers it to the caller with no copy.
 
 Without `own`, a callee that stores its argument pays one increment, and the caller pays one decrement later. Deferring `own` costs only that.
@@ -751,7 +751,7 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | Language construct | C output |
 | --- | --- |
 | Struct, enum, fixed array | `struct`, tagged `union`, array wrapped in a `struct` |
-| Immutable borrow | By value. Phase 7 plans `const T *` for large values |
+| Immutable borrow | By value up to 16 bytes, by address above that |
 | `mut` borrow | `T *`. Phase 7 plans `T *restrict` |
 | `Vec[T]` | One pointer to `{ count, len, cap, data[] }`; `NULL` when empty |
 | `String` | The same buffer as a `Vec[u8]` |
@@ -841,7 +841,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     3. Named imports (done).
     4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it (done).
     5. The functions of `Vec`, `String` and `Map` moved out of the prelude into the packages `vec`, `string` and `map` (done).
-7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), by-copy passing of small borrows, and `restrict`.
+7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), passing large borrows by address and small ones by copy (done), and `restrict`.
 8. **Threads.** Isolated threads with send by copy or transfer.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
 

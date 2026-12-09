@@ -18,6 +18,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       by_ref: ps.is_mut,
       guard: false,
       global: false,
+      by_addr: false,
     })
     .collect();
   let stmt = |kind| ir::Stmt { kind, line: 0 };
@@ -94,6 +95,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       by_ref: false,
       guard: false,
       global: false,
+      by_addr: false,
     });
     vec![
       stmt(ir::StmtKind::Let(result, rv)),
@@ -132,6 +134,7 @@ pub(super) fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func
       by_ref: ps.is_mut && !matches!(ps.ty, Ty::Ptr(_)),
       guard: false,
       global: false,
+      by_addr: false,
     })
     .collect();
   ir::Func {

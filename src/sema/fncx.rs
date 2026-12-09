@@ -653,6 +653,7 @@ impl<'a> FnCx<'a> {
       by_ref: var.is_some_and(VarKind::by_ref),
       guard: false,
       global: false,
+      by_addr: false,
     });
     self.f.vars.push(var);
     self.f.local_spans.push(Span { start: 0, end: 0 });

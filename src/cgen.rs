@@ -612,10 +612,22 @@ const STRING_HELPERS: [&str; 14] = [
   "str_check",
 ];
 
-fn local_name(f: &Func, id: LocalId) -> String {
+/// The C variable of a local.
+fn local_ident(f: &Func, id: LocalId) -> String {
   match &f.locals[id].name {
     Some(name) => format!("{name}_{id}"),
     None => format!("t{id}"),
+  }
+}
+
+/// The C lvalue of a local: its variable, or what the variable points at
+/// for a parameter passed by address.
+fn local_name(f: &Func, id: LocalId) -> String {
+  let ident = local_ident(f, id);
+  if f.locals[id].by_addr {
+    format!("(*{ident})")
+  } else {
+    ident
   }
 }
 
@@ -2142,8 +2154,8 @@ static {n} {cstr}({n} s, int line) {{
     let params: Vec<String> = (0..f.params)
       .map(|id| {
         let l = &f.locals[id];
-        let star = if l.by_ref { "*" } else { "" };
-        format!("{} {star}{}", self.c_type(&l.ty), local_name(f, id))
+        let star = if l.by_ref || l.by_addr { "*" } else { "" };
+        format!("{} {star}{}", self.c_type(&l.ty), local_ident(f, id))
       })
       .collect();
     let params: Vec<String> = env.into_iter().chain(params).collect();
@@ -2615,10 +2627,16 @@ static {n} {cstr}({n} s, int line) {{
     }
   }
 
-  fn args(&self, f: &Func, args: &[Arg], line: u32) -> Vec<String> {
+  /// The arguments of a call, to `callee` when it is a function called
+  /// directly, whose parameters may be passed by address.
+  fn args(&self, f: &Func, callee: Option<&Func>, args: &[Arg], line: u32) -> Vec<String> {
     args
       .iter()
-      .map(|a| match a {
+      .enumerate()
+      .map(|(i, a)| match a {
+        Arg::Value(op) if callee.is_some_and(|c| c.locals[i].by_addr) => {
+          format!("&{}", operand(f, op))
+        }
         Arg::Value(op) => operand(f, op),
         Arg::Mut(place) => format!("&{}", self.place_mut(f, place, line)),
       })
@@ -2628,7 +2646,7 @@ static {n} {cstr}({n} s, int line) {{
   fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: u32) -> String {
     let callee = &self.p.funcs[fid];
     if callee.extern_sym.is_none() {
-      let args = self.args(f, args, line).join(", ");
+      let args = self.args(f, Some(callee), args, line).join(", ");
       return format!("{}({args})", self.fn_names[fid]);
     }
     // A `ptr` or `cstr` parameter of an `extern fn` gets the address of
@@ -2657,7 +2675,7 @@ static {n} {cstr}({n} s, int line) {{
           self.lend(&value, &ty, true)
         }
         (Ty::Ptr(_) | Ty::CStr, _) => unreachable!("a lend is of a local or a place"),
-        _ => self.args(f, std::slice::from_ref(arg), line).remove(0),
+        _ => self.args(f, None, std::slice::from_ref(arg), line).remove(0),
       })
       .collect();
     format!("{}({})", self.fn_names[fid], args.join(", "))
@@ -2696,7 +2714,7 @@ static {n} {cstr}({n} s, int line) {{
       params.push(format!("{}{star} a{i}", self.c_type(ty)));
       // A `mut` parameter is a pointer in both; another that Pithy
       // passes by address is in the wrapper's frame.
-      let by_ref = callee.locals[i].by_ref && !is_mut;
+      let by_ref = (callee.locals[i].by_ref || callee.locals[i].by_addr) && !is_mut;
       args.push(format!("{}a{i}", if by_ref { "&" } else { "" }));
     }
     let params = if params.is_empty() {
@@ -2720,7 +2738,7 @@ static {n} {cstr}({n} s, int line) {{
   fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: u32) -> String {
     let value = self.place(f, place, line);
     let mut all = vec![format!("{value}.env")];
-    all.extend(self.args(f, args, line));
+    all.extend(self.args(f, None, args, line));
     format!("{value}.fn({})", all.join(", "))
   }
 

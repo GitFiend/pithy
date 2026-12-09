@@ -1,0 +1,91 @@
+// A read-only parameter larger than two registers is passed by address.
+// Nothing a program does can tell: the callee cannot change it, a store
+// copies it, and an argument that the call could change is copied first.
+
+struct Big { a: [i64; 8], name: String }
+
+enum Shape {
+  Poly([f64; 6])
+  Dot
+}
+
+struct Holder { kept: Vec[Big] }
+
+fn total(b: Big): i64 {
+  var t = 0
+  for x in b.a { t += x }
+  return t
+}
+
+// Passes its parameter on, stores it, and captures it.
+fn keep(mut h: Holder, b: Big): i64 {
+  h.kept.push(b)
+  let f = fn() { return total(b) }
+  let lent = [1, 2].map_sum(fn(x) { return x + b.a[0] })
+  return total(b) + f() + lent
+}
+
+fn map_sum(v: Vec[i64], f: fn(i64): i64): i64 {
+  var s = 0
+  for x in v { s += f(x) }
+  return s
+}
+
+// Changes the argument it borrows `mut` while reading another.
+fn bump(mut b: Big, by: Big) {
+  for i in 0..8 { b.a[i] += by.a[i] }
+  b.name += by.name
+}
+
+fn depth(b: Big, n: i64): i64 {
+  if n == 0 { return b.a[7] }
+  return depth(b, n - 1) + 1
+}
+
+fn area(s: Shape): f64 {
+  return match s {
+    Shape.Poly(p) => p[0] * p[1]
+    Shape.Dot => 0.0
+  }
+}
+
+fn largest[T](items: Vec[T], score: fn(T): i64): i64 {
+  var best = 0
+  for x in items {
+    let s = score(x)
+    if s > best { best = s }
+  }
+  return best
+}
+
+fn main() {
+  var b = Big { a: [1, 2, 3, 4, 5, 6, 7, 8], name: "b" }
+  print(total(b))                  // expect: 36
+
+  var h = Holder { kept: [] }
+  print(keep(mut h, b))            // expect: 77
+  b.a[0] = 100
+  b.name += "!"
+  print(h.kept[0].a[0])            // expect: 1
+  print(h.kept[0].name)            // expect: b
+
+  // The same value borrowed `mut` and read: the read is a copy.
+  bump(mut b, b)
+  print(b.a[0])                    // expect: 200
+  print(b.name)                    // expect: b!b!
+
+  print(depth(b, 50))              // expect: 66
+
+  print(area(Shape.Poly([2.0, 3.0, 0.0, 0.0, 0.0, 0.0]))) // expect: 6
+
+  // A function with a large parameter used as a value.
+  let f: fn(Big): i64 = total
+  print(f(b))                      // expect: 270
+  print(largest([b, Big { a: [0; 8], name: "" }], total)) // expect: 270
+
+  // As a map key, whose `hash` and `eq` the map calls by value.
+  var seen: Map[Big, i64] = []
+  seen[b] = 1
+  seen[b else 0] += 1
+  print(seen[b])                   // expect: 2
+}

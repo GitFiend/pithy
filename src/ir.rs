@@ -107,6 +107,10 @@ pub struct Local {
   /// A handle to a global's box, which is static and lives as long as the
   /// program: retaining and releasing it count nothing, and are left out.
   pub global: bool,
+  /// A read-only parameter too large to copy into each call: the caller
+  /// passes its address, and the function reads it through the pointer.
+  /// Set by `abi.rs`.
+  pub by_addr: bool,
 }
 
 #[derive(Clone)]

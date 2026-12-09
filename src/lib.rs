@@ -1,5 +1,6 @@
 //! The Pithy compiler: source text in, C source out.
 
+pub mod abi;
 pub mod ast;
 pub mod cc;
 pub mod cgen;
@@ -217,6 +218,7 @@ pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<
   let (mut program_ir, sm) = analyse(packages, options)?;
   own::insert(&mut program_ir);
   unique::hoist(&mut program_ir);
+  abi::choose(&mut program_ir);
   let names: Vec<&str> = sm.names().collect();
   let std_c: Vec<(String, &str)> = STD
     .iter()
