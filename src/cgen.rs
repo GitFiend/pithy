@@ -549,7 +549,7 @@ fn c_string(text: &str) -> String {
   s
 }
 
-const VEC_HELPERS: [&str; 14] = [
+const VEC_HELPERS: [&str; 15] = [
   "retain",
   "release",
   "vec_len",
@@ -561,6 +561,7 @@ const VEC_HELPERS: [&str; 14] = [
   "vec_reserve",
   "vec_truncate",
   "vec_copy",
+  "vec_permute",
   "vec_pop",
   "vec_lend",
   "vec_from_ptr",
@@ -1508,6 +1509,7 @@ static {opt} {upgrade}({n} b) {{
     let reserve = h("vec_reserve");
     let truncate = h("vec_truncate");
     let copy = h("vec_copy");
+    let permute = h("vec_permute");
     let (retain, release) = (h("retain"), h("release"));
     // Elements with no counts are copied as bytes; others one by one, the
     // new taking a count and the old giving one up.
@@ -1654,6 +1656,29 @@ static void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t end) {{
     {copy_elems}
     if (need > len) v->len = need;
     if (same) {release}(&src);
+}}
+
+// Moves element `order[i]` to `i`, for each `i`. Each element still has
+// the one owner, so no count changes. `order` must hold each index once,
+// or two elements would own one value.
+static void {permute}({n} *h, const int64_t *order, size_t n) {{
+    size_t len = {len}(*h);
+    if (n != len) pithy_trap("index out of bounds", 0);
+    if (len < 2) return;
+    {unique}(h);
+    {n} v = *h;
+    {e} *old = pithy_alloc(NULL, 0, 0, len, sizeof({e}), __alignof__({e}));
+    unsigned char *seen = pithy_alloc(NULL, 0, 0, len, 1, 1);
+    memset(seen, 0, len);
+    memcpy(old, v->data, len * sizeof({e}));
+    for (size_t i = 0; i < len; i++) {{
+        uint64_t from = (uint64_t)order[i];
+        if (from >= len || seen[from]) pithy_trap("not a permutation", 0);
+        seen[from] = 1;
+        v->data[i] = old[from];
+    }}
+    free(old);
+    free(seen);
 }}
 
 // A view of part of another buffer is copied, as it is being stored.
@@ -2411,6 +2436,15 @@ static {n} {cstr}({n} s, int line) {{
           "{}(&{vec}, {});",
           self.helper("vec_truncate", &ty),
           operand(f, n)
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::VecPermute(place, order) => {
+        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let order = operand(f, order);
+        let text = format!(
+          "{}(&{vec}, {order} ? {order}->data : NULL, {order} ? {order}->len : 0);",
+          self.helper("vec_permute", &ty),
         );
         self.line(indent, &text);
       }

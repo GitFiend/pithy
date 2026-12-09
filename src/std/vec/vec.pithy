@@ -203,40 +203,65 @@ pub fn sort[T: Ord](mut v: Vec[T]) {
 
 // Sorts `v` so that `order(a, b)` is `Greater` for no `a` before a `b`.
 // Equal elements keep their order. A merge sort: O(n log n) calls to
-// `order`.
+// `order`. It sorts the indexes of the elements, which are plain numbers,
+// and then moves each element once, so an element holding a `String` or a
+// `Vec` is never counted or copied.
 pub fn sort_by[T](mut v: Vec[T], order: fn(T, T): Order) {
+  let n = v.len
+  if n < 2 {
+    return
+  }
+  // Two runs of `n` indexes: each pass merges from one into the other.
+  var at: Vec[i64] = []
+  at.reserve(2 * n)
+  for i in 0..n {
+    at.push(i)
+  }
+  for i in 0..n {
+    at.push(i)
+  }
+  var from = 0
+  var to = n
   var width = 1
-  while width < v.len {
-    var merged: Vec[T] = []
+  while width < n {
     var lo = 0
-    while lo < v.len {
+    while lo < n {
       var mid = lo + width
-      if mid > v.len {
-        mid = v.len
+      if mid > n {
+        mid = n
       }
       var hi = mid + width
-      if hi > v.len {
-        hi = v.len
+      if hi > n {
+        hi = n
       }
       var i = lo
       var j = mid
-      while i < mid || j < hi {
-        // The right side goes first only when it is less, which
-        // keeps equal elements in order.
-        if j < hi && (i == mid || order(v[j], v[i]) == Order.Less) {
-          merged.push(v[j])
+      var k = lo
+      while k < hi {
+        // The right side goes first only when it is less, which keeps
+        // equal elements in order.
+        if j < hi && (i == mid || order(v[at[from + j]], v[at[from + i]]) == Order.Less) {
+          at[to + k] = at[from + j]
           j += 1
         } else {
-          merged.push(v[i])
+          at[to + k] = at[from + i]
           i += 1
         }
+        k += 1
       }
       lo = hi
     }
-    v = merged
+    let next = to
+    to = from
+    from = next
     width *= 2
   }
+  permute(mut v, at[from..from + n])
 }
+
+// Moves the element at `order[i]` to `i`, for each `i`. `order` holds each
+// index once, or it traps.
+@builtin fn permute[T](mut v: Vec[T], order: Vec[i64])
 
 // The parts with `sep` between each two.
 pub fn join(parts: Vec[String], sep: String): String {

@@ -184,6 +184,11 @@ pub enum StmtKind {
   /// operand on, adding those that run past its end: `copy_range(mut v,
   /// at, from, start, end)`.
   VecCopy(Place, Operand, Operand, Operand, Operand),
+  /// Puts the elements of the `Vec` at the place in a new order: element
+  /// `i` becomes the one that was at index `order[i]`, where the operand
+  /// `order` is a `Vec[i64]` holding each index once. Moving elements
+  /// changes no count: `permute(mut v, order)`, which `sort_by` uses.
+  VecPermute(Place, Operand),
   /// Stores the value under the key in the `Map` at the place, replacing the
   /// value of an equal key.
   MapSet(Place, Operand, Operand),
@@ -599,6 +604,7 @@ impl StmtKind {
       | StmtKind::Push(place, op)
       | StmtKind::Reserve(place, op)
       | StmtKind::Truncate(place, op)
+      | StmtKind::VecPermute(place, op)
       | StmtKind::Append(place, op) => {
         place.each_local(visit);
         op.each_local(visit);
@@ -677,6 +683,7 @@ macro_rules! each_access {
           | StmtKind::Append(place, _)
           | StmtKind::MapSet(place, ..)
           | StmtKind::VecCopy(place, ..)
+          | StmtKind::VecPermute(place, _)
           | StmtKind::Borrow(_, place) => visit(place, Access::Write),
           StmtKind::Push(place, _) => visit(place, Access::Push),
           StmtKind::Reserve(place, _) => visit(place, Access::Reserve),

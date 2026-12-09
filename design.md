@@ -60,6 +60,10 @@ A copy is a `memcpy` of the value plus one count increment per heap handle insid
 - **`let` is deep.** A `let` binding cannot be mutated through any path. `var` bindings are mutable places.
 - **Recursive types are boxed for you.** A field through which a type reaches itself is stored in a box that the program never sees.
 
+### Sorting moves elements
+
+`sort_by` sorts the indexes of the elements, which are plain numbers, and then moves each element once, as bytes, with the private builtin `permute` (built Dec 10, 2026). Rearranging elements leaves each with its one owner, so no count changes. The earlier merge sort pushed every element into a new `Vec` on each pass, a count up and then down per element per pass, and allocated a buffer per pass. `bench/json`, which sorts 15,000 records by a closure, went from 1.94 times Rust's time to 1.86. `permute` traps unless its order holds each index once, since a repeated index would give one value two owners.
+
 ### Last-use moves
 
 When the source of a copy is never used again, the compiler transfers ownership instead of incrementing and decrementing. This is not observable in program results, but it matters for performance because it keeps buffers uniquely owned.

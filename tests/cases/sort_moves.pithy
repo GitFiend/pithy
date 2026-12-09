@@ -1,0 +1,49 @@
+// `sort_by` sorts the indexes of the elements and then moves each element
+// once, without counting it. A copy made before the sort keeps its order,
+// equal elements keep theirs, and elements holding heap values are neither
+// lost nor shared (the sanitizer would see either).
+
+struct Person { name: String, tags: Vec[String], age: i64 }
+
+fn person(i: i64): Person {
+  let k = (i * 7) % 10
+  return Person { name: "p" + k.str(), tags: ["t" + i.str()], age: k % 3 }
+}
+
+fn names(v: Vec[Person]): String {
+  var out: Vec[String] = []
+  for p in v { out.push(p.name + "/" + p.tags[0]) }
+  return out.join(" ")
+}
+
+fn main() {
+  var people: Vec[Person] = []
+  for i in 0..10 { people.push(person(i)) }
+  let before = people
+  people.sort_by(fn(a, b) { return a.age.compare(b.age) })
+  print(names(people))
+  print(names(before))
+  people.sort_by(fn(a, b) { return b.name.compare(a.name) })
+  print(names(people))
+
+  var words = ["pear", "fig", "apple", "fig", "kiwi"]
+  words.sort()
+  print(words)
+  var one = ["solo"]
+  one.sort()
+  print(one)
+  var none: Vec[String] = []
+  none.sort()
+  print(none.len)
+  var nested = [[3, 1], [2], [3, 0], []]
+  nested.sort()
+  print(nested)
+}
+
+// expect: p0/t0 p9/t7 p6/t8 p3/t9 p7/t1 p4/t2 p1/t3 p8/t4 p5/t5 p2/t6
+// expect: p0/t0 p7/t1 p4/t2 p1/t3 p8/t4 p5/t5 p2/t6 p9/t7 p6/t8 p3/t9
+// expect: p9/t7 p8/t4 p7/t1 p6/t8 p5/t5 p4/t2 p3/t9 p2/t6 p1/t3 p0/t0
+// expect: [apple, fig, fig, kiwi, pear]
+// expect: [solo]
+// expect: 0
+// expect: [[], [2], [3, 0], [3, 1]]
