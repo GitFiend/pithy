@@ -292,8 +292,9 @@ pub fn run(args: Vec[String], dir: String): Result[Output, Error] {
 // does not block, such as a pipe from `spawn`.
 pub fn read(fd: i32, max: i64): Result[Option[Vec[u8]], Error] {
   var buf: Vec[u8] = [0; max]
-  let n = os_read_fd(fd, mut buf, max)
-  if n == -11 {     // EAGAIN
+  var waiting = false
+  let n = os_read_fd(fd, mut buf, max, mut waiting)
+  if waiting {
     return Result.Ok(Option.Some([]))
   }
   if n < 0 {
@@ -376,7 +377,7 @@ extern fn os_wait(pid: i32): i32
 @name("pithy_os_kill")
 extern fn os_kill(pid: i32): i32
 @name("pithy_os_read_fd")
-extern fn os_read_fd(fd: i32, mut buf: ptr[u8], cap: i64): i64
+extern fn os_read_fd(fd: i32, mut buf: ptr[u8], cap: i64, mut waiting: bool): i64
 @name("pithy_os_write_fd")
 extern fn os_write_fd(fd: i32, data: ptr[u8], n: i64): i32
 @name("pithy_os_close")

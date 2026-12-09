@@ -356,13 +356,19 @@ int32_t pithy_os_run_attached(const uint8_t *args, size_t len, int32_t argc, con
     return code;
 }
 
-// Reads up to `cap` bytes. Returns how many, 0 at the end, or minus an
-// `errno` code: -EAGAIN when nothing is waiting.
-int64_t pithy_os_read_fd(int32_t fd, uint8_t *buf, int64_t cap) {
+// Reads up to `cap` bytes. Returns how many, 0 at the end or when nothing
+// is waiting, or minus an `errno` code; `*waiting` says which a 0 is. A flag
+// rather than -EAGAIN, whose value differs between platforms (11 on Linux,
+// 35 on macOS).
+int64_t pithy_os_read_fd(int32_t fd, uint8_t *buf, int64_t cap, bool *waiting) {
+    *waiting = false;
     for (;;) {
         ssize_t r = read(fd, buf, (size_t)cap);
         if (r >= 0) return r;
-        if (errno == EWOULDBLOCK) return -EAGAIN;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            *waiting = true;
+            return 0;
+        }
         if (errno != EINTR) return -errno;
     }
 }

@@ -1,0 +1,30 @@
+// Reading a pipe from `spawn` before the program has written to it gives an
+// empty `Vec`, not the end and not an error, on every platform: EAGAIN is 11
+// on Linux but 35 on macOS.
+
+import "os"
+
+fn main() {
+  let p = match os.spawn(["sh", "-c", "sleep 0.2; printf hi"], "") {
+    Result.Ok(p) => p
+    Result.Err(e) => {
+      print("cannot spawn: " + e.message)
+      return
+    }
+  }
+  match os.read(p.stdout, 64) {
+    Result.Ok(Option.Some(b)) => print(b.len)    // expect: 0
+    Result.Ok(Option.None) => print("ended")
+    Result.Err(e) => print("error: " + e.message)
+  }
+  var out: Vec[u8] = []
+  while true {
+    os.poll([p.stdout], -1)
+    let Result.Ok(Option.Some(b)) = os.read(p.stdout, 64) else { break }
+    for x in b {
+      out.push(x)
+    }
+  }
+  print(out.utf8_lossy())    // expect: hi
+  print(os.wait(p) == Result.Ok(0))    // expect: true
+}
