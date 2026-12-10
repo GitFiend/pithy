@@ -2509,12 +2509,18 @@ static {n} {cstr}({n} s, int line) {{
         let v = operand(f, value);
         let (fill, start) = match ty {
           Ty::Int(t) if t.signed() => (format!("pithy_int_text(b, (long long){v})"), "b + 24 - n"),
-          Ty::Int(_) => (format!("pithy_uint_text(b, (unsigned long long){v})"), "b + 24 - n"),
+          Ty::Int(_) => (
+            format!("pithy_uint_text(b, (unsigned long long){v})"),
+            "b + 24 - n",
+          ),
           Ty::Float(t) => (
             format!("pithy_float_text(b, {v}, {})", *t == FloatTy::F32),
             "b",
           ),
-          _ => (format!("({v} ? (memcpy(b, \"true\", 4), 4) : (memcpy(b, \"false\", 5), 5))"), "b"),
+          _ => (
+            format!("({v} ? (memcpy(b, \"true\", 4), 4) : (memcpy(b, \"false\", 5), 5))"),
+            "b",
+          ),
         };
         let n = self.type_names[&Ty::Str].clone();
         let append = self.helper("str_append", &Ty::Str).to_string();

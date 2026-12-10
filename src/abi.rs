@@ -44,7 +44,10 @@ pub fn choose(program: &mut Program) {
     .collect();
   for f in &mut program.funcs {
     let mut mentions = HashMap::new();
-    walk(&f.body, &mut |s| s.kind.each_local(&mut |id| *mentions.entry(id).or_insert(0) += 1));
+    walk(&f.body, &mut |s| {
+      s.kind
+        .each_local(&mut |id| *mentions.entry(id).or_insert(0) += 1)
+    });
     let mut found = Vec::new();
     walk(&f.body, &mut |s| {
       for body in s.kind.blocks() {
@@ -102,14 +105,18 @@ fn place_args(
     }
     let root = place.local;
     for later in &stmts[i + 1..] {
-      let (StmtKind::Let(_, Rvalue::Call(fid, _, args)) | StmtKind::Eval(Rvalue::Call(fid, _, args))) =
-        &later.kind
+      let (StmtKind::Let(_, Rvalue::Call(fid, _, args))
+      | StmtKind::Eval(Rvalue::Call(fid, _, args))) = &later.kind
       else {
         // Only values worked out with no call may come between.
         let pure = match &later.kind {
           StmtKind::Let(_, rv) => !matches!(
             rv,
-            Rvalue::Call(..) | Rvalue::CallValue(..) | Rvalue::Required { .. } | Rvalue::Pop(_) | Rvalue::MapRemove(..)
+            Rvalue::Call(..)
+              | Rvalue::CallValue(..)
+              | Rvalue::Required { .. }
+              | Rvalue::Pop(_)
+              | Rvalue::MapRemove(..)
           ),
           _ => false,
         };
