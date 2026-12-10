@@ -1,0 +1,61 @@
+// A parameter can be lent a view, such as a string literal or part of a
+// buffer. Storing it copies the view; the parameter must still read the
+// same text after, though the store's copy is then changed or freed.
+
+struct Named { name: String }
+
+// Stored in a loop: every pass stores the parameter again.
+fn paths(dir: String, names: Vec[String]): Vec[String] {
+  var out: Vec[String] = []
+  for n in names {
+    out.push(dir + "/" + n + ".png")
+    out.push(dir + "/" + n + "_surface.png")
+  }
+  return out
+}
+
+// Stored, then read.
+fn stored_then_read(s: String): String {
+  var kept = s
+  kept += "!"
+  return kept + " " + s
+}
+
+// Stored in a struct, then stored again.
+fn twice(s: String): Vec[Named] {
+  let a = Named { name: s }
+  var b = Named { name: s }
+  b.name += "?"
+  return [a, b]
+}
+
+// Stored only as its last use, which needs no copy of its own.
+fn last(s: String): Named {
+  return Named { name: s }
+}
+
+fn main() {
+  for p in paths("pictures", ["a", "b"]) {
+    print(p)
+  }
+  // expect: pictures/a.png
+  // expect: pictures/a_surface.png
+  // expect: pictures/b.png
+  // expect: pictures/b_surface.png
+
+  print(stored_then_read("hi"))     // expect: hi! hi
+  let text = "abcdef"
+  print(stored_then_read(text[1..3])) // expect: bc! bc
+
+  for n in twice("ann") {
+    print(n.name)
+  }
+  // expect: ann
+  // expect: ann?
+
+  print(last("bob").name)           // expect: bob
+
+  var owned = "x"
+  owned += "y"
+  print(stored_then_read(owned) + " " + owned) // expect: xy! xy xy
+}

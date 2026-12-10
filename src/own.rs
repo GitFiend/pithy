@@ -25,6 +25,13 @@
 //!   replaces the view's handle, so a later use of the same local would
 //!   read the copy that the store owns. Sema stores a view only as its
 //!   last use, which a debug build checks.
+//! - A parameter can be lent such a view by its caller, which this function
+//!   cannot see. A `Vec` or `String` parameter stored where it is then used
+//!   again, by a later statement or by the next pass of a loop, is retained
+//!   once on entry and owned from then on, so that every store shares a
+//!   buffer the function owns. One stored only as its last use is left
+//!   borrowed: the copy replacing its handle is never read. See
+//!   `stored_then_used`.
 //! - A pointer into a place counts as a use of the local the place starts
 //!   from. That local can be a temporary holding a `Shared`, which is then
 //!   kept, and its box stays locked, until the pointer's last use.
@@ -41,6 +48,14 @@ pub fn insert(program: &mut Program) {
     let types_of = f.locals.iter().map(|l| l.ty.clone()).collect();
     let mut closures = HashMap::new();
     find_closures(&f.body, &mut closures);
+    let entry: Vec<LocalId> = (0..f.params)
+      .filter(|&p| {
+        let l = &f.locals[p];
+        !l.by_ref
+          && matches!(l.ty, Ty::Vec(_) | Ty::Str)
+          && stored_then_used(&f.body, p, &closures, false, false)
+      })
+      .collect();
     let mut cx = Cx {
       closures,
       managed: f
@@ -54,8 +69,17 @@ pub fn insert(program: &mut Program) {
       types,
       views: HashSet::new(),
       frames: Vec::new(),
+      entry: entry.clone(),
     };
-    f.body = cx.block(take(&mut f.body), false);
+    let mut body: Vec<Stmt> = entry
+      .iter()
+      .map(|&p| Stmt {
+        kind: StmtKind::Retain(p),
+        line: f.body.first().map_or(0, |s| s.line),
+      })
+      .collect();
+    body.append(&mut f.body);
+    f.body = cx.block(body, false);
   }
 }
 
@@ -88,6 +112,9 @@ struct Cx<'a> {
   /// The views declared so far, to check that storing one is its last use.
   views: HashSet<LocalId>,
   frames: Vec<Frame>,
+  /// The parameters retained on entry, which the function's own block
+  /// owns from its start.
+  entry: Vec<LocalId>,
 }
 
 impl Cx<'_> {
@@ -123,7 +150,7 @@ impl Cx<'_> {
     let lent = self.borrowed(&stmts, &counts, &last);
 
     self.frames.push(Frame {
-      owned: Vec::new(),
+      owned: take(&mut self.entry),
       is_loop,
       pending: Vec::new(),
     });
@@ -320,7 +347,9 @@ impl Cx<'_> {
       }
       let j = last.get(&id).copied().unwrap_or(i);
       let outlives = |l: LocalId| last.get(&l).is_some_and(|&r| r >= j);
-      if (borrowed.contains(&root) || (declared.contains(&root) && !self.is_var[root])) && !outlives(root) {
+      if (borrowed.contains(&root) || (declared.contains(&root) && !self.is_var[root]))
+        && !outlives(root)
+      {
         continue;
       }
       let quiet = (i + 1..=j).all(|k| {
@@ -355,7 +384,11 @@ impl Cx<'_> {
         found = true;
       }
       s.kind.each_local(&mut |l| {
-        if self.closures.get(&l).is_some_and(|r| r.iter().any(|r| watched(*r))) {
+        if self
+          .closures
+          .get(&l)
+          .is_some_and(|r| r.iter().any(|r| watched(*r)))
+        {
           found = true;
         }
       });
@@ -418,6 +451,43 @@ fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
       _ => {}
     }
   });
+}
+
+/// Whether a statement in `stmts` stores `p` where `p` is then used again:
+/// by a later statement of the block or, when `used_after` says so, of an
+/// enclosing one, or by the next pass of an enclosing loop. A use through a
+/// closure or pointer that reaches `p` counts.
+fn stored_then_used(
+  stmts: &[Stmt],
+  p: LocalId,
+  closures: &HashMap<LocalId, Vec<LocalId>>,
+  in_loop: bool,
+  used_after: bool,
+) -> bool {
+  let mentions = |s: &Stmt| {
+    let mut found = false;
+    walk(std::slice::from_ref(s), &mut |s| {
+      s.kind.each_local(&mut |l| {
+        found |= l == p || closures.get(&l).is_some_and(|r| r.contains(&p));
+      })
+    });
+    found
+  };
+  // From the last statement back, so that whether a later one uses `p` is
+  // known without looking at them again.
+  let mut later = used_after;
+  for stmt in stmts.iter().rev() {
+    let kind = &stmt.kind;
+    let is_loop = matches!(kind, StmtKind::Loop(_) | StmtKind::ForRange { .. });
+    if (consumed(kind).contains(&p) && (in_loop || later))
+      || (kind.blocks().into_iter())
+        .any(|body| stored_then_used(body, p, closures, in_loop || is_loop, later))
+    {
+      return true;
+    }
+    later = later || mentions(stmt);
+  }
+  false
 }
 
 /// Whether the statements give the local declared with `Declare` its value.
