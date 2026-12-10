@@ -86,8 +86,12 @@ pub fn is_library_name(name: &str) -> bool {
 /// outside the C compiler's usual directories is found. Any other is linked
 /// as `-l<name>`, after checking that the C compiler can find it. `m`, C's
 /// maths library, is left out, since every program is linked with it.
+///
+/// Every library that cannot be found is reported, one per line, so that a
+/// program missing several says so the first time.
 pub fn resolve(libraries: &[Library], compiler: &str) -> Result<Flags, String> {
   let mut flags = Flags::default();
+  let mut errors = Vec::new();
   let mut seen: Vec<&str> = vec!["m"];
   for lib in libraries {
     if seen.contains(&lib.name.as_str()) {
@@ -98,10 +102,11 @@ pub fn resolve(libraries: &[Library], compiler: &str) -> Result<Flags, String> {
       Ok(Kind::Name(_)) => {}
       Ok(Kind::Framework(name)) => {
         if crate::OS != "macos" {
-          return Err(format!(
+          errors.push(format!(
             "{}: error: frameworks are macOS's; put this line in a file whose name ends in `_macos`, which only a build for macOS reads",
             lib.at
           ));
+          continue;
         }
         flags
           .libs
@@ -112,11 +117,12 @@ pub fn resolve(libraries: &[Library], compiler: &str) -> Result<Flags, String> {
         let path = fill(path);
         let file = lib.dir.join(&path);
         let Ok(file) = file.canonicalize() else {
-          return Err(format!(
+          errors.push(format!(
             "{}: error: there is no library file `{}`",
             lib.at,
             file.display()
           ));
+          continue;
         };
         // A shared library is also found when the program runs.
         let shared = (file.extension())
@@ -127,44 +133,90 @@ pub fn resolve(libraries: &[Library], compiler: &str) -> Result<Flags, String> {
         flags.libs.extend(shared);
         continue;
       }
-      Err(why) => return Err(format!("{}: error: {why}", lib.at)),
+      Err(why) => {
+        errors.push(format!("{}: error: {why}", lib.at));
+        continue;
+      }
     }
-    if let Some((cflags, libs)) = pkg_config(&lib.name) {
-      flags.cflags.extend(cflags);
-      flags.libs.extend(libs);
-    } else if links(compiler, &lib.name) {
-      flags.libs.push(format!("-l{}", lib.name));
-    } else {
-      return Err(format!(
+    match pkg_config(&lib.name) {
+      PkgConfig::Found(cflags, libs) => {
+        flags.cflags.extend(cflags);
+        flags.libs.extend(libs);
+      }
+      _ if links(compiler, &lib.name) => flags.libs.push(format!("-l{}", lib.name)),
+      PkgConfig::Unknown => errors.push(format!(
         "{}: error: cannot find the C library `{}`: pkg-config does not know it, and the C compiler cannot find `-l{}`. Install it, or set PKG_CONFIG_PATH or LIBRARY_PATH to where it is",
         lib.at, lib.name, lib.name
-      ));
+      )),
+      PkgConfig::Missing => errors.push(format!(
+        "{}: error: cannot find the C library `{}`: the C compiler cannot find `-l{}`, and pkg-config, which finds libraries installed elsewhere, is not installed. Install the library and pkg-config, or set LIBRARY_PATH to where the library is",
+        lib.at, lib.name, lib.name
+      )),
     }
   }
+  if !errors.is_empty() {
+    return Err(errors.join("\n"));
+  }
+  flags.cflags = once(flags.cflags);
+  flags.libs = once(flags.libs);
   Ok(flags)
 }
 
-/// The compile and link flags `pkg-config` gives for a package, or `None`
-/// when it does not know it or is not installed.
-fn pkg_config(name: &str) -> Option<(Vec<String>, Vec<String>)> {
+/// The flags with the repeats left out that pkg-config gives when two
+/// libraries share a directory or a dependency, as SDL3_ttf repeats SDL3's,
+/// which the macOS linker warns of. A directory (`-I`, `-L`, `-rpath`)
+/// stays where it is first given; a library (`-l`) where it is last, after
+/// every library that needs it, as a static library must be. Any other flag
+/// is kept as it is, since some come in pairs, as `-framework Metal`.
+fn once(flags: Vec<String>) -> Vec<String> {
+  let is_dir = |f: &str| f.starts_with("-I") || f.starts_with("-L") || f.starts_with("-Wl,-rpath,");
+  let is_lib = |f: &str| f.starts_with("-l");
+  (flags.iter().enumerate())
+    .filter(|(i, f)| {
+      if is_dir(f) {
+        !flags[..*i].contains(f)
+      } else if is_lib(f) {
+        !flags[i + 1..].contains(f)
+      } else {
+        true
+      }
+    })
+    .map(|(_, f)| f.clone())
+    .collect()
+}
+
+/// What `pkg-config` says of a package.
+enum PkgConfig {
+  /// Its compile and link flags.
+  Found(Vec<String>, Vec<String>),
+  /// It does not know the package.
+  Unknown,
+  /// pkg-config is not installed.
+  Missing,
+}
+
+fn pkg_config(name: &str) -> PkgConfig {
   let run = |what: &str| {
     let out = Command::new("pkg-config")
       .args([what, name])
       .stderr(Stdio::null())
       .output()
-      .ok()?;
-    if !out.status.success() {
-      return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
-    Some(
+      .map_err(|_| PkgConfig::Missing)?;
+    let text = (out.status.success())
+      .then(|| String::from_utf8(out.stdout).ok())
+      .flatten()
+      .ok_or(PkgConfig::Unknown)?;
+    Ok(
       text
         .split_whitespace()
         .map(str::to_string)
         .collect::<Vec<_>>(),
     )
   };
-  Some((run("--cflags")?, run("--libs")?))
+  match (run("--cflags"), run("--libs")) {
+    (Ok(cflags), Ok(libs)) => PkgConfig::Found(cflags, libs),
+    (Err(e), _) | (_, Err(e)) => e,
+  }
 }
 
 /// Whether the C compiler can link an empty program with `-l<name>`.
@@ -191,4 +243,66 @@ fn links(compiler: &str, name: &str) -> bool {
   let ok = child.wait().is_ok_and(|s| s.success()) && wrote;
   let _ = std::fs::remove_file(&exe);
   ok
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn strings(flags: &[&str]) -> Vec<String> {
+    flags.iter().map(|f| f.to_string()).collect()
+  }
+
+  #[test]
+  fn every_missing_library_is_reported() {
+    let lib = |name: &str, line: u32| Library {
+      name: name.to_string(),
+      at: format!("a.pithy:{line}"),
+      dir: std::env::temp_dir(),
+    };
+    let libraries = [
+      lib("pithy-no-such-library", 1),
+      lib("m", 2),
+      lib("no/such/libfile.a", 3),
+    ];
+    let err = resolve(&libraries, "cc").unwrap_err();
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert!(
+      lines[0].starts_with("a.pithy:1: error: cannot find the C library `pithy-no-such-library`")
+    );
+    assert!(lines[1].starts_with("a.pithy:3: error: there is no library file"));
+  }
+
+  #[test]
+  fn repeated_flags_are_given_once() {
+    let flags = strings(&[
+      "-L/brew/lib",
+      "-Wl,-rpath,/brew/lib",
+      "-lSDL3",
+      "-L/brew/ttf/lib",
+      "-lSDL3_ttf",
+      "-L/brew/lib",
+      "-Wl,-rpath,/brew/lib",
+      "-lSDL3",
+      "-framework",
+      "Metal",
+      "-framework",
+      "QuartzCore",
+    ]);
+    assert_eq!(
+      once(flags),
+      strings(&[
+        "-L/brew/lib",
+        "-Wl,-rpath,/brew/lib",
+        "-L/brew/ttf/lib",
+        "-lSDL3_ttf",
+        "-lSDL3",
+        "-framework",
+        "Metal",
+        "-framework",
+        "QuartzCore",
+      ])
+    );
+  }
 }
