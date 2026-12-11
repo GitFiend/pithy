@@ -15,6 +15,12 @@ fn main() {
   print(count)                                // expect: 3
   os.eprint("to standard error")
 
+  // Writing to the descriptor keeps its place among what `print` wrote,
+  // though `print` buffers and `write` does not.
+  print("before")                         // expect: before
+  let _ = os.write(1, "written\n".bytes()) // expect: written
+  print("after")                          // expect: after
+
   let start = time.monotonic_ns()
   time.sleep_ms(2)
   print(time.monotonic_ns() - start >= 2000000)    // expect: true

@@ -82,3 +82,26 @@ The first section is the copies and allocations a program could not avoid, becau
   - Seen in `designs/asteroid3/noise.pithy`, Dec 9, 2026. The second error, on each call, was noise after the first.
 - [ ] **A fixed array and a `Vec` of the same bytes do not meet.** `const FLAT: [u8; 4]` could be appended to a `Vec[u8]`, but not compared with a part of one (`v[0..4] == FLAT`) or given where an `if` arm is a `Vec[u8]`. Declaring it `Vec[u8]` was the fix.
   - Seen in `asset/atlas.pithy` and its test, Dec 9, 2026. The quick reference says a fixed array is passed to a `Vec` parameter without a copy, which suggested `==` would accept one too.
+
+## Learning Pithy from its docs
+
+From agents that wrote small programs (an assembler and stack VM, a JSON parser and query tool, a ledger with nested transactions, a CSV summary, a calculator) with only `docs/quick.md` and `pithy doc`, against the same programs written in Rust, Dec 11, 2026. Every program passed its hidden tests in both languages; Pithy took 33–66% more tokens and 10–82% more time, about twice the tool calls, and only 2 of about 27 compiles failed. The extra went on finding out what the standard library does, by reading docs and writing probe programs, more than on the language.
+
+- [ ] **No checked arithmetic.** Overflow traps, and there is no `checked_add` or similar to get an `Option` instead, so a program that must report overflow detects it by hand with `+% -% *%` and sign or division tests. There is also no constant for the least `i64`; agents wrote `-9223372036854775807 - 1`.
+  - Seen in both VM runs, which must report `overflow` as a runtime error. `pithy doc checked` finds nothing.
+  - **Cost:** the largest single cost in the VM task, which took Pithy 88s against Rust's 62s; Rust's `checked_add`, `checked_div` and `checked_rem` cover every case, including the least value divided by -1.
+- [x] **`print` and `os.write(1, ...)` come out of order.** `print` and `os.write_stdout` go through C's `stdout` buffer, and `os.write` does not, so `print("one")`, `os.write(1, "two\n".bytes())`, `print("three")` piped gives `two`, `one`, `three`. Nothing in `pithy doc os` says so.
+  - Agents suspected it and sent all output through one path. One that had not would have passed its own tests at a terminal and failed in a pipe.
+  - **Possible direction:** `os.write` to fd 1 or 2 flushes `stdout` first, as `write_stderr` already does.
+  - **Fixed Dec 11, 2026:** `os.write` to fd 1 or 2 flushes `stdout` and `stderr` first; `tests/cases/os_stdio.pithy` checks the order through a pipe.
+- [ ] **No way to read all of standard input.** `read_line` is the only reader the quick reference shows, and it traps on a line that is not UTF-8. Every agent that needed bytes or the whole input found `os.read(0, n)` in `pithy doc os` and wrote the loop over its `Result[Option[Vec[u8]]]`; whether that mixes safely with `read_line`'s buffer is not said.
+  - Seen in the VM, JSON and calculator runs.
+  - **Possible direction:** `os.read_stdin(): Result[Vec[u8], Error]`, as `read_bytes` is for files.
+- [ ] **What `read_line` does with `\r\n` is not said.** "Without its line ending" reads as possibly only `\n`. It removes the `\r` too, but all 4 agents that used it stripped it again to be safe.
+- [ ] **What `parse_int` does on overflow is not said.** It gives `None`, but two agents wrote their own digit parser rather than rely on it, and one wrote a probe program to find out.
+- [ ] **`words` and `trim` take line endings too, and there is no form that takes the characters.** A format that splits on spaces and tabs only needs its own splitter and trim; every agent whose spec said so wrote one.
+- [ ] **Zero-padding a number is by hand.** `pad_start` pads only with spaces, so cents as `D.CC` is `if c < 10 { "0" + ... }`. Seen in the CSV summary and the ledger.
+- [ ] **Deep recursion overflows sooner than expected, and the docs do not say.** A recursive JSON printer in a plain build uses about 2 KB of stack a level; both JSON programs handle 5,000 levels and trap at 20,000 with `trap: stack overflow` at the line, which is a good report. One agent split large `match` arms into functions to get further; the Rust agents ran on a thread with a 1 GiB stack, which Pithy has no way to ask for.
+- [ ] **`const` inside a function says `expected an expression, found const`.** It does not say that constants are top-level only.
+- [ ] **Whether `Shared` is needed for a recursive enum is not in the quick reference.** The compiler adds the boxes, but an agent writing a calculator avoided an expression tree, and evaluated in postfix instead, because it could not tell.
+- [ ] **Updating a struct in a `Map` is not shown.** `m[k].field += x` works and `if mut Option.Some(r) = m.get(k)` is "cannot mutably borrow a temporary value"; an agent tried the second first.

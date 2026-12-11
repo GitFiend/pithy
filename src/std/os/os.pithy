@@ -306,7 +306,8 @@ pub fn read(fd: i32, max: i64): Result[Option[Vec[u8]], Error] {
   return Result.Ok(Option.Some(buf[..n]))
 }
 
-// Writes all the bytes to a file descriptor.
+// Writes all the bytes to a file descriptor. Written to 1 or 2, standard
+// output or standard error, they come after what `print` wrote before.
 pub fn write(fd: i32, data: Vec[u8]): Result[(), Error] {
   return result(os_write_fd(fd, data, data.len))
 }

@@ -374,8 +374,14 @@ int64_t pithy_os_read_fd(int32_t fd, uint8_t *buf, int64_t cap, bool *waiting) {
 }
 
 // Writes all `n` bytes, waiting while the descriptor is full. Returns 0, or
-// an `errno` code.
+// an `errno` code. What `print` and `write_stdout` have buffered for standard
+// output or standard error goes first, so that the bytes come out in the
+// order the program wrote them.
 int32_t pithy_os_write_fd(int32_t fd, const uint8_t *buf, int64_t n) {
+    if (fd == STDOUT_FILENO || fd == STDERR_FILENO) {
+        fflush(stdout);
+        fflush(stderr);
+    }
     while (n > 0) {
         ssize_t r = write(fd, buf, (size_t)n);
         if (r < 0) {
