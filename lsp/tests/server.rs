@@ -21,7 +21,16 @@ impl Server {
   /// Starts the server in `dir` and initializes it. With `utf8`, the editor
   /// offers to count positions in bytes.
   fn start(dir: &Path, utf8: bool) -> Server {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pithy-lsp"))
+    Server::start_with_path(dir, utf8, None)
+  }
+
+  /// As `start`, with `path` as the server's `PATH` when given.
+  fn start_with_path(dir: &Path, utf8: bool, path: Option<&Path>) -> Server {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pithy-lsp"));
+    if let Some(path) = path {
+      command.env("PATH", path);
+    }
+    let mut child = command
       .current_dir(dir)
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
@@ -419,4 +428,64 @@ fn formatting() {
     json!({ "textDocument": { "uri": main }, "options": { "tabSize": 2, "insertSpaces": true } }),
   );
   assert_eq!(edits, json!([]));
+}
+
+/// A `PATH` of one directory, holding a `pithy` that is the shell script
+/// `body`, or no `pithy` when `body` is `None`.
+fn fake_pithy(root: &Path, body: Option<&str>) -> PathBuf {
+  use std::os::unix::fs::PermissionsExt;
+  let bin = root.join("fake-bin");
+  fs::create_dir_all(&bin).unwrap();
+  if let Some(body) = body {
+    let script = bin.join("pithy");
+    fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+  }
+  bin
+}
+
+/// The warnings the server showed, with the `pithy` of `fake_pithy(body)`,
+/// before the diagnostics of a file opened after it started.
+fn warnings_with(body: Option<&str>, name: &str) -> Vec<String> {
+  let root = shop(name);
+  let bin = fake_pithy(&root, body);
+  let mut s = Server::start_with_path(&root, false, Some(&bin));
+  let main = uri(&root.join("main.pithy"));
+  s.open(&main, MAIN);
+  s.diagnostics(&main);
+  s.notes
+    .iter()
+    .filter(|n| n["method"] == "window/showMessage")
+    .map(|n| n["params"]["message"].as_str().unwrap().to_string())
+    .collect()
+}
+
+#[test]
+fn warns_when_pithy_was_built_from_another_commit() {
+  let warnings = warnings_with(Some("echo 'pithy 0123456789ab'"), "version-other");
+  assert_eq!(warnings.len(), 1, "{warnings:?}");
+  assert!(
+    warnings[0].contains("built from 0123456789ab"),
+    "{}",
+    warnings[0]
+  );
+  assert!(warnings[0].contains(pithy::VERSION), "{}", warnings[0]);
+}
+
+#[test]
+fn says_nothing_when_pithy_matches_or_is_not_there() {
+  let same = format!("echo 'pithy {}'", pithy::VERSION);
+  assert!(warnings_with(Some(&same), "version-same").is_empty());
+  assert!(warnings_with(None, "version-none").is_empty());
+}
+
+#[test]
+fn a_pithy_without_version_is_older() {
+  // As one from before `--version`, which rejected it.
+  let warnings = warnings_with(
+    Some("echo 'unknown option `--version`' >&2; exit 1"),
+    "version-old",
+  );
+  assert_eq!(warnings.len(), 1, "{warnings:?}");
+  assert!(warnings[0].contains("an older commit"), "{}", warnings[0]);
 }

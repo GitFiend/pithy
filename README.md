@@ -46,6 +46,8 @@ cargo install --path .        # puts `pithy` in ~/.cargo/bin
 cargo install --path lsp      # the language server, for editors
 ```
 
+Install both again after pulling changes. The language server has its own copy of the compiler, and warns in the editor when it was built from another commit than the `pithy` on its `PATH`, as `pithy --version` shows.
+
 During development, `cargo run --` in place of `pithy` rebuilds the compiler first.
 
 ## Using it

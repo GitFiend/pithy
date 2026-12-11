@@ -184,6 +184,13 @@ pub fn is_test_file(path: &Path) -> bool {
     .is_some_and(|n| n.ends_with(TEST_SUFFIX))
 }
 
+/// The compiler's git commit, with `-dirty-<hash of the diff>` when it was
+/// built from uncommitted changes to `src`. Set by `build.rs`. `pithy
+/// --version` prints it, the diagnostics log records it, and `pithy-lsp`,
+/// which has a copy of the compiler of its own, compares it with the
+/// `pithy` on `PATH`.
+pub const VERSION: &str = env!("PITHY_GIT_REV");
+
 /// The end of the name of a test file.
 pub const TEST_SUFFIX: &str = "_test.pithy";
 

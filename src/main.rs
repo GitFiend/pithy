@@ -42,6 +42,7 @@ options:
                 build. Without it a build is quick, and can be debugged
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
   -- <args>     for `run`: pass the rest of the arguments to the program
+  --version     print the git commit the compiler was built from
 
 The C compiler is taken from $CC, or `cc` if unset.";
 
@@ -131,6 +132,10 @@ fn run() -> Result<u8, String> {
       // Asked for, so not an error: on standard output, with status 0.
       "-h" | "--help" => {
         println!("{USAGE}");
+        return Ok(0);
+      }
+      "--version" => {
+        println!("pithy {}", pithy::VERSION);
         return Ok(0);
       }
       _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`\n\n{USAGE}")),

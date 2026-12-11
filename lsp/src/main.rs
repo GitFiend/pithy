@@ -10,22 +10,24 @@ mod std_files;
 mod symbols;
 
 use std::error::Error;
+use std::process::Command;
 use std::time::Duration;
 
 use crossbeam_channel::RecvTimeoutError;
 use lsp_server::{Connection, ExtractError, Message, Notification, Request, Response};
 use lsp_types::notification::{
   DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
-  Notification as _, PublishDiagnostics,
+  Notification as _, PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{
   DocumentSymbolRequest, Formatting, GotoDefinition, HoverRequest, References,
 };
 use lsp_types::{
   DocumentSymbolResponse, GotoDefinitionResponse, Hover, HoverContents, HoverProviderCapability,
-  InitializeParams, MarkupContent, MarkupKind, OneOf, PositionEncodingKind,
-  PublishDiagnosticsParams, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
-  TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Url,
+  InitializeParams, MarkupContent, MarkupKind, MessageType, OneOf, PositionEncodingKind,
+  PublishDiagnosticsParams, ServerCapabilities, ServerInfo, ShowMessageParams,
+  TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
+  TextDocumentSyncSaveOptions, TextEdit, Url,
 };
 use serde_json::Value;
 
@@ -71,13 +73,45 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     "capabilities": capabilities,
     "serverInfo": ServerInfo {
       name: "pithy-lsp".to_string(),
-      version: Some(env!("CARGO_PKG_VERSION").to_string()),
+      version: Some(pithy::VERSION.to_string()),
     },
   });
   conn.initialize_finish(id, result)?;
+  if let Some(message) = compiler_mismatch() {
+    let params = ShowMessageParams {
+      typ: MessageType::WARNING,
+      message,
+    };
+    let not = Notification::new(ShowMessage::METHOD.to_string(), params);
+    conn.sender.send(Message::Notification(not))?;
+  }
   run(&conn, State::new(enc))?;
   io.join()?;
   Ok(())
+}
+
+/// What to tell the user when the `pithy` on `PATH` was built from another
+/// commit than this server's copy of the compiler, whose errors would then
+/// not be the ones `pithy check` reports. Nothing when there is no `pithy`
+/// to compare with.
+fn compiler_mismatch() -> Option<String> {
+  let out = Command::new("pithy").arg("--version").output().ok()?;
+  let theirs = String::from_utf8_lossy(&out.stdout);
+  let theirs = theirs
+    .trim()
+    .strip_prefix("pithy ")
+    .filter(|_| out.status.success());
+  if theirs == Some(pithy::VERSION) {
+    return None;
+  }
+  // A `pithy` from before `--version` is older than this server.
+  let theirs = theirs.unwrap_or("an older commit");
+  Some(format!(
+    "pithy-lsp was built from compiler {}, but `pithy` was built from {theirs}, so the errors \
+     shown here may not be the ones `pithy check` reports. To install both from the same \
+     commit, run `cargo install --path . && cargo install --path lsp` in the Pithy repository.",
+    pithy::VERSION
+  ))
 }
 
 fn run(conn: &Connection, mut state: State) -> Result<(), Box<dyn Error + Sync + Send>> {

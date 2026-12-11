@@ -23,9 +23,7 @@ use crate::diag::Record;
 /// The version of the log's lines, raised when a field changes meaning.
 const VERSION: u32 = 1;
 
-/// The compiler's git commit, with `-dirty-<hash of the diff>` when it was
-/// built from uncommitted changes. Set by `build.rs`.
-const COMPILER: &str = env!("PITHY_GIT_REV");
+const COMPILER: &str = crate::VERSION;
 
 struct Entry {
   dir: PathBuf,
