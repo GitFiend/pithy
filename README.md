@@ -56,6 +56,8 @@ A directory is one program: every `.pithy` file in it is compiled together, and 
 pithy run game              # compile and run
 pithy build game            # write ./game
 pithy build game --release  # optimised and stripped, for running fast and giving to others
+pithy install game          # build for release into ~/.local/bin, to run as `game` anywhere
+pithy uninstall game        # remove it again
 pithy check                 # report every error in the project, without building
 pithy test game             # run the tests; --filter <word> runs only some
 pithy fmt game              # format in place; --check changes nothing
@@ -72,11 +74,19 @@ pithy emit-c game           # print the generated C
 | `--filter <word>` | `test` | Runs only the tests whose names contain the word. |
 | `--release` | `build`, `run`, `test` | Optimises the program, leaves out the code it does not use, and strips it. |
 | `--sanitize` | `build`, `run`, `test` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
-| `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run`, `test` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
-| `-l<name>`, `-L<dir>` | `build`, `run`, `test` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
+| `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run`, `test`, `install` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
+| `-l<name>`, `-L<dir>` | `build`, `run`, `test`, `install` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
 | `-- <args>` | `run` | Passes the rest of the arguments to the program. |
 
 A program exits with the status `main` returns, or 0. One that traps prints `trap: <reason> at <file>:<line>` to standard error and exits with code 101; in code the compiler wrote, such as a derived `eq`, the message is `trap: <reason> in <program>`. A compile error exits with code 1, as does `pithy check` when it finds one. `pithy run` exits with the program's status, and `pithy test` with 1 if any test fails or a package does not build.
+
+### Installing a program
+
+`pithy install` builds a program for release and puts it in `~/.local/bin`, or in `$PITHY_INSTALL_DIR` when that is set, so that it runs by name from any directory. It is named as `build` would name it, and installing again replaces it. If the directory is not on your `PATH`, it says so and gives the line to add to your shell's startup file. `pithy uninstall <name>` removes it.
+
+Pithy keeps a record of what it installed in `.pithy-installed` in that directory, and will not overwrite or remove a program it did not put there.
+
+Only the executable is installed. A program that opens files beside its source by a relative path, such as pictures or settings, looks for them in the directory it is run from. A shared library a package links from its own directory is found where it was when the program was built, so the program stops working if that checkout moves.
 
 ### Dev and release builds
 

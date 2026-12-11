@@ -17,6 +17,9 @@ and so are the C libraries their `link \"name\"` lines name.
 commands:
   build     compile to an executable
   run       compile, then run the program
+  install   build for release, and put the program in ~/.local/bin, or in
+            $PITHY_INSTALL_DIR, to run by name from any directory
+  uninstall remove a program `install` put there: `pithy uninstall <name>`
   test      run the tests of a package, or of every package in a directory
             and below it: the `@test` functions in its `*_test.pithy` files
   check     find the errors in a package and its test files, without
@@ -25,7 +28,7 @@ commands:
   fmt       format a file, or every .pithy file in a directory and below it
   doc       print documentation: `pithy doc` says of what
 
-C inputs, for `build`, `run` and `test`: C sources, objects and libraries
+C inputs, for `build`, `run`, `test` and `install`: C sources, objects and libraries
 (.c, .o, .a, .so, .dylib) to compile and link with the program.
 
 options:
@@ -108,12 +111,17 @@ fn run() -> Result<u8, String> {
   if filter.is_some() && command.as_deref() != Some("test") {
     return Err(format!("only `test` takes `--filter`\n\n{USAGE}"));
   }
-  if release && !matches!(command.as_deref(), Some("build" | "run" | "test")) {
+  if release
+    && !matches!(
+      command.as_deref(),
+      Some("build" | "run" | "test" | "install")
+    )
+  {
     return Err(format!(
-      "only `build`, `run` and `test` take `--release`\n\n{USAGE}"
+      "only `build`, `run`, `test` and `install` take `--release`\n\n{USAGE}"
     ));
   }
-  let mode = match release {
+  let mode = match release || command.as_deref() == Some("install") {
     true => cc::Mode::Release,
     false => cc::Mode::Dev,
   };
@@ -131,6 +139,21 @@ fn run() -> Result<u8, String> {
   let Some(command) = command else {
     return Err(USAGE.to_string());
   };
+  if command == "uninstall" {
+    let extra = output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty();
+    let Some(name) = input
+      .as_deref()
+      .map(Path::to_string_lossy)
+      .filter(|_| !extra)
+    else {
+      return Err(format!(
+        "`uninstall` takes the name of a program\n\n{USAGE}"
+      ));
+    };
+    let removed = pithy::install::uninstall(&pithy::install::bin_dir()?, &name)?;
+    println!("removed {}", removed.display());
+    return Ok(0);
+  }
   let input = input.unwrap_or_else(|| PathBuf::from("."));
   if command == "fmt" {
     if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
@@ -156,6 +179,12 @@ fn run() -> Result<u8, String> {
       return Err(format!("`check` takes one file or directory\n\n{USAGE}"));
     }
     return check(&input);
+  }
+
+  if command == "install" && (output.is_some() || sanitize || !program_args.is_empty()) {
+    return Err(format!(
+      "`install` takes a path, C inputs, `-l` and `-L`\n\n{USAGE}"
+    ));
   }
 
   if command == "test" {
@@ -216,6 +245,22 @@ fn run() -> Result<u8, String> {
       }
       log::stage("cc");
       cc::build(&c_source, &exe, mode, sanitize, &link, &libraries()?)?;
+      Ok(0)
+    }
+    "install" => {
+      let dir = pithy::install::bin_dir()?;
+      let name = pithy::install::program_name(&input);
+      let part = pithy::install::prepare(&dir, &name)?;
+      log::stage("cc");
+      if let Err(e) = cc::build(&c_source, &part, mode, sanitize, &link, &libraries()?) {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+      }
+      let target = pithy::install::finish(&dir, &name, &part, &input)?;
+      println!("installed {}", target.display());
+      if let Some(note) = pithy::install::path_note(&dir) {
+        eprintln!("{note}");
+      }
       Ok(0)
     }
     "run" => {

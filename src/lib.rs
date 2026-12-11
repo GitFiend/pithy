@@ -8,6 +8,7 @@ pub mod cgen;
 pub mod diag;
 pub mod doc;
 pub mod fmt;
+pub mod install;
 pub mod ir;
 pub mod lexer;
 pub mod link;

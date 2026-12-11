@@ -131,7 +131,7 @@ fn it_takes_no_build_options() {
   let (code, stderr) = check(&root, &["--release"]);
   assert_eq!(code, 1);
   assert!(
-    stderr.starts_with("only `build`, `run` and `test` take `--release`"),
+    stderr.starts_with("only `build`, `run`, `test` and `install` take `--release`"),
     "{stderr}"
   );
 }

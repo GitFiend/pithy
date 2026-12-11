@@ -98,7 +98,7 @@ fn only_builds_take_release() {
   assert!(!out.status.success());
   let stderr = String::from_utf8_lossy(&out.stderr);
   assert!(
-    stderr.contains("only `build`, `run` and `test` take `--release`"),
+    stderr.contains("only `build`, `run`, `test` and `install` take `--release`"),
     "{stderr}"
   );
 }
