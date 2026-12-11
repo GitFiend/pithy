@@ -36,3 +36,33 @@ fn a_mistake_shows_the_usage_as_an_error() {
     assert!(stderr.contains("usage: pithy"), "{args:?}: {stderr}");
   }
 }
+
+#[test]
+fn an_unknown_command_is_reported_before_anything_is_built() {
+  let out = pithy(&["frobnicate", "/nonexistent"]);
+  assert!(!out.status.success());
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(
+    stderr.starts_with("unknown command `frobnicate`"),
+    "{stderr}"
+  );
+}
+
+#[test]
+fn a_command_given_an_option_it_does_not_take_says_which_do() {
+  let out = pithy(&["emit-c", "-o", "x"]);
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(stderr.starts_with("only `build` takes `-o`"), "{stderr}");
+  let out = pithy(&["install", "--sanitize"]);
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(
+    stderr.starts_with("only `build`, `run` and `test` take `--sanitize`"),
+    "{stderr}"
+  );
+  let out = pithy(&["uninstall"]);
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(
+    stderr.starts_with("`uninstall` needs the name of a program"),
+    "{stderr}"
+  );
+}

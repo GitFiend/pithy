@@ -62,6 +62,43 @@ fn main() -> ExitCode {
   ExitCode::from(code)
 }
 
+const COMMANDS: &[&str] = &[
+  "build",
+  "run",
+  "install",
+  "uninstall",
+  "test",
+  "check",
+  "emit-c",
+  "fmt",
+  "doc",
+];
+
+/// Each option, and the commands that take it. Any other command given it
+/// is an error, rather than leaving it out unseen.
+const TAKES: &[(&str, &[&str])] = &[
+  ("`-o`", &["build"]),
+  ("`--sanitize`", &["build", "run", "test"]),
+  ("`--release`", &["build", "run", "test", "install"]),
+  ("`--check`", &["fmt"]),
+  ("`--filter`", &["test"]),
+  (
+    "C inputs, `-l` and `-L`",
+    &["build", "run", "test", "install"],
+  ),
+  ("program arguments", &["run"]),
+];
+
+/// "`test` takes", or "`build`, `run` and `test` take".
+fn takers_text(takers: &[&str]) -> String {
+  let names: Vec<String> = takers.iter().map(|c| format!("`{c}`")).collect();
+  match names.split_last() {
+    Some((last, [])) => format!("{last} takes"),
+    Some((last, rest)) => format!("{} and {last} take", rest.join(", ")),
+    None => unreachable!("every option has a command that takes it"),
+  }
+}
+
 /// Runs the command and returns its exit code.
 fn run() -> Result<u8, String> {
   let mut command = None;
@@ -105,49 +142,44 @@ fn run() -> Result<u8, String> {
       _ => return Err(format!("unexpected argument `{arg}`\n\n{USAGE}")),
     }
   }
-  if fmt_check && command.as_deref() != Some("fmt") {
-    return Err(format!("only `fmt` takes `--check`\n\n{USAGE}"));
+  let Some(command) = command else {
+    return Err(USAGE.to_string());
+  };
+  if !COMMANDS.contains(&command.as_str()) {
+    return Err(format!("unknown command `{command}`\n\n{USAGE}"));
   }
-  if filter.is_some() && command.as_deref() != Some("test") {
-    return Err(format!("only `test` takes `--filter`\n\n{USAGE}"));
+  let given = [
+    (output.is_some(), "`-o`"),
+    (sanitize, "`--sanitize`"),
+    (release, "`--release`"),
+    (fmt_check, "`--check`"),
+    (filter.is_some(), "`--filter`"),
+    (!link.is_empty(), "C inputs, `-l` and `-L`"),
+    (!program_args.is_empty(), "program arguments"),
+  ];
+  for (_, option) in given.iter().filter(|(given, _)| *given) {
+    let (_, takers) = TAKES
+      .iter()
+      .find(|(o, _)| o == option)
+      .expect("every option is in TAKES");
+    if !takers.contains(&command.as_str()) {
+      return Err(format!("only {} {option}\n\n{USAGE}", takers_text(takers)));
+    }
   }
-  if release
-    && !matches!(
-      command.as_deref(),
-      Some("build" | "run" | "test" | "install")
-    )
-  {
-    return Err(format!(
-      "only `build`, `run`, `test` and `install` take `--release`\n\n{USAGE}"
-    ));
-  }
-  let mode = match release || command.as_deref() == Some("install") {
+  let mode = match release || command == "install" {
     true => cc::Mode::Release,
     false => cc::Mode::Dev,
   };
-  if command.as_deref() == Some("doc") {
-    if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
-      return Err(format!(
-        "`doc` takes one thing to describe and no options\n\n{USAGE}"
-      ));
-    }
+  if command == "doc" {
     let text = pithy::doc::doc(input.as_deref().and_then(Path::to_str))?;
     // A reader such as `head` may close the pipe early.
     let _ = std::io::stdout().write_all(text.as_bytes());
     return Ok(0);
   }
-  let Some(command) = command else {
-    return Err(USAGE.to_string());
-  };
   if command == "uninstall" {
-    let extra = output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty();
-    let Some(name) = input
-      .as_deref()
-      .map(Path::to_string_lossy)
-      .filter(|_| !extra)
-    else {
+    let Some(name) = input.as_deref().map(Path::to_string_lossy) else {
       return Err(format!(
-        "`uninstall` takes the name of a program\n\n{USAGE}"
+        "`uninstall` needs the name of a program\n\n{USAGE}"
       ));
     };
     let removed = pithy::install::uninstall(&pithy::install::bin_dir()?, &name)?;
@@ -156,11 +188,6 @@ fn run() -> Result<u8, String> {
   }
   let input = input.unwrap_or_else(|| PathBuf::from("."));
   if command == "fmt" {
-    if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
-      return Err(format!(
-        "`fmt` takes one file or directory, and `--check`\n\n{USAGE}"
-      ));
-    }
     let report = pithy::fmt::fmt(&input, fmt_check)?;
     if fmt_check {
       for name in &report.changed {
@@ -175,24 +202,10 @@ fn run() -> Result<u8, String> {
   }
 
   if command == "check" {
-    if output.is_some() || sanitize || !link.is_empty() || !program_args.is_empty() {
-      return Err(format!("`check` takes one file or directory\n\n{USAGE}"));
-    }
     return check(&input);
   }
 
-  if command == "install" && (output.is_some() || sanitize || !program_args.is_empty()) {
-    return Err(format!(
-      "`install` takes a path, C inputs, `-l` and `-L`\n\n{USAGE}"
-    ));
-  }
-
   if command == "test" {
-    if output.is_some() || !program_args.is_empty() {
-      return Err(format!(
-        "`test` takes a path, C inputs, `--filter`, `--release` and `--sanitize`\n\n{USAGE}"
-      ));
-    }
     return test(&input, filter.as_deref(), &link, mode, sanitize);
   }
 
@@ -215,9 +228,6 @@ fn run() -> Result<u8, String> {
     .map(|f| f.to_string_lossy().into_owned());
   link.splice(0..0, package_c);
 
-  if !program_args.is_empty() && command != "run" {
-    return Err(format!("only `run` takes program arguments\n\n{USAGE}"));
-  }
   let compiler = cc::compiler();
   let libraries = || {
     let all: Vec<pithy::link::Library> = packages
@@ -274,7 +284,7 @@ fn run() -> Result<u8, String> {
       // A program killed by a signal has no exit code.
       Ok(status.code().unwrap_or(1) as u8)
     }
-    other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
+    other => unreachable!("`{other}` is handled above"),
   }
 }
 

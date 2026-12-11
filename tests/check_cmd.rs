@@ -124,14 +124,6 @@ fn it_takes_no_build_options() {
   let root = shop("options");
   let (code, stderr) = check(&root, &["-o", "x"]);
   assert_eq!(code, 1);
-  assert!(
-    stderr.starts_with("`check` takes one file or directory"),
-    "{stderr}"
-  );
-  let (code, stderr) = check(&root, &["--release"]);
-  assert_eq!(code, 1);
-  assert!(
-    stderr.starts_with("only `build`, `run`, `test` and `install` take `--release`"),
-    "{stderr}"
-  );
+  assert!(stderr.starts_with("only `build` takes `-o`"), "{stderr}");
+  // `--release`, which only builds take, is in build_cmd.rs.
 }
