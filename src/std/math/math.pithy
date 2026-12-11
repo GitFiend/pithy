@@ -167,28 +167,9 @@ pub extern fn is_finite(x: f32): bool
 // The lesser and the greater of two integers, and the size of a signed one.
 // `abs` traps on the most negative value, whose size its type cannot hold,
 // as negating it does.
-pub fn min(a: i8, b: i8): i8 { return if b < a { b } else { a } }
-pub fn min(a: i16, b: i16): i16 { return if b < a { b } else { a } }
-pub fn min(a: i32, b: i32): i32 { return if b < a { b } else { a } }
-pub fn min(a: i64, b: i64): i64 { return if b < a { b } else { a } }
-pub fn min(a: u8, b: u8): u8 { return if b < a { b } else { a } }
-pub fn min(a: u16, b: u16): u16 { return if b < a { b } else { a } }
-pub fn min(a: u32, b: u32): u32 { return if b < a { b } else { a } }
-pub fn min(a: u64, b: u64): u64 { return if b < a { b } else { a } }
-pub fn min(a: usize, b: usize): usize { return if b < a { b } else { a } }
-pub fn max(a: i8, b: i8): i8 { return if b > a { b } else { a } }
-pub fn max(a: i16, b: i16): i16 { return if b > a { b } else { a } }
-pub fn max(a: i32, b: i32): i32 { return if b > a { b } else { a } }
-pub fn max(a: i64, b: i64): i64 { return if b > a { b } else { a } }
-pub fn max(a: u8, b: u8): u8 { return if b > a { b } else { a } }
-pub fn max(a: u16, b: u16): u16 { return if b > a { b } else { a } }
-pub fn max(a: u32, b: u32): u32 { return if b > a { b } else { a } }
-pub fn max(a: u64, b: u64): u64 { return if b > a { b } else { a } }
-pub fn max(a: usize, b: usize): usize { return if b > a { b } else { a } }
-pub fn abs(x: i8): i8 { return if x < 0 { -x } else { x } }
-pub fn abs(x: i16): i16 { return if x < 0 { -x } else { x } }
-pub fn abs(x: i32): i32 { return if x < 0 { -x } else { x } }
-pub fn abs(x: i64): i64 { return if x < 0 { -x } else { x } }
+pub fn min[T: Int](a: T, b: T): T { return if b < a { b } else { a } }
+pub fn max[T: Int](a: T, b: T): T { return if b > a { b } else { a } }
+pub fn abs[T: Signed](x: T): T { return if x < 0 { -x } else { x } }
 
 // ---- checked integer arithmetic ----
 
@@ -197,174 +178,28 @@ pub fn abs(x: i64): i64 { return if x < 0 { -x } else { x } }
 // type, or for `checked_div` and `checked_rem`, when `b` is 0. As with `/`
 // and `%`, the most negative value divided by -1 does not fit, so it is
 // `None` from both. `checked_neg` is `-a`, or `None` for the most negative
-// value; it exists for the signed types. There is one of each for every
-// integer type, picked by the type of the first argument.
-pub fn checked_add(a: i8, b: i8): Option[i8] {
-  var r: i8 = 0
+// value. Each works on any integer type, picked by the first argument.
+pub fn checked_add[T: Int](a: T, b: T): Option[T] {
+  var r: T = 0
   return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
 }
-pub fn checked_sub(a: i8, b: i8): Option[i8] {
-  var r: i8 = 0
+pub fn checked_sub[T: Int](a: T, b: T): Option[T] {
+  var r: T = 0
   return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
 }
-pub fn checked_mul(a: i8, b: i8): Option[i8] {
-  var r: i8 = 0
+pub fn checked_mul[T: Int](a: T, b: T): Option[T] {
+  var r: T = 0
   return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
 }
-pub fn checked_div(a: i8, b: i8): Option[i8] {
-  return if b == 0 { Option.None } else if b == -1 { checked_neg(a) } else { Option.Some(a / b) }
+pub fn checked_div[T: Int](a: T, b: T): Option[T] {
+  // Only a signed type has a -1, which is the `b` that `+% 1` makes 0.
+  let least_by_minus_one = @min_of(T) < 0 && a == @min_of(T) && b +% 1 == 0
+  return if b == 0 || least_by_minus_one { Option.None } else { Option.Some(a / b) }
 }
-pub fn checked_rem(a: i8, b: i8): Option[i8] {
-  return if b == 0 || checked_div(a, b).is_none() { Option.None } else { Option.Some(a % b) }
+pub fn checked_rem[T: Int](a: T, b: T): Option[T] {
+  return if checked_div(a, b).is_none() { Option.None } else { Option.Some(a % b) }
 }
-pub fn checked_neg(a: i8): Option[i8] { return checked_sub(0, a) }
-pub fn checked_add(a: i16, b: i16): Option[i16] {
-  var r: i16 = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: i16, b: i16): Option[i16] {
-  var r: i16 = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: i16, b: i16): Option[i16] {
-  var r: i16 = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: i16, b: i16): Option[i16] {
-  return if b == 0 { Option.None } else if b == -1 { checked_neg(a) } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: i16, b: i16): Option[i16] {
-  return if b == 0 || checked_div(a, b).is_none() { Option.None } else { Option.Some(a % b) }
-}
-pub fn checked_neg(a: i16): Option[i16] { return checked_sub(0, a) }
-pub fn checked_add(a: i32, b: i32): Option[i32] {
-  var r: i32 = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: i32, b: i32): Option[i32] {
-  var r: i32 = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: i32, b: i32): Option[i32] {
-  var r: i32 = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: i32, b: i32): Option[i32] {
-  return if b == 0 { Option.None } else if b == -1 { checked_neg(a) } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: i32, b: i32): Option[i32] {
-  return if b == 0 || checked_div(a, b).is_none() { Option.None } else { Option.Some(a % b) }
-}
-pub fn checked_neg(a: i32): Option[i32] { return checked_sub(0, a) }
-pub fn checked_add(a: i64, b: i64): Option[i64] {
-  var r: i64 = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: i64, b: i64): Option[i64] {
-  var r: i64 = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: i64, b: i64): Option[i64] {
-  var r: i64 = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: i64, b: i64): Option[i64] {
-  return if b == 0 { Option.None } else if b == -1 { checked_neg(a) } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: i64, b: i64): Option[i64] {
-  return if b == 0 || checked_div(a, b).is_none() { Option.None } else { Option.Some(a % b) }
-}
-pub fn checked_neg(a: i64): Option[i64] { return checked_sub(0, a) }
-pub fn checked_add(a: u8, b: u8): Option[u8] {
-  var r: u8 = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: u8, b: u8): Option[u8] {
-  var r: u8 = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: u8, b: u8): Option[u8] {
-  var r: u8 = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: u8, b: u8): Option[u8] {
-  return if b == 0 { Option.None } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: u8, b: u8): Option[u8] {
-  return if b == 0 { Option.None } else { Option.Some(a % b) }
-}
-pub fn checked_add(a: u16, b: u16): Option[u16] {
-  var r: u16 = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: u16, b: u16): Option[u16] {
-  var r: u16 = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: u16, b: u16): Option[u16] {
-  var r: u16 = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: u16, b: u16): Option[u16] {
-  return if b == 0 { Option.None } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: u16, b: u16): Option[u16] {
-  return if b == 0 { Option.None } else { Option.Some(a % b) }
-}
-pub fn checked_add(a: u32, b: u32): Option[u32] {
-  var r: u32 = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: u32, b: u32): Option[u32] {
-  var r: u32 = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: u32, b: u32): Option[u32] {
-  var r: u32 = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: u32, b: u32): Option[u32] {
-  return if b == 0 { Option.None } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: u32, b: u32): Option[u32] {
-  return if b == 0 { Option.None } else { Option.Some(a % b) }
-}
-pub fn checked_add(a: u64, b: u64): Option[u64] {
-  var r: u64 = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: u64, b: u64): Option[u64] {
-  var r: u64 = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: u64, b: u64): Option[u64] {
-  var r: u64 = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: u64, b: u64): Option[u64] {
-  return if b == 0 { Option.None } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: u64, b: u64): Option[u64] {
-  return if b == 0 { Option.None } else { Option.Some(a % b) }
-}
-pub fn checked_add(a: usize, b: usize): Option[usize] {
-  var r: usize = 0
-  return if add_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_sub(a: usize, b: usize): Option[usize] {
-  var r: usize = 0
-  return if sub_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_mul(a: usize, b: usize): Option[usize] {
-  var r: usize = 0
-  return if mul_overflows(a, b, mut r) { Option.None } else { Option.Some(r) }
-}
-pub fn checked_div(a: usize, b: usize): Option[usize] {
-  return if b == 0 { Option.None } else { Option.Some(a / b) }
-}
-pub fn checked_rem(a: usize, b: usize): Option[usize] {
-  return if b == 0 { Option.None } else { Option.Some(a % b) }
-}
+pub fn checked_neg[T: Signed](a: T): Option[T] { return checked_sub(0, a) }
 
 // Whether `a op b` overflows the type, as C's `__builtin_*_overflow`, with
 // the result, wrapped when it does, in `r`.

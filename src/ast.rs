@@ -400,23 +400,29 @@ pub enum ExprKind {
   Unsafe(Block),
   /// `@size_of(T)`, `@align_of(T)` or `@offset_of(T, a.b)`: the layout C
   /// gives a type, which the compiler works out. The fields are the path
-  /// of `@offset_of`, and empty for the others.
+  /// of `@offset_of`, and empty for the others. Also `@min_of(T)` and
+  /// `@max_of(T)`, the range of an integer type.
   Layout(LayoutOf, TypeExpr, Vec<Ident>),
 }
 
-/// Which part of a type's layout an `ExprKind::Layout` asks for.
+/// What an `ExprKind::Layout` asks of a type: part of its layout, or the
+/// least or greatest value of an integer type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutOf {
   Size,
   Align,
   Offset,
+  Min,
+  Max,
 }
 
 impl LayoutOf {
-  pub const ALL: [(&str, LayoutOf); 3] = [
+  pub const ALL: [(&str, LayoutOf); 5] = [
     ("size_of", LayoutOf::Size),
     ("align_of", LayoutOf::Align),
     ("offset_of", LayoutOf::Offset),
+    ("min_of", LayoutOf::Min),
+    ("max_of", LayoutOf::Max),
   ];
 
   pub fn name(self) -> &'static str {

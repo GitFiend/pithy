@@ -1531,15 +1531,16 @@ impl Parser {
     Ok(args)
   }
 
-  /// `@size_of(T)`, `@align_of(T)` or `@offset_of(T, field.field)`.
+  /// `@size_of(T)`, `@align_of(T)`, `@offset_of(T, field.field)`,
+  /// `@min_of(T)` or `@max_of(T)`.
   fn layout(&mut self) -> PResult<ExprKind> {
     self.bump();
-    let name = self.ident("`size_of`, `align_of` or `offset_of` after `@`")?;
+    let name = self.ident("`size_of`, `align_of`, `offset_of`, `min_of` or `max_of` after `@`")?;
     let Some(&(_, which)) = LayoutOf::ALL.iter().find(|(n, _)| *n == name.name) else {
       return Err(Diag::new(
         name.span,
         format!(
-          "unknown builtin `@{}`; in an expression, `@` is followed by `size_of`, `align_of` or `offset_of`",
+          "unknown builtin `@{}`; in an expression, `@` is followed by `size_of`, `align_of`, `offset_of`, `min_of` or `max_of`",
           name.name
         ),
       ));

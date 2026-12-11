@@ -209,8 +209,8 @@ contexts:
   # ---- attributes and layout ----
 
   attributes:
-    # `@size_of(T)`, `@align_of(T)`, `@offset_of(T, a.b)`.
-    - match: '(@)(size_of|align_of|offset_of)\b'
+    # `@size_of(T)`, `@align_of(T)`, `@offset_of(T, a.b)`, `@min_of(T)`, `@max_of(T)`.
+    - match: '(@)(size_of|align_of|offset_of|min_of|max_of)\b'
       captures:
         1: punctuation.definition.function.pithy
         2: support.function.builtin.pithy

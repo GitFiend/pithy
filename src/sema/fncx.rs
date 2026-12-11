@@ -457,6 +457,9 @@ pub(super) struct FnCx<'a> {
   pub(super) type_params: &'a [String],
   /// The traits that bound each type parameter.
   pub(super) bounds: &'a [Vec<usize>],
+  /// In one of the functions a `T: Int` declaration becomes, `T` and the
+  /// integer type it is in this one.
+  pub(super) fixed: Option<(&'a str, Ty)>,
   /// The function being checked: the declared one, or a closure in it.
   pub(super) f: FnState,
   /// While a closure body is checked: the functions around it, outermost
@@ -522,6 +525,7 @@ impl<'a> FnCx<'a> {
       closures,
       type_params,
       bounds,
+      fixed: None,
       f: FnState::new(ret),
       enclosing: Vec::new(),
       into_shared: false,
@@ -743,6 +747,7 @@ impl<'a> FnCx<'a> {
     match self.g.meaning(span, name) {
       m @ (Meaning::Global | Meaning::Const | Meaning::Type) => m,
       _ if self.type_params.iter().any(|t| t == name) => Meaning::Type,
+      _ if self.fixed.as_ref().is_some_and(|(t, _)| *t == name) => Meaning::Type,
       m => m,
     }
   }
@@ -991,7 +996,13 @@ impl<'a> FnCx<'a> {
   }
 
   pub(super) fn resolve(&mut self, t: &TypeExpr) -> Ty {
-    resolve_type(self.g, self.type_params, t, self.diags)
+    match &self.fixed {
+      Some((name, ty)) => {
+        let names = [name.to_string()];
+        resolve_type(self.g, &names, t, self.diags).subst(std::slice::from_ref(ty))
+      }
+      None => resolve_type(self.g, self.type_params, t, self.diags),
+    }
   }
 
   /// An enum named by a bare identifier that no variable shadows.

@@ -316,6 +316,15 @@ trait Str {
   fn str(x: Self): String
 }
 
+// The integer types, for a function written once for all of them:
+// `fn min[T: Int](a: T, b: T): T`. `Int` is met by the nine integer types
+// and `Signed` by `i8` to `i64`, and by nothing else. The compiler makes a
+// function for each, checked as if written for it, so `T` can be used as
+// any integer type can, with its operators, literals and `as`. `T` must be
+// the type of the first parameter and the function's only type parameter.
+trait Int {}
+trait Signed {}
+
 // The text of a number or a `bool`: `str(42)` is "42", and `str(0.1)` is
 // "0.1", the shortest text that reads back as the same float.
 @builtin fn str(x: i8): String

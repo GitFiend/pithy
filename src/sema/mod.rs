@@ -55,6 +55,9 @@ struct Sig {
   bounds: Vec<Vec<usize>>,
   params: Vec<ParamSig>,
   ret: Ty,
+  /// For one of the functions a `T: Int` or `T: Signed` declaration is
+  /// made into, the name `T` and the integer type it stands for here.
+  fixed: Option<(String, Ty)>,
 }
 
 /// What a name written alone means where it is written. It is looked up
@@ -100,6 +103,7 @@ impl Requirement {
         })
         .collect(),
       ret: self.sig.ret.subst(&self_arg),
+      fixed: None,
     }
   }
 
@@ -285,6 +289,10 @@ struct Globals<'a> {
   /// The prelude's `Str` trait, which `assert_eq` checks before showing
   /// the values it compares.
   str_trait: usize,
+  /// The prelude's `Int` and `Signed`, which a type parameter of a
+  /// function can have as a bound to stand for each integer type in turn.
+  int_trait: usize,
+  signed_trait: usize,
   /// Names that some trait requires. A call to one is always chosen by the
   /// type of its first argument.
   required: HashSet<String>,
@@ -740,6 +748,8 @@ fn check_with<'a>(
     hash_trait: 0,
     ord_trait: 0,
     str_trait: 0,
+    int_trait: 0,
+    signed_trait: 0,
     order: 0,
     required: HashSet::new(),
     globals: Vec::new(),
@@ -1115,6 +1125,7 @@ fn check_with<'a>(
           bounds: vec![Vec::new()],
           params,
           ret,
+          fixed: None,
         },
       });
     }
@@ -1142,6 +1153,12 @@ fn check_with<'a>(
   g.hash_trait = prelude_trait("Hash", "hash");
   g.ord_trait = prelude_trait("Ord", "compare");
   g.str_trait = prelude_trait("Str", "str");
+  let closed_trait = |name: &str| match g.trait_ids.get(name) {
+    Some(&id) if g.traits[id].reqs.is_empty() => id,
+    _ => panic!("the prelude must declare the `{name}` trait, which requires nothing"),
+  };
+  g.int_trait = closed_trait("Int");
+  g.signed_trait = closed_trait("Signed");
   g.order = match g.types.get("Order") {
     Some(&TypeDef::Enum(id))
       if g.tt.enums[id]
@@ -1211,175 +1228,210 @@ fn check_with<'a>(
       }
     }
 
-    // Functions may share a name when the first parameter tells them apart.
-    let name = &f.name.name;
-    // A `drop` is called by the compiler, for every value of its type.
-    if name == "drop" {
-      let fits = matches!(&params[..], [p] if p.is_mut && matches!(p.ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Error))
-        && ret == Ty::Unit;
-      let why = if !fits {
-        Some(
-          "a `drop` function takes a struct or an enum as its one parameter and returns nothing: `fn drop(mut x: Type)`",
-        )
-      } else if bounds.iter().any(|b| !b.is_empty()) {
-        Some(
-          "a `drop` function runs for every value of its type, so its type parameters cannot have bounds",
-        )
-      } else {
-        None
-      };
-      if let Some(why) = why {
-        diags.push(Diag::new(f.name.span, why));
-        continue;
-      }
-    }
-    // The compiler calls these by itself, where no `unsafe` is written.
-    let called_by = if name == "main" {
-      Some("is called when the program starts")
-    } else {
-      crate::ast::implicit_fn(name)
+    // A `T: Int` or `T: Signed` stands for each integer type in turn: the
+    // declaration becomes one function for each, as if it had been written
+    // once per type, and they share its name as written ones would.
+    let copies: Vec<Option<(String, Ty)>> = match int_param(&g, f, &bounds, &params, &mut diags) {
+      Ok(None) => vec![None],
+      Ok(Some((i, tys))) => tys
+        .into_iter()
+        .map(|t| Some((type_params[i].clone(), Ty::Int(t))))
+        .collect(),
+      Err(()) => continue,
     };
-    if f.is_unsafe
-      && let Some(by) = called_by
-    {
-      diags.push(Diag::new(
+    for fixed in copies {
+      let (type_params, bounds, params, ret) = match &fixed {
+        None => (
+          type_params.clone(),
+          bounds.clone(),
+          params.clone(),
+          ret.clone(),
+        ),
+        Some((_, ty)) => {
+          let args = [ty.clone()];
+          let params = params
+            .iter()
+            .map(|p| ParamSig {
+              ty: p.ty.subst(&args),
+              is_mut: p.is_mut,
+            })
+            .collect();
+          (Vec::new(), Vec::new(), params, ret.subst(&args))
+        }
+      };
+
+      // Functions may share a name when the first parameter tells them apart.
+      let name = &f.name.name;
+      // A `drop` is called by the compiler, for every value of its type.
+      if name == "drop" {
+        let fits = matches!(&params[..], [p] if p.is_mut && matches!(p.ty, Ty::Struct(..) | Ty::Enum(..) | Ty::Error))
+          && ret == Ty::Unit;
+        let why = if !fits {
+          Some(
+            "a `drop` function takes a struct or an enum as its one parameter and returns nothing: `fn drop(mut x: Type)`",
+          )
+        } else if bounds.iter().any(|b| !b.is_empty()) {
+          Some(
+            "a `drop` function runs for every value of its type, so its type parameters cannot have bounds",
+          )
+        } else {
+          None
+        };
+        if let Some(why) = why {
+          diags.push(Diag::new(f.name.span, why));
+          continue;
+        }
+      }
+      // The compiler calls these by itself, where no `unsafe` is written.
+      let called_by = if name == "main" {
+        Some("is called when the program starts")
+      } else {
+        crate::ast::implicit_fn(name)
+      };
+      if f.is_unsafe
+        && let Some(by) = called_by
+      {
+        diags.push(Diag::new(
         f.name.span,
         format!(
           "`{name}` {by}, where no `unsafe` is written, so it cannot be an `unsafe fn`; put an `unsafe` block in its body"
         ),
       ));
-    }
-    let first = params.first().map(|p| &p.ty);
-    let head = first.and_then(Ty::head);
-    let others = g.fns_named(f.name.span, name);
-    let is_test = f.test.is_some();
-    let clash = if is_test {
-      (!g.test_keys.insert(g.decl_key(&f.name))).then(|| "; another test has this name".to_string())
-    } else if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
-      Some(String::new())
-    } else if let Some(h) = head
-      && let Some(other) = others.iter().find_map(|(o, _)| o.filter(|o| o.overlaps(h)))
-    {
-      let shown = if other == h {
-        h
-      } else {
-        Head::Ptr(Pointee::Any)
-      };
-      Some(format!(" for `{}`", head_name(&g.tt, shown)))
-    } else if !others.is_empty()
-      && first != Some(&Ty::Error)
-      && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
-    {
-      Some(
-        "; functions can share a name only when their first parameters have different types"
-          .to_string(),
-      )
-    } else {
-      None
-    };
-    if let Some(detail) = clash {
-      // The prelude's names are every package's.
-      let by_prelude =
-        !f.in_prelude && !is_test && others.iter().all(|(_, id)| !g.fn_pkgs.contains_key(id));
-      let by = if by_prelude { " by the prelude" } else { "" };
-      diags.push(Diag::new(
-        f.name.span,
-        if detail.starts_with(';') {
-          format!("function `{name}` is already defined{by}{detail}")
+      }
+      let first = params.first().map(|p| &p.ty);
+      let head = first.and_then(Ty::head);
+      let others = g.fns_named(f.name.span, name);
+      let is_test = f.test.is_some();
+      let clash = if is_test {
+        (!g.test_keys.insert(g.decl_key(&f.name)))
+          .then(|| "; another test has this name".to_string())
+      } else if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
+        Some(String::new())
+      } else if let Some(h) = head
+        && let Some(other) = others.iter().find_map(|(o, _)| o.filter(|o| o.overlaps(h)))
+      {
+        let shown = if other == h {
+          h
         } else {
-          format!("function `{name}` is already defined{detail}{by}")
-        },
-      ));
-      continue;
-    }
-    // The compiler finds these in the package of their type, so that
-    // every package releases, compares, hashes and prints a type the same
-    // way. A `from` converts between two types, and goes with either.
-    let pkg = g.pkg_at(f.name.span);
-    let implicit = crate::ast::implicit_fn(name).is_some();
-    if implicit
-      && pkg != PRELUDE_PKG
-      && let Some(first) = params.first()
-      && first.ty != Ty::Error
-      && !matches!(first.ty, Ty::Param(..))
-      && g.tt.pkg_of(&first.ty) != pkg
-      && !(name == "from" && ret != Ty::Error && ret.is_declared() && g.tt.pkg_of(&ret) == pkg)
-    {
-      let of_type = g.tt.pkg_of(&first.ty);
-      // A pointer goes with what it reaches.
-      let builtin = !first.ty.is_declared() && !matches!(first.ty, Ty::Ptr(_));
-      let msg = if name == "from" {
-        format!(
-          "`from` goes in the package of one of the types it converts between, `{}` or `{}`, and neither is this one's",
-          g.tt.name(&first.ty),
-          g.tt.name(&ret)
-        )
-      } else {
-        let place = if builtin || of_type == PRELUDE_PKG {
-          "a built-in type has only the language's own".to_string()
-        } else {
-          format!("it goes in package `{}`", g.pkgs.names[of_type])
+          Head::Ptr(Pointee::Any)
         };
-        format!(
-          "`{name}` for `{}` is found in the package of its type, which is not this one; {place}",
-          g.tt.name(&first.ty)
+        Some(format!(" for `{}`", head_name(&g.tt, shown)))
+      } else if !others.is_empty()
+        && first != Some(&Ty::Error)
+        && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
+      {
+        Some(
+          "; functions can share a name only when their first parameters have different types"
+            .to_string(),
         )
+      } else {
+        None
       };
-      diags.push(Diag::new(f.name.span, msg));
-      continue;
-    }
-    // Every package that has the type finds these, so `pub` would say
-    // nothing.
-    if implicit && f.is_pub {
-      diags.push(Diag::new(
+      if let Some(detail) = clash {
+        // The prelude's names are every package's.
+        let by_prelude =
+          !f.in_prelude && !is_test && others.iter().all(|(_, id)| !g.fn_pkgs.contains_key(id));
+        let by = if by_prelude { " by the prelude" } else { "" };
+        diags.push(Diag::new(
+          f.name.span,
+          if detail.starts_with(';') {
+            format!("function `{name}` is already defined{by}{detail}")
+          } else {
+            format!("function `{name}` is already defined{detail}{by}")
+          },
+        ));
+        continue;
+      }
+      // The compiler finds these in the package of their type, so that
+      // every package releases, compares, hashes and prints a type the same
+      // way. A `from` converts between two types, and goes with either.
+      let pkg = g.pkg_at(f.name.span);
+      let implicit = crate::ast::implicit_fn(name).is_some();
+      if implicit
+        && pkg != PRELUDE_PKG
+        && let Some(first) = params.first()
+        && first.ty != Ty::Error
+        && !matches!(first.ty, Ty::Param(..))
+        && g.tt.pkg_of(&first.ty) != pkg
+        && !(name == "from" && ret != Ty::Error && ret.is_declared() && g.tt.pkg_of(&ret) == pkg)
+      {
+        let of_type = g.tt.pkg_of(&first.ty);
+        // A pointer goes with what it reaches.
+        let builtin = !first.ty.is_declared() && !matches!(first.ty, Ty::Ptr(_));
+        let msg = if name == "from" {
+          format!(
+            "`from` goes in the package of one of the types it converts between, `{}` or `{}`, and neither is this one's",
+            g.tt.name(&first.ty),
+            g.tt.name(&ret)
+          )
+        } else {
+          let place = if builtin || of_type == PRELUDE_PKG {
+            "a built-in type has only the language's own".to_string()
+          } else {
+            format!("it goes in package `{}`", g.pkgs.names[of_type])
+          };
+          format!(
+            "`{name}` for `{}` is found in the package of its type, which is not this one; {place}",
+            g.tt.name(&first.ty)
+          )
+        };
+        diags.push(Diag::new(f.name.span, msg));
+        continue;
+      }
+      // Every package that has the type finds these, so `pub` would say
+      // nothing.
+      if implicit && f.is_pub {
+        diags.push(Diag::new(
         f.name.span,
         format!(
           "`{name}` is found from every package that has its type, so it is never `pub`; remove the `pub`"
         ),
       ));
-    }
-    if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
-      g.boxing_fns.insert(g.sigs.len());
-    }
-    if f.body.is_none()
-      && f.extern_sym.is_none()
-      && let Some(kind) = InPlace::named(name)
-    {
-      g.in_place_fns.insert(g.sigs.len(), kind);
-    }
-    if f.is_unsafe {
-      g.unsafe_fns.insert(g.sigs.len());
-    }
-    if never {
-      g.never_fns.insert(g.sigs.len());
-    }
-    if f.extern_sym.is_some() {
-      g.extern_fns.insert(g.sigs.len());
-    }
-    if !is_test {
-      g.overloads.add(&key(pkg, name), head, g.sigs.len());
-    }
-    if pkg != PRELUDE_PKG {
-      g.fn_pkgs.insert(g.sigs.len(), pkg);
-    }
-    if pkg != PRELUDE_PKG && !is_test {
-      let pkgs = g.fn_name_pkgs.entry(name.clone()).or_default();
-      if !pkgs.contains(&pkg) {
-        pkgs.push(pkg);
       }
+      if f.body.is_none() && matches!(name.as_str(), "shared" | "weak" | "upgrade") {
+        g.boxing_fns.insert(g.sigs.len());
+      }
+      if f.body.is_none()
+        && f.extern_sym.is_none()
+        && let Some(kind) = InPlace::named(name)
+      {
+        g.in_place_fns.insert(g.sigs.len(), kind);
+      }
+      if f.is_unsafe {
+        g.unsafe_fns.insert(g.sigs.len());
+      }
+      if never {
+        g.never_fns.insert(g.sigs.len());
+      }
+      if f.extern_sym.is_some() {
+        g.extern_fns.insert(g.sigs.len());
+      }
+      if !is_test {
+        g.overloads.add(&key(pkg, name), head, g.sigs.len());
+      }
+      if pkg != PRELUDE_PKG {
+        g.fn_pkgs.insert(g.sigs.len(), pkg);
+      }
+      if pkg != PRELUDE_PKG && !is_test {
+        let pkgs = g.fn_name_pkgs.entry(name.clone()).or_default();
+        if !pkgs.contains(&pkg) {
+          pkgs.push(pkg);
+        }
+      }
+      if f.is_pub || implicit {
+        g.pub_fns.insert(g.sigs.len());
+      }
+      g.defs.funcs.push(f.name.span);
+      g.note_def(&f.name, NameKind::Func, None);
+      g.sigs.push(Sig {
+        type_params,
+        bounds,
+        params,
+        ret,
+        fixed,
+      });
+      func_decls.push(f);
     }
-    if f.is_pub || implicit {
-      g.pub_fns.insert(g.sigs.len());
-    }
-    g.defs.funcs.push(f.name.span);
-    g.note_def(&f.name, NameKind::Func, None);
-    g.sigs.push(Sig {
-      type_params,
-      bounds,
-      params,
-      ret,
-    });
-    func_decls.push(f);
   }
 
   // An `extern fn` takes and returns plain data, which has the same
@@ -1523,7 +1575,40 @@ fn check_with<'a>(
   // The function each closure body becomes, numbered after the declared ones.
   let mut closures = Vec::new();
   let closure_base = func_decls.len();
+  // The functions a `T: Int` declaration becomes are checked one by one, so
+  // a mistake in its body would be reported once for each: it is reported
+  // for the first type it comes up with, and says which type that was.
+  let mut copied_at: Option<(Span, usize)> = None;
   for (i, f) in func_decls.iter().enumerate() {
+    if let Some((name, ty)) = &g.sigs[i].fixed {
+      let start = match copied_at {
+        Some((span, start)) if span == f.name.span => start,
+        _ => diags.len(),
+      };
+      copied_at = Some((f.name.span, start));
+      let before = diags.len();
+      let body = f.body.as_ref().expect("an `Int` function has a body");
+      funcs.push(check_func(
+        &g,
+        f,
+        body,
+        i,
+        closure_base,
+        &mut closures,
+        &mut diags,
+      ));
+      let new = diags.split_off(before);
+      for mut d in new {
+        if diags[start..].iter().all(|seen| seen.span != d.span) {
+          d.msg += &format!(
+            " (with `{name}` as `{}`, one of the types its bound stands for)",
+            g.tt.name(ty)
+          );
+          diags.push(d);
+        }
+      }
+      continue;
+    }
     funcs.push(match &f.body {
       Some(body) => check_func(&g, f, body, i, closure_base, &mut closures, &mut diags),
       None if f.extern_sym.is_some() => extern_func(&g, f, i),
@@ -1690,6 +1775,53 @@ fn check_named_imports(g: &Globals, diags: &mut Vec<Diag>) {
   }
 }
 
+/// The type parameter of `f` that `Int` or `Signed` bounds, if one does,
+/// with the integer types it stands for. `Err` once a use that cannot be
+/// made into one function per type is reported.
+fn int_param(
+  g: &Globals,
+  f: &FuncDecl,
+  bounds: &[Vec<usize>],
+  params: &[ParamSig],
+  diags: &mut Vec<Diag>,
+) -> Result<Option<(usize, Vec<IntTy>)>, ()> {
+  let closed = |b: &Vec<usize>| b.contains(&g.int_trait) || b.contains(&g.signed_trait);
+  let Some(i) = bounds.iter().position(closed) else {
+    return Ok(None);
+  };
+  let signed = bounds[i].contains(&g.signed_trait);
+  let bound = if signed { "Signed" } else { "Int" };
+  let name = &f.type_params[i].name;
+  let why = if f.type_params.len() > 1 {
+    Some(format!(
+      "a function with a `{}: {bound}` type parameter can have no other type parameters",
+      name.name
+    ))
+  } else if f.body.is_none() {
+    Some(format!(
+      "`{bound}` makes a function for each integer type from its body, and this one has none"
+    ))
+  } else if !matches!(params.first().map(|p| &p.ty), Some(Ty::Param(j, _)) if *j == i) {
+    Some(format!(
+      "`{}: {bound}` must be the type of the first parameter, which picks the integer type at a call",
+      name.name
+    ))
+  } else {
+    None
+  };
+  if let Some(why) = why {
+    diags.push(Diag::new(name.span, why));
+    return Err(());
+  }
+  use IntTy::*;
+  let tys = if signed {
+    vec![I8, I16, I32, I64]
+  } else {
+    vec![I8, I16, I32, I64, U8, U16, U32, U64, Usize]
+  };
+  Ok(Some((i, tys)))
+}
+
 fn check_func(
   g: &Globals,
   f: &FuncDecl,
@@ -1710,6 +1842,10 @@ fn check_func(
     &sig.bounds,
     sig.ret.clone(),
   );
+  cx.fixed = sig
+    .fixed
+    .as_ref()
+    .map(|(name, ty)| (name.as_str(), ty.clone()));
   // The body of an `unsafe fn` is unsafe code throughout.
   cx.unsafe_depth = u32::from(f.is_unsafe);
   for (p, ps) in f.params.iter().zip(&sig.params) {

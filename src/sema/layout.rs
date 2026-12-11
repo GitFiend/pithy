@@ -1,5 +1,6 @@
 //! `@size_of(T)`, `@align_of(T)` and `@offset_of(T, field)`: the layout of
-//! plain data as C sees it, worked out where it is written.
+//! plain data as C sees it, worked out where it is written. Also
+//! `@min_of(T)` and `@max_of(T)`, the range of an integer type.
 
 use super::*;
 
@@ -16,6 +17,9 @@ impl<'a> FnCx<'a> {
     span: Span,
   ) -> (Operand, Ty) {
     let what = format!("`@{}`", which.name());
+    if let LayoutOf::Min | LayoutOf::Max = which {
+      return self.int_range(which, texpr, &what);
+    }
     let Some((ty, layout)) = self.layout_type(texpr, &what) else {
       return bad();
     };
@@ -26,6 +30,7 @@ impl<'a> FnCx<'a> {
         Some(offset) => offset,
         None => return bad(),
       },
+      LayoutOf::Min | LayoutOf::Max => unreachable!("an integer's range is not layout"),
     };
     let t = match hint {
       Some(Ty::Int(t)) => *t,
@@ -41,6 +46,27 @@ impl<'a> FnCx<'a> {
       );
     }
     (Operand::Int(i128::from(value), t), Ty::Int(t))
+  }
+
+  /// The least or greatest value of an integer type, of that type.
+  fn int_range(&mut self, which: LayoutOf, texpr: &TypeExpr, what: &str) -> (Operand, Ty) {
+    let ty = self.resolve(texpr);
+    let Ty::Int(t) = ty else {
+      if !ty.has_error() {
+        let msg = format!(
+          "{what} takes an integer type, and `{}` is not one",
+          self.g.tt.name(&ty)
+        );
+        self.err(texpr.span(), msg);
+      }
+      return bad();
+    };
+    let value = if which == LayoutOf::Min {
+      t.min()
+    } else {
+      t.max()
+    };
+    (Operand::Int(value, t), ty)
   }
 
   /// The type a layout is asked of, with its layout. `None` once an error

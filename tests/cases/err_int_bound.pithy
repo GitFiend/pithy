@@ -1,0 +1,42 @@
+// What `T: Int` and `T: Signed` reject.
+
+fn second[T: Int](s: String, x: T): T { // error: `T: Int` must be the type of the first parameter, which picks the integer type at a call
+  return x
+}
+
+fn inside[T: Int](v: Vec[T]): i64 {      // error: `T: Int` must be the type of the first parameter, which picks the integer type at a call
+  return v.len
+}
+
+fn two[T: Int, U](x: T, u: U): T {       // error: a function with a `T: Int` type parameter can have no other type parameters
+  return x
+}
+
+fn too_big[T: Int](x: T): T {
+  return x + 200                          // error: literal `200` does not fit in `i8` (with `T` as `i8`, one of the types its bound stands for)
+}
+
+fn negative[T: Int](x: T): T {
+  return x + -1                           // error: literal `-1` does not fit in `u8` (with `T` as `u8`, one of the types its bound stands for)
+}
+
+fn negate[T: Int](x: T): T {
+  return -x                               // error: cannot negate a value of type `u8` (with `T` as `u8`, one of the types its bound stands for)
+}
+
+fn mixed[T: Int](x: T): T {
+  return x + "a"                          // error: `+` needs operands of the same type, found `i8` and `String` (with `T` as `i8`, one of the types its bound stands for)
+}
+
+fn twice[T: Int](x: T): T {
+  return x * 2
+}
+
+fn twice(x: i32): i32 {                   // error: function `twice` is already defined for `i32`
+  return x * 2
+}
+
+fn main() {
+  print(@min_of(f64))                     // error: `@min_of` takes an integer type, and `f64` is not one
+  print(twice(1.5))                       // error: there is no function `twice` for a first argument of type `f64`
+}

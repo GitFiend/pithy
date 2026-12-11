@@ -274,6 +274,12 @@ fn total[T: Area](items: Vec[T]): f64 {
 
 // `Shape` meets `Area` by having the function: there is nothing to declare.
 
+// `T: Int` is any integer type, and `T: Signed` any signed one. The body is
+// written as for one integer type; `@min_of(T)` and `@max_of(T)` are its range.
+fn clamp_byte[T: Int](x: T): T {
+  return if x > 127 { 127 } else { x }
+}
+
 fn str(p: Point): String {
   return "(" + p.x.str() + ", " + p.y.str() + ")"
 }

@@ -378,7 +378,7 @@ module.exports = grammar({
       field('name', $.identifier),
     ),
 
-    // `@size_of(T)`, `@align_of(T)` and `@offset_of(T, a.b)`.
+    // `@size_of(T)`, `@align_of(T)`, `@offset_of(T, a.b)`, `@min_of(T)` and `@max_of(T)`.
     layout_expression: $ => seq(
       '@',
       field('name', $.identifier),

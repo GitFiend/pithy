@@ -136,10 +136,7 @@ pub extern fn abs(x: f32): f32
 // The lesser and the greater of two integers, and the size of a signed one.
 // `abs` traps on the most negative value, whose size its type cannot hold,
 // as negating it does.
-pub fn abs(x: i8): i8
-pub fn abs(x: i16): i16
-pub fn abs(x: i32): i32
-pub fn abs(x: i64): i64
+pub fn abs[T: Signed](x: T): T
 ";
   assert_eq!(doc("math.abs"), abs);
   assert_eq!(doc("abs"), abs);

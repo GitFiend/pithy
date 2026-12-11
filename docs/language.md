@@ -718,7 +718,36 @@ Functions can share a name when their first parameters have different types:
 - There is at most one function per name for each in: a primitive type, `String`, `Vec`, `Map`, arrays of one length, each struct or enum, and a pointer to each of these or to an `extern type`. A pointer is told apart by what it points to, as C's `Device *` and `Buffer *` are, so `ptr[Device]` and `ptr[Buffer]` can each have a `release`. A `ptr[T]` takes any pointer, so it cannot share a name with one for a pointer to a type. A generic one, such as `show` for `Option[T]`, covers all its type arguments, so `show` for `Option[i64]` cannot be added beside it.
 - A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
 - When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a `Vec`.
+- A function whose first parameter is a `T: Int` or `T: Signed` is one function for each integer type its bound allows, so it can share its name with functions for other types; see [Integer bounds](#integer-bounds).
 - A number literal there takes the type of the next argument that has one of its own, such as a variable, a field, an `as` or a call of a function that is not generic, when one of the functions takes that type first, as the other side of `1 + x` gives the `1` its type. So `math.max(0.0, x)` with an `f32` `x` calls the `f32` `max`. Otherwise the literal is an `i64` or an `f64`.
+
+### Integer bounds
+
+```
+fn digits[T: Int](n: T): i64 {
+  var left = n
+  var count = 1
+  while left >= 10 {
+    left /= 10
+    count += 1
+  }
+  return count
+}
+
+fn mirror[T: Signed](x: T): T { return -x }
+
+print(digits(12345))                    // 5
+print(digits(@max_of(u64)))             // 20
+print(@min_of(i8))                      // -128
+```
+
+- `T: Int` stands for each of the nine integer types, and `T: Signed` for `i8`, `i16`, `i32` and `i64`. Nothing else meets them, and a program cannot add a type to them.
+- The compiler makes the function once for each of those types, each checked as if it had been written for that type, so the body uses `T` as it would any integer type: its operators and comparisons, compound assignment, literals, `as`, `print` and a `Map` keyed by it. Each traps on overflow as code for one type does.
+- So a literal must fit every type the bound allows: `0` to `127` with `Int`, and `-128` to `127` with `Signed`. Write a larger one as `n as T`, which traps when a copy's type cannot hold it. `-x` needs `Signed`.
+- A mistake in the body is reported once, for the first type it shows up with, and the message names that type.
+- `T` must be the type of the first parameter, which picks the integer type at a call, and the function's only type parameter.
+- Because the functions are one per type, they share a name as functions written once per type would: `math` has `min[T: Int]` beside `min` for `f64` and `f32`. Another function of that name for one of the integer types is an error.
+- `@min_of(T)` and `@max_of(T)` give the least and greatest value of an integer type, or of a `T: Int`, as a constant of that type.
 
 ## Equality and hashing
 
@@ -1140,7 +1169,7 @@ attribute(1, 2, STRIDE, @offset_of(Vertex, uv))   // C's offsetof(Vertex, uv)
 - The type must be plain data: a number, `bool`, `ptr`, or a struct or fixed array of these. A type parameter has no layout until the function is used with a type, so it is not accepted.
 - Each is worked out when the program is compiled, so it can be used in a `const` and as an array length. Like a literal, it has the integer type the context wants, such as an `i32` parameter of an `extern fn`, and is an `i64` otherwise, so it multiplies with `.len` without `as`.
 - The size includes the padding at the end, so `n * @size_of(T)` is the size of `n` elements of a `Vec[T]` or a `[T; n]`.
-- `@` in front of a name means the compiler does something itself, as it does in front of an attribute such as `@packed`. These three are the only ones used in expressions, and they need no import.
+- `@` in front of a name means the compiler does something itself, as it does in front of an attribute such as `@packed`. These three, and `@min_of` and `@max_of` (see [Integer bounds](#integer-bounds)), are the only ones used in expressions, and they need no import.
 
 ## Type inference
 

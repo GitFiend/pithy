@@ -467,6 +467,7 @@ impl<'a> FnCx<'a> {
           })
           .collect(),
         ret: f.ret.clone(),
+        fixed: None,
       };
       (Callee::Value(place), &local_sig)
     } else if let ([(_, fid)], false) = (&fns[..], by_first_arg) {

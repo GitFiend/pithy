@@ -1,0 +1,86 @@
+// `T: Int` and `T: Signed`: one function for every integer type.
+
+// Shares its name with functions for other types, as functions written
+// once per integer type would.
+fn describe[T: Int](x: T): String {
+  return "integer " + x.str()
+}
+fn describe(x: f64): String {
+  return "float " + x.str()
+}
+fn describe(x: String): String {
+  return "text " + x
+}
+
+// Literals, operators, compound assignment, loops and `as` work as they
+// do for any one integer type.
+fn digits[T: Int](n: T): i64 {
+  var left = n
+  var count = 1
+  while left >= 10 {
+    left /= 10
+    count += 1
+  }
+  return count
+}
+
+fn sum[T: Int](first: T, rest: Vec[T]): T {
+  var total = first
+  for x in rest {
+    total += x                              // trap: integer overflow at
+  }
+  return total
+}
+
+fn mirror[T: Signed](x: T): T {
+  return -x
+}
+
+// The range of the type `T` is.
+fn span[T: Int](x: T): String {
+  return @min_of(T).str() + ".." + @max_of(T).str()
+}
+
+// A closure in the body, and a call of another such function.
+fn scaled[T: Int](x: T, by: i64): i64 {
+  let f = fn(v: T): i64 { return v as i64 * by }
+  return f(x) + digits(x)
+}
+
+// A map keyed by `T`.
+fn tally[T: Int](first: T, more: Vec[T]): Map[T, i64] {
+  var counts: Map[T, i64] = []
+  counts[first] = 1
+  for x in more {
+    counts[x else 0] += 1
+  }
+  return counts
+}
+
+const LEAST = @min_of(i64)
+
+fn main() {
+  let small: u8 = 200
+  let wide: i32 = -7
+  print(describe(small))                  // expect: integer 200
+  print(describe(wide))                   // expect: integer -7
+  print(describe(2.5))                    // expect: float 2.5
+  print(describe("a"))                    // expect: text a
+  print(digits(12345))                    // expect: 5
+  print(digits(small))                    // expect: 3
+  print(sum(small, [20, 30]))             // expect: 250
+  let big: u64 = 18446744073709551615
+  print(sum(big, []))                     // expect: 18446744073709551615
+  print(mirror(wide))                     // expect: 7
+  let tiny: i8 = 5
+  print(mirror(tiny))                     // expect: -5
+  print(span(small))                      // expect: 0..255
+  print(span(tiny))                       // expect: -128..127
+  print(span(LEAST))                      // expect: -9223372036854775808..9223372036854775807
+  print(@max_of(usize) == 18446744073709551615) // expect: true
+  print(scaled(small, 3))                 // expect: 603
+  let t = tally(tiny, [5, 6, 5])
+  print(t[tiny else 0])                   // expect: 3
+  // The copy for each type keeps its own overflow check.
+  print(sum(small, [100]))
+}
