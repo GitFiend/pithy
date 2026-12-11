@@ -47,4 +47,35 @@ fn main() {
   let n: i32 = -7
   print(math.abs(n))                      // expect: 7
   print(math.max(2.5, 1))                 // expect: 2.5
+
+  // The checked functions give `None` where the operator would trap.
+  let top: i64 = 9223372036854775807
+  let least = -top - 1
+  print(math.checked_add(top, 1))         // expect: Option.None
+  print(math.checked_add(top - 1, 1))     // expect: Option.Some(9223372036854775807)
+  print(math.checked_sub(least, 1))       // expect: Option.None
+  print(math.checked_mul(4611686018427387904, 2)) // expect: Option.None
+  print(math.checked_mul(4611686018427387904, -2)) // expect: Option.Some(-9223372036854775808)
+  print(math.checked_div(least, -1))      // expect: Option.None
+  print(math.checked_div(-7, 2))          // expect: Option.Some(-3)
+  print(math.checked_div(1, 0))           // expect: Option.None
+  print(math.checked_rem(least, -1))      // expect: Option.None
+  print(math.checked_rem(7, -1))          // expect: Option.Some(0)
+  print(math.checked_rem(-7, 3))          // expect: Option.Some(-1)
+  print(math.checked_rem(7, 0))           // expect: Option.None
+  print(math.checked_neg(least))          // expect: Option.None
+  print(math.checked_neg(least + 1))      // expect: Option.Some(9223372036854775807)
+  // The first argument picks the type.
+  let byte: u8 = 200
+  print(math.checked_add(byte, 55))       // expect: Option.Some(255)
+  print(math.checked_add(byte, 56))       // expect: Option.None
+  print(math.checked_sub(byte, 201))      // expect: Option.None
+  let small: i8 = -128
+  print(math.checked_neg(small))          // expect: Option.None
+  print(math.checked_mul(small, 1))       // expect: Option.Some(-128)
+  let size: usize = 0
+  print(math.checked_sub(size, 1))        // expect: Option.None
+  let unsigned: u64 = 18446744073709551615
+  print(math.checked_mul(unsigned, 1))    // expect: Option.Some(18446744073709551615)
+  print(math.checked_rem(unsigned, 0))    // expect: Option.None
 }

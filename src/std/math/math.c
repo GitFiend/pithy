@@ -53,3 +53,21 @@ bool pithy_math_is_nan(double x) { return isnan(x); }
 bool pithy_math_is_nanf(float x) { return isnan(x); }
 bool pithy_math_is_finite(double x) { return isfinite(x); }
 bool pithy_math_is_finitef(float x) { return isfinite(x); }
+
+// Whether `a op b` overflows its type, with the result, wrapped when it does,
+// in `*r`. One for each of `add`, `sub` and `mul` and each integer type.
+#define PITHY_MATH_CHECKED(name, T) \
+    bool pithy_math_add_##name(T a, T b, T *r) { return __builtin_add_overflow(a, b, r); } \
+    bool pithy_math_sub_##name(T a, T b, T *r) { return __builtin_sub_overflow(a, b, r); } \
+    bool pithy_math_mul_##name(T a, T b, T *r) { return __builtin_mul_overflow(a, b, r); }
+
+PITHY_MATH_CHECKED(i8, int8_t)
+PITHY_MATH_CHECKED(i16, int16_t)
+PITHY_MATH_CHECKED(i32, int32_t)
+PITHY_MATH_CHECKED(i64, int64_t)
+PITHY_MATH_CHECKED(u8, uint8_t)
+PITHY_MATH_CHECKED(u16, uint16_t)
+PITHY_MATH_CHECKED(u32, uint32_t)
+PITHY_MATH_CHECKED(u64, uint64_t)
+PITHY_MATH_CHECKED(usize, size_t)
+#undef PITHY_MATH_CHECKED

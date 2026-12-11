@@ -415,6 +415,7 @@ fn main(args: Vec[String]): i32 {
 - A function of `os` that can fail gives a `Result[_, os.Error]`, as `os.read_file(path)` gives a `Result[String, os.Error]`; `e.message` describes the error.
 - `print` adds a newline and `os.write_stdout(text)` does not. `os.eprint(text)` writes a line to standard error.
 - The integer `min`, `max` and `abs` are `math.min(a, b)` and so on, with `import "math"`.
+- To find out whether arithmetic overflows rather than trap, `math.checked_add(a, b)`, `checked_sub`, `checked_mul`, `checked_div`, `checked_rem` and `checked_neg` give an `Option`, `None` where the operator would trap; `math.checked_div(x, 0)` is `None` too.
 
 ## Packages and tests
 
