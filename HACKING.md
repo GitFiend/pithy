@@ -16,6 +16,7 @@ lexer → parser → sema → mono → own → cgen → cc
 - `lsp/` is the language server, a crate of its own so that the compiler has no dependencies.
 - `docs/language.md` and `docs/quick.md` are embedded by `pithy doc`.
 - `bench/` holds the same programs in Pithy and Rust, and `bench/run.py` times them against each other; see `bench/README.md`. Run it before and after a change meant to make programs faster.
+- `internals.md` describes how the compiler implements the language: data layouts, the C it writes, and each optimization pass with what it measured. `design.md` keeps the decisions and their reasons.
 - `friction.md` records what got in the way of programs written in Pithy, the copies and allocations they could not avoid first, for weighing against other work.
 
 Each source file starts with a `//!` comment saying what it does.

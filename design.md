@@ -1,12 +1,14 @@
 # Pithy Design
 
-Nov 10, 2026 · @Toby · updated Nov 22, 2026 to match the compiler, with the phase 5 and phase 6 designs added
+Nov 10, 2026 · @Toby · updated Nov 22, 2026 to match the compiler, with the phase 5 and phase 6 designs added; Dec 14, 2026, rules left to the guide and implementation moved to internals.md
 
 ## Summary
 
 Every type is a value, heap data is reference-counted and copy-on-write, and references last only for the duration of a call. Shared mutable state is confined to one explicit type.
 
-Phases 1 to 4 of the plan are built. The examples for them use the compiler's syntax. Phase 5, C interop, is designed below, and its first four steps are built: `extern fn` with plain data, `@name`, `@packed`, `@align`, lending places, `Vec`s and `String`s to `ptr[T]` and `cstr` parameters, `extern type`, pointer values, `unsafe`, and `main` with a library over libc. Phase 6, modules, is built, and the rest of phase 5 comes next. For the rest of phase 5 and for threads, syntax and names are still placeholders.
+This document records what was decided and why, and what is proposed. What the language does, rule by rule, is in the guide, `docs/language.md`, which is right where the two differ. How the compiler does it, and what each optimization measured, is in `internals.md`.
+
+Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step, calling Pithy from C. The examples use the compiler's syntax. For calling Pithy from C and for threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared[T]` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -14,7 +16,7 @@ Phases 1 to 4 of the plan are built. The examples for them use the compiler's sy
 4. **References are second-class.** They cannot be returned, stored, or captured by a closure that escapes. There is no reference type to write.
 5. **Exclusivity.** While a place is mutably borrowed, nothing else may access it. The compiler checks this at each call site.
 6. **Shared mutable state is opt-in.** `Shared[T]` is the only aliasable mutable box. It is checked at runtime and is the only type that can form cycles.
-7. **One reference count, non-atomic.** Threads are isolated and exchange values by copy or transfer.
+7. **One reference count, non-atomic.** Threads are isolated and exchange values by copy or transfer. Proposed (Dec 12, 2026): they also share plain data in parallel loops, and changing state in `Locked` boxes.
 8. **An unsafe corner for C.** `extern` declarations are trusted promises about C, and raw pointers are used only inside `unsafe`. Lending a place to C is an ordinary borrow.
 
 ### Changes from the original plan
@@ -46,7 +48,7 @@ The design trades some peak performance for a small surface: one annotation (`mu
 
 - Zero overhead everywhere. Reference counts and uniqueness checks are accepted costs.
 - First-class references, lifetimes, or views stored in structs.
-- Shared-memory threading in v1.
+- Shared heap data between threads. Threads share plain data, and boxes that copy values at their edge (see Threads and reference counting).
 - Non-copyable types in v1. A resource type is copyable too: its `drop` belongs to the `Shared` box that holds it.
 
 ## Values and copying
@@ -59,10 +61,6 @@ A copy is a `memcpy` of the value plus one count increment per heap handle insid
 - **Equality is structural.** There is no identity comparison except on `Shared`.
 - **`let` is deep.** A `let` binding cannot be mutated through any path. `var` bindings are mutable places.
 - **Recursive types are boxed for you.** A field through which a type reaches itself is stored in a box that the program never sees.
-
-### Sorting moves elements
-
-`sort_by` sorts the indexes of the elements, which are plain numbers, and then moves each element once, as bytes, with the private builtin `permute` (built Dec 10, 2026). Rearranging elements leaves each with its one owner, so no count changes. The earlier merge sort pushed every element into a new `Vec` on each pass, a count up and then down per element per pass, and allocated a buffer per pass. `bench/json`, which sorts 15,000 records by a closure, went from 1.94 times Rust's time to 1.86. `permute` traps unless its order holds each index once, since a repeated index would give one value two owners. `swap` is a builtin for the same reason (Dec 10, 2026): it exchanges the bytes of two elements, where the version written in Pithy counted both twice.
 
 ### Last-use moves
 
@@ -81,9 +79,7 @@ d.push(4)          // mutates in place
 
 The language guarantees a move for the last use of a local, in the block that declares it, and for temporaries. Users can rely on this to avoid buffer copies.
 
-### Reads that share the place's count
-
-A value read out of a place, by `let x = v[i]`, a `for` element, a `match` or `let ... else` binding, or a temporary that reads a field to lend it, takes no count of its own when nothing can change the place while it is used (built Dec 9, 2026). The ownership pass treats it as it treats a parameter: borrowed, never dropped, and retained only where it is stored. That holds when, from the read to the binding's last use, no statement writes, moves or reaches through a closure or pointer the local the place starts from, nor writes the binding, and that local keeps its value for as long. A place in a box the compiler made for a recursive field is included, since only the place reaches that box (Dec 10, 2026). A place in a `Shared` box or a global is excluded, since another handle can change it, and so is C memory; a read there is a copy, as before. A function can reach a caller's local only through its arguments, so the check needs nothing beyond the statements in between. In `bench/json`, a tree walk then counts nothing per node, and the benchmark went from 2.63 times Rust's time to 1.95; through boxes, `bench/binarytrees`'s `check` counts nothing either, and went from 0.80 times Rust's time to 0.69. Rust gets the same from `&` borrows of elements.
+The compiler also avoids counts and copies the language does not promise to avoid, such as reads out of a place that nothing can change while they are used; see `internals.md`.
 
 ## Heap types
 
@@ -101,15 +97,11 @@ Every heap type is a handle to a reference-counted buffer and behaves as a value
 
 Each mutating primitive (`push`, index assignment, assignment through the box of a recursive field) checks that the count is 1.
 
-**Hoisted out of loops** (built Dec 9, 2026). When a loop writes elements of a `Vec` that a local reaches through fields only, and nothing in the loop can share its buffer again, the check runs once before the loop and the writes skip it. Sharing again needs the `Vec` used as a whole value: copied, stored, passed to a call, captured or replaced. So the pass (`src/unique.rs`) hoists only when every mention of the local in the loop is an element, a part apart from the `Vec`, or an operation such as `len` that keeps the buffer its own. A loop that sets every element of a million `i64`s 500 times went from 0.37 s to 0.21 s at `-O2`, as the C compiler can vectorize a loop with no check in it. The cost is a copy of a shared buffer before a loop that then writes nothing, which the check in the loop would not have made; programs see no difference. Not yet covered: a call such as `v.push(x)`, which takes `v` as `mut` and so could replace it, keeps the loop's checks until the compiler knows what a function does with its parameters; and a row reached through an index, `rows[r][c]` in a loop over `c`. Merging adjacent checks is not built.
+The check is hoisted out of loops where nothing in the loop can share the buffer again; see `internals.md`.
 
 ### Bounds and overflow checks in loops
 
-Every index is bounds-checked and every `+`, `-` and `*` on integers is overflow-checked, which are part of what makes the language safe. In a loop each check runs on every pass, and because each can trap, the C compiler can neither vectorize the loop nor keep values in registers across it: a matrix multiply ran 7.9 times slower than Rust's.
-
-**Checked once before the loop** (built Dec 9, 2026, `src/bounds.rs`). In `for j in a..b`, an index that is `j` plus something the loop does not change, such as `i * n + j`, is smallest at `j = a` and largest at `j = b - 1`. One check of both ends before the loop shows every pass in bounds and the arithmetic leading to it free of overflow. The pass emits that check and two copies of the loop: one without those checks, run when it passes, and the loop as written, run otherwise. So no program behaves differently: when some pass would trap, the checked loop runs and traps at the same place after the same output. The matrix multiply went to 1.03 times Rust's time, `bench/life` from 1.26 to 1.13 and `bench/dijkstra` from 1.46 to 1.37.
-
-It covers innermost `for` loops over a range; indexes of arrays, and of a `Vec` or `String` that a local reaches through fields, when nothing in the loop can change its length (the same reasoning as the uniqueness pass, with `push`, `pop` and `truncate` ruled out); and `i64` indexes built with `+`, `-` and `*` from numbers, locals the loop does not change, and the loop variable, added once. A `Vec` index that is written stays checked unless the uniqueness pass has made the buffer unique before the loop, since the write must still check for sharing. A counter, a local from before the loop that the loop changes only by adding or taking away a constant once a pass at most (`total += 1`), ends furthest from where it started, so one check that its first value plus the constant times the number of passes fits covers its arithmetic too (built Dec 9, 2026; `bench/sieve` from 1.24 to 1.11 times Rust's time). A `while` loop that counts, `while m <= n { ...; m += step }`, is treated as a range from `m`'s first value to `n` when it starts with the test, against a bound and with a step it does not change, and changes `m` only with the step, in a statement after which nothing in the pass mentions `m`; a further fact checks that the step is not negative (built Dec 9, 2026; `bench/sieve` to 1.01 times Rust's time). A `for` over a `Vec` or `String`, which counts with a `usize`, is covered too (Dec 9, 2026): `bench/bigstruct` went from 1.02 to 0.92 times Rust's time. It made `bench/nbody` slower, from 1.41 to 1.57: its `for mut b in bs` over five bodies is now vectorized by clang, which loses over five passes a call; `-fno-vectorize` recovers it. Rust's own nbody gap is not Pithy's: a hand-written C version compiled by clang is as slow as Pithy's was. Not covered: other `while` loops, an index reached through another index (`rows[r][c]`), and an index multiplied by the loop variable. The copies grew the C of the benchmarks by 4% and did not change build time measurably.
+Every index is bounds-checked and every `+`, `-` and `*` on integers is overflow-checked, which are part of what makes the language safe. In a loop each check runs on every pass, and because each can trap, the C compiler can neither vectorize the loop nor keep values in registers across it: a matrix multiply ran 7.9 times slower than Rust's. Where one check before the loop covers every pass, the compiler makes it and runs a copy of the loop without them, falling back to the loop as written when the check fails, so no program behaves differently; see `internals.md`.
 
 ### Recursive types are boxed by the compiler
 
@@ -129,8 +121,8 @@ match mut b.next {
 - **Which fields.** The fields are decided one declaration at a time, in order: a field is boxed if its type still reaches the declaring type without passing through a `Vec`, a `Map`, a handle or a box chosen earlier. For two types that reach each other, only the first gets a box.
 - **Access is transparent.** Every use of the field, as a place or a value, goes through the box, and a write makes the box unique first.
 - **No `Rc` type.** An earlier design had a user-visible `Rc[T]` for recursive types and cheap copies of large values. It needed its own rules (fields looked through it but calls did not, `r as T` copied the value out), and a value copy is already cheap: a `memcpy` plus one count increment per heap handle. It was removed on Nov 18, 2026.
-- **A variant with no payload shares a static box** (built Dec 9, 2026). A boxed field holding `Tree.Leaf` or `Option.None` points at a box in static memory, one per place in the code that makes it, counted `PITHY_BORROWED`: retaining and releasing it leave it alone, and a write through it copies it first, as for any shared box. Every other box is still the value's own. In a tree, half the boxes are leaves, so `bench/binarytrees` went from 60 million allocations to 30 million, from 1.19 times Rust's time to 0.80, and from 1.9 times its peak memory to the same. Rust allocates every `Box` it is given, leaves included.
-- **Endless types are rejected.** A type that holds itself with ever larger type arguments, such as `Grow[T]` holding a `Vec[Grow[[T; 2]]]`, would need an endless series of types and is a compile error.
+
+The rules as a program sees them are in the guide under Recursive types.
 
 Cycles cannot be built from copy-on-write types. Storing a handle to an object inside itself raises its count to 2, so the store copies the object first. No cycle collector or weak reference is needed for `Vec`, `Map` or the boxes of recursive types.
 
@@ -139,24 +131,12 @@ Cycles cannot be built from copy-on-write types. Storing a handle to an object i
 Until now a part of a `Vec` or `String` was always a copy: `v.slice(a, b)` made a new buffer, and there was nothing else to pass a part with. Porting a game showed what that costs. Saving a 1890 by 978 screenshot copied its 7.4 MB of pixels five times and made 1,957 allocations, where one copy would do, and the JSON and YAML readers allocated for each token they looked at (see `friction.md`). The plan had a `Slice[T]` for this, a value owning a share of the buffer. What was built is smaller: no new type, only a new way to borrow.
 
 - **`v[a..b]` is a read-only borrow of the elements from `a` up to `b`,** on a `Vec`, a `String` or a fixed array; `v[a..]` goes to the end and `v[..b]` starts at 0. Both short forms were wanted (decided with the user). The bounds are checked when it is made, and for a `String` both ends must fall between characters, which looks at two bytes, so that a part of a `String` is always valid text.
-- **It is used where a read-only borrow of a whole one is:** as an argument for a parameter that is not `mut`, including the receiver of a method call, so `line[1..].trim_start()` and `pixels.append(all[start..end])` work with every function there is; lent to C for a `ptr[T]`; as the collection of `for`; as a `Map` key, which the map copies only if it adds the key (since Dec 9, 2026; before, every lookup copied the key, two allocations a word in a word count); on either side of `==`, `!=` and `<`, when neither side makes a call; and with `.len` and `[i]`. A loop over `v[a..b]` borrows `v` as a loop over `v` does.
+- **It is used where a read-only borrow of a whole one is,** so every function that takes a `Vec` or `String` takes a part. Where that is, in full, is in the guide under Parts.
 - **Storing one copies it,** as storing any borrowed parameter does: into a `let`, a `var`, a field, an element, a captured variable, or a return. It is explicit, because it is a store. A part is never stored as a share of its buffer, so a small part cannot keep a large buffer alive.
 - **`slice` is gone** (decided with the user): `let w = v[a..b]` is the copy it made, and two ways to write it would be one too many.
 - **A read-only `Vec` or `String` parameter takes a part with no change to it.** There is no second version of each library function for parts, which a `Slice[T]` type would need or a trait over both would hide.
-- **C memory can be viewed in `unsafe`:** `unsafe { p[a..b] }` on a `ptr[T]` borrows `b - a` elements C owns, so `pixels.append(unsafe { row[0..width] })` copies a row of an image straight from SDL, with no `Vec` in between. That they are there is the `unsafe` block's promise, as for `p[i]`. It needs an end, since a `ptr` has no length.
-- **`unsafe { p[a..b] }` alone is a part where it is written,** so `pixels.append(unsafe { row[0..width] })` views the row, and the block does not make it a stored value.
-- **A fixed array is passed as a view** to a read-only `Vec` parameter, and so is a `[...]` written as the argument, which is then a fixed array in the frame, so a function written for a `Vec` takes `[a, b, c, d]` without a `Vec` being made.
-- **When the viewed variable can change during the call, the part is copied first,** as a whole `Vec` is: when the call also borrows it with `mut` (`v.overwrite(0, v[3..5])`), or a later argument has a call. A part of a `Shared` box or a global reads the buffer out first, which holds a count on it for the call, since the box can be changed through another handle while the call runs.
 
-How it is built. A buffer is `{ count, len, cap, data, items[] }`: `data` points at the buffer's own `items`. A view is a header in the caller's frame, `{ count: PITHY_BORROWED, len, data }`, whose `data` points into the other buffer, and the `Vec` handle is a pointer to that header, so a view is an ordinary `Vec` to every function and to C. `release` leaves a borrowed header alone. `retain`, which runs wherever a value is stored, gives the handle a buffer of its own instead of counting, and that is the copy on store; `unique`, which runs before a change, already copies a buffer whose count is not 1. The ownership pass treats a view as a parameter, borrowed and never dropped, and keeps what it views alive until the view's last use, as it does for a pointer into a place.
-
-What it costs:
-
-- One more load to reach the elements, through `data`. A loop that sums a `Vec` of a million `i64`s and changes each element, 200 times, took the same time before and after at `-O2` (about 395 ms either way; the C compiler keeps `data` in a register), and 6% longer at `-O0`.
-- One more word in each buffer.
-- Every place that allocates or grows a buffer sets `data`, which is in the C emitter's `vec_alloc`, `vec_push`, `vec_reserve` and `String`'s append.
-
-The proposal had read-only parameters take three words (pointer, length, buffer). That would have kept the buffer as it was, but made every function that takes a `Vec` work two ways, and touched every call. The header in the frame keeps one word and one code path.
+How it is built, and what it costs, is in `internals.md`. In short, a view is an ordinary `Vec` handle to a header in the caller's frame, so every function and C take one with no change. The proposal had read-only parameters take three words (pointer, length, buffer). That would have kept the buffer as it was, but made every function that takes a `Vec` work two ways, and touched every call. The header in the frame keeps one word and one code path.
 
 What it leaves for later:
 
@@ -175,11 +155,7 @@ Alternatives considered:
 
 A `String` is a `Vec[u8]` with its own type: the same buffer, the same copy-on-write. `s += t` appends in place while `s` is the only owner.
 
-A string literal is a view of its static bytes (built Dec 9, 2026): a header in the frame, as for a part, whose `data` points at the literal. So reading one, as in `s += " "` or `f("name")`, allocates nothing, and storing one copies it, as storing a part does. Before, each use allocated a `String` and freed it; a word count that appended a space after each word made 8 million allocations for it. Its bytes can be read but not assigned, and `b.utf8()` on a `Vec[u8]` checks that the bytes are UTF-8, so a `String` is always valid text.
-
-A view lent to a parameter is copied once on entry when the function stores the parameter and then uses it again (fixed Dec 10, 2026). Storing a view puts the copy in the view's own handle, which is safe only when nothing reads the view after; that holds for a view the function makes, but not for one its caller lent. `asset.load_atlas("pictures", ...)` in the game built `dir + "/" + name` in a loop, and the second pass read the buffer the first had grown and freed. Such a parameter is now retained on entry and owned by the function, so each store shares it, and a parameter stored only as its last use is left as it was, so a function that stores its argument only on an error path does not copy a literal on every call.
-
-The text of a number or a `bool` appended to a `String`, `s += n.str()` or `s + n.str()`, is written into a buffer in the frame and appended from there, with no `String` made for it (built Dec 10, 2026). Integers are written two digits at a time rather than with `snprintf`. `bench/orders` writes 1.4 million numbers into its input and went from 2.00 times Rust's time to 1.46, and `bench/json` from 1.86 to 1.68; Rust's `write!` formats into the buffer it is given in the same way.
+A string literal is a view of its static bytes, so reading one allocates nothing and storing one copies it, as for a part; see `internals.md`.
 
 ## Shared mutable state
 
@@ -192,16 +168,16 @@ alias.value.count += 1
 print(state.value.count)     // 1
 ```
 
-- **Identity.** Copying a `Shared` copies the handle, not the object. Equality on `Shared` compares identity, and there is no `hash`, because an address is not stable from run to run.
-- **Access is explicit.** `s.value` is the value and the only way to it. Every line that touches shared state shows it, and the whole value is a place, so a `Shared[i32]` can be assigned and a `Shared[Vec[T]]` pushed to. The box of a recursive field stays invisible because it behaves as a plain value. The value can be written through any handle, whether or not the variable holding it is a `var`.
-- **Reads are copies.** Reading `s.value` or part of it copies the value out at that moment, like reading a variable. `for` and `match` on a place in a box therefore work on a copy, and their bodies may change the box. No read lasts, so there is no reader count.
-- **Runtime borrow state.** Each box carries one flag. A `mut` borrow into the box sets it for as long as the borrow lasts: a `mut` argument for the call, `for mut` for the loop, `match mut` or `if mut` for the statement. While it is set, any other read or write of the value traps, and so does a second `mut` borrow, even of a different field. Looking a key up in a `Map` in the box sets the flag for the lookup too, because the key's `hash` and `eq` are user code.
-- **Kept alive while borrowed.** Every use of `s.value` first copies the handle to a temporary, which holds a count until the use ends, so the box cannot be freed mid-call whatever happens to the variable.
-- **Cycles are possible.** `Weak[T]` breaks them: `weak(s)` makes one and `upgrade(w)` returns the `Shared` as an `Option`. There is no cycle collector, so a cycle without a `Weak` leaks.
-- **Resource types live here.** A struct or enum with a function `fn drop(mut x: T)` (a file, a GPU texture) has it called on the value of a `Shared[T]` box, once, when the count reaches zero and before the value's fields are released. `drop` belongs to the box, so a `T` is only ever kept in one: it is made as the argument of `shared(...)`, and no variable, field, element, global, return value, type argument or stored closure can hold one outside a box. Replacing the whole value in the box, or calling `drop` directly, is an error, as either would skip or repeat it. Parameters can still borrow a `T`, and its fields work as usual. So there is still no non-copyable type, and a resource cannot be lost by copying it out of its box.
-- **`drop` is found by name.** Like a hand-written `eq`, it is whichever function named `drop` takes the type. Its type parameters cannot have bounds, because it must exist for every instance of the type.
-- **A release can run user code.** The compiler's own code therefore never uses a pointer into a value after releasing something: an assignment stores the new value before it releases the old one, and a `Map` releases a removed key last. What `drop` can reach is its own value, the globals, and other boxes; the stack of the code that triggered it is out of reach. A box or global that is `mut`-borrowed at that moment is locked, so a `drop` that touches it traps instead of invalidating the borrow.
-- **Dead boxes still queue.** A box with a `drop` goes on the same list as any other dead box, and `drop` runs as the list is worked through, so a long chain needs no C stack. A `drop` that kills more boxes while the list is being worked through adds them to it.
+- **Identity.** Copying a `Shared` copies the handle, not the object. Equality compares identity, and there is no `hash`, because an address is not stable from run to run.
+- **Access is explicit.** `s.value` is the value and the only way to it, so every line that touches shared state shows it, and the whole value is a place. The box of a recursive field stays invisible because it behaves as a plain value; a `Shared` does not.
+- **Reads are copies.** Reading `s.value` copies the value out at that moment, like reading a variable. No read lasts, so there is no reader count.
+- **One flag per box.** A `mut` borrow into the box sets it for as long as the borrow lasts, and any other use while it is set traps. This is the exclusivity rule, checked when the program runs because two handles may name the same box. Looking a key up in a `Map` in the box sets the flag too, because the key's `hash` and `eq` are user code.
+- **Cycles are possible.** `Weak[T]` breaks them. There is no cycle collector, so a cycle without a `Weak` leaks.
+- **Resource types live here.** A type with a `drop` (a file, a GPU texture) has it called on the value of a `Shared` box when the last handle goes. `drop` belongs to the box, so a value of the type is only ever kept in one, and nothing can hold a copy outside it. Replacing the whole value in the box, or calling `drop` directly, is an error, as either would skip or repeat it. So there is still no non-copyable type, and a resource cannot be lost by copying it out of its box.
+- **`drop` is found by name,** like a hand-written `eq`. Its type parameters cannot have bounds, because it must exist for every instance of the type.
+- **A release can run user code.** What `drop` can reach is its own value, the globals and other boxes; the stack of the code that triggered it is out of reach. A box or global that is `mut`-borrowed at that moment is locked, so a `drop` that touches it traps instead of invalidating the borrow. How the compiler's own code stays safe around it is in `internals.md`.
+
+The rules as a program sees them are in the guide under Shared.
 
 ### Mutable globals
 
@@ -216,12 +192,11 @@ fn tick() {
 }
 ```
 
-- **A global is a box that is never freed.** It is a static box with the layout of a `Shared` box, and every use goes through a temporary handle to it, exactly as `s.value` does. Reads are copies, a `mut` borrow sets the flag, and a use while it is set traps. Nothing new was added to the checker's rules or to the runtime.
+- **A global is a box that is never freed,** with the layout of a `Shared` box, so reads are copies, a `mut` borrow sets the flag, and a use while it is set traps. Nothing new was added to the checker's rules or to the runtime.
 - **No static paths.** A callee can reach a global without it being an argument, so none of the compile-time overlap checks apply to one. `f(mut g.a, mut g.b)` traps, as it does for two fields of one `Shared`.
-- **Not captured.** A closure uses a global directly, so a stored closure can change one.
-- **Constant first values.** The first value is a literal, a closure, or a struct, enum, array or `Vec` of constants; a `Map` starts empty, because filling one runs the `hash` of its keys. No user code runs before `main`, so there is no initialization order to define. With no type written, a global has the type of its first value, as a `let` does, worked out before any function is checked (decided Dec 3, 2026); a closure needs its type written, since its type would come from its body, which can use other globals.
-- **Set up and torn down around `main`.** A generated function stores the first values before `main` runs, and the values are released after it returns, last declared first.
-- **Cost.** Each use increments and decrements the count of the static box, which a later pass can drop: the box cannot die.
+- **Constant first values.** No user code runs before `main`, so there is no initialization order to define. A `Map` starts empty, because filling one runs the `hash` of its keys. With no type written, a global has the type of its first value, worked out before any function is checked (decided Dec 3, 2026); a closure needs its type written, since its type would come from its body, which can use other globals.
+
+The rules are in the guide under Globals.
 
 Where a graph can be expressed as indices into a `Vec`, prefer that. It stays in the statically checked part of the language and is friendlier to caches.
 
@@ -249,8 +224,7 @@ scale(mut shapes[i].origin, 3)   // any place expression works
 - **No returning or storing.** A function returns values. Storing a borrowed parameter into a struct or collection copies it.
 - **`mut` arguments must be places.** A place is a `var` local, a field path, an index path, or a path through `Shared` or a boxed recursive field.
 - **The marker is required at the call site.** A reader can see every mutation of a local without opening the callee. The one exception is the receiver of `x.f(a)`, which means `f(x, a)` and borrows `x` mutably when the declaration says so.
-- **The ABI is the compiler's choice.** An immutable borrow of a small value is passed by copy, and of a large value by pointer. Exclusivity makes the two indistinguishable. Built Dec 9, 2026 (`src/abi.rs`): a read-only parameter larger than 16 bytes, what C passes in two registers, is passed by address, except in closures, `extern` functions, and the `hash` and `eq` that the map helpers call by value. Before, C copied a 280-byte struct into every call, which made a benchmark that passes one per particle 3.8 times slower than Rust's `&Params`; it is now level with it.
-- **A place passed by address is not copied first** (built Dec 10, 2026). An argument read out of a place, as `is_alive(w, e)` with `w` a `mut` parameter or `get(w.pos, e)`, is given as the place's own address when nothing can change the place before the callee returns: no `Shared` box, global or C memory is on the way to it, the call lends its variable to no `mut` parameter and passes no closure, and nothing but plain values is worked out between the read and the call. Before, the caller copied the value into its frame and passed the copy's address; in `bench/ecs` that was the whole `World`, for each attacker of each frame.
+- **The ABI is the compiler's choice.** An immutable borrow of a small value is passed by copy, and of a large value by address. Exclusivity makes the two indistinguishable. What it does is in `internals.md`.
 - **Returns are moves.** Returning a local transfers it to the caller with no copy.
 
 Without `own`, a callee that stores its argument pays one increment, and the caller pays one decrement later. Deferring `own` costs only that.
@@ -281,15 +255,9 @@ At each call site the compiler computes a path for every borrowed argument: a ro
 
 ### Scoped borrows
 
-`for` and `match` hold a borrow for the length of their body, checked the same way.
+`for` and `match` hold a borrow for the length of their body, checked the same way. `for x in v` borrows `v`, so iterator invalidation is a compile error; `for mut x in v` and `match mut` lend the elements and payloads themselves, so changing the variant while a payload is borrowed is a compile error too. What each form borrows is in the guide under Control flow.
 
-- `for x in v` borrows `v` immutably. The body cannot mutate `v`, so iterator invalidation is a compile error.
-- `for mut x in v` borrows `v` mutably. The body changes elements through `x` and cannot touch `v` otherwise.
-- `for k, v in m` and `for k, mut v in m` do the same for a `Map`. A key is never mutable.
-- `for i, x in v` and `for i, mut x in v` do the same as `for x in v` and `for mut x in v`, with the index as well. The index is never mutable.
-- `match` arm bindings borrow the scrutinee immutably. Assigning to the scrutinee inside an arm that binds a value is rejected. An arm that binds nothing holds no borrow, as for `match mut`, so `match g.phase { Phase.Title => start(mut g) }` works. The bindings are copies today, so no arm needs the borrow; it is kept for the ones that bind, so that binding by reference stays open.
-- `match mut` arm bindings are the payload values themselves. An arm that binds one borrows the scrutinee mutably, so changing the variant while a payload is borrowed is a compile error. An arm that binds nothing holds no borrow and may assign to the scrutinee.
-- `if mut Pattern = place { ... }` is a `match mut` with one arm and an empty `_` arm: its bindings are the payload values themselves, and while they are in scope the scrutinee is borrowed mutably. A pattern that binds nothing holds no borrow.
+- `match` arm bindings are copies today, so no arm needs a borrow. An arm that binds a value still holds one, so that binding by reference stays open; an arm that binds nothing holds none, so `match g.phase { Phase.Title => start(mut g) }` works.
 - `let Pattern = value else { ... }` and `if let` copy the payload out and hold no borrow.
 
 ### What the static check cannot see
@@ -325,13 +293,10 @@ let state = shared(State { count: 0 })
 button.on_click(fn() { state.value.count += 1 })    // copies the Shared handle
 ```
 
-A closure is written `fn(a, b) { ... }`, and a function type `fn(A, mut B): R`. A closure's parameter and return types come from the parameter it is passed to; when the return type is not fixed there, its first `return` decides it. `return` leaves the closure.
-
-Both columns are built. A function type directly on a parameter is non-escaping unless it is written `escaping fn(...)`; a function type anywhere else (a field, a variable, a return type, a type argument) is escaping. A closure written as the argument for a non-escaping parameter captures by borrow, and any other closure captures by copy.
+A function type directly on a parameter is non-escaping unless it is written `escaping fn(...)`; a function type anywhere else (a field, a variable, a return type, a type argument) is escaping. A closure written as the argument for a non-escaping parameter captures by borrow, and any other closure captures by copy.
 
 - **Escaping to non-escaping is free.** A stored function can be passed to a non-escaping parameter, which borrows it for the call. The reverse is an error, and an escaping closure cannot capture a non-escaping function.
 - **A function type takes only escaping functions.** A non-escaping closure handed to another closure could run while a second closure of the same call is running. Ruling that out is what makes it safe for two closures of one call to capture the same variable.
-- **Calls through a field.** `x.f(a)` calls the function in field `f` when the type of `x` has no function `f`.
 - **No cycles.** An escaping closure holds copies, so a struct captured by a closure stored in that same struct is the struct as it was.
 
 A closure's captures are checked against the borrows in force where it is written: inside `for x in v`, a closure cannot change `v`, and inside `for mut x in v` it cannot use `v` at all.
@@ -382,14 +347,112 @@ A function that wants to return part of a collection returns an index or a key, 
 
 ## Threads and reference counting
 
-There is one reference count and it is non-atomic. Threads are isolated: no heap object is reachable from two threads at once.
+Proposed Dec 12, 2026, and not built. Names and syntax are placeholders.
 
-- **Sending copies.** A value sent to another thread is deep-copied. A uniquely owned `Vec` of plain data is transferred without copying.
-- **`Shared` stays home.** A type that contains `Shared` or `Weak` cannot be sent. This is a structural check by the compiler, with no user-visible trait.
-- **Globals are per-thread.** Each thread has its own copy of every mutable global.
-- **Static constants are immortal.** String literals and constant data live in static memory. Retain and release skip them, so any thread can read them. String literals already do: each is a view of its static bytes, which `release` leaves alone and storing copies. So do the boxes of variants with no payload, such as a `Tree.Leaf` in a boxed field.
+There is one reference count and it stays non-atomic. Threads are isolated: no ordinary heap buffer is reachable from two threads at once. Threads share memory in two ways only: plain data split between workers, and a few runtime-owned boxes whose own counts are atomic. Rust gets the same safety from `Send`, `Sync` and lifetimes. Here it comes from the rules the language already has, since references cannot escape and only `Shared` aliases. The proposal has four layers, built in this order, each usable on its own.
 
-This avoids two things: a split between local and atomic counts, and the sendability rules that split would drag into the type system. If shared-memory parallelism is needed later, the options are atomic counts for a sendable subset of types, or biased reference counting.
+### Sending values
+
+Values cross from one thread to another by **sending**, which is a deep copy with transfer where it is free.
+
+- **Deep copy.** Sending copies every heap buffer the value reaches, so nothing on the new thread shares a count with the old one. Static constants are skipped, as retain and release skip them.
+- **Transfer.** A buffer whose count is 1, in a value at its last use, is handed over instead of copied. Last-use moves make this the common case: a `Vec` built and then sent costs nothing.
+- **What can be sent** is a structural check by the compiler, with no user-visible trait. A type cannot be sent if it contains `Shared` or `Weak`, a function value or a raw pointer. A function type does not show what the function captured, so it cannot be checked. Whether a pointer can be sent inside `unsafe` is left open.
+
+### `spawn` and `join`
+
+```
+let h = thread.spawn(fn() { simulate(world, steps) })
+let result = h.join()
+```
+
+- **The closure is sent.** `spawn` takes an escaping closure, which already captures by copy. Spawning sends its captures. The literal's captures are visible where it is written, so the check applies to each of them, and the rule against sending function values does not stop it.
+- **The result is sent back.** `join` waits for the thread and returns its result. The result's type must be sendable.
+- **The handle stays home.** A `Thread[T]` cannot be sent, and its count is non-atomic like any other. Releasing the last handle joins the thread, so no thread outlives its handles, and none outlives `main` or its globals. This keeps destruction deterministic.
+- **Stack size.** `spawn` can take a stack size, which also gives a deeply recursive program a way to ask for more stack (see friction.md).
+
+### Channels
+
+`Chan[T]` is a queue between threads, for `T` that can be sent.
+
+```
+let jobs: Chan[Job] = thread.chan()
+thread.spawn(fn() {
+  while true {
+    let Option.Some(job) = jobs.recv() else { return }
+    run(job)
+  }
+})
+jobs.send(make_job())
+```
+
+- **A shared handle.** A `Chan` handle can be sent, and its count is atomic. Every handle names the same queue. Equality compares identity, as for `Shared`.
+- **`send` sends.** The value is deep-copied or transferred into the queue, and `recv` hands it to the receiving thread with no further copy, since only the queue held it.
+- **Closing.** `recv` blocks until a value arrives. It returns `None` once the channel is closed and empty. `close` closes it, and so does releasing the last handle. Whether a channel has a bound, and what `send` does when it is full, is left open.
+
+Channels could be built from `Locked` and a way to wait, but built in they are simpler to use and faster.
+
+### Parallel loops over plain data
+
+```
+vec.par_each(mut particles, fn(mut p) { p.pos += p.vel * dt })
+```
+
+`par_each` splits a `Vec` into chunks and runs the closure on each element from a pool of worker threads, one per core. It returns when every element is done. This is the job system that rendering and simulation need, and the exclusivity rule already proves it safe: `for mut` hands out disjoint elements, so chunks of them can go to different threads without any new reasoning about aliasing.
+
+The non-atomic count is the limit. If an element held a `String`, two elements could share one buffer at count 2, and two threads copying it on write would both release it at once. So the threads share **plain data** only. A type is plain when it has no heap handles: numbers, `bool`, and structs, enums and fixed arrays of those.
+
+- **Elements are plain.** The element type must be plain.
+- **Captures are read-only.** The closure is non-escaping and captures by borrow, as usual, but no capture can be written, since several threads run the closure at once.
+- **Captures are plain, or used by element.** A capture must be plain, or a `Vec` or `String` of plain data that the body uses only by element and by `len`, as `grid[i]` or `weights.len`. Copying such a `Vec` whole, which would change its count, is an error. This is the same test the uniqueness pass makes on a loop (see Uniqueness checks).
+- **Thread-safe handles may be captured.** `Locked`, `Atomic` and `Chan` handles can be used in the body, since their counts are atomic.
+- **The body may allocate.** Each worker has its own heap values, and none of them can be stored in an element, since elements are plain.
+- **The diagnostic names the way out.** Elements that are not plain go to `spawn` and are sent, or are rearranged into plain arrays and indices.
+
+The cost is nothing beyond splitting the work: no counts change and no data is copied.
+
+### Shared mutable state between threads
+
+`Locked[T]` is `Shared`'s counterpart across threads: a box that several threads can change.
+
+```
+let queue = locked(Queue { items: [] })
+
+thread.spawn(fn() {
+  queue.with(fn(mut q) { q.items.push(make_job()) })
+})
+
+let next = queue.with(fn(mut q) { q.items.pop() })
+```
+
+A plain lock is not enough. The value in the box can hold `String`s and `Vec`s with non-atomic counts, so if a thread could copy a `String` out while holding the lock, only its count would change, and after the lock is released two threads would share one buffer. So the value in a `Locked` is treated as an island of its own, and values cross its edge as they cross between threads.
+
+- **Made by sending.** `locked(v)` sends `v` into the box. `T` must be sendable, and the handle can be sent, with an atomic count. Equality compares identity.
+- **Access goes through a closure.** `with` takes the lock, lends the value to the closure as `mut` for the call, and releases the lock when the closure returns. References cannot be stored or returned, so nothing from inside the box outlives the lock. Rust needs lifetimes on its `MutexGuard` for the same guarantee.
+- **Captures come in by sending.** The closure captures as an escaping closure does, by copy and read-only, and the copies are sent. A capture stored into the box therefore shares no buffer with the thread that made it. A capture used only to read pays for a deep copy it does not need. A later pass could skip it when the capture is plain or is never stored.
+- **The result goes out by sending.** The closure's result is sent to the caller. A value popped from the box has one owner, so it is transferred with no copy.
+- **Every use is visible.** Every line that takes a lock shows `with`, as every use of a `Shared` shows `.value`.
+
+**No lock is taken while one is held.** Each thread has a flag that `with` sets. Calling `with` while it is set traps, even on a different box, and so do the calls that block: `join`, `recv`, and `send` on a full channel. A thread holding a lock therefore never waits, so locks cannot deadlock, and taking the same lock twice, which deadlocks in Rust, is a trap at the line. The cost is that one closure cannot hold two boxes at once. Two values that change together go in one `Locked`. Threads waiting on each other through channels or `join` can still wait forever; that is not ruled out.
+
+**`Atomic[T]`** holds a number or a `bool` that threads share without a lock: counters, flags, progress. It is a handle with an atomic count, like `Locked`, and has `load`, `store`, `add` and `compare_exchange`, all sequentially consistent. Other memory orderings are left out.
+
+**No read locks at first.** If several threads read inside one box at once, any read that copies a part out changes the part's count while the other threads may be changing it too. Read locks would be safe only if every read out of the box were a deep copy, which code generation does not do. When `T` is plain, though, readers touch no counts, so a `read` that shares the lock among readers can be added for plain `T` without new rules. That covers large read-mostly tables. A general read lock waits for a program that needs one.
+
+### What the runtime needs
+
+These assume one thread today, and must change before any thread runs Pithy code:
+
+- **The stack limit is per thread.** `pithy_stack_limit` in `runtime.h` is one value for the process.
+- **Globals are per thread.** Each thread has its own copy of every mutable global, in `_Thread_local` static boxes set up and torn down with the thread. A use of a global costs a thread-local lookup. A function called from `par_each` that uses a global would see the worker's copy, which is surprising; whether that is an error is left open, as checking it needs the call graph.
+- **The lists of dead boxes are per thread.** Each box type has one list, and the function that frees them has a flag, all declared once for the program (`src/cgen.rs`, where `rc_dead` and `shared_dead` are made).
+- **A trap ends the process.** The first thread to trap runs the trap hooks and exits, and a second trap waits for it. Traps keep their current meaning, and no thread is left running with half-updated state.
+- **Static constants are immortal.** String literals and constant data live in static memory, and retain and release skip them, so any thread can read them. String literals already do: each is a view of its static bytes, which `release` leaves alone and storing copies. So do the boxes of variants with no payload, such as a `Tree.Leaf` in a boxed field. A constant that holds a `Vec` does not yet: it is built the first time it is used and each use adds a count (see Constants beyond numbers under Open questions). It must become static data, or be built once under a lock with its count made immortal.
+- **Callbacks stay on their thread.** A C callback still runs only on the thread that called into C (see Callbacks).
+
+### What it costs
+
+Ordinary values keep the non-atomic count and change nothing, so a program that uses no threads runs as it does today. Only `Chan`, `Locked` and `Atomic` handles have atomic counts. This avoids splitting the count into local and atomic kinds, and avoids the sendability rules that a split would bring into the type system. The proposal does not need biased reference counting or atomic counts on ordinary buffers. Either stays possible if a program needs to share heap data more widely than this.
 
 ## C interop and GPU primitives
 
@@ -441,7 +504,7 @@ extern fn create_window(title: cstr, w: i32, h: i32, flags: u32): ptr[Window]
 
 - **Symbols.** An `extern fn` calls the C symbol with its own name, or the one given by `@name("...")`. The parameters' Pithy names are documentation. An `extern fn` that is never called is not emitted, so a binding to a symbol one platform lacks is harmless there.
 - **Parameters.** A parameter without `mut` is passed by value, as C does. `mut x: T` is a pointer to exactly one `T`, `T *` in C, lent like any `mut` argument. `ptr[T]` is for everything else: arrays, buffers, and pointers C keeps.
-- **No headers.** The compiler writes its own prototype for each `extern fn`, bound to the symbol with an `asm` label so that it cannot clash with a declaration in a system header the runtime includes. A binding therefore needs no C header, and the generated C does not depend on the headers being installed.
+- **No headers.** The compiler writes its own prototype for each `extern fn`, so a binding needs no C header, and the generated C does not depend on the headers being installed.
 - **What a declaration cannot reach.** Macros, inline functions in headers, variadic functions such as `printf`, and variables such as `errno` and `stdout` have no symbol with a fixed signature. They are reached through a small C file that wraps them, passed to the build.
 - **Linking.** A package names the C libraries it needs with `link "raylib"` lines among its imports; see Open questions. `pithy build main.pithy shim.c -lm -L lib` also passes C sources, objects, archives, `-l` and `-L` through to the C compiler.
 
@@ -462,14 +525,7 @@ var h: i32 = 0
 get_size(win, mut w, mut h)
 ```
 
-| Argument | What C receives |
-| --- | --- |
-| A place of plain type `T` | Its address. A borrowed value the ABI passes by copy is first stored to a temporary |
-| `Vec[T]` | Its data pointer. The length is not passed; the program passes it |
-| `[T; N]` | The address of its first element |
-| `String` to `ptr[u8]` | Its bytes, not NUL-terminated. A `String` can only be lent without `mut`, because C could write bytes that are not UTF-8 |
-| Any plain data to `ptr[u8]` | Its bytes. `ptr[u8]` is C's `void *`, as in `fwrite` or `memcpy` |
-| A `ptr[T]` value | The pointer itself, which is not a lend |
+What each kind of argument lends is in the guide under Calling C.
 
 - **`mut` lends make the buffer unique.** `readback(mut pixels, ...)` runs `make_unique` on `pixels` first, so C writes into a buffer no other value sees. An immutable lend can point into a shared buffer, which is why the declaration promises that C only reads it.
 - **An empty `Vec` lends a valid pointer.** Its handle is `NULL`, but it lends a pointer to a static, suitably aligned area of zero length, because many C functions, `memcpy` among them, may not be given a null pointer even with a length of zero.
@@ -480,46 +536,18 @@ get_size(win, mut w, mut h)
 
 ### C strings
 
-`cstr` is a parameter type for `extern fn` only, and is `const char *` in C.
-
-- A string literal is passed as a C string literal, with no allocation.
-- Any other `String` gets a zero byte written after its text, in the spare capacity of its own buffer when there is any. No `String` reads past its length, so this is safe even when the buffer is shared, and a buffer that has grown usually has room. Otherwise the text is copied into a terminated temporary that lives until the call returns.
-- A `String` that contains a zero byte traps, because C would see only the part before it.
-- A `char *` that C returns is a `ptr[u8]`. `unsafe { c.from_cstr(p) }` copies the bytes up to the terminator into a new `String`, and traps if they are not UTF-8.
+`cstr` is a parameter type for `extern fn` only, and is `const char *` in C. A literal is passed as it stands. Any other `String` gets a zero byte after its text, in its own spare capacity when there is room: no `String` reads past its length, so this is safe even when the buffer is shared. The rules are in the guide under Calling C.
 
 ### Raw pointers and `unsafe`
 
 `ptr[T]` is a plain value with the layout of `T *`: it is copied, stored in fields, `Vec`s and globals, passed to and returned from any function, and compared with `==`. Like a `Shared`, it has no `hash`. `T` must be plain, another `ptr`, or an `extern type`; a generic function can also take a `ptr[T]` of its own type parameter. Holding a pointer is safe; using it is not.
 
-| Operation | Form | Needs `unsafe` |
-| --- | --- | --- |
-| The null pointer | `c.null()`, with the type from the context | No |
-| Test for null | `c.is_null(p)` | No |
-| The pointee, as a place | `p.value` | Yes |
-| An element, as a place, not bounds-checked | `p[i]` | Yes |
-| Pointer arithmetic | `c.offset(p, n)`, in elements | Yes |
-| Reading the address | `p as usize`, `p as u64` | No |
-| Pointer casts | `p as ptr[U]`, `n as ptr[T]` from a `usize` or `u64` | Yes |
-| Copying memory into a `Vec` | `c.copy_to_vec(p, n): Vec[T]` | Yes |
-| Copying a C string | `c.from_cstr(p): String` | Yes |
-| A handle to a `Shared` box as a pointer, or back (step 5) | `s as ptr[u8]`, `p as Shared[T]` | Yes |
+The operations on pointers, and which need `unsafe`, are tabled in the guide under Calling C.
 
-```
-let p = fopen("data.bin", "rb")
-if c.is_null(p) { return }
-var buf: Vec[u8] = []
-while buf.len < 4096 { buf.push(0) }
-let n = fread(mut buf, 1, 4096, p)
-fclose(p)
-
-let header = unsafe { (mapped as ptr[Header]).value }   // a copy of the pointee
-```
-
-- **`unsafe { ... }`** is a block, used as a statement or as a value like `if`. Inside it, the operations above are allowed and nothing else changes: the exclusivity check, overflow checks and bounds checks on `Vec`s still apply. A closure written inside it is unsafe code too.
+- **`unsafe { ... }`** is a block, used as a statement or as a value like `if`. Inside it, the operations on pointers that the guide marks as unsafe are allowed and nothing else changes: the exclusivity check, overflow checks and bounds checks on `Vec`s still apply. A closure written inside it is unsafe code too.
 - **`unsafe fn`** declares a function whose callers must be in `unsafe`, for wrappers whose safety depends on their arguments. Its body is unsafe code. `unsafe extern fn` does the same for a C function, such as `memcpy`, that is only safe with the right arguments. Every call to an `unsafe fn` is written inside `unsafe`, so none can be hidden. An `unsafe fn` does not meet a trait's requirement, since a call through a bound writes no `unsafe`. `main`, `drop`, `eq` and `hash` cannot be `unsafe fn`s, because the compiler calls them itself, from program start, release, `==` and `Map` keys. Using one's name as a value needs `unsafe` too, so no function value can hide one either.
 - **`extern type Name`** names a C type whose size and contents Pithy does not know. It appears only as `ptr[Name]`, which C creates, uses and frees; Pithy cannot go through one or count along one.
 - **Places through a pointer** can be written whatever variable holds the pointer, as with `.value` on a `Shared`, and are not part of the exclusivity check. `p[i]` takes any integer, including a negative one.
-- **The builtins are done at the call,** so that `c.from_cstr`, which traps on text that is not UTF-8, reports the line of the call.
 - **A `ptr` as a lend or a value.** An `extern fn` parameter `p: ptr[T]` takes a `ptr[T]` value as it is, and lends anything else. `mut p: ptr[T]` takes a `ptr[T]` value marked `mut` at the call, to show that C writes through it, and `mut out: ptr[ptr[T]]` lends a pointer variable for C to fill in.
 - **`p.value` reuses the word from `Shared`.** In both, `.value` is the step from a handle to the value it names. On a pointer it is not checked.
 - **`p as Shared[T]` makes a new handle,** and increments the count; `s as ptr[u8]` does not. Together they carry Pithy state through a C user-data pointer, as below.
@@ -546,12 +574,7 @@ set_click_handler(win, on_click, unsafe { app as ptr[u8] })
 - **Same thread only.** The stack limit and the non-atomic counts belong to the thread that runs Pithy. A C library that calls back on another thread breaks the declaration's promise, and the binding must route the call back through a queue on the C side.
 - **Traps do not unwind.** A trap inside a callback ends the process, as it does anywhere else. A C library that `longjmp`s across Pithy frames is undefined behaviour.
 
-As built (Dec 6, 2026), for binding WebGPU, whose every asynchronous call takes a struct holding a callback and two user-data pointers:
-
-- **One wrapper per function.** The wrapper calls the named function, or the instance the context fixes, and there is one for each, so two pointers to a function are equal. C APIs that unregister a callback by its pointer depend on this. The name is resolved as a function value is, by lowering a closure that calls it and taking the function that closure calls; the closure itself is dropped.
-- **A plain value.** An `extern fn` type is plain data, eight bytes, so it can be a field of a struct passed to C, and has `==`. `c.null()` and `c.is_null(f)` take it as they take a `ptr`, which their generic signatures cannot say, so the compiler treats those two calls specially. Its parameters and result must be plain.
-- **Pithy cannot call one.** Nothing that has been bound so far needed it, and calling a pointer C hands out, such as one from `dlsym` or `glGetProcAddress`, is `unsafe` territory that wants its own design.
-- **`Shared` handles as `ptr[u8]` only.** `s as ptr[u8]` and `p as Shared[T]` convert only to and from C's `void *`, since that is the type user data has; any other pointer converts to `ptr[u8]` first.
+How callbacks were built, for binding WebGPU, is in `internals.md`. Pithy code cannot call an `extern fn` value: nothing bound so far needed it, and calling a pointer C hands out, such as one from `dlsym`, is `unsafe` territory that wants its own design.
 
 ### Pointers that outlive the call
 
@@ -594,18 +617,11 @@ void normalize(Vec3 *v);
 
 `fn main(args: Vec[String])` receives the command-line arguments, and `fn main(): i32` returns the exit status. Both are optional and can be combined. An argument that is not UTF-8 traps; a program that needs raw bytes uses a C wrapper. Everything else a program needs from the operating system, such as files, time and the environment, is a library of `extern` declarations over libc, written in Pithy with a small C file for the macros.
 
-As built in step 4, before modules. Step 4 of phase 6 has since moved the library into the `os` and `time` packages, moved `Result` to the prelude, renamed `OsError` to `os.Error`, `remove_file` and `file_exists` to `os.remove` and `os.exists`, and `unix_time_ns` to `time.now_ns`, and made each package's C side its own. Since Nov 22, 2026, an action with no result returns `Result[(), os.Error]`, using the unit type `()`, so that `try` applies to it:
-
-- **The library is part of the prelude, until modules.** With no modules yet, `os.pithy` is compiled after `prelude.pithy`, and its names are every program's. Its functions are compiled only when called, like the C functions they bind, so a program that uses none of it carries none of it. A clash with one of its names says "by the prelude".
-- **The C side goes into the generated C.** `os.c` is emitted after `runtime.h` when a program calls a function bound to a `pithy_os_` symbol, so `emit-c` stays one self-contained file and no second object is built. Its functions are not `static`, which matters only once `--lib` links two Pithy objects together; step 6 of this phase should make them `static` or weak.
-- **`args()` is also a function.** `main(args)` gets its arguments from the library's `args()`, which the generated C `main` calls, so code far from `main` can read them too. `args[0]` is the program name, as in C.
-- **Errors are values.** The library adds `enum Result[T, E]` and `struct OsError { code: i32, message: String }`. An action with no result returns `Option[OsError]`, because there is no unit type to write `Result[(), OsError]`.
-- **What is in it:** `args`, `env`, `exit`, `read_file`, `read_bytes`, `write_file`, `write_bytes`, `append_file`, `remove_file`, `file_exists`, `read_line`, `write_stdout`, `write_stderr`, `eprint`, `unix_time_ns`, `monotonic_ns` and `sleep_ms`. Directories, file handles for streaming, processes and number formatting are left for when a program needs them.
-- **POSIX on `-std=c11`.** `runtime.h` defines `_POSIX_C_SOURCE` everywhere but macOS, where it would hide more than it shows, so that `clock_gettime` and `getline` are declared.
+How the library over libc was first built, in step 4, is in `internals.md`.
 
 ### What phase 5 does not decide
 
-Lending passes a data pointer, never a `Vec` handle, and no non-plain type crosses the boundary. The buffer header and the reference count therefore stay private to the compiler after phase 5, and the choice between atomic counts and biased reference counting for threads stays open until phase 8.
+Lending passes a data pointer, never a `Vec` handle, and no non-plain type crosses the boundary. The buffer header and the reference count therefore stay private to the compiler after phase 5, and the choice between atomic counts and biased reference counting for threads stays open until phase 8. The threads proposal keeps the counts non-atomic.
 
 ## Modules
 
@@ -732,109 +748,19 @@ A type in one package can hold a type of another that holds the first. Boxing is
 - **The standard library stays embedded in the compiler,** so the compiler is still one file.
 - **Every file has its own positions.** Spans index a table of files, so diagnostics and traps name the right file and line, including in the standard library, whose files are named `<std>/os.pithy` and so on.
 
-As built in step 1:
-
-- **A directory is already one package.** `pithy build dir` compiles every `.pithy` file in it together, in name order, with no imports yet. `build` writes the program to the current directory, named after the package, as Go does, and refuses to overwrite a directory.
-- **One span space.** Each file gets a base offset past the end of the file before it, so a `Span` stays two numbers and needs no file field. The prelude and the library are the first two files.
-- **Traps carry a packed location.** The `line` of an IR statement holds the file's index above the low 20 bits and the line in them, so no part of the IR or the C helpers changed shape. The generated C has a table of file names that `pithy_trap` reads. A file past a million lines reports its last line.
-- **A trap with no line names the program,** the file or directory the compiler was given.
-
-As built in step 2:
-
-- **The parser resolves package names.** Imports come first in a file, so the parser knows the names they give, and turns `geom.Point`, `geom.f` and `geom.Shape.Circle` into one dotted name, in expressions, types, patterns and bounds. A local variable with a package's name is an error, so the parse never hides a variable's field.
-- **Declarations are kept under a key per package.** Each map of names in the checker is keyed by `<package>:<name>`, and the prelude's names by the name alone. One lookup finds a name written in a file: a dotted name in its package, and a plain name in the file's package and then the prelude. The file comes from the name's span, so nothing threads a scope through the checker.
-- **Declaring a name the prelude has is still an error,** as before modules, rather than shadowing it.
-- **Built-in types meet bounds only with the prelude's functions.** Before, the program could give `i64` a function that met its own trait, or replace the derived `eq` of `Option` and `Vec`. Both would now mean different things in different packages, so the first is called but meets no bound, and the second is an error, as is an `eq`, `hash` or `drop` declared outside its type's package. Two tests changed for this.
-- **The loader reads imports from tokens.** `pithy::load` finds `pithy.mod`, lexes the `import` lines at the top of each file and reads each imported directory once, so a cycle ends when it reaches a package already read. A path it cannot find is reported before anything is compiled.
-- **Not yet:** a bound checked in another package should be met only by `pub` functions, and is met by any. (The library's struct fields counted as `pub` until step 4 made it `os`.)
-- **C names carry the package:** `p_<package>_<name>`. Two packages may bind the same C symbol. An `extern type` declared in two packages is two types, as in Go's cgo.
-
-As built in step 3:
-
-- **A listed name is one more key to try.** A name alone is looked up in the file's package, then among the names the file lists, then in the prelude. The order does not matter, since a listed name may not be declared in the package or the prelude.
-- **A listed function is called as `pkg.f` is,** in its package only, except that on a type parameter the bound's requirement is still found first. So listing `size` does not hide what `T: Draw` requires.
-- **What a list may hold is checked at the import,** once: that the name exists, is `pub`, and is no variable, and that the file's name for it clashes with nothing. Uses of a listed name are not checked again. A listed function name with both `pub` and private functions brings the `pub` ones; a call that picks a private one is an error at the call.
-- **The list may span lines,** and the loader skips to its closing brace when it reads a file's imports. A name listed twice in a file is a parse error, as is an empty list.
-
-As built in step 4:
-
-- **The standard library is compiled with every program,** as the prelude is, and its packages come after the program's. A file sees one only through `import "os"`, but `fn main(args: Vec[String])` always has `os.args` to call, with no import. The loader does not look for these paths on disk, so a single file may import them with no `pithy.mod`, and a module may not take one of their names.
-- **The sources are in `src/std`,** one directory per package, and the compiler embeds them. Their functions are emitted only when reached, as the prelude's are.
-- **A standard package's C is included in the generated file,** as `os.c` was, when the program reaches an `extern fn` whose symbol starts `pithy_<package>_`. `time` has its own `time.c`, and `c` has none.
-- **A program's own packages give `cc` their `.c` files** as separate inputs, ahead of those on the command line, the main package's included. Compiled apart from the generated C, each keeps its own `#include`s and warnings.
-- **Two renames, beyond the table:** `file_exists` and `remove_file` became `os.exists` and `os.remove`. `os.remove` shares a name with the prelude's `remove` for a `Map`, which its `String` first parameter tells apart.
-- **The pointer builtins are known by their declared names,** so `c.null()` and a `null` listed in an import both work, in a global's first value too.
-- **A name that would be a standard package's,** used without its import, says which import to write.
+How each step of modules was built is in `internals.md`.
 
 ## Lowering to C
 
 Each construct maps to plain C with no runtime beyond an allocator, a trap handler and the generated retain and release functions.
 
-| Language construct | C output |
-| --- | --- |
-| Struct, enum, fixed array | `struct`, tagged `union`, array wrapped in a `struct` |
-| Immutable borrow | By value up to 16 bytes, by address above that |
-| `mut` borrow | `T *`. Phase 7 plans `T *restrict` |
-| `Vec[T]` | One pointer to `{ count, len, cap, data[] }`; `NULL` when empty |
-| `String` | The same buffer as a `Vec[u8]` |
-| `Map[K, V]` | One pointer to `{ count, len, cap, control bytes, slots[] }`; `NULL` when empty |
-| Box of a recursive field | One pointer to `{ count, value }`; never `NULL` |
-| `Shared[T]` | One pointer to `{ count, weak, busy, value }`; never `NULL`. `weak` counts the `Weak` handles, plus one while any `Shared` is left, and the box is freed when it reaches zero |
-| `Weak[T]` | One pointer to the same box |
-| Copy | `memcpy` plus a generated `T_retain`; plain data skips the retain |
-| Drop | A generated `T_release`; plain data skips it |
-| Mutation of a copy-on-write type | `T_make_unique(&handle)`, then the write |
-| Non-escaping closure | Function pointer plus a pointer to a stack array of captured addresses; the body is a C function that takes the array first |
-| Escaping closure | The same pair, with the pointer into a reference-counted box that holds a copy of each captured value and a function to free it; `NULL` when nothing is captured |
-| `ptr[T]` | `T *` |
-| `extern type T` | An incomplete `struct`, used only behind a pointer |
-| `extern fn` | A prototype bound to the C symbol with an `asm` label |
-| Lend to a `ptr[T]` parameter | `&place`, or `Vec_T_data(v)` after `make_unique` for `mut`; a static zero-length area for an empty `Vec` |
-| `extern fn(A): R` | A C function pointer to a generated wrapper with the C calling convention |
-| `@export fn` | An unmangled C function; `mut` parameters as `T *` |
-| Trap | Call to a `noreturn` handler with file and line |
-
-```c
-// fn scale(mut p: Point, k: f32) { p.x *= k; p.y *= k }
-static void scale(Point *restrict p, float k) {
-    p->x *= k;
-    p->y *= k;
-}
-
-// world.entities[i].pos.x += 1
-Vec_Entity_make_unique(&world.entities);
-bounds_check(i, world.entities->len, __FILE__, __LINE__);
-world.entities->data[i].pos.x += 1;
-```
-
-### C hazards to pin down early
-
-- **Evaluation order.** C leaves argument order unspecified. Emit explicit temporaries to get left-to-right evaluation.
-- **Signed overflow.** It is undefined in C. Overflow traps, so emit checked arithmetic.
-- **Aliasing.** Emit `restrict` only on `mut` borrows, where exclusivity proves it. Compile with `-fno-strict-aliasing` if `unsafe` allows pointer casts.
-- **Deep release.** Releasing a long chain of boxes or `Shared`s would recurse once per node. A box whose count reaches zero goes on a list, linked through its count field (through the borrow flag for a `Shared`, whose count must stay zero for any `Weak` left), and the outermost release frees the list in a loop. This needs no memory and a fixed amount of stack. The derived `eq` and `hash` still recurse once per box; on a very long chain they trap with a stack overflow.
-- **Stack overflow.** C gives no defined behaviour when the stack runs out. Each function compares its frame address against a limit worked out in `main` from the stack size, and traps before the stack is exhausted.
-- **Sanitizers.** Run the compiler's test suite under ASan and UBSan from the first phase.
+How each construct is lowered, and the C hazards that had to be pinned down, are in `internals.md`.
 
 ## Runtime traps
 
-Safe code can trap in eleven ways. Apart from running out of memory or stack, none of them depends on buffer capacity or allocation timing, so a program that traps does so on the same input every time.
+Safe code can trap, and the guide lists every trap under Traps. Apart from running out of memory or stack, none of them depends on buffer capacity or allocation timing, so a program that traps does so on the same input every time.
 
-| Trap | Cause |
-| --- | --- |
-| Index out of bounds | `v[i]` with `i` outside the length |
-| Missing key | Reading `map[key]` for an absent key |
-| Integer overflow | Arithmetic with a result outside the type's range |
-| Division by zero | Integer division or remainder |
-| Conversion out of range | `as` on a value the target type cannot hold |
-| Invalid UTF-8 | `b.utf8()` on bytes that are not UTF-8, or a C string or argument that is not UTF-8 |
-| Zero byte in a C string | Passing a `String` that contains a zero byte as a `cstr` |
-| Shift out of range | `<<` or `>>` by a negative amount, or by at least the width of the type |
-| Borrow conflict | Any use of the value of a `Shared`, or of a mutable global, while a `mut` borrow of it is in progress |
-| Stack overflow | Calls nested deeper than the stack allows |
-| Out of memory | Allocation failure |
-
-There is no null, so there is no null unwrap: an `Option` is taken apart with `match` or `let ... else`.
+There is no null, so there is no null unwrap: an `Option` is taken apart with `match`, `let ... else` or `unwrap`, which traps at its line.
 
 Three things are deliberately not traps:
 
@@ -864,7 +790,11 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it (done).
     5. The functions of `Vec`, `String` and `Map` moved out of the prelude into the packages `vec`, `string` and `map` (done).
 7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), passing large borrows by address and small ones by copy (done), and `restrict`. Measured Dec 9, 2026: `restrict` on `mut` parameters changed no benchmark beyond noise, since it covers the handle and not the buffer behind it, and it was left out. What `bench/matmul` needs instead is the bounds and overflow checks out of its inner loop: with both removed by hand from the generated C it runs as fast as Rust (0.16 s against 1.19 s), with either one left it is still four times slower, and `restrict` or `-O3` add little. That means checking an index's range once before a loop when the index is the loop variable plus something the loop does not change: built the same day, see "Bounds and overflow checks in loops", and matmul now runs at 1.03 times Rust's time.
-8. **Threads.** Isolated threads with send by copy or transfer.
+8. **Threads.** Proposed under Threads and reference counting, to be built in this order:
+    1. The runtime made per thread, sending, `spawn` and `join`.
+    2. `Chan`.
+    3. `par_each` over plain data.
+    4. `Locked` and `Atomic`, and read locks for plain data if a program needs them.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
 
 Phase 7 changes no program's meaning, so it can move earlier if benchmarks demand it.
@@ -873,7 +803,7 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 
 ## Open questions
 
-- [ ] **Shared-memory threads.** Does a job system for rendering or simulation need to share data across threads? If so, atomic counts for a sendable subset should be designed before phase 2 fixes the buffer header.
+- [ ] **Shared-memory threads.** Does a job system for rendering or simulation need to share data across threads? If so, atomic counts for a sendable subset should be designed before phase 2 fixes the buffer header. Proposed Dec 12, 2026, not yet decided: yes, without atomic counts on ordinary buffers. Workers share plain data through `par_each`, and changing state lives in `Locked` boxes that send values in and out, so the buffer header is unchanged (see Threads and reference counting).
 - [x] **`Shared` access syntax.** An explicit step, `state.value.count` (decided Nov 15, 2026). It shows where aliasing and runtime checks happen, and transparent access would leave no way to name the whole value.
 - [x] **Integer overflow.** Traps, for safety (decided Nov 10, 2026). This adds a seventh trap and a branch per operation. May be revisited.
 - [x] **String mutability.** Copy-on-write like `Vec` (decided Nov 13, 2026). A `String` is a `Vec[u8]` with its own type.
@@ -912,7 +842,6 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
   - **`if mut`, not `if var`** (decided Dec 5, 2026, the same day). `if mut Pattern = place { ... }` binds the values themselves, with the rules of `match mut`: the place must be reachable from a `var` or a `mut` parameter, and while the names are in scope it cannot be used in any other way. `if let` first came with `if var`, whose bindings were mutable copies, as `var ... else` makes them. That read as "change what is in the option" but changed only the copy: `if var Option.Some(p) = g.player { p.hp -= 1 }` compiled, left `g` as it was, and copied `p`'s buffers to change them. In Pithy `mut` means in place (`f(mut x)`, `for mut`, `match mut`) and `var` means a new variable, so the in-place form takes `mut`, and the copy, rarely wanted, is `var n = n` in the block. This removes the `match mut` with an empty arm that was the last use of that shape, for changing a value only if it is there. `var Pattern = value else` stays, since its names live to the end of the block, where a borrow would lock the value for too long.
   - **Arms.** An arm is a block, or one statement on its line: an expression, an assignment, `return`, `break` or `continue`.
   - **Coverage.** The arms must cover every value, checked with the usefulness algorithm of Maranget's "Warnings for pattern matching", which also finds arms, and sides of a `|`, that nothing can reach. Both are errors. A missing case is named as a pattern that can be pasted in as an arm, such as `` `Option.Some(false)` ``. A guarded arm covers nothing.
-  - **Lowering.** A `match` whose arms are all variants with names or `_` for their values is a `switch` on the tag. Any other is a chain: each arm's tests, a variant's values tested only once its tag has matched, then its guard. An exhaustive chain does not test its last arm. A guard sees copies of the bindings, which the arm binds again for its body, by reference for `match mut`. `if mut` tests and binds the same way, with the `if` as the branch.
 - [x] **Functions give values with `return`.** The last line of a branch of an `if` or a `match` is its value, but the last line of a function or closure is not (decided Nov 23, 2026). Every way out of a function then shows `return`. A last line that is a bare expression is reported as a missing `return`, with the fix, rather than as an unused value.
 - [x] **Maths.** The standard library's `math` package binds C's <math.h> for `f64` and `f32`, picked by the first argument, with `PI`, `TAU` and `E` as constants (decided Nov 23, 2026). Every program links `-lm`, which Linux needs for it. None of the functions traps, as float arithmetic does not. Since Nov 24, 2026, `min`, `max` and `abs` also exist for the integer types, written in Pithy. A generic `min[T: Ord]` in the prelude was tried first: a prelude name is seen by every package, and a generic first parameter covers every type, so it took the name `min` from `math` and from every program.
 - [x] **Constants beyond numbers.** A `const` can be a `String`, or a struct, an enum or a fixed array made of numbers, `bool`s and strings (decided Nov 24, 2026). It is worked out when the program is compiled, as a number is, into a tree of values, and each use builds that tree from literals, so its cost is that of writing the value out. Fields and elements of other constants, `+` and `==` on strings, and enum variants work in one. A recursive type cannot be one, since its boxes are allocated. Since Dec 2, 2026, a `Vec` can be part of one: the program builds the value the first time it is used and keeps it, and each use is one more owner of it, so a use costs a count increment and no allocation, and a write to a copy copies the buffer as for any shared `Vec`. It is never released. The value was rejected before because building it at each use would allocate and look free; LLMs in testing reached for a constant list of strings, and gitfiend-cli held its Unicode width tables in globals only because a constant could not hold them. A `Map` still cannot, since filling one runs the `hash` of its keys. Making the values static data, with no allocation for a `String`, is left for when static constants are immortal (see Threads and reference counting).

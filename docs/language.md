@@ -405,7 +405,7 @@ print("width is " + width.str())    // width is 40
   | `bytes.try_utf8()` | The bytes as a `String`, or `None` when they are not UTF-8, where `utf8` traps. In `vec`, as `join` is. |
   | `bytes.utf8_lossy()` | The bytes as a `String`, with `�` (U+FFFD) for each byte that is not part of valid UTF-8, for text from outside such as another program's output. In `vec`. |
 
-  A range out of bounds traps as indexing does, and so does a `slice` that cuts a character in two. Such a trap names the line in `<std>/string.pithy`, not the caller's.
+  A range out of bounds traps as indexing does. Such a trap names the line in `<std>/string.pithy`, not the caller's.
 
 ## Map
 
@@ -1226,10 +1226,10 @@ Inference flows from the context into an expression and never from later code:
 
 ## Not implemented yet
 
-- A `const` that is a `Vec` or a `Map`, a `const` inside a function, and a global whose first value is computed.
+- A `const` that is a `Map`, a `const` inside a function, and a global whose first value is computed.
 - For strings: interpolation such as `"{x}"`.
 - A part that can be kept without a copy: `let w = v[a..b]` and returning a part copy the elements.
 - A trap inside a function of the standard library, such as `s.trim()[..n]`, names the library's line rather than the caller's.
-- Passing a named function where a closure is wanted, and calling a function value that has no name, as in `make()(1)`.
-- Callbacks from C, and calling Pithy from C.
+- Calling a function value that has no name, as in `make()(1)`.
+- Calling Pithy from C.
 - Type parameters on a trait.
