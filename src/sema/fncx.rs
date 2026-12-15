@@ -314,21 +314,9 @@ impl VarKind {
       VarKind::Param => {
         format!("`{name}` is an immutable parameter; declare it `mut {name}` to change it")
       }
-      VarKind::MatchBinding => {
-        format!(
-          "`{name}` is a copy bound by a `match` pattern; use `match mut` to change the value itself"
-        )
-      }
-      VarKind::LetElseBinding => {
-        format!(
-          "`{name}` is a copy bound by a `let ... else` pattern; use `if mut` to change the value itself, or copy `{name}` into a `var` to change the copy"
-        )
-      }
-      VarKind::IfLetBinding => {
-        format!(
-          "`{name}` is a copy bound by an `if let` pattern; use `if mut` to change the value itself"
-        )
-      }
+      VarKind::MatchBinding => pattern_copy(name, "a `match`", "match mut"),
+      VarKind::LetElseBinding => pattern_copy(name, "a `let ... else`", "if mut"),
+      VarKind::IfLetBinding => pattern_copy(name, "an `if let`", "if mut"),
       VarKind::Captured => format!(
         "`{name}` is the closure's own copy, made when the closure was; a change would not reach the variable outside. Keep the value in a `Shared` to change it from both"
       ),
@@ -339,6 +327,14 @@ impl VarKind {
       }
     }
   }
+}
+
+/// Why a name bound by a pattern of `form` cannot be changed, and that
+/// `in_place` is the form whose names are the values themselves.
+fn pattern_copy(name: &str, form: &str, in_place: &str) -> String {
+  format!(
+    "`{name}` is a copy bound by {form} pattern; use `{in_place}` to change the value itself, or copy `{name}` into a `var` to change the copy"
+  )
 }
 
 /// The body of a loop over a function, `for x in c.f(a) { ... }`, which is
