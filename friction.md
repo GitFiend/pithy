@@ -98,15 +98,20 @@ From agents that wrote small programs (an assembler and stack VM, a JSON parser 
   - Agents suspected it and sent all output through one path. One that had not would have passed its own tests at a terminal and failed in a pipe.
   - **Possible direction:** `os.write` to fd 1 or 2 flushes `stdout` first, as `write_stderr` already does.
   - **Fixed Dec 11, 2026:** `os.write` to fd 1 or 2 flushes `stdout` and `stderr` first; `tests/cases/os_stdio.pithy` checks the order through a pipe.
-- [ ] **No way to read all of standard input.** `read_line` is the only reader the quick reference shows, and it traps on a line that is not UTF-8. Every agent that needed bytes or the whole input found `os.read(0, n)` in `pithy doc os` and wrote the loop over its `Result[Option[Vec[u8]]]`; whether that mixes safely with `read_line`'s buffer is not said.
+- [x] **No way to read all of standard input.** `read_line` is the only reader the quick reference shows, and it traps on a line that is not UTF-8. Every agent that needed bytes or the whole input found `os.read(0, n)` in `pithy doc os` and wrote the loop over its `Result[Option[Vec[u8]]]`; whether that mixes safely with `read_line`'s buffer is not said.
   - Seen in the VM, JSON and calculator runs.
   - **Possible direction:** `os.read_stdin(): Result[Vec[u8], Error]`, as `read_bytes` is for files.
-- [ ] **What `read_line` does with `\r\n` is not said.** "Without its line ending" reads as possibly only `\n`. It removes the `\r` too, but all 4 agents that used it stripped it again to be safe.
-- [ ] **What `parse_int` does on overflow is not said.** It gives `None`, but two agents wrote their own digit parser rather than rely on it, and one wrote a probe program to find out.
+  - **Fixed Dec 15, 2026:** `os.read_stdin()` gives what is left of the input as bytes, and can follow `read_line`. The guide says that `os.read(0, n)` misses what `read_line` has read ahead.
+- [x] **What `read_line` does with `\r\n` is not said.** "Without its line ending" reads as possibly only `\n`. It removes the `\r` too, but all 4 agents that used it stripped it again to be safe.
+  - **Fixed Dec 15, 2026:** the guide, the quick reference and `pithy doc` say that it removes `\r\n` too.
+- [x] **What `parse_int` does on overflow is not said.** It gives `None`, but two agents wrote their own digit parser rather than rely on it, and one wrote a probe program to find out.
+  - **Fixed Dec 15, 2026:** the guide, the quick reference and `pithy doc` say that it gives `None`.
 - [ ] **`words` and `trim` take line endings too, and there is no form that takes the characters.** A format that splits on spaces and tabs only needs its own splitter and trim; every agent whose spec said so wrote one.
 - [ ] **Zero-padding a number is by hand.** `pad_start` pads only with spaces, so cents as `D.CC` is `if c < 10 { "0" + ... }`. Seen in the CSV summary and the ledger.
 - [ ] **Deep recursion overflows sooner than expected, and the docs do not say.** A recursive JSON printer in a plain build uses about 2 KB of stack a level; both JSON programs handle 5,000 levels and trap at 20,000 with `trap: stack overflow` at the line, which is a good report. One agent split large `match` arms into functions to get further; the Rust agents ran on a thread with a 1 GiB stack, which Pithy has no way to ask for.
-- [ ] **`const` inside a function says `expected an expression, found const`.** It does not say that constants are top-level only.
-- [ ] **Whether `Shared` is needed for a recursive enum is not in the quick reference.** The compiler adds the boxes, but an agent writing a calculator avoided an expression tree, and evaluated in postfix instead, because it could not tell.
+- [x] **`const` inside a function says `expected an expression, found const`.** It does not say that constants are top-level only.
+  - **Fixed Dec 15, 2026:** the error says to declare it at the top level, or to use `let`.
+- [x] **Whether `Shared` is needed for a recursive enum is not in the quick reference.** The compiler adds the boxes, but an agent writing a calculator avoided an expression tree, and evaluated in postfix instead, because it could not tell.
+  - **Fixed Dec 15, 2026:** the quick reference says that the compiler adds the boxes.
 - [x] **Updating a struct in a `Map` is not shown.** `m[k].field += x` works and `if mut Option.Some(r) = m.get(k)` is "cannot mutably borrow a temporary value"; an agent tried the second first.
   - **Fixed Dec 15, 2026:** the errors for changing what `get` gave, in an `if mut` or through a name bound by `let ... else`, `if let` or `match`, say that it is a copy and to use `m[k]`. Before, the one for `let ... else` said to use `var`, which changes only the copy. Changing a value only if it is there still looks the key up twice, with `m.has(k)` and `m[k]`.

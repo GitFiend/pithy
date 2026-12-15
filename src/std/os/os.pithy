@@ -134,8 +134,8 @@ pub fn exists(path: String): bool {
 
 // ---- standard input and output ----
 
-// The next line of standard input, without its line ending, or `None` at
-// the end of the input. A line that is not UTF-8 traps.
+// The next line of standard input, without its line ending, `\n` or `\r\n`,
+// or `None` at the end of the input. A line that is not UTF-8 traps.
 @caller_line pub fn read_line(): Option[String] {
   var size: usize = 0
   let line = os_read_line(mut size)
@@ -145,6 +145,21 @@ pub fn exists(path: String): bool {
   let bytes = unsafe { c.copy_to_vec(line, size) }
   os_free(line)
   return Option.Some(bytes.utf8())
+}
+
+// All that is left of standard input, as bytes; `bytes.try_utf8()` makes
+// them text. Lines that `read_line` has given are not in it. It waits for
+// the end of the input.
+pub fn read_stdin(): Result[Vec[u8], Error] {
+  var size: usize = 0
+  var code: i32 = 0
+  let data = os_read_stdin(mut size, mut code)
+  if c.is_null(data) {
+    return Result.Err(error(code))
+  }
+  let bytes = unsafe { c.copy_to_vec(data, size) }
+  os_free(data)
+  return Result.Ok(bytes)
 }
 
 // Writes text to standard output, as `print` does but with no newline.
@@ -369,6 +384,8 @@ extern fn os_exists(path: cstr): bool
 extern fn os_check_utf8(data: ptr[u8], size: usize): i32
 @name("pithy_os_read_line")
 extern fn os_read_line(mut size: ptr[usize]): ptr[u8]
+@name("pithy_os_read_stdin")
+extern fn os_read_stdin(mut size: ptr[usize], mut err: ptr[i32]): ptr[u8]
 @name("pithy_os_write_stream")
 extern fn os_write_stream(to_stderr: bool, data: ptr[u8], size: usize)
 @name("pithy_os_spawn")

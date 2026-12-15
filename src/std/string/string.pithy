@@ -12,7 +12,8 @@ import "c"
 
 // The number a whole `String` spells, or `None`. `parse_int` takes an
 // optional `-` and decimal digits; `parse_float` takes C's notation, such as
-// "2.5", "-1e9" or "inf". Neither skips spaces.
+// "2.5", "-1e9" or "inf". Neither skips spaces, and a whole number that does
+// not fit an `i64` gives `None`.
 @builtin pub fn parse_int(s: String): Option[i64]
 @builtin pub fn parse_float(s: String): Option[f64]
 

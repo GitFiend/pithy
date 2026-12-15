@@ -1,0 +1,25 @@
+// `read_stdin` gives what `read_line` has left.
+import "os"
+
+fn main() {
+  let Option.Some(first) = os.read_line() else { return }
+  print(first)                    // expect: header
+  let Result.Ok(rest) = os.read_stdin() else { return }
+  let Option.Some(text) = rest.try_utf8() else { return }
+  for line in text.trim_end().split_each("\n") { print("[" + line + "]") }
+  // expect: [one]
+  // expect: []
+  // expect: [three]
+  let Result.Ok(none) = os.read_stdin() else { return }
+  print(none.len)                 // expect: 0
+  print(os.read_line() == Option.None) // expect: true
+
+  // What the documentation says of `parse_int` and a number too large.
+  print("9223372036854775807".parse_int() == Option.Some(9223372036854775807)) // expect: true
+  print("9223372036854775808".parse_int() == Option.None) // expect: true
+}
+
+// stdin: header
+// stdin: one
+// stdin:
+// stdin: three

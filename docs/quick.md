@@ -357,6 +357,7 @@ fn demo_generics() {
 - A closure passed to a plain `fn(...)` parameter is lent for the call, and can change the variables around it. One that is stored or returned, through a field, a variable, a return type or an `escaping` parameter, copies what it captures and cannot change it. For state that it can change, capture a `Shared`, as `counter` does.
 - `for x in c.f(a)`, where `f` takes one more argument, a function that returns `bool`, calls `f(c, a, body)` with the loop's body, so a type of your own can be looped over. `break`, `continue` and `return` in the body work as in any loop. `for id, m in c.each_id()` takes a `fn(Id, M): bool`, and `for mut m in c.each_mut()` a `fn(mut M): bool`.
 - A function's name is a value: `v.sort_by(rank)`, `let f = double`. A generic one, or a name several functions share, such as `str`, needs its type from the context: `let f: fn(i64): String = str`.
+- A type can contain itself, as in `enum Expr { Num(i64) Add(Expr, Expr) }`: the compiler adds the boxes, and no `Shared` is needed.
 - A struct or enum gets `==` and `hash` written by the compiler, and `<` only from a `compare` of its own. `eq`, `hash`, `compare`, `str`, `drop`, `from` and the operators' `op_add`, `op_sub`, `op_mul`, `op_div`, `op_rem` and `op_neg` for a type go in the type's package, without `pub`: every package finds them.
 
 ## Shared, Weak and drop
@@ -418,7 +419,8 @@ fn main(args: Vec[String]): i32 {
 ```
 
 - `main` takes nothing or `args: Vec[String]`, and returns nothing or an `i32` exit status.
-- `os.read_line()` gives an `Option[String]`, `None` at the end of input, so a loop over input is `while true { let Option.Some(line) = os.read_line() else { break } ... }`.
+- `os.read_line()` gives an `Option[String]` without its `\n` or `\r\n`, `None` at the end of input, so a loop over input is `while true { let Option.Some(line) = os.read_line() else { break } ... }`. `os.read_stdin()` gives all the input that is left, as a `Result[Vec[u8], os.Error]`.
+- `s.parse_int()` gives `None` for a number too large for an `i64`, as for text that is not a number.
 - A function of `os` that can fail gives a `Result[_, os.Error]`, as `os.read_file(path)` gives a `Result[String, os.Error]`; `e.message` describes the error.
 - `print` adds a newline and `os.write_stdout(text)` does not. `os.eprint(text)` writes a line to standard error.
 - The integer `min`, `max` and `abs` are `math.min(a, b)` and so on, with `import "math"`.

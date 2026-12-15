@@ -1045,6 +1045,12 @@ impl Parser {
           StmtKind::Return(Some(self.expr()?))
         }
       }
+      Tok::Const => {
+        return Err(Diag::new(
+          self.span(),
+          "a `const` cannot be inside a function: declare it at the top level of the file, or use `let` for a value that does not change",
+        ));
+      }
       Tok::Break => {
         self.bump();
         StmtKind::Break

@@ -384,7 +384,7 @@ print("width is " + width.str())    // width is 40
 - `s.bytes()` and `b.utf8()` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `utf8` traps if the bytes are not valid UTF-8; `b.try_utf8()` returns an `Option` instead, and `b.utf8_lossy()` puts `�` in place of each bad byte. A `[...]` literal before `.utf8()` is a `Vec[i64]`, so bytes written out are given their type first: `let b: Vec[u8] = [104, 105]`.
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value of its type, so `str(0.1)` is `"0.1"`, and a whole number below 1e17 is written out in full, so `str(1e16)` is `"10000000000000000"` and `str(1e17)` is `"1e+17"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
 - A `String`'s functions are in the standard library's package `string`, which `pithy doc string` prints. As for a `Vec`, `s.trim()` needs no import, and `import "string"` allows `string.trim(s)`.
-- `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces.
+- `s.parse_int()` and `s.parse_float()` read a number from a whole `String` and return it as an `Option`. `parse_int` takes an optional `-` and decimal digits; `parse_float` takes C's notation, such as `"2.5"` or `"-1e9"`. Neither skips spaces, and a whole number that does not fit an `i64` gives `None`.
 - `string` has these functions on text, counting in bytes apart from `chars` and the width of `pad_start` and `pad_end`:
 
   | Function | Gives |
@@ -873,7 +873,8 @@ fn main(args: Vec[String]): i32 {
 | `os.mkdir(path): Result[(), os.Error]` | Makes a directory, whose parent must exist |
 | `os.rename(old_path, new_path): Result[(), os.Error]` | Moves a file or directory, replacing a file at `new_path` |
 | `os.exists(path): bool` | Whether something is at the path |
-| `os.read_line(): Option[String]` | The next line of standard input, without its line ending, or `None` at the end |
+| `os.read_line(): Option[String]` | The next line of standard input, without its line ending, `\n` or `\r\n`, or `None` at the end. A line that is not UTF-8 traps |
+| `os.read_stdin(): Result[Vec[u8], os.Error]` | All that is left of standard input, after any lines `read_line` has given, as bytes; `bytes.try_utf8()` makes them text |
 | `os.write_stdout(text)` | Writes to standard output with no newline |
 | `os.write_stderr(text)`, `os.eprint(text)` | Writes to standard error, without and with a newline, after flushing standard output |
 | `os.run(args, dir): Result[os.Output, os.Error]` | Runs a program and waits for it. `args[0]` names it, looked for on `PATH` unless it has a `/`; `dir` is where it runs, or here when empty. `os.Output` has `status: i32` and the bytes of `stdout` and `stderr` |
@@ -881,7 +882,7 @@ fn main(args: Vec[String]): i32 {
 | `os.run_attached(args, dir): Result[i32, os.Error]` | Runs a program as `run` does, but on this program's standard input, output and error, for one that needs the terminal, such as an editor, and gives its exit status. Until it ends, Ctrl+C reaches only that program |
 | `os.wait(p): Result[i32, os.Error]` | Closes the process's pipes, waits for it to end, and gives its exit status, or 128 plus the signal that ended it |
 | `os.kill(p)` | Asks a process to end, with SIGTERM. It still needs a `wait` |
-| `os.read(fd, max): Result[Option[Vec[u8]], os.Error]` | Up to `max` bytes from a file descriptor: `None` at its end, and an empty `Vec` when nothing is waiting on one that does not block |
+| `os.read(fd, max): Result[Option[Vec[u8]], os.Error]` | Up to `max` bytes from a file descriptor: `None` at its end, and an empty `Vec` when nothing is waiting on one that does not block. On standard input, it misses what `read_line` has read ahead |
 | `os.write(fd, data): Result[(), os.Error]` | Writes all of a `Vec[u8]` to a file descriptor |
 | `os.close(fd)` | Closes a file descriptor |
 | `os.poll(fds, timeout_ms): Vec[bool]` | Waits until one of the file descriptors can be read or has ended, or the time passes (for ever when negative), and says which are ready. A program that waits on several processes, or on input as well, does it with this |

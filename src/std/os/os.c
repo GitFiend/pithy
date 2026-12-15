@@ -24,15 +24,10 @@ uint8_t *pithy_os_strerror(int32_t code) {
     return (uint8_t *)strerror(code);
 }
 
-// Reads a whole file into a buffer from `malloc`, which the caller frees.
-// On failure, returns NULL with the error in `*err`.
-uint8_t *pithy_os_read(const char *path, size_t *size, int32_t *err) {
+// Reads the rest of a stream into a buffer from `malloc`, which the caller
+// frees. On failure, returns NULL with the error in `*err`.
+static uint8_t *read_rest(FILE *f, size_t *size, int32_t *err) {
     errno = 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        *err = errno ? errno : EIO;
-        return NULL;
-    }
     // Files such as pipes have no size to ask for, so read until the end.
     size_t cap = 4096, len = 0;
     uint8_t *buf = malloc(cap);
@@ -47,13 +42,30 @@ uint8_t *pithy_os_read(const char *path, size_t *size, int32_t *err) {
     }
     if (ferror(f)) {
         *err = errno ? errno : EIO;
-        fclose(f);
         free(buf);
         return NULL;
     }
-    fclose(f);
     *size = len;
     return buf;
+}
+
+// The contents of a file, as `read_rest` gives them.
+uint8_t *pithy_os_read(const char *path, size_t *size, int32_t *err) {
+    errno = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        *err = errno ? errno : EIO;
+        return NULL;
+    }
+    uint8_t *buf = read_rest(f, size, err);
+    fclose(f);
+    return buf;
+}
+
+// The rest of standard input, through the buffer that
+// `pithy_os_read_line` reads from.
+uint8_t *pithy_os_read_stdin(size_t *size, int32_t *err) {
+    return read_rest(stdin, size, err);
 }
 
 // Writes `size` bytes to a file, replacing it or adding to its end.

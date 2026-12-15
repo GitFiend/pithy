@@ -1,0 +1,5 @@
+// Constants are declared at the top level only.
+fn main() {
+  const N = 3                     // error: a `const` cannot be inside a function: declare it at the top level of the file, or use `let`
+  print(N)
+}
