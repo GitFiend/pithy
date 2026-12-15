@@ -1100,9 +1100,16 @@ impl Parser {
   }
 
   fn let_stmt(&mut self) -> PResult<StmtKind> {
+    let start = self.span();
     let mutable = self.bump().tok == Tok::Var;
     // A dotted name here is an enum pattern: `let Shape.Circle(r) = s else { ... }`.
     if matches!(self.peek(), Tok::Ident(_)) && *self.peek2() == Tok::Dot {
+      if mutable {
+        return Err(Diag::new(
+          start,
+          "a pattern cannot follow `var`; write `if mut Pattern = value { ... }` to change the value itself, or bind with `let Pattern = value else { ... }` and copy the name into a `var`",
+        ));
+      }
       let pat = self.pattern()?;
       self.expect(Tok::Eq)?;
       let init = self.expr()?;
@@ -1113,7 +1120,6 @@ impl Parser {
       let else_block = self.block()?;
       return Ok(StmtKind::LetElse {
         pat,
-        mutable,
         init,
         else_block,
       });

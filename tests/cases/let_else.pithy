@@ -26,10 +26,11 @@ fn main() {
 
   var sum = 0
   for want in 0..5 {
-    var Lookup.Found(i, value) = find(xs, want * 10) else { continue }
-    // The bindings are copies; `var` makes them mutable.
-    value += i
-    sum += value
+    let Lookup.Found(i, value) = find(xs, want * 10) else { continue }
+    // The bindings are read-only copies; a `var` holds one to change.
+    var v = value
+    v += i
+    sum += v
   }
   print(sum)                      // expect: 106
 

@@ -118,10 +118,9 @@ impl<'a> FnCx<'a> {
       }
       StmtKind::LetElse {
         pat,
-        mutable,
         init,
         else_block,
-      } => self.let_else(pat, *mutable, init, else_block, s.span, out),
+      } => self.let_else(pat, init, else_block, s.span, out),
       StmtKind::Assign {
         target,
         op,
@@ -741,7 +740,6 @@ impl<'a> FnCx<'a> {
   pub(super) fn let_else(
     &mut self,
     pat: &Pattern,
-    mutable: bool,
     init: &Expr,
     else_block: &Block,
     span: Span,
@@ -763,7 +761,7 @@ impl<'a> FnCx<'a> {
         ir::StmtKind::If(Operand::Local(hit), Vec::new(), else_ir),
       );
     }
-    self.pattern_bind(&m.pat, &m.place, &m.ty, binding_kind(mutable), out);
+    self.pattern_bind(&m.pat, &m.place, &m.ty, VarKind::LetElseBinding, out);
   }
 
   /// What an `if` branches on: its `bool`, or for `if let`, whether the
@@ -1261,10 +1259,6 @@ struct Matched {
 /// takes the loop's body.
 fn is_call(e: &Expr) -> bool {
   matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. })
-}
-
-fn binding_kind(mutable: bool) -> VarKind {
-  if mutable { VarKind::Var } else { VarKind::Let }
 }
 
 /// The borrow a branch holds on its scrutinee, released when it ends.

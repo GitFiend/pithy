@@ -24,7 +24,7 @@ fn main() {
   }
   print(r)
   let Shape.Rect(w, h) = s else { return }
-  w = h                           // error: `w` is declared with `let`
+  w = h                           // error: `w` is a copy bound by a `let ... else` pattern
 }
 
 struct Holder { shape: Shape, n: i64 }

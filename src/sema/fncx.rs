@@ -272,6 +272,8 @@ pub(super) enum VarKind {
   Param,
   MutParam,
   MatchBinding,
+  /// Bound by a `let ... else` pattern: a copy, like a `match` binding.
+  LetElseBinding,
   /// Bound by an `if let` pattern: a copy, like a `match` binding.
   IfLetBinding,
   LoopVar,
@@ -315,6 +317,11 @@ impl VarKind {
       VarKind::MatchBinding => {
         format!(
           "`{name}` is a copy bound by a `match` pattern; use `match mut` to change the value itself"
+        )
+      }
+      VarKind::LetElseBinding => {
+        format!(
+          "`{name}` is a copy bound by a `let ... else` pattern; use `if mut` to change the value itself, or copy `{name}` into a `var` to change the copy"
         )
       }
       VarKind::IfLetBinding => {
@@ -726,6 +733,7 @@ impl<'a> FnCx<'a> {
       VarKind::Let
         | VarKind::Var
         | VarKind::MatchBinding
+        | VarKind::LetElseBinding
         | VarKind::IfLetBinding
         | VarKind::LoopVar
     ) && let Some(found) = self.g.loose_drop(&ty)

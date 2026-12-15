@@ -1,0 +1,11 @@
+// A pattern's names are never mutable copies, so `var` takes no pattern.
+struct P { hp: i64 }
+
+struct G { player: Option[P] }
+
+fn hit(mut g: G) {
+  var Option.Some(p) = g.player else { return }   // error: a pattern cannot follow `var`; write `if mut Pattern = value { ... }`
+  p.hp -= 1
+}
+
+fn main() {}

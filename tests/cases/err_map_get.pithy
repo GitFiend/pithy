@@ -30,11 +30,11 @@ fn main() {
   q.hp -= 1                             // error: `q` is a copy that `get` made
 
   // Copies that the program asked for, or of something else.
-  var Option.Some(v) = m.get("a") else { return }
+  var v = q
   v.hp -= 1
   let s = Store { m: m }
   let Option.Some(r) = s.get("a") else { return }
-  r.hp -= 1                             // error: `r` is declared with `let`; declare it with `var` to change it
+  r.hp -= 1                             // error: `r` is a copy bound by a `let ... else` pattern; use `if mut` to change the value itself, or copy `r` into a `var`
   if mut Option.Some(p) = s.get("a") {  // error: a temporary value; a variable, field or element is needed
     p.hp -= 1
   }

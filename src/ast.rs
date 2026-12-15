@@ -231,10 +231,9 @@ pub enum StmtKind {
     ty: Option<TypeExpr>,
     init: Expr,
   },
-  /// `let Enum.Variant(a, b) = init else { ... }`; `var` makes the bindings mutable.
+  /// `let Enum.Variant(a, b) = init else { ... }`.
   LetElse {
     pat: Pattern,
-    mutable: bool,
     init: Expr,
     else_block: Block,
   },
