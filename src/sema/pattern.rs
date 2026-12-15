@@ -458,6 +458,9 @@ impl<'a> FnCx<'a> {
     match p {
       Pat::Any(Some(name)) => {
         let id = self.declare(name, ty.clone(), kind);
+        if self.f.from_get.contains(&place.local) {
+          self.f.from_get.insert(id);
+        }
         let stmt = if kind.by_ref() {
           ir::StmtKind::Borrow(id, place.clone())
         } else {

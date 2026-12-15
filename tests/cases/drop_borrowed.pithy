@@ -1,0 +1,66 @@
+// The `drop` of a value lent to a call runs after the call, even when the
+// call replaces the last handle to the value's box.
+struct Res { id: i64, name: String }
+
+struct Owner { res: Shared[Res], spare: Option[Shared[Res]] }
+
+struct Holder { owner: Shared[Owner] }
+
+fn drop(mut r: Res) {
+  print("drop " + r.name)
+}
+
+fn res(id: i64, name: String): Shared[Res] {
+  return shared(Res { id: id, name: name })
+}
+
+fn replace(r: Res, mut o: Owner) {
+  o.res = res(2, "second")
+  o.spare = Option.None
+  print("using " + r.name)
+}
+
+fn replace_shared(r: Res, o: Shared[Owner]) {
+  o.value.res = res(3, "third")
+  print("using " + r.name)
+}
+
+fn maybe(r: Option[Res], mut o: Owner) {
+  o.res = res(4, "fourth")
+  if let Option.Some(_) = r { print("using an option") }
+}
+
+fn each(r: Res, f: fn(i64)) {
+  f(r.id)
+  print("using " + r.name)
+}
+
+fn main() {
+  var o = Owner { res: res(1, "first"), spare: Option.None }
+  replace(o.res.value, mut o)
+  // expect: using first
+  // expect: drop first
+  print("after")                  // expect: after
+
+  o.spare = Option.Some(res(5, "spare"))
+  if let Option.Some(s) = o.spare { replace(s.value, mut o) }
+  // expect: drop second
+  // expect: using spare
+  // expect: drop spare
+
+  let h = Holder { owner: shared(Owner { res: res(6, "inner"), spare: Option.None }) }
+  replace_shared(h.owner.value.res.value, h.owner)
+  // expect: using inner
+  // expect: drop inner
+
+  maybe(Option.Some(o.res.value), mut o)
+  // expect: using an option
+  // expect: drop second
+
+  each(o.res.value, fn(n) { o.res = res(n, "by closure") })
+  // expect: using fourth
+  // expect: drop fourth
+  print("end")                    // expect: end
+  // expect: drop third
+  // expect: drop by closure
+}

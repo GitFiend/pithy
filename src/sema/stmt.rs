@@ -83,12 +83,38 @@ impl<'a> FnCx<'a> {
           other => other,
         };
         let from_literal = !typed && matches!(literal, ExprKind::Int(_) | ExprKind::Float(_));
-        let id = self.declare(name, ty, kind);
+        // A place is read straight into the variable, not through a
+        // temporary that is then moved, so that `own` can see that the
+        // variable shares the place's count.
+        let rv = match (out.last().map(|s| &s.kind), &op) {
+          (Some(ir::StmtKind::Let(t, Rvalue::Read(_))), Operand::Local(id))
+            if t == id && self.f.vars[*t].is_none() =>
+          {
+            let Some(ir::Stmt {
+              kind: ir::StmtKind::Let(_, rv),
+              ..
+            }) = out.pop()
+            else {
+              unreachable!()
+            };
+            rv
+          }
+          _ => Rvalue::Use(op),
+        };
+        // `let g = s.value` can hold a value with a `drop`: it is only read,
+        // as by a parameter, and `own` keeps the box until the block ends.
+        let from_box = matches!(&rv, Rvalue::Read(p)
+          if matches!(p.proj[..], [Proj::Deref]) && matches!(self.f.locals[p.local].ty, Ty::Shared(_)));
+        let id = if !*mutable && from_box && self.g.has_drop(&ty) {
+          self.declare(name, ty, VarKind::LetInBox)
+        } else {
+          self.declare(name, ty, kind)
+        };
         if from_literal {
           let word = if *mutable { "var" } else { "let" };
           self.f.from_literal.insert(name.name.clone(), word);
         }
-        self.push(out, s.span, ir::StmtKind::Let(id, Rvalue::Use(op)));
+        self.push(out, s.span, ir::StmtKind::Let(id, rv));
       }
       StmtKind::LetElse {
         pat,
@@ -795,6 +821,12 @@ impl<'a> FnCx<'a> {
     out: &mut Vec<ir::Stmt>,
   ) -> Option<(PlaceInfo, Place)> {
     let mut pi = self.lower_place(scrutinee, false, out)?;
+    if let Some(ir::StmtKind::Let(t, Rvalue::Call(fid, ..))) = out.last().map(|s| &s.kind)
+      && *t == pi.place.local
+      && self.g.map_get == Some(*fid)
+    {
+      self.f.from_get.insert(*t);
+    }
     unbox(&mut pi);
     if is_mut && !matches!(pi.ty, Ty::Enum(..) | Ty::Error) {
       let msg = format!(
@@ -1038,6 +1070,15 @@ impl<'a> FnCx<'a> {
     match (&target.result, &ty) {
       (_, Ty::Error) => {}
       (_, Ty::Unit) => self.err(span, "this call returns no value"),
+      // The branch holds the handle that keeps the value's box alive, and
+      // lets go of it before the value is used.
+      _ if let Some(found) = self.g.loose_drop(&ty) => {
+        let name = self.name(&found);
+        let msg = format!(
+          "a branch or block cannot give a `{name}`, which has a `drop` that could run before the value is used; use the value inside the branch, or give its `Shared` and take `.value` of that"
+        );
+        self.err(span, msg);
+      }
       (None, _) => {
         let id = self.new_local(None, ty.clone(), None);
         target.result = Some((id, ty));

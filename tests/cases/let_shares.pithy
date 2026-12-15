@@ -1,0 +1,97 @@
+// A `let` that reads a place shares the place's count while nothing
+// changes the place. Each function changes, moves or frees the place, or
+// changes the variable, so a count shared for too long reads freed memory
+// and one not taken changes the wrong value.
+struct Inner { items: Vec[String], n: i64 }
+
+struct Outer { a: Inner, n: i64 }
+
+fn inner(s: String): Inner {
+  return Inner { items: ["x" + s, "y" + s], n: 1 }
+}
+
+fn changed_after(mut o: Outer): i64 {
+  let a = o.a
+  let n = a.items.len
+  o.a.items.push("z")
+  return n + o.a.items.len
+}
+
+fn changed_during(mut o: Outer): String {
+  let a = o.a
+  o.a.items[0] = "new"
+  return a.items[0] + o.a.items[0]
+}
+
+fn replaced(mut o: Outer): String {
+  let a = o.a
+  o.a = inner("3")
+  return a.items[1] + o.a.items[1]
+}
+
+fn variable(mut o: Outer): i64 {
+  var a = o.a
+  a.items.push("w")
+  return a.items.len * 10 + o.a.items.len
+}
+
+fn returned(v: Vec[Inner]): Inner {
+  let x = v[0]
+  return x
+}
+
+fn stored(v: Vec[Inner]): Vec[Inner] {
+  let x = v[0]
+  return [x, x]
+}
+
+fn moved(): String {
+  var o = Outer { a: inner("m"), n: 0 }
+  let a = o.a
+  let all = [o]
+  return a.items[0] + all[0].a.items[1]
+}
+
+fn chained(mut o: Outer): String {
+  let a = o.a
+  let items = a.items
+  let first = items[0]
+  o.a.items.clear()
+  o.a = inner("c")
+  return first + items[1]
+}
+
+fn looped(mut v: Vec[Inner]): i64 {
+  var total = 0
+  for i in 0..v.len {
+    let x = v[i]
+    total += x.items.len
+    v[i].items.push("more")
+    let y = v[i]
+    v[0].n += y.items.len
+  }
+  return total * 100 + v[0].n
+}
+
+fn captured(mut o: Outer): fn(): String {
+  let a = o.a
+  let f = fn() { return a.items[0] }
+  o.a.items[0] = "gone"
+  return f
+}
+
+fn main() {
+  var o = Outer { a: inner("1"), n: 0 }
+  print(changed_after(mut o))     // expect: 5
+  print(changed_during(mut o))    // expect: x1new
+  print(replaced(mut o))          // expect: y1y3
+  print(variable(mut o))          // expect: 32
+  var v = [inner("a"), inner("b")]
+  print(returned(v).items[0])     // expect: xa
+  print(stored(v)[1].items[1])    // expect: ya
+  print(moved())                  // expect: xmym
+  print(chained(mut o))           // expect: x3y3
+  print(looped(mut v))            // expect: 407
+  let f = captured(mut o)
+  print(f() + o.a.items[0])       // expect: xcgone
+}

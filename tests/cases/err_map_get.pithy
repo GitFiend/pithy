@@ -1,0 +1,41 @@
+// `get` on a `Map` gives a copy, so a change to its result is an error that
+// points to `m[k]`. A `get` of the program's own keeps the usual errors.
+struct P { hp: i64 }
+
+struct Store { m: Map[String, P] }
+
+fn get(s: Store, k: String): Option[P] {
+  return s.m.get(k)
+}
+
+fn hurt(mut p: P) { p.hp -= 1 }
+
+fn main() {
+  var m: Map[String, P] = ["a": P { hp: 10 }]
+  if mut Option.Some(p) = m.get("a") {  // error: cannot mutably borrow a temporary value; `get` gives a copy of the value in the `Map`; to change the value itself, use `m[k]`
+    p.hp -= 1
+  }
+  match mut m.get("a") {                // error: `get` gives a copy of the value in the `Map`
+    Option.Some(p) => p.hp -= 1
+    Option.None => print("none")
+  }
+  if let Option.Some(p) = m.get("a") {
+    p.hp -= 1                           // error: `p` is a copy that `get` made of the value in the `Map`; to change the value itself, use `m[k]`
+  }
+  match m.get("a") {
+    Option.Some(p) => hurt(mut p)       // error: `p` is a copy that `get` made
+    Option.None => print("none")
+  }
+  let Option.Some(q) = m.get("a") else { return }
+  q.hp -= 1                             // error: `q` is a copy that `get` made
+
+  // Copies that the program asked for, or of something else.
+  var Option.Some(v) = m.get("a") else { return }
+  v.hp -= 1
+  let s = Store { m: m }
+  let Option.Some(r) = s.get("a") else { return }
+  r.hp -= 1                             // error: `r` is declared with `let`; declare it with `var` to change it
+  if mut Option.Some(p) = s.get("a") {  // error: a temporary value; a variable, field or element is needed
+    p.hp -= 1
+  }
+}

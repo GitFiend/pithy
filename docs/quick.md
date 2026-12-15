@@ -390,7 +390,7 @@ fn demo_shared() {
 
 - `shared(value)` puts a value in a box, and every copy of the handle reaches that box. `s.value` reads and changes what is inside.
 - A `Weak[T]`, from `weak(s)`, does not keep the box alive. `upgrade(w)` gives `Option.Some` of a `Shared`, or `Option.None` once the last `Shared` is gone. Boxes that point at each other in a ring are never freed, and no `drop` runs for anything in them, so make one direction `Weak`: in a graph of rooms, a child's link to its parent, or every link, with the boxes owned by one `Vec`.
-- `drop(mut x: T)` runs by itself, once, when the last handle to a box holding a `T` goes: at the end of a block, or when a variable or field gets another handle. A `{ ... }` block on its own ends its variables early. A value of a type with a `drop` can only be made inside `shared(...)` and kept in the box. The program never calls `drop`.
+- `drop(mut x: T)` runs by itself, once, when the last handle to a box holding a `T` goes: at the end of a block, or when a variable or field gets another handle. A `{ ... }` block on its own ends its variables early. A value of a type with a `drop` can only be made inside `shared(...)` and kept in the box; `let v = s.value` gives a read-only copy of it and keeps the box until the block ends. The program never calls `drop`.
 - Using a box's value while a `mut` borrow of it is in progress traps with `borrow conflict`.
 
 ## The program

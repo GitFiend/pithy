@@ -31,10 +31,31 @@ fn id(r: Res): i32 { return r.id }  // a parameter only borrows the value
 fn main() {
   let s = shared(Res { id: 1 })
   let t = shared(s.value)         // error: the value put in a new box must be new as well
-  let copy = s.value              // error: `copy` would hold a `Res` outside of a `Shared`
+  var copy = s.value              // error: `copy` would hold a `Res` outside of a `Shared`
   print(keep(s.value))            // error: this call would have `keep` work on a `Res`
   print(id(s.value))
   s.value = Res { id: 2 }         // error: this would replace a `Res` without running its `drop`
   s.value.id = 2
   drop(mut s.value)               // error: calling it as well would run it twice
+}
+
+fn branches(a: Shared[Res], b: Shared[Res], c: bool) {
+  print(id(if c {
+    a.value                       // error: a branch or block cannot give a `Res`
+  } else {
+    b.value                       // error: a branch or block cannot give a `Res`
+  }))
+  print(id(unsafe { a.value }))   // error: a branch or block cannot give a `Res`
+  print(id((if c { a } else { b }).value))
+}
+
+fn bound(s: Shared[Res]): fn(): i32 {
+  let r = s.value
+  r.id = 3                        // error: `r` is a copy of the value in a `Shared`
+  let again = r                   // error: `again` would hold a `Res` outside of a `Shared`
+  let list = [r]                  // error: `list` would hold a `Res`
+  let boxed = shared(r)           // error: the value put in a new box must be new as well
+  s.value = r                     // error: this would replace a `Res` without running its `drop`
+  print(keep(r))                  // error: this call would have `keep` work on a `Res`
+  return fn() { return r.id }     // error: outside of a `Shared`
 }

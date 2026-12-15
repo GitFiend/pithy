@@ -35,6 +35,10 @@
 //! - A pointer into a place counts as a use of the local the place starts
 //!   from. That local can be a temporary holding a `Shared`, which is then
 //!   kept, and its box stays locked, until the pointer's last use.
+//! - A value of a type with a `drop` that was read out of its box counts as
+//!   a use of the handle it was read through, so the `drop` cannot run while
+//!   the value is used. When a variable holds the value, the handle is kept
+//!   until the variable's block ends. See `find_boxed`.
 
 use std::collections::{HashMap, HashSet};
 use std::mem::take;
@@ -48,6 +52,15 @@ pub fn insert(program: &mut Program) {
     let types_of = f.locals.iter().map(|l| l.ty.clone()).collect();
     let mut closures = HashMap::new();
     find_closures(&f.body, &mut closures);
+    let boxed = find_boxed(&f.body, &f.locals, &program.drops);
+    let mut kept = vec![false; f.locals.len()];
+    for (id, l) in f.locals.iter().enumerate() {
+      if l.name.is_some() && program.drops.contains_key(&l.ty) {
+        for &handle in boxed.get(&id).into_iter().flatten() {
+          kept[handle] = true;
+        }
+      }
+    }
     let entry: Vec<LocalId> = (0..f.params)
       .filter(|&p| {
         let l = &f.locals[p];
@@ -58,6 +71,7 @@ pub fn insert(program: &mut Program) {
       .collect();
     let mut cx = Cx {
       closures,
+      boxed,
       managed: f
         .locals
         .iter()
@@ -65,6 +79,7 @@ pub fn insert(program: &mut Program) {
         .collect(),
       is_var: f.locals.iter().map(|l| l.name.is_some()).collect(),
       guard: f.locals.iter().map(|l| l.guard).collect(),
+      kept,
       types_of,
       types,
       views: HashSet::new(),
@@ -100,12 +115,20 @@ struct Cx<'a> {
   /// local each pointer points into. A statement that uses the closure or
   /// the pointer may read or change them.
   closures: HashMap<LocalId, Vec<LocalId>>,
+  /// The handles that each value with a `drop` was read through. A
+  /// statement that uses the value needs them alive, but does not read or
+  /// change them.
+  boxed: HashMap<LocalId, Vec<LocalId>>,
   /// Whether each local holds a heap handle directly (not through a pointer).
   managed: Vec<bool>,
   /// Whether each local is a source variable rather than a temporary.
   is_var: Vec<bool>,
   /// Whether each local is a guard, whose drop unlocks a box.
   guard: Vec<bool>,
+  /// Whether each local is the handle to a box whose value, of a type with
+  /// a `drop`, is in a variable. It owns a count of its own, dropped when
+  /// its block ends, as a variable is.
+  kept: Vec<bool>,
   /// The type of each local.
   types_of: Vec<Ty>,
   types: &'a TypeTable,
@@ -128,14 +151,15 @@ impl Cx<'_> {
         count_stmt(s, &mut c);
         // A statement that mentions a closure or a pointer also uses
         // what it reaches, and never as a final use to move from.
-        let captured: Vec<LocalId> = c
-          .keys()
-          .filter_map(|id| self.closures.get(id))
-          .flatten()
-          .copied()
-          .collect();
-        for id in captured {
-          *c.entry(id).or_insert(0) += 2;
+        // So does one that mentions a value whose box has a `drop`, or
+        // reaches such a value.
+        let behind = |map: &HashMap<LocalId, Vec<LocalId>>, c: &HashMap<LocalId, usize>| {
+          (c.keys().filter_map(|id| map.get(id)).flatten().copied()).collect::<Vec<LocalId>>()
+        };
+        for map in [&self.closures, &self.boxed] {
+          for id in behind(map, &c) {
+            *c.entry(id).or_insert(0) += 2;
+          }
         }
         c
       })
@@ -261,9 +285,9 @@ impl Cx<'_> {
       if ends_in_exit {
         continue;
       }
-      let is_var = &self.is_var;
+      let (is_var, kept) = (&self.is_var, &self.kept);
       frame.owned.retain(|id| {
-        let dead = !is_var[*id] && last.get(id).is_none_or(|l| *l <= i);
+        let dead = !is_var[*id] && !kept[*id] && last.get(id).is_none_or(|l| *l <= i);
         if dead {
           emit(&mut out, StmtKind::Drop(*id));
         }
@@ -338,6 +362,7 @@ impl Cx<'_> {
       }
       if !self.managed[id]
         || self.guard[id]
+        || self.kept[id]
         || root == id
         || !plain
         || self.closures.contains_key(&root)
@@ -395,6 +420,41 @@ impl Cx<'_> {
     });
     found
   }
+}
+
+/// The handles behind every value of a type with a `drop` read out of its
+/// box, and behind every value made with one: the value is a copy, and the
+/// `drop` must not run while the copy is used.
+fn find_boxed(
+  stmts: &[Stmt],
+  locals: &[Local],
+  drops: &HashMap<Ty, FuncId>,
+) -> HashMap<LocalId, Vec<LocalId>> {
+  let mut out: HashMap<LocalId, Vec<LocalId>> = HashMap::new();
+  if drops.is_empty() {
+    return out;
+  }
+  walk(stmts, &mut |stmt| {
+    let StmtKind::Let(id, rv) = &stmt.kind else {
+      return;
+    };
+    let mut handles = Vec::new();
+    match rv {
+      Rvalue::Read(place) if drops.contains_key(&locals[*id].ty) => {
+        handles.push(place.local);
+        handles.extend(out.get(&place.local).into_iter().flatten());
+      }
+      _ => {
+        for made_with in consumed(&stmt.kind) {
+          handles.extend(out.get(&made_with).into_iter().flatten());
+        }
+      }
+    }
+    if !handles.is_empty() {
+      out.insert(*id, handles);
+    }
+  });
+  out
 }
 
 /// Records the captures of every closure value made in the statements, and

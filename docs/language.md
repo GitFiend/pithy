@@ -523,12 +523,13 @@ fn drop(mut f: File) {
 let f = shared(File { fd: 3 })
 let g = f                       // the same box
 print(f.value.fd)               // fields are used as usual
-let copy = f.value              // error: a `File` can only be kept in a `Shared`
+let file = f.value              // a read-only copy, which keeps the box until the block ends
+var other = f.value             // error: a `File` can only be kept in a `Shared`
 ```
 
 - `drop` runs once on the value of a `Shared` box, when the last handle to the box goes: at the end of a scope, when a variable or a field is given another handle, when a collection lets go of it, and for a global when `main` returns. It runs before the value's own fields are released.
 - It is a function named `drop` with a struct or an enum as its one `mut` parameter and no return value. Each type can have its own, like `eq` and `hash`. A generic one, `fn drop[T](mut p: Pair[T])`, cannot have bounds. The program cannot call it: it runs by itself.
-- Only a box runs it, so a value of a type with a `drop` is kept only in a `Shared`. It is made as the argument of `shared(...)`, written out there as a struct literal or a variant, and nothing can hold a copy of it outside a box: no variable, field, element, global or return value, and no closure that can be stored. Assigning a whole new value to `f.value` is an error too, because the old one's `drop` would not run. A parameter can take one, because it only borrows, so `f.value` can be passed to a function, and its fields can be read and changed like any others.
+- Only a box runs it, so a value of a type with a `drop` is kept only in a `Shared`. It is made as the argument of `shared(...)`, written out there as a struct literal or a variant, and nothing can store a copy of it outside a box: no `var`, field, element, global or return value, and no closure that can be stored. Assigning a whole new value to `f.value` is an error too, because the old one's `drop` would not run. A parameter can take one, because it only borrows, so `f.value` can be passed to a function, and its fields can be read and changed like any others. So can a `let`: after `let file = f.value`, `file` is a read-only copy, as any `let` is, and the box is kept until the end of the block, so `drop` does not run before then. An `if`, `match` or `unsafe` block used as a value cannot give one; have it give the `Shared`.
 - While it runs, no handle to the box is left: an `upgrade` of a `Weak` for it gives `Option.None`.
 - It can run in the middle of other code, wherever the last handle goes. If that is inside a `mut` borrow of a `Shared` or a global, such as a call that has it as a `mut` argument, then `drop` cannot use that value: doing so traps with `borrow conflict`, as it would for any other code.
 - No `drop` runs when the program traps. Only C code registered with `pithy_on_trap` does; see [Calling C](#calling-c).

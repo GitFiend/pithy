@@ -173,7 +173,7 @@ print(state.value.count)     // 1
 - **Reads are copies.** Reading `s.value` copies the value out at that moment, like reading a variable. No read lasts, so there is no reader count.
 - **One flag per box.** A `mut` borrow into the box sets it for as long as the borrow lasts, and any other use while it is set traps. This is the exclusivity rule, checked when the program runs because two handles may name the same box. Looking a key up in a `Map` in the box sets the flag too, because the key's `hash` and `eq` are user code.
 - **Cycles are possible.** `Weak[T]` breaks them. There is no cycle collector, so a cycle without a `Weak` leaks.
-- **Resource types live here.** A type with a `drop` (a file, a GPU texture) has it called on the value of a `Shared` box when the last handle goes. `drop` belongs to the box, so a value of the type is only ever kept in one, and nothing can hold a copy outside it. Replacing the whole value in the box, or calling `drop` directly, is an error, as either would skip or repeat it. So there is still no non-copyable type, and a resource cannot be lost by copying it out of its box.
+- **Resource types live here.** A type with a `drop` (a file, a GPU texture) has it called on the value of a `Shared` box when the last handle goes. `drop` belongs to the box, so a value of the type is only ever kept in one, and nothing can hold a copy that outlives it: a parameter and a `let` can have one, and each keeps the box alive meanwhile (see Reading a place into a `let`). Replacing the whole value in the box, or calling `drop` directly, is an error, as either would skip or repeat it. So there is still no non-copyable type, and a resource cannot be lost by copying it out of its box.
 - **`drop` is found by name,** like a hand-written `eq`. Its type parameters cannot have bounds, because it must exist for every instance of the type.
 - **A release can run user code.** What `drop` can reach is its own value, the globals and other boxes; the stack of the code that triggered it is out of reach. A box or global that is `mut`-borrowed at that moment is locked, so a `drop` that touches it traps instead of invalidating the borrow. How the compiler's own code stays safe around it is in `internals.md`.
 
@@ -269,8 +269,19 @@ Two cases are checked at runtime instead, both with the borrow state described u
 
 ### Later extensions
 
-- Local reference bindings that freeze their root variable for a lexical scope.
+- Local bindings that change a place, `mut list = m[k else []]`, with the rules of `if mut` until the block ends. It would save the copy in "Changing a `Map`'s value through a local" in `friction.md`. Against it: the place is locked for the rest of the block, and in a `Shared` any other use of the box would trap. Left out when reading was settled below.
 - Two mutable borrows into one `Vec` with a runtime check that the indices differ.
+
+### Reading a place into a `let` (decided and built Dec 15, 2026)
+
+The plan had local reference bindings, which would freeze their root variable for a lexical scope, so that `let g = r.gpu.value` need not copy. No new form was added. `let` stays a copy in what it means, and two things make it enough:
+
+- **The copy usually costs nothing.** While nothing changes the place before the variable's last use, the variable shares the place's count, as a `for` element does. When something does change it, the old value is what the program asked for, and that is the only case that copies a buffer. A place in a `Shared` or a global still takes a count.
+- **`let g = s.value` can hold a value with a `drop`.** It was an error, though passing `s.value` to a parameter was not. Like the parameter, `g` is a read-only copy that keeps the box alive, until its block ends and not only until its last use, so that a raw handle read from it is good for the whole block. It cannot be a `var`, be stored or returned, or be captured by a closure that can be stored.
+
+Freezing was turned down for reads because a `Shared` cannot be frozen at compile time, and doing it at run time needs the reader count that "Reads are copies" avoids. The cost is that `g` does not see later changes to the box, which is so of every other `let`.
+
+A branch or block used as a value cannot give a value with a `drop`, as in `f(if c { a.value } else { b.value })`: the branch holds the handle, and would let go of it before the call.
 
 ## Closures
 

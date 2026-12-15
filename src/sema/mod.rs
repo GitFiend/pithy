@@ -325,6 +325,8 @@ struct Globals<'a> {
   never_fns: HashSet<ir::FuncId>,
   /// The `@builtin fn`s that a call does in place.
   in_place_fns: HashMap<ir::FuncId, InPlace>,
+  /// `get` on a `Map`, the one function of that name with no body. For hints.
+  map_get: Option<ir::FuncId>,
   /// The `extern fn`s, whose `ptr` and `cstr` parameters take lends.
   extern_fns: HashSet<ir::FuncId>,
   /// Where declarations are, and the names that refer to them, for tools.
@@ -766,6 +768,7 @@ fn check_with<'a>(
     resolving_fields: false,
     never_fns: HashSet::new(),
     in_place_fns: HashMap::new(),
+    map_get: None,
     extern_fns: HashSet::new(),
     defs: Defs {
       uses: names.then(|| RefCell::new(Vec::new())),
@@ -1396,6 +1399,9 @@ fn check_with<'a>(
         && let Some(kind) = InPlace::named(name)
       {
         g.in_place_fns.insert(g.sigs.len(), kind);
+      }
+      if f.body.is_none() && f.extern_sym.is_none() && name == "get" {
+        g.map_get = Some(g.sigs.len());
       }
       if f.is_unsafe {
         g.unsafe_fns.insert(g.sigs.len());

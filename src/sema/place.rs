@@ -23,6 +23,10 @@ pub(super) struct Path {
 /// to read the collection there without a copy.
 pub(super) const ELEMENT_LOOP: &str = "`for mut` loop over its elements";
 
+/// How to do what changing the result of `get` on a `Map` was meant to.
+const CHANGE_IN_MAP: &str =
+  "to change the value itself, use `m[k]`, as in `if m.has(k) { m[k].x = 1 }`";
+
 /// Two paths overlap when one is a prefix of the other.
 pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
   a.root == b.root && a.steps.iter().zip(&b.steps).all(|(x, y)| x == y)
@@ -228,15 +232,22 @@ impl<'a> FnCx<'a> {
       self.err(span, msg);
       return;
     }
+    let from_get = self.f.from_get.contains(&pi.path.root);
     let Some((kind, name)) = &pi.var else {
-      self.err(
-        span,
-        format!("cannot {action} a temporary value; a variable, field or element is needed"),
-      );
+      let why = if from_get {
+        format!("`get` gives a copy of the value in the `Map`; {CHANGE_IN_MAP}")
+      } else {
+        "a variable, field or element is needed".to_string()
+      };
+      self.err(span, format!("cannot {action} a temporary value; {why}"));
       return;
     };
     if !kind.writable() {
-      let why = kind.why_read_only(name);
+      let why = if from_get {
+        format!("`{name}` is a copy that `get` made of the value in the `Map`; {CHANGE_IN_MAP}")
+      } else {
+        kind.why_read_only(name)
+      };
       self.err(span, format!("cannot {action} this place: {why}"));
     } else if let Some((_, by)) = self.f.frozen.iter().find(|(f, _)| overlaps(f, &pi.path)) {
       self.err(

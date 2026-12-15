@@ -264,6 +264,9 @@ impl Infer {
 pub(super) enum VarKind {
   /// Declared with `let`: read-only.
   Let,
+  /// Declared with `let` as the value of a `Shared`, whose type has a
+  /// `drop`: a copy that keeps the box, and so the value, alive.
+  LetInBox,
   /// Declared with `var`.
   Var,
   Param,
@@ -300,6 +303,9 @@ impl VarKind {
 
   pub(super) fn why_read_only(self, name: &str) -> String {
     match self {
+      VarKind::LetInBox => format!(
+        "`{name}` is a copy of the value in a `Shared`; to change the value, change it through the handle, as in `s.value`"
+      ),
       VarKind::Let => {
         format!("`{name}` is declared with `let`; declare it with `var` to change it")
       }
@@ -399,6 +405,9 @@ pub(super) struct FnState {
   /// declared with, as `var status = 1` is an `i64`, by name, with the
   /// word that declared them. For hints.
   pub(super) from_literal: HashMap<String, &'static str>,
+  /// The results of `get` on a `Map` that a pattern is matched with, and
+  /// the copies the pattern binds. Trying to change one gets a hint.
+  pub(super) from_get: HashSet<LocalId>,
 }
 
 impl FnState {
@@ -420,6 +429,7 @@ impl FnState {
       never: false,
       loop_body: None,
       from_literal: HashMap::new(),
+      from_get: HashSet::new(),
     }
   }
 }

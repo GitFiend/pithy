@@ -1,0 +1,88 @@
+// `let r = s.value` can hold a value with a `drop`. It is a copy, and the
+// box is kept until the end of the block that `r` is in.
+struct Res { id: i64, name: String, tags: Vec[i64] }
+
+struct Owner { res: Shared[Res] }
+
+fn drop(mut r: Res) {
+  print("drop " + r.name)
+}
+
+fn res(id: i64, name: String): Shared[Res] {
+  return shared(Res { id: id, name: name, tags: [id] })
+}
+
+fn id(r: Res): i64 { return r.id }
+
+fn replaced(mut o: Owner) {
+  let r = o.res.value
+  o.res = res(2, "second")
+  print(id(r))
+  let name = r.name
+  // `r` is not used again, but keeps its box until here.
+  print("end of block " + name)
+}
+
+// The handle is in no variable of the program's at all.
+fn unnamed(): i64 {
+  let r: Res = res(7, "unnamed").value
+  if r.id == 7 {
+    return r.tags[0]
+  }
+  return 0
+}
+
+fn looped(o: Owner) {
+  for i in 0..3 {
+    let r = o.res.value
+    if i == 1 { continue }
+    let fresh = res(i, "fresh" + i.str()).value
+    if i == 2 { break }
+    print(r.name + fresh.name)
+  }
+}
+
+fn lent(mut o: Owner, f: fn(i64)) {
+  f(o.res.value.id)
+}
+
+fn main() {
+  var o = Owner { res: res(1, "first") }
+  replaced(mut o)
+  // expect: 1
+  // expect: end of block first
+  // expect: drop first
+  print(unnamed())
+  // expect: drop unnamed
+  // expect: 7
+  looped(o)
+  // expect: secondfresh0
+  // expect: drop fresh0
+  // expect: drop fresh2
+
+  // A copy: a change to the box does not reach it, nor the other way.
+  let before = o.res.value
+  o.res.value.id = 20
+  o.res.value.tags.push(5)
+  print(before.id)                // expect: 2
+  print(before.tags.len)          // expect: 1
+  print(o.res.value.tags.len)     // expect: 2
+
+  var total = 0
+  let add = fn(n: i64) { print(n) }
+  lent(mut o, add)                // expect: 20
+  each(fn(n) { total += n + before.id })
+  print(total)                    // expect: 7
+  {
+    let inner = o.res.value
+    o.res = res(3, "third")
+    print(inner.name)             // expect: second
+  }
+  print("end")                    // expect: end
+  // expect: drop second
+  // expect: drop third
+}
+
+fn each(f: fn(i64)) {
+  f(5)
+}
