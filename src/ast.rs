@@ -189,6 +189,8 @@ pub struct FuncDecl {
   /// Declared by the prelude or a package of the standard library, so it
   /// is compiled only when a program calls it.
   pub in_prelude: bool,
+  /// `@caller_line`: a trap in it gives the line of the call.
+  pub caller_line: bool,
   /// Where `@test` marks it as a test, which `pithy test` runs.
   pub test: Option<Span>,
 }

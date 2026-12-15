@@ -1,0 +1,5 @@
+fn main() {
+  var v = ["a", "b"]
+  print(v.remove(0))            // expect: a
+  print(v.remove(1))            // trap: index out of bounds at
+}

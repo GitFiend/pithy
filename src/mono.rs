@@ -420,6 +420,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
     map_keys,
     captures: None,
     boxed: false,
+    caller_line: false,
     extern_sym: None,
   }
 }
@@ -504,6 +505,7 @@ fn derive_compare(ty: &Ty, order: &Ty) -> Func {
     map_keys: Vec::new(),
     captures: None,
     boxed: false,
+    caller_line: false,
     extern_sym: None,
   }
 }

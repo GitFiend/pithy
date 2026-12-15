@@ -638,6 +638,37 @@ fn local_name(f: &Func, id: LocalId) -> String {
   }
 }
 
+/// The C parameter that gives a `caller_line` function the line it is
+/// called from.
+const CALLER_LINE: &str = "caller_line";
+
+/// The line a trap reports, as C: a number, or in a `caller_line` function
+/// what its caller passed, whichever statement traps.
+#[derive(Clone, Copy)]
+enum TrapLine {
+  At(u32),
+  Caller,
+}
+
+impl TrapLine {
+  fn of(f: &Func, line: u32) -> TrapLine {
+    if f.caller_line {
+      TrapLine::Caller
+    } else {
+      TrapLine::At(line)
+    }
+  }
+}
+
+impl std::fmt::Display for TrapLine {
+  fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+    match self {
+      TrapLine::At(line) => write!(out, "{line}"),
+      TrapLine::Caller => out.write_str(CALLER_LINE),
+    }
+  }
+}
+
 fn operand(f: &Func, op: &Operand) -> String {
   match op {
     Operand::Local(id) => local_name(f, *id),
@@ -1629,8 +1660,8 @@ static void {reserve}({n} *h, int64_t extra) {{
 }}
 
 // Keeps the first `n` elements, releasing the rest.
-static void {truncate}({n} *h, int64_t n) {{
-    if (n < 0) pithy_trap("index out of bounds", 0);
+static void {truncate}({n} *h, int64_t n, int line) {{
+    if (n < 0) pithy_trap("index out of bounds", line);
     if ((uint64_t)n >= {len}(*h)) return;
     {unique}(h);
     {n} v = *h;
@@ -2205,7 +2236,8 @@ static {n} {cstr}({n} s, int line) {{
         format!("{} {star}{}", self.c_type(&l.ty), local_ident(f, id))
       })
       .collect();
-    let params: Vec<String> = env.into_iter().chain(params).collect();
+    let line = f.caller_line.then(|| format!("int {CALLER_LINE}"));
+    let params: Vec<String> = env.into_iter().chain(params).chain(line).collect();
     let params = if params.is_empty() {
       "void".to_string()
     } else {
@@ -2241,7 +2273,7 @@ static {n} {cstr}({n} s, int line) {{
   /// The C lvalue for a place and its type. With `write`, every shared
   /// `Vec` buffer and `Map` table on the way is made unique first,
   /// outermost first, and a `Map` key with a fallback is added if missing.
-  fn place_typed(&self, f: &Func, place: &Place, line: u32, write: bool) -> (String, Ty) {
+  fn place_typed(&self, f: &Func, place: &Place, line: TrapLine, write: bool) -> (String, Ty) {
     let root = &f.locals[place.local];
     let mut s = local_name(f, place.local);
     let mut ty = root.ty.clone();
@@ -2399,12 +2431,12 @@ static {n} {cstr}({n} s, int line) {{
   }
 
   /// A place that is only read.
-  fn place(&self, f: &Func, place: &Place, line: u32) -> String {
+  fn place(&self, f: &Func, place: &Place, line: TrapLine) -> String {
     self.place_typed(f, place, line, false).0
   }
 
   /// A place that is written, or lent to a `mut` parameter.
-  fn place_mut(&self, f: &Func, place: &Place, line: u32) -> String {
+  fn place_mut(&self, f: &Func, place: &Place, line: TrapLine) -> String {
     self.place_typed(f, place, line, true).0
   }
 
@@ -2418,14 +2450,15 @@ static {n} {cstr}({n} s, int line) {{
     if s.line != 0 {
       self.loc = s.line;
     }
+    let line = TrapLine::of(f, s.line);
     match &s.kind {
       StmtKind::Let(id, Rvalue::Read(place)) if f.locals[*id].place_arg => {
-        let place = self.place(f, place, s.line);
+        let place = self.place(f, place, line);
         self.place_args.borrow_mut().insert(*id, place);
       }
-      StmtKind::Let(id, rv) => self.let_stmt(f, *id, rv, s.line, indent),
+      StmtKind::Let(id, rv) => self.let_stmt(f, *id, rv, line, indent),
       StmtKind::Assign(place, value) => {
-        let (slot, ty) = self.place_typed(f, place, s.line, true);
+        let (slot, ty) = self.place_typed(f, place, line, true);
         let value = operand(f, value);
         let text = if self.p.types.managed(&ty) {
           // The slot takes over the new value and gives up the old one.
@@ -2438,7 +2471,7 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, &text);
       }
       StmtKind::Push(place, value) => {
-        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let (vec, ty) = self.place_typed(f, place, line, true);
         let text = format!(
           "{}(&{vec}, {});",
           self.helper("vec_push", &ty),
@@ -2447,7 +2480,7 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, &text);
       }
       StmtKind::Reserve(place, extra) => {
-        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let (vec, ty) = self.place_typed(f, place, line, true);
         let text = format!(
           "{}(&{vec}, {});",
           self.helper("vec_reserve", &ty),
@@ -2456,27 +2489,27 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, &text);
       }
       StmtKind::Truncate(place, n) => {
-        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let (vec, ty) = self.place_typed(f, place, line, true);
         let text = format!(
-          "{}(&{vec}, {});",
+          "{}(&{vec}, {}, {line});",
           self.helper("vec_truncate", &ty),
           operand(f, n)
         );
         self.line(indent, &text);
       }
       StmtKind::VecSwap(place, i, j) => {
-        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let (vec, ty) = self.place_typed(f, place, line, true);
         let text = format!(
           "{}(&{vec}, {}, {}, {});",
           self.helper("vec_swap", &ty),
           operand(f, i),
           operand(f, j),
-          s.line
+          line
         );
         self.line(indent, &text);
       }
       StmtKind::VecPermute(place, order) => {
-        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let (vec, ty) = self.place_typed(f, place, line, true);
         let order = operand(f, order);
         let text = format!(
           "{}(&{vec}, {order} ? {order}->data : NULL, {order} ? {order}->len : 0);",
@@ -2485,7 +2518,7 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, &text);
       }
       StmtKind::VecCopy(place, at, from, start, end) => {
-        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let (vec, ty) = self.place_typed(f, place, line, true);
         let text = format!(
           "{}(&{vec}, {}, {}, {}, {});",
           self.helper("vec_copy", &ty),
@@ -2497,7 +2530,7 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, &text);
       }
       StmtKind::MapSet(place, key, value) => {
-        let (map, ty) = self.place_typed(f, place, s.line, true);
+        let (map, ty) = self.place_typed(f, place, line, true);
         let (key, value) = (operand(f, key), operand(f, value));
         let text = format!("{}(&{map}, {key}, {value});", self.helper("map_set", &ty));
         self.line(indent, &text);
@@ -2505,7 +2538,7 @@ static {n} {cstr}({n} s, int line) {{
       // The text is written into a buffer in this frame, and appended
       // through a header that views it, as a literal's is.
       StmtKind::AppendText(place, value, ty) => {
-        let target = self.place_mut(f, place, s.line);
+        let target = self.place_mut(f, place, line);
         let v = operand(f, value);
         let (fill, start) = match ty {
           Ty::Int(t) if t.signed() => (format!("pithy_int_text(b, (long long){v})"), "b + 24 - n"),
@@ -2537,7 +2570,7 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, "}");
       }
       StmtKind::Append(place, value) => {
-        let (target, ty) = self.place_typed(f, place, s.line, true);
+        let (target, ty) = self.place_typed(f, place, line, true);
         let text = format!(
           "{}(&{target}, {});",
           self.helper("str_append", &ty),
@@ -2550,17 +2583,17 @@ static {n} {cstr}({n} s, int line) {{
           "{}({}, {});",
           self.helper("str_check", &Ty::Str),
           operand(f, value),
-          s.line
+          line
         );
         self.line(indent, &text);
       }
       StmtKind::MakeUnique(place) => {
-        let (vec, ty) = self.place_typed(f, place, s.line, true);
+        let (vec, ty) = self.place_typed(f, place, line, true);
         let text = format!("{}(&{vec});", self.helper("vec_unique", &ty));
         self.line(indent, &text);
       }
       StmtKind::Borrow(id, place) => {
-        let (target, ty) = self.place_typed(f, place, s.line, true);
+        let (target, ty) = self.place_typed(f, place, line, true);
         let text = format!("{} *{} = &{target};", self.c_type(&ty), local_ident(f, *id));
         self.line(indent, &text);
       }
@@ -2578,7 +2611,7 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, &text);
       }
       StmtKind::StackCheck => {
-        self.line(indent, &format!("PITHY_STACK_CHECK({});", s.line));
+        self.line(indent, &format!("PITHY_STACK_CHECK({});", line));
       }
       StmtKind::Unreachable => self.line(indent, "__builtin_unreachable();"),
       StmtKind::GlobalInit(id, value) => {
@@ -2587,7 +2620,7 @@ static {n} {cstr}({n} s, int line) {{
       }
       StmtKind::Lock(id) => {
         let (name, ty) = (local_name(f, *id), &f.locals[*id].ty);
-        let text = format!("{}({name}, {});", self.helper("shared_lock", ty), s.line);
+        let text = format!("{}({name}, {});", self.helper("shared_lock", ty), line);
         self.line(indent, &text);
       }
       StmtKind::Retain(id) | StmtKind::Drop(id) => {
@@ -2607,8 +2640,8 @@ static {n} {cstr}({n} s, int line) {{
       }
       StmtKind::Eval(rv) => {
         let text = match rv {
-          Rvalue::Call(fid, _, args) => self.call(f, *fid, args, s.line),
-          Rvalue::CallValue(place, args) => self.call_value(f, place, args, s.line),
+          Rvalue::Call(fid, _, args) => self.call(f, *fid, args, line),
+          Rvalue::CallValue(place, args) => self.call_value(f, place, args, line),
           _ => unreachable!("only calls are evaluated for effect"),
         };
         self.line(indent, &format!("{text};"));
@@ -2688,7 +2721,7 @@ static {n} {cstr}({n} s, int line) {{
         self.line(indent, &text);
       }
       StmtKind::Trap { what, error: None } => {
-        self.line(indent, &format!("pithy_trap(\"{what}\", {});", s.line));
+        self.line(indent, &format!("pithy_trap(\"{what}\", {});", line));
       }
       StmtKind::Trap {
         what,
@@ -2697,7 +2730,7 @@ static {n} {cstr}({n} s, int line) {{
         let e = operand(f, e);
         let text = format!(
           "pithy_trap_error(\"{what}\", {e} ? {e}->data : NULL, {e} ? {e}->len : 0, {});",
-          s.line
+          line
         );
         self.line(indent, &text);
       }
@@ -2710,7 +2743,7 @@ static {n} {cstr}({n} s, int line) {{
         } else {
           "assertion failed"
         };
-        self.line(indent, &format!("pithy_trap(\"{what}\", {});", s.line));
+        self.line(indent, &format!("pithy_trap(\"{what}\", {});", line));
       }
       StmtKind::AssertFail {
         shown: Some((l, r, quote)),
@@ -2719,7 +2752,7 @@ static {n} {cstr}({n} s, int line) {{
         let (l, r) = (operand(f, l), operand(f, r));
         let text = format!(
           "pithy_assert_eq_fail({l} ? {l}->data : NULL, {l} ? {l}->len : 0, {r} ? {r}->data : NULL, {r} ? {r}->len : 0, {quote}, {});",
-          s.line
+          line
         );
         self.line(indent, &text);
       }
@@ -2742,7 +2775,7 @@ static {n} {cstr}({n} s, int line) {{
 
   /// The arguments of a call, to `callee` when it is a function called
   /// directly, whose parameters may be passed by address.
-  fn args(&self, f: &Func, callee: Option<&Func>, args: &[Arg], line: u32) -> Vec<String> {
+  fn args(&self, f: &Func, callee: Option<&Func>, args: &[Arg], line: TrapLine) -> Vec<String> {
     args
       .iter()
       .enumerate()
@@ -2759,10 +2792,14 @@ static {n} {cstr}({n} s, int line) {{
       .collect()
   }
 
-  fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: u32) -> String {
+  fn call(&self, f: &Func, fid: FuncId, args: &[Arg], line: TrapLine) -> String {
     let callee = &self.p.funcs[fid];
     if callee.extern_sym.is_none() {
-      let args = self.args(f, Some(callee), args, line).join(", ");
+      let mut args = self.args(f, Some(callee), args, line);
+      if callee.caller_line {
+        args.push(line.to_string());
+      }
+      let args = args.join(", ");
       return format!("{}({args})", self.fn_names[fid]);
     }
     // A `ptr` or `cstr` parameter of an `extern fn` gets the address of
@@ -2830,6 +2867,10 @@ static {n} {cstr}({n} s, int line) {{
       let by_ref = callee.locals[i].is_pointer() && !is_mut;
       args.push(format!("{}a{i}", if by_ref { "&" } else { "" }));
     }
+    // C's call has no Pithy line.
+    if callee.caller_line {
+      args.push("0".to_string());
+    }
     let params = if params.is_empty() {
       "void".to_string()
     } else {
@@ -2883,14 +2924,14 @@ static {n} {cstr}({n} s, int line) {{
   }
 
   /// A call to a function value, which gets its captures first.
-  fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: u32) -> String {
+  fn call_value(&self, f: &Func, place: &Place, args: &[Arg], line: TrapLine) -> String {
     let value = self.place(f, place, line);
     let mut all = vec![format!("{value}.env")];
     all.extend(self.args(f, None, args, line));
     format!("{value}.fn({})", all.join(", "))
   }
 
-  fn let_stmt(&mut self, f: &Func, id: LocalId, rv: &Rvalue, line: u32, indent: usize) {
+  fn let_stmt(&mut self, f: &Func, id: LocalId, rv: &Rvalue, line: TrapLine, indent: usize) {
     let name = local_name(f, id);
     let ty = &f.locals[id].ty;
     let c_ty = self.c_type(ty);

@@ -122,6 +122,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
     map_keys,
     captures: None,
     boxed: false,
+    caller_line: f.caller_line,
     extern_sym: None,
   }
 }
@@ -160,6 +161,7 @@ pub(super) fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func
     map_keys: Vec::new(),
     captures: None,
     boxed: false,
+    caller_line: false,
     extern_sym: f.extern_sym.clone(),
   }
 }

@@ -88,6 +88,8 @@ pub struct Func {
   /// For a closure that can be stored: the captures point into a box on
   /// the heap that holds a copy of each captured value.
   pub boxed: bool,
+  /// A trap in it gives the line of the call, which each call passes it.
+  pub caller_line: bool,
   /// For an `extern fn`: the C symbol it calls. Such a function has no
   /// body, and its parameters and result are plain data.
   pub extern_sym: Option<String>,

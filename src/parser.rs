@@ -404,13 +404,19 @@ impl Parser {
   /// Takes `@builtin` from the attributes, which only the standard library
   /// may give.
   fn builtin(&self, attrs: &mut Vec<Attr>) -> PResult<Option<Span>> {
-    let builtin = take_flag(attrs, "builtin")?;
-    match builtin {
-      Some(at) if !self.in_std => Err(Diag::new(
-        at,
-        "`@builtin` is only for the standard library, to declare what the compiler supplies",
-      )),
-      _ => Ok(builtin),
+    self.std_flag(attrs, "builtin", "to declare what the compiler supplies")
+  }
+
+  /// Takes an attribute that only the standard library may give, for the
+  /// purpose `what`.
+  fn std_flag(&self, attrs: &mut Vec<Attr>, name: &str, what: &str) -> PResult<Option<Span>> {
+    let flag = take_flag(attrs, name)?;
+    match flag {
+      Some(at) if !self.in_std => {
+        let msg = format!("`@{name}` is only for the standard library, {what}");
+        Err(Diag::new(at, msg))
+      }
+      _ => Ok(flag),
     }
   }
 
@@ -540,6 +546,7 @@ impl Parser {
           extern_sym: Some(sym),
           is_unsafe,
           in_prelude: self.in_std,
+          caller_line: false,
           test: None,
         }))
       }
@@ -580,6 +587,13 @@ impl Parser {
         self.bump();
         let test = take_flag(&mut attrs, "test")?;
         let builtin = self.builtin(&mut attrs)?;
+        let caller_line = self
+          .std_flag(
+            &mut attrs,
+            "caller_line",
+            "whose traps it makes give the line of the call",
+          )?
+          .is_some();
         let name = self.ident("a function name")?;
         let type_params = self.type_params()?;
         let (params, ret) = self.params_and_return()?;
@@ -608,6 +622,7 @@ impl Parser {
           extern_sym: None,
           is_unsafe,
           in_prelude: self.in_std,
+          caller_line,
           test,
         }))
       }

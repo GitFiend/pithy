@@ -1,7 +1,8 @@
 // The functions of `Vec`. A method call finds them through the type, so
 // `v.push(x)` needs no import; `import "vec"` lets a file write
 // `vec.push(mut v, x)`. A `@builtin fn` is one the compiler
-// implements.
+// implements. A trap in a `@caller_line fn` gives the line of the call,
+// since what is wrong is an argument.
 
 // Adds `value` at the end.
 @builtin pub fn push[T](mut v: Vec[T], value: T)
@@ -77,7 +78,7 @@ pub fn append[T](mut v: Vec[T], more: Vec[T]) {
 // `v[at + i] = w[i]` for each `i`, at once. They must fit: `at + w.len` is
 // at most `v.len`. With a part, it copies part of one `Vec` into another:
 // `v.overwrite(at, w[start..end])`.
-pub fn overwrite[T](mut v: Vec[T], at: i64, w: Vec[T]) {
+@caller_line pub fn overwrite[T](mut v: Vec[T], at: i64, w: Vec[T]) {
   if at < 0 || at + w.len > v.len {
     let check = v[v.len] // traps: index out of bounds
   }
@@ -93,7 +94,7 @@ pub fn overwrite[T](mut v: Vec[T], at: i64, w: Vec[T]) {
 
 // Keeps the first `n` elements and drops the rest. An `n` of at least
 // `v.len` changes nothing, and a negative one traps.
-@builtin pub fn truncate[T](mut v: Vec[T], n: i64)
+@builtin @caller_line pub fn truncate[T](mut v: Vec[T], n: i64)
 
 // Drops every element, keeping the room they took for later `push`es.
 pub fn clear[T](mut v: Vec[T]) {
@@ -102,7 +103,7 @@ pub fn clear[T](mut v: Vec[T]) {
 
 // Puts `x` at index `i`, moving the elements from there on up by one. `i`
 // can be `v.len`, which appends.
-pub fn insert[T](mut v: Vec[T], i: i64, x: T) {
+@caller_line pub fn insert[T](mut v: Vec[T], i: i64, x: T) {
   if i != v.len {
     let check = v[i] // traps when `i` is out of bounds
   }
@@ -117,7 +118,7 @@ pub fn insert[T](mut v: Vec[T], i: i64, x: T) {
 
 // Takes out the element at index `i` and returns it, moving the ones after
 // it down by one.
-pub fn remove[T](mut v: Vec[T], i: i64): T {
+@caller_line pub fn remove[T](mut v: Vec[T], i: i64): T {
   let x = v[i]
   for j in i..v.len - 1 {
     v[j] = v[j + 1]
@@ -127,7 +128,7 @@ pub fn remove[T](mut v: Vec[T], i: i64): T {
 }
 
 // Exchanges the elements at `i` and `j`, which may be the same.
-@builtin pub fn swap[T](mut v: Vec[T], i: i64, j: i64)
+@builtin @caller_line pub fn swap[T](mut v: Vec[T], i: i64, j: i64)
 
 pub fn reverse[T](mut v: Vec[T]) {
   var i = 0

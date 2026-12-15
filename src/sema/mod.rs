@@ -1906,6 +1906,7 @@ fn check_func(
     map_keys: cx.f.map_keys,
     captures: None,
     boxed: false,
+    caller_line: f.caller_line,
     extern_sym: None,
   }
 }
@@ -1987,6 +1988,7 @@ fn check_globals(
     map_keys: cx.f.map_keys,
     captures: None,
     boxed: false,
+    caller_line: false,
     extern_sym: None,
   }
 }

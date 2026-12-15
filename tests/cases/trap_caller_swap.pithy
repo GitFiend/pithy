@@ -1,0 +1,4 @@
+fn main() {
+  var v = [1, 2]
+  v.swap(0, 2)                  // trap: index out of bounds at
+}

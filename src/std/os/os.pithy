@@ -30,7 +30,7 @@ pub fn args(): Vec[String] {
 
 // The value of an environment variable, or `None` when it is not set. A
 // value that is not UTF-8 traps.
-pub fn env(name: String): Option[String] {
+@caller_line pub fn env(name: String): Option[String] {
   let value = os_getenv(name)
   if c.is_null(value) {
     return Option.None
@@ -88,7 +88,7 @@ pub fn remove(path: String): Result[(), Error] {
 
 // The names of the files and directories in the directory `path`, without
 // `.` and `..`, sorted. A name that is not UTF-8 traps.
-pub fn list_dir(path: String): Result[Vec[String], Error] {
+@caller_line pub fn list_dir(path: String): Result[Vec[String], Error] {
   var size: usize = 0
   var code: i32 = 0
   let data = os_list_dir(path, mut size, mut code)
@@ -136,7 +136,7 @@ pub fn exists(path: String): bool {
 
 // The next line of standard input, without its line ending, or `None` at
 // the end of the input. A line that is not UTF-8 traps.
-pub fn read_line(): Option[String] {
+@caller_line pub fn read_line(): Option[String] {
   var size: usize = 0
   let line = os_read_line(mut size)
   if c.is_null(line) {
@@ -290,7 +290,7 @@ pub fn run(args: Vec[String], dir: String): Result[Output, Error] {
 // Reads what is waiting on a file descriptor, at most `max` bytes. Gives
 // `None` at the end, and an empty `Vec` when nothing is waiting on one that
 // does not block, such as a pipe from `spawn`.
-pub fn read(fd: i32, max: i64): Result[Option[Vec[u8]], Error] {
+@caller_line pub fn read(fd: i32, max: i64): Result[Option[Vec[u8]], Error] {
   var buf: Vec[u8] = [0; max]
   var waiting = false
   let n = os_read_fd(fd, mut buf, max, mut waiting)

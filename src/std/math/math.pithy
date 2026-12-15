@@ -169,7 +169,7 @@ pub extern fn is_finite(x: f32): bool
 // as negating it does.
 pub fn min[T: Int](a: T, b: T): T { return if b < a { b } else { a } }
 pub fn max[T: Int](a: T, b: T): T { return if b > a { b } else { a } }
-pub fn abs[T: Signed](x: T): T { return if x < 0 { -x } else { x } }
+@caller_line pub fn abs[T: Signed](x: T): T { return if x < 0 { -x } else { x } }
 
 // ---- checked integer arithmetic ----
 

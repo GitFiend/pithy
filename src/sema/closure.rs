@@ -356,6 +356,7 @@ impl<'a> FnCx<'a> {
       map_keys: done.map_keys,
       captures: Some(done.captures.iter().map(|(_, inner)| *inner).collect()),
       boxed,
+      caller_line: false,
       extern_sym: None,
     });
     let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids, boxed);

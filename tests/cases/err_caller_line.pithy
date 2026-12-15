@@ -1,0 +1,4 @@
+// Only the standard library's functions blame their caller's line.
+@caller_line fn f(v: Vec[i64]) {} // error: `@caller_line` is only for the standard library
+
+fn main() {}

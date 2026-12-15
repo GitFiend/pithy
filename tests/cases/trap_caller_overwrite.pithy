@@ -1,0 +1,6 @@
+// A trap in a library function gives the line of the call.
+fn main() {
+  var v = [1, 2, 3]
+  v.overwrite(1, [8, 9])
+  v.overwrite(2, [8, 9])        // trap: index out of bounds at
+}

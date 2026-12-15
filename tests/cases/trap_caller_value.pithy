@@ -1,0 +1,12 @@
+// A library function used as a value is called by a function the compiler
+// writes where its name is, so a trap gives that line.
+import "vec"
+
+fn apply(mut v: Vec[i64], f: fn(mut Vec[i64], i64): i64): i64 {
+  return f(mut v, 5)
+}
+
+fn main() {
+  var v = [1, 2]
+  print(apply(mut v, vec.remove)) // trap: index out of bounds at
+}

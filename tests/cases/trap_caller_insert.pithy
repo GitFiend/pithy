@@ -1,0 +1,5 @@
+fn main() {
+  var v = [1, 2, 3]
+  v.insert(3, 4)
+  v.insert(9, 5)                // trap: index out of bounds at
+}

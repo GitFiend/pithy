@@ -406,7 +406,7 @@ print("width is " + width.str())    // width is 40
   | `bytes.try_utf8()` | The bytes as a `String`, or `None` when they are not UTF-8, where `utf8` traps. In `vec`, as `join` is. |
   | `bytes.utf8_lossy()` | The bytes as a `String`, with `�` (U+FFFD) for each byte that is not part of valid UTF-8, for text from outside such as another program's output. In `vec`. |
 
-  A range out of bounds traps as indexing does. Such a trap names the line in `<std>/string.pithy`, not the caller's.
+  A range out of bounds traps as indexing does.
 
 ## Map
 

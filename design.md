@@ -758,6 +758,7 @@ A type in one package can hold a type of another that holds the first. Boxing is
 - **A package's `.c` files are part of it.** They are compiled and linked with any program that imports the package, as `os.c` is now. A Pithy package that wraps a C library carries its glue with it, instead of each program passing it to the build.
 - **The standard library stays embedded in the compiler,** so the compiler is still one file.
 - **Every file has its own positions.** Spans index a table of files, so diagnostics and traps name the right file and line, including in the standard library, whose files are named `<std>/os.pithy` and so on.
+- **A library trap caused by an argument gives the caller's line** (decided and built Dec 15, 2026). `v.overwrite(9, w)` trapped at a line of `vec.pithy`, and `v.truncate(-1)` at none. A library function marked `@caller_line` is passed the line of each call and reports it for every trap in it, as Rust's `#[track_caller]` does. It is marked by hand, on the functions that trap for what they are given, and not given to every library function, so that a trap from a mistake in the library itself still says where that is. Only the standard library can use it, as `@builtin`.
 
 How each step of modules was built is in `internals.md`.
 

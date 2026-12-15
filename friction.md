@@ -70,9 +70,10 @@ The first section is the copies and allocations a program could not avoid, becau
   - A `Map` field has to be given in every literal: `Font { faces: [] }` in `render/text.pithy`, and `Gen { zeros: [] }` in `tools/wgpugen`.
   - WebGPU's `depthClearValue` defaults to NaN, so its field has no default and every depth attachment must give it.
   - A struct whose private fields all have defaults still cannot be written in another package. design.md's "Field defaults" entry notes this as possible later.
-- [ ] **A trap in the standard library reports the library's line.** An out-of-bounds `overwrite` traps at `<std>/vec.pithy:N`, not at the call that went wrong.
+- [x] **A trap in the standard library reports the library's line.** An out-of-bounds `overwrite` traps at `<std>/vec.pithy:N`, not at the call that went wrong.
   - So the program's own line has to be found from the stack, and the golden tests cannot check these traps, as they expect a line in the test file.
   - **Possible direction:** a std function that checks its arguments reports its caller's line, as Rust's `#[track_caller]` does.
+  - **Fixed Dec 15, 2026:** `overwrite`, `insert`, `remove`, `swap` and `truncate` on a `Vec`, `math.abs`, and the `os` functions that trap on text that is not UTF-8 or a negative size report the line of the call. design.md: Modules, "A library trap caused by an argument".
 - [ ] **Shadowing a package's name through a pattern.** The parser no longer treats `name.f` as package `name` after `let`, `var`, a parameter, a `for` variable or a closure's parameter named `name` binds it. It does not yet do so for names bound by `match` and `if let` patterns.
 - [x] **The language server has its own copy of the compiler.** `pithy-lsp` links the compiler as a library, so `cargo install --path .` updates `pithy` but not the language server, which goes on reporting the old compiler's errors until `cargo install --path lsp` too. From Dec 7 to Dec 8, 2026, an editor showed every `= value` on a field as a parse error, because `pithy-lsp` was built on Dec 6, before field defaults.
   - **Possible direction:** one command that installs both, or a language server that says which compiler commit it was built from when it differs from `pithy --version`'s.

@@ -472,12 +472,16 @@ fn declaration(text: &str, item: &Item, span: Span, is_prelude: bool) -> String 
   match item {
     Item::Func(f) => {
       let end = f.body.as_ref().map_or(span.end, |b| b.span.start);
-      let decl = text[span.start as usize..end as usize].trim_end();
+      // How a trap in it reports its line is not for callers either.
+      let decl =
+        text[span.start as usize..end as usize]
+          .trim_end()
+          .replacen("@caller_line ", "", 1);
       // The C symbol of an `extern fn` is not for other packages. A
       // `@builtin` stays, since it says the compiler supplies the function.
       match decl.strip_prefix("@name(").and_then(|d| d.split_once(')')) {
         Some((_, rest)) => rest.trim_start().to_string(),
-        None => decl.to_string(),
+        None => decl,
       }
     }
     Item::Struct(s) if !is_prelude && s.field_pubs.contains(&false) => public_fields(text, s, span),

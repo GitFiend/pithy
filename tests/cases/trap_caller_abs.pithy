@@ -1,0 +1,8 @@
+import "math"
+
+fn main() {
+  var n: i8 = -127
+  print(math.abs(n))            // expect: 127
+  n -= 1
+  print(math.abs(n))            // trap: integer overflow at
+}
