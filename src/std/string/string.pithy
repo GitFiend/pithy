@@ -128,12 +128,23 @@ fn space_start(s: String): i64 {
 }
 
 // The parts of `s` between each `sep`. Two `sep`s in a row give an empty
-// part, and an empty `sep` gives `s` alone.
+// part, and an empty `sep` gives `s` alone. Each part is a `String` of its
+// own; `split_each` only lends them.
 pub fn split(s: String, sep: String): Vec[String] {
   var out: Vec[String] = []
+  for part in s.split_each(sep) {
+    out.push(part)
+  }
+  return out
+}
+
+// The parts that `split` gives, one at a time for a loop,
+// `for part in s.split_each(",") { ... }`. Each is lent to the body without
+// a copy, and storing one copies it.
+pub fn split_each(s: String, sep: String, body: fn(String): bool) {
   if sep.len == 0 {
-    out.push(s)
-    return out
+    body(s)
+    return
   }
   var start = 0
   var i = 0
@@ -143,15 +154,14 @@ pub fn split(s: String, sep: String): Vec[String] {
       j += 1
     }
     if j == sep.len {
-      out.push(s[start..i])
+      if !body(s[start..i]) { return }
       i += sep.len
       start = i
     } else {
       i += 1
     }
   }
-  out.push(s[start..])
-  return out
+  body(s[start..])
 }
 
 // The words of `s`: the runs of text between spaces, tabs and line endings.
@@ -181,12 +191,13 @@ pub fn replace(s: String, old: String, new: String): String {
     return s
   }
   var out = ""
-  let parts = s.split(old)
-  for i in 0..parts.len {
-    if i > 0 {
+  var first = true
+  for part in s.split_each(old) {
+    if !first {
       out += new
     }
-    out += parts[i]
+    out += part
+    first = false
   }
   return out
 }

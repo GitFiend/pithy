@@ -1,7 +1,7 @@
 // Orders: parse lines of comma-separated orders, some of them malformed,
 // group them by customer in `Shared` records reached from two indexes, sort
 // with closures over several keys, and print a formatted report. `split`,
-// `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` boxes
+// `split_each`, `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` boxes
 // and their borrow checks, and `sort_by`.
 
 const LINES = 200000
@@ -100,7 +100,7 @@ fn report(text: String) {
   var bad_fields = 0
   var bad_numbers = 0
   var last_id = 0
-  for line in text.split("\n") {
+  for line in text.split_each("\n") {
     if line.len == 0 { continue }
     match parse_line(line) {
       Result.Err(LineError.Fields(_)) => bad_fields += 1

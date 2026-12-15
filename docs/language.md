@@ -390,6 +390,7 @@ print("width is " + width.str())    // width is 40
   | Function | Gives |
   | --- | --- |
   | `s.split(sep)` | The parts between each `sep`, as a `Vec[String]`. Two in a row give an empty part. |
+  | `for part in s.split_each(sep)` | A loop over the same parts, each lent to the body without a copy and without making the `Vec`. Storing a part copies it. |
   | `s.words()` | The runs of text between spaces, tabs and line endings, with no empty ones. |
   | `s.trim()` | `s` without spaces, tabs and line endings at either end. |
   | `s.trim_start()`, `s.trim_end()` | The same at one end only. |

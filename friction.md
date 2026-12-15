@@ -37,9 +37,11 @@ The first section is the copies and allocations a program could not avoid, becau
 - [ ] **Changing a `Map`'s value through a local copies it every time.** `var list = by_region[k else []]; list.push(c); by_region[k] = list` reads like the way to add to a list in a map, but `list` shares its buffer with the map's value, so each `push` copies the whole list.
   - Seen in `bench/orders`, Dec 9, 2026, writing it the obvious way first. `by_region[k else []].push(c)` changes it in place.
   - **Cost:** orders ran at 3.9 times Rust's time instead of 2.0; half the time was `vec_unique` and the release of the old copy. Nothing warns, and the slow form is the one a reader of other languages writes.
-- [ ] **`split` makes a `String` for each part.** `line.split(",")` gives a `Vec[String]` of copies, where only reading the parts is needed; Rust's `split` gives views.
+- [ ] **Parts of a split that are indexed are copies.** `let parts = line.split(",")` and then `parts[3]` gives a `Vec[String]` of copies, where only reading the parts is needed; Rust collects views.
   - Seen in `bench/orders`: six allocations per line, most of the extra 4.5 million allocations against Rust.
-  - **Possible direction:** a `for part in line.split_each(",")` that lends views to the loop body, as parts are lent elsewhere.
+  - **Partly fixed Dec 15, 2026:** `for part in text.split_each("\n")` lends each part to the loop body. `orders` uses it for its lines, and went from 1.47 times Rust's time to 1.37 and from 48 MB to 32.
+  - **What is left:** the fields of a line, which are indexed. Read through `split_each` as well, `orders` runs at 1.14 times Rust's time with 1.9 million allocations instead of 4.9, but needs a loop that counts fields, or records where each starts, and is harder to read; so it keeps `split`.
+  - **design.md:** Views of part of a buffer. Indexing the parts without copies needs a collection of views, and a view cannot be stored.
 - [ ] **A container cannot hand out one element to change.** A component store looks an entity up through its table of slots, but no function can give the caller the element to change, as Rust's `get_mut(e)` does, since a function returns values, not references. So `damage` in `bench/ecs` reaches into the store's own table, `w.health.dense[w.health.slot[e]] -= 30`, and every system that writes a component by id would do the same.
   - Seen in `bench/ecs`, Dec 10, 2026, the first idiomatic version.
   - **Cost:** no time, since indexing is as fast; the cost is that the store's layout leaks into every caller. The alternatives are a function taking a closure, `w.health.update(e, fn(mut h) { h -= 30 })`, or one per operation, `w.health.add(e, -30)`.

@@ -164,6 +164,7 @@ fn demo_strings() {
   var s = "  width = 40 "
   s += "!"
   let parts = s.split("=") // ["  width ", " 40 !"]
+  for part in s.split_each("=") { print(part.trim()) } // the same parts, with no copies
   let Option.Some(w) = parts[1].trim()[..2].parse_int() else { return }
   print("w is " + w.str())
   print(s.upper() + s.lower()) // Unicode's rules; `ascii_upper` changes only a-z

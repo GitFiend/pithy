@@ -1,0 +1,49 @@
+// `split_each` lends the parts that `split` gives to the body of a loop.
+
+fn show(s: String, sep: String) {
+  var lent = ""
+  for part in s.split_each(sep) { lent += "[" + part + "]" }
+  var made = ""
+  for part in s.split(sep) { made += "[" + part + "]" }
+  print(lent)
+  assert(lent == made)
+}
+
+fn first_long(s: String): String {
+  for part in s.split_each(",") {
+    if part.len > 1 { return part }
+  }
+  return "none"
+}
+
+fn main() {
+  show("a,b,,c", ",")             // expect: [a][b][][c]
+  show("", ",")                   // expect: []
+  show(",", ",")                  // expect: [][]
+  show("a::b:c::", "::")          // expect: [a][b:c][]
+  show("aaa", "aa")               // expect: [][a]
+  show("abc", "")                 // expect: [abc]
+  show("a", "long")               // expect: [a]
+  show("é→é", "→")                // expect: [é][é]
+
+  print(first_long("a,bb,ccc"))   // expect: bb
+  print(first_long("a,b"))        // expect: none
+
+  var seen = 0
+  for part in "1,2,3,4".split_each(",") {
+    if part == "2" { continue }
+    if part == "4" { break }
+    seen += 1
+  }
+  print(seen)                     // expect: 2
+
+  // A stored part is a copy, which outlives the text it came from.
+  var text = "left right".repeat(1)
+  var kept: Vec[String] = []
+  for part in text.split_each(" ") { kept.push(part) }
+  text = ""
+  print(kept[0] + kept[1])        // expect: leftright
+
+  print("a-b-c".replace("-", "+")) // expect: a+b+c
+  print("-x-".replace("-", ""))   // expect: x
+}
