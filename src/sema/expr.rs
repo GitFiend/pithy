@@ -370,12 +370,32 @@ impl<'a> FnCx<'a> {
           };
         };
         let start = out.len();
+        // A literal first, as in `[0, half]`, takes the type of the first
+        // element with one of its own, as the other side of `1 + x` gives
+        // the `1` its type.
+        let mut early = None;
+        let mut elem_hint = elem_hint;
+        if elem_hint.is_none()
+          && let Some(literal) = untyped(first)
+        {
+          self.next.lending = lending;
+          if let Some((elem, fits)) = self.typed_neighbour(literal, rest.iter().enumerate()) {
+            elem_hint = fits.then(|| elem.ty.clone());
+            early = Some(elem);
+          }
+        }
         self.next.lending = lending;
         let (op, elem_ty) = self.expr(first, elem_hint.as_ref(), out);
         let mut ops = vec![self.pin(op, &elem_ty, rest.iter().any(has_call), first.span, out)];
         for (i, elem) in rest.iter().enumerate() {
           self.next.lending = lending;
-          let (op, ty) = self.expr(elem, Some(&elem_ty), out);
+          let (op, ty) = match early.take_if(|e| e.index == i) {
+            Some(mut e) => {
+              out.append(&mut e.code);
+              (e.op, e.ty)
+            }
+            None => self.expr(elem, Some(&elem_ty), out),
+          };
           self.expect(&ty, &elem_ty, elem.span);
           ops.push(self.pin(op, &ty, rest[i + 1..].iter().any(has_call), elem.span, out));
         }

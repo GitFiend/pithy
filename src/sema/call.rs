@@ -3,14 +3,14 @@
 
 use super::*;
 
-/// An argument lowered before the ones in front of it, to give a literal
-/// among them its type. Its code goes in its place among the arguments, so
-/// the order they run in is unchanged.
-struct EarlyArg {
-  index: usize,
-  op: Operand,
-  ty: Ty,
-  code: Vec<ir::Stmt>,
+/// An argument or element lowered before the ones in front of it, to give
+/// a literal among them its type. Its code goes in its place, so the order
+/// they run in is unchanged.
+pub(super) struct EarlyArg {
+  pub(super) index: usize,
+  pub(super) op: Operand,
+  pub(super) ty: Ty,
+  pub(super) code: Vec<ir::Stmt>,
 }
 
 impl<'a> FnCx<'a> {
@@ -180,22 +180,29 @@ impl<'a> FnCx<'a> {
     if numbers < 2 {
       return None;
     }
-    let k = (1..all.len()).find(|&k| all[k].0 != Some(true) && self.self_typed(all[k].1))?;
+    let others = all.iter().enumerate().skip(1).filter(|(_, (m, _))| *m != Some(true));
+    let (early, fits) = self.typed_neighbour(literal, others.map(|(k, (_, e))| (k, *e)))?;
+    let taken = fits && fns.iter().any(|(h, _)| *h == early.ty.head());
+    Some((early, taken))
+  }
+
+  /// The first of `others` with a type of its own, lowered now to give a
+  /// literal before it its type, with whether that type fits the literal:
+  /// any number type for an integer literal, a float type for a float one.
+  pub(super) fn typed_neighbour<'e>(
+    &mut self,
+    literal: Untyped,
+    mut others: impl Iterator<Item = (usize, &'e Expr)>,
+  ) -> Option<(EarlyArg, bool)> {
+    let (index, e) = others.find(|(_, e)| self.self_typed(e))?;
     let mut code = Vec::new();
-    let (op, ty) = self.expr(all[k].1, None, &mut code);
+    let (op, ty) = self.expr(e, None, &mut code);
     let fits = match &ty {
       Ty::Float(_) => true,
       Ty::Int(_) => literal == Untyped::Int,
       _ => false,
     };
-    let taken = fits && fns.iter().any(|(h, _)| *h == ty.head());
-    let early = EarlyArg {
-      index: k,
-      op,
-      ty,
-      code,
-    };
-    Some((early, taken))
+    Some((EarlyArg { index, op, ty, code }, fits))
   }
 
   /// Whether an expression has a type of its own, which no context could
