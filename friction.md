@@ -65,11 +65,16 @@ The first section is the copies and allocations a program could not avoid, becau
   - **Decided Dec 8, 2026:** `f(x)` and `x.f()` are the same call, looking among the file's names and in the package of the type of `x`; when both have an `f` for `x`, the call is an error. design.md: Methods and bounds.
 - [ ] **A function cannot make a value that lends.** Only the literals written in the call lend, so a helper cannot turn a `String` into the `{data, length}` view C wants.
   - Seen in `render/renderer.pithy`: `wgpu.StringView { data: vs, length: vs.len as usize }` is written out 9 times, for entry points and labels.
+  - Also a pointer field that is there only sometimes: a pass's `timestamp_writes` is lent when the GPU is timed, and null when not. Since only literals written in the call lend, pithygame's `render/renderer.pithy` `open_pass` writes the whole `begin_render_pass` call twice, once with `timestamp_writes: [...]` and once without (Dec 18, 2026).
   - **design.md:** "Lending pointers to C". A `from`-like conversion applied where a literal lends, or a way for a function's result to borrow its argument for the call, would cover it.
 - [ ] **What a field default can be.** A default is a constant, and constants cannot hold a `Map` or NaN.
   - A `Map` field has to be given in every literal: `Font { faces: [] }` in `render/text.pithy`, and `Gen { zeros: [] }` in `tools/wgpugen`.
   - WebGPU's `depthClearValue` defaults to NaN, so its field has no default and every depth attachment must give it.
   - A struct whose private fields all have defaults still cannot be written in another package. design.md's "Field defaults" entry notes this as possible later.
+  - An empty `Vec` default is refused if its element holds a `Shared`: `readbacks: Vec[Readback] = []`, in pithygame's `render/timing.pithy`, was "a constant cannot hold a `Shared[Mapping]`", though an empty `Vec` holds none. The field has no default, and the literal that turns the timer off gives `readbacks: []` (Dec 18, 2026).
+- [ ] **A `drop` runs only in a `Shared`.** A type that holds C handles and is kept as a field of another cannot give them back itself: it has to be boxed, or have a `release` its owner's `drop` calls.
+  - Seen in pithygame's `render/timing.pithy`: `GpuTimer`'s query set and buffers are released by `Renderer`'s `drop` calling `r.timer.release()`, as `Target`s already are with `release_target`. A missed call leaks the handles rather than failing (Dec 18, 2026).
+  - **design.md:** the decision that a `drop` belongs to a value in a `Shared` box.
 - [x] **A trap in the standard library reports the library's line.** An out-of-bounds `overwrite` traps at `<std>/vec.pithy:N`, not at the call that went wrong.
   - So the program's own line has to be found from the stack, and the golden tests cannot check these traps, as they expect a line in the test file.
   - **Possible direction:** a std function that checks its arguments reports its caller's line, as Rust's `#[track_caller]` does.
