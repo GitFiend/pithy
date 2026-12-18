@@ -85,6 +85,14 @@ The first section is the copies and allocations a program could not avoid, becau
   - Seen in `designs/asteroid3/noise.pithy`, Dec 9, 2026. The second error, on each call, was noise after the first.
 - [ ] **A fixed array and a `Vec` of the same bytes do not meet.** `const FLAT: [u8; 4]` could be appended to a `Vec[u8]`, but not compared with a part of one (`v[0..4] == FLAT`) or given where an `if` arm is a `Vec[u8]`. Declaring it `Vec[u8]` was the fix.
   - Seen in `asset/atlas.pithy` and its test, Dec 9, 2026. The quick reference says a fixed array is passed to a `Vec` parameter without a copy, which suggested `==` would accept one too.
+- [ ] **A receiver inside a value that an argument changes is read before the change, without a word.** In `g.marks.get(g.mark(id, kind))`, where `mark` pushes onto `g.marks` and gives the new id, `get` saw `marks` as it was before the push, and trapped with `index out of bounds`.
+  - Seen in `game/mark_test.pithy` in pithygame, Dec 17, 2026. `print(w.bag.at(w.add(7)))`, with a `World` holding a `Bag` holding a `Vec`, shows it alone. The fix was a `let` for the id.
+  - It follows from evaluating left to right, but reads as one step after another, and the trap points into `get`, not at the call. Where the stale value does not trap, the result would just be wrong.
+  - **Possible direction:** an error or a warning when an argument takes `mut` of the place that an earlier argument or the receiver borrows, as two overlapping `mut` arguments already are.
+- [ ] **A list of float literals looped over is `f64`, whatever the loop body multiplies it by.** `for side in [-1.0, 1.0] { ... side * HEADLIGHT_APART ... }`, with an `f32` constant, was "`*` needs operands of the same type, found `f64` and `f32`". The fix was `let sides: [f32; 2] = [-1, 1]` before the loop, as a `for` has no place for a type.
+  - Seen in `game/game.pithy` in pithygame, `add_headlights`, Dec 18, 2026. A literal on its own takes its type from where it is used; a literal in a list in a `for` does not.
+- [ ] **A one-line closure that gives a value needs `return`.** `g.sparks.retain(fn(s) { s.age < s.life })` was "this closure must return a value of type `bool` on every path; its last line is not its value". The error says how to fix it, but predicates passed to `retain`, `filter` and `sort_by` are the common case, and each costs a round with the compiler. Seen in stargame (Dec 18, 2026).
+- [ ] **A field default cannot call a function, even a pure one on constants.** `flicker: Rand = rand(17)` in a struct was "this must be known when the program is compiled"; the fix was `Rand { state: 17 }`, which works only because the field is visible in the same package, and skips what `rand` does to the seed. Seen in stargame (Dec 18, 2026).
 
 ## Learning Pithy from its docs
 
