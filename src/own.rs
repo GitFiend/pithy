@@ -378,9 +378,8 @@ impl Cx<'_> {
         continue;
       }
       let quiet = (i + 1..=j).all(|k| {
-        (counts[k].contains_key(&id) || counts[k].contains_key(&root))
-          .then(|| !self.disturbs(&stmts[k], id, root))
-          .unwrap_or(true)
+        let counted = counts[k].contains_key(&id) || counts[k].contains_key(&root);
+        !counted || !self.disturbs(&stmts[k], id, root)
       });
       if quiet {
         borrowed.insert(id);
