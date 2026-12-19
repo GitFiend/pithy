@@ -89,6 +89,27 @@ def commit():
     return rev + ("+" if dirty else "")
 
 
+def machine():
+    """The system, the architecture and the CPU model, such as `Linux x86_64
+    AMD Ryzen 7 7800X3D 8-Core Processor`, so that times from different
+    machines are not compared. Without the model where it cannot be read."""
+    cpu = ""
+    if platform.system() == "Darwin":
+        cpu = subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True
+        ).stdout.strip()
+    else:
+        try:
+            with open("/proc/cpuinfo") as f:
+                for line in f:
+                    if line.startswith("model name"):
+                        cpu = line.split(":", 1)[1].strip()
+                        break
+        except OSError:
+            pass
+    return " ".join(p for p in (platform.system(), platform.machine(), cpu) if p)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("names", nargs="*", help="benchmarks to run (default: all)")
@@ -144,13 +165,13 @@ def main():
         path = BENCH / "results.csv"
         new = not path.exists()
         stamp = datetime.datetime.now().isoformat(timespec="minutes")
-        machine = f"{platform.system()} {platform.machine()}"
+        where = machine()
         with path.open("a", newline="") as f:
             w = csv.writer(f)
             if new:
                 w.writerow(["date", "commit", "machine", "runs", *cols])
             for r in rows:
-                w.writerow([stamp, commit(), machine, args.runs, *(r[c] for c in cols)])
+                w.writerow([stamp, commit(), where, args.runs, *(r[c] for c in cols)])
         print(f"added to {path.relative_to(ROOT)}", file=sys.stderr)
 
 

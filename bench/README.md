@@ -16,8 +16,12 @@ and Rust with overflow checks on, since Pithy always traps on overflow. The
 table gives the median and fastest of the timed runs, the median against
 plain Rust's, peak memory, and the number of heap allocations, counted by
 `alloc_count.c`, which the runner loads into each program. Each run adds its
-rows to `results.csv` with the date and commit, so a change to the compiler
-shows up against the runs before it.
+rows to `results.csv` with the date, the commit and the machine, so a change
+to the compiler shows up against the runs before it. The machine is the
+system, the architecture and the CPU model; times are comparable only
+between rows from the same one, while `vs_rust` carries across machines
+better, since each run times Rust on the same machine. Rows before Dec 19,
+2026 give only the system and the architecture.
 
 | Benchmark | What it stresses |
 | --- | --- |
