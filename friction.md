@@ -104,6 +104,9 @@ The first section is the copies and allocations a program could not avoid, becau
 - [x] **`Map` has no `clear`, though `Vec` does.** Forgetting a cache in pithygame's `game/lamps.pithy` (`update`, Dec 19, 2026) was `ch.kept.clear()`, which reported "there is no function `clear` for `Map[...]`; `clear` takes `game.Chosen` first", pointing at an unrelated function of the package. `ch.kept = []` works, but drops the table's room, which a `clear` that keeps it would not; a cache that is cleared now and then and refilled to about the same size pays to grow it again each time.
   - `pithy doc map` lists `get`, `has`, `remove`, `keys` and `values` only.
   - **Fixed Dec 19, 2026:** `m.clear()` drops every entry and keeps the table's room. design.md: `clear` on a `Map`.
+- [ ] **A package cannot list a function that has the package's own name.** Moving pithygame's asteroid noise into a package `noise`, `import "stargame/noise" { noise, fbm }` was "`noise` is the name of an imported package; import it under another name with `as`". The function was renamed to `noise2`, and its four calls with it. Without the list it would have been `noise.noise(p, seed)`.
+  - Seen in pithygame's `noise/noise.pithy` and `designs/asteroids/main.pithy`, Dec 19, 2026. The error is clear; the cost is that a package named for what it does cannot have its main function share that name and still be imported by name, which is the usual way to name both.
+  - **Possible direction:** let a listed name shadow the package's own name in that file, as a local variable already does, since `noise.` is then never written.
 
 ## Learning Pithy from its docs
 
