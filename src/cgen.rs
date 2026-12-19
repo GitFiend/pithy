@@ -556,9 +556,11 @@ fn c_string(text: &str) -> String {
   s
 }
 
-const VEC_HELPERS: [&str; 16] = [
-  "retain",
-  "release",
+/// Every managed type has these two; the lists below are the rest, by type.
+/// Each list only reserves a C name per helper: the type's `*_helpers`
+/// function writes those it can.
+const COUNT_HELPERS: &[&str] = &["retain", "release"];
+const VEC_HELPERS: &[&str] = &[
   "vec_len",
   "vec_at",
   "vec_at_mut",
@@ -574,8 +576,8 @@ const VEC_HELPERS: [&str; 16] = [
   "vec_lend",
   "vec_from_ptr",
 ];
-/// The last eleven look a key up, so they exist only for a key type with a `hash`.
-const MAP_HELPERS: [&str; 19] = [
+/// `map_helpers` writes those that look a key up only for a key type with a `hash`.
+const MAP_HELPERS: &[&str] = &[
   "map_len",
   "map_cap",
   "map_live",
@@ -596,16 +598,16 @@ const MAP_HELPERS: [&str; 19] = [
   "map_set",
   "map_get_remove",
 ];
-const RC_HELPERS: [&str; 3] = ["rc_new", "rc_mut", "rc_dead"];
-const SHARED_HELPERS: [&str; 5] = [
+const RC_HELPERS: &[&str] = &["rc_new", "rc_mut", "rc_dead"];
+const SHARED_HELPERS: &[&str] = &[
   "shared_new",
   "shared_at",
   "shared_lock",
   "shared_enter",
   "shared_dead",
 ];
-const WEAK_HELPERS: [&str; 1] = ["weak_upgrade"];
-const STRING_HELPERS: [&str; 14] = [
+const WEAK_HELPERS: &[&str] = &["weak_upgrade"];
+const STRING_HELPERS: &[&str] = &[
   "str_of_int",
   "str_of_uint",
   "str_of_float",
@@ -1168,21 +1170,21 @@ impl Gen<'_> {
       .collect();
     for ty in &managed {
       let kinds = match ty {
-        Ty::Vec(_) => &VEC_HELPERS[2..],
-        Ty::Map(..) => &MAP_HELPERS[..],
-        Ty::Rc(_) => &RC_HELPERS[..],
-        Ty::Shared(_) => &SHARED_HELPERS[..],
-        Ty::Weak(_) => &WEAK_HELPERS[..],
+        Ty::Vec(_) => VEC_HELPERS,
+        Ty::Map(..) => MAP_HELPERS,
+        Ty::Rc(_) => RC_HELPERS,
+        Ty::Shared(_) => SHARED_HELPERS,
+        Ty::Weak(_) => WEAK_HELPERS,
         _ => &[],
       };
-      for kind in VEC_HELPERS[..2].iter().chain(kinds) {
+      for kind in COUNT_HELPERS.iter().chain(kinds) {
         let name = self.unique(format!("{kind}_{}", self.type_names[ty]));
         self.helpers.insert((kind, ty.clone()), name);
       }
     }
     let strings = self.type_names.contains_key(&Ty::Str);
     if strings {
-      for kind in VEC_HELPERS {
+      for &kind in COUNT_HELPERS.iter().chain(VEC_HELPERS) {
         let name = self.helpers[&(kind, Ty::bytes())].clone();
         self.helpers.insert((kind, Ty::Str), name);
       }
