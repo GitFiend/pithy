@@ -186,6 +186,8 @@ pub enum StmtKind {
   /// place, dropping the rest at once. A larger number changes nothing; a
   /// negative one traps.
   Truncate(Place, Operand),
+  /// Drops every entry of the `Map` at the place, keeping its table's room.
+  MapClear(Place),
   /// Copies the elements of the first `Vec` operand from the second operand
   /// up to the third over those of the `Vec` at the place from the first
   /// operand on, adding those that run past its end: `copy_range(mut v,
@@ -637,7 +639,9 @@ impl StmtKind {
         place.each_local(visit);
         ops(&[i, j], visit);
       }
-      StmtKind::Borrow(_, place) | StmtKind::MakeUnique(place) => place.each_local(visit),
+      StmtKind::Borrow(_, place) | StmtKind::MakeUnique(place) | StmtKind::MapClear(place) => {
+        place.each_local(visit)
+      }
       StmtKind::If(op, ..)
       | StmtKind::Switch { tag: op, .. }
       | StmtKind::Return(Some(op))
@@ -711,6 +715,7 @@ macro_rules! each_access {
           StmtKind::Reserve(place, _) => visit(place, Access::Reserve),
           StmtKind::Truncate(place, _) => visit(place, Access::Truncate),
           StmtKind::MakeUnique(place) => visit(place, Access::MakeUnique),
+          StmtKind::MapClear(place) => visit(place, Access::Write),
           _ => {}
         }
       }

@@ -575,7 +575,7 @@ const VEC_HELPERS: [&str; 16] = [
   "vec_from_ptr",
 ];
 /// The last eleven look a key up, so they exist only for a key type with a `hash`.
-const MAP_HELPERS: [&str; 18] = [
+const MAP_HELPERS: [&str; 19] = [
   "map_len",
   "map_cap",
   "map_live",
@@ -584,6 +584,7 @@ const MAP_HELPERS: [&str; 18] = [
   "map_table_mut",
   "map_alloc",
   "map_unique",
+  "map_clear",
   "map_probe",
   "map_find",
   "map_at",
@@ -1798,6 +1799,7 @@ static inline {opt} {pop}({n} *h) {{
       h("map_alloc"),
       h("map_unique"),
     );
+    let clear = h("map_clear");
     let (retain, release) = (h("retain"), h("release"));
     let count_entry = |kind, slot: &str| {
       let calls = [
@@ -1870,6 +1872,20 @@ static inline void {unique}({n} *h) {{
     }}
     old->count--;
     *h = m;
+}}
+
+// Drops every entry, keeping the room they took. A shared table is left to
+// the handles that share it, and this one gets an empty table as large.
+static inline void {clear}({n} *h) {{
+    {n} m = *h;
+    if (!m || m->len == 0) return;
+    if (m->count > 1) {{
+        m->count--;
+        *h = {alloc}(m->cap);
+        return;
+    }}{release_entries}
+    memset(m->ctrl, 0, m->cap);
+    m->len = 0;
 }}
 
 static inline {s} *{table_mut}({n} *h) {{
@@ -2497,6 +2513,11 @@ static inline {n} {cstr}({n} s, int line) {{
           self.helper("vec_truncate", &ty),
           operand(f, n)
         );
+        self.line(indent, &text);
+      }
+      StmtKind::MapClear(place) => {
+        let (map, ty) = self.place_typed(f, place, line, true);
+        let text = format!("{}(&{map});", self.helper("map_clear", &ty));
         self.line(indent, &text);
       }
       StmtKind::VecSwap(place, i, j) => {

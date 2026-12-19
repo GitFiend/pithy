@@ -45,6 +45,8 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       Operand::Local(4),
     );
     vec![stmt(copy), stmt(ir::StmtKind::Return(None))]
+  } else if f.name.name == "clear" {
+    vec![stmt(ir::StmtKind::MapClear(first)), stmt(ir::StmtKind::Return(None))]
   } else if let "push" | "reserve" | "truncate" | "permute" = f.name.name.as_str() {
     let kind = match f.name.name.as_str() {
       "push" => ir::StmtKind::Push(first, second),

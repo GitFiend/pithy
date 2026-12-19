@@ -1,6 +1,6 @@
 // The functions of `Map`. A method call finds them through the type, so
 // `m.get(k)` needs no import; `import "map"` lets a file write
-// `map.get(m, k)`. The compiler implements the first three.
+// `map.get(m, k)`. The compiler implements the first four.
 
 // The value for `key`, or `None`.
 @builtin pub fn get[K: Eq + Hash, V](m: Map[K, V], key: K): Option[V]
@@ -10,6 +10,9 @@
 
 // Takes the value for `key` out and returns it, or `None`.
 @builtin pub fn remove[K: Eq + Hash, V](mut m: Map[K, V], key: K): Option[V]
+
+// Drops every entry, keeping the room they took for later ones.
+@builtin pub fn clear[K, V](mut m: Map[K, V])
 
 // The keys, in no particular order: the order of `for key, _ in m`.
 pub fn keys[K, V](m: Map[K, V]): Vec[K] {

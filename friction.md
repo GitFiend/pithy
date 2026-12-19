@@ -101,8 +101,9 @@ The first section is the copies and allocations a program could not avoid, becau
 - [ ] **A one-line closure that gives a value needs `return`.** `g.sparks.retain(fn(s) { s.age < s.life })` was "this closure must return a value of type `bool` on every path; its last line is not its value". The error says how to fix it, but predicates passed to `retain`, `filter` and `sort_by` are the common case, and each costs a round with the compiler. Seen in stargame (Dec 18, 2026).
 - [ ] **A field default cannot call a function, even a pure one on constants.** `flicker: Rand = rand(17)` in a struct was "this must be known when the program is compiled"; the fix was `Rand { state: 17 }`, which works only because the field is visible in the same package, and skips what `rand` does to the seed. Seen in stargame (Dec 18, 2026).
 
-- [ ] **`Map` has no `clear`, though `Vec` does.** Forgetting a cache in pithygame's `game/lamps.pithy` (`update`, Dec 19, 2026) was `ch.kept.clear()`, which reported "there is no function `clear` for `Map[...]`; `clear` takes `game.Chosen` first", pointing at an unrelated function of the package. `ch.kept = []` works, but drops the table's room, which a `clear` that keeps it would not; a cache that is cleared now and then and refilled to about the same size pays to grow it again each time.
+- [x] **`Map` has no `clear`, though `Vec` does.** Forgetting a cache in pithygame's `game/lamps.pithy` (`update`, Dec 19, 2026) was `ch.kept.clear()`, which reported "there is no function `clear` for `Map[...]`; `clear` takes `game.Chosen` first", pointing at an unrelated function of the package. `ch.kept = []` works, but drops the table's room, which a `clear` that keeps it would not; a cache that is cleared now and then and refilled to about the same size pays to grow it again each time.
   - `pithy doc map` lists `get`, `has`, `remove`, `keys` and `values` only.
+  - **Fixed Dec 19, 2026:** `m.clear()` drops every entry and keeps the table's room. design.md: `clear` on a `Map`.
 
 ## Learning Pithy from its docs
 

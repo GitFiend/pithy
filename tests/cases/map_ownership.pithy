@@ -163,4 +163,26 @@ fn more() {
     if value.len > 0 { break }
   }
   let unused: Map[String, Vec[i64]] = ["k": []]
+
+  // `clear` drops every entry. A copy that shares the table keeps them, and
+  // a cleared map can be filled again.
+  var full = make(3)
+  let kept = full
+  full.clear()
+  print(full.len)                     // expect: 0
+  print(kept["b"].len)                // expect: 2
+  full["x"] = [1]
+  print(full.len)                     // expect: 1
+  print(full.has("a"))                // expect: false
+  var alone = make(4)
+  alone.clear()
+  alone.clear()
+  for i in 0..20 {
+    alone[i.str()] = [i]
+  }
+  print(alone.len)                    // expect: 20
+  print(alone["19"][0])               // expect: 19
+  var empty: Map[String, Vec[i64]] = []
+  empty.clear()
+  print(empty.len)                    // expect: 0
 }
