@@ -16,7 +16,8 @@ _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 
 // A program is several C files that share this header and the declarations
 // after it. State the files share is defined in the one that defines
-// PITHY_MAIN_PART, which has `main`, and declared in the others.
+// PITHY_MAIN_PART, which has `main`, and declared in the others. Its
+// functions are `static inline`, so that a file compiles only those it uses.
 #ifdef PITHY_MAIN_PART
 #define PITHY_SHARED
 #else
@@ -48,7 +49,7 @@ int pithy_on_trap(void (*hook)(void)) {
 }
 #endif
 
-static void pithy_run_trap_hooks(void) {
+static inline void pithy_run_trap_hooks(void) {
     if (pithy_trap_hooks_running) return;
     pithy_trap_hooks_running = true;
     for (int i = pithy_trap_hook_count - 1; i >= 0; i--) pithy_trap_hooks[i]();
@@ -56,7 +57,7 @@ static void pithy_run_trap_hooks(void) {
 
 // A trap's message. `loc` holds the index of the file in `pithy_files`, plus
 // one, above its low PITHY_LINE_BITS bits, and the line in them.
-static void pithy_trap_print(const char *what, int loc) {
+static inline void pithy_trap_print(const char *what, int loc) {
     // Code the compiler wrote, such as a derived `eq`, has no line of its own.
     if (loc > 0) {
         const char *file = pithy_files[(loc >> PITHY_LINE_BITS) - 1];
@@ -69,7 +70,7 @@ static void pithy_trap_print(const char *what, int loc) {
 
 // A trap ends the program at once, without running exit handlers, but after
 // the hooks registered with `pithy_on_trap`.
-static _Noreturn void pithy_trap(const char *what, int loc) {
+static inline _Noreturn void pithy_trap(const char *what, int loc) {
     fflush(stdout);
     pithy_run_trap_hooks();
     pithy_trap_print(what, loc);
@@ -79,7 +80,7 @@ static _Noreturn void pithy_trap(const char *what, int loc) {
 
 // A trap that shows the error that caused it, such as the `Err` of a
 // `Result` that `unwrap` was given.
-static _Noreturn void pithy_trap_error(const char *what, const uint8_t *e, size_t en, int loc) {
+static inline _Noreturn void pithy_trap_error(const char *what, const uint8_t *e, size_t en, int loc) {
     fflush(stdout);
     pithy_run_trap_hooks();
     pithy_trap_print(what, loc);
@@ -90,7 +91,7 @@ static _Noreturn void pithy_trap_error(const char *what, const uint8_t *e, size_
 
 // The trap of an `assert_eq` whose values differ: the message, then each
 // value as its `str` gives it, quoted when it was a `String`.
-static _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, const uint8_t *r, size_t rn, bool quote, int loc) {
+static inline _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, const uint8_t *r, size_t rn, bool quote, int loc) {
     fflush(stdout);
     pithy_run_trap_hooks();
     pithy_trap_print("assertion failed: the values differ", loc);
@@ -107,7 +108,7 @@ static _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, const ui
 // trap itself. Zero until `main` sets it, which turns the check off.
 PITHY_SHARED uintptr_t pithy_stack_limit;
 
-static void pithy_stack_init(void) {
+static inline void pithy_stack_init(void) {
     const uintptr_t margin = 256 * 1024;
     uintptr_t size = 8 * 1024 * 1024;
     struct rlimit rl;
@@ -128,7 +129,7 @@ static void pithy_stack_init(void) {
             pithy_trap("stack overflow", line);                                   \
     } while (0)
 
-static _Noreturn void pithy_out_of_memory(void) {
+static inline _Noreturn void pithy_out_of_memory(void) {
     fflush(stdout);
     pithy_run_trap_hooks();
     fprintf(stderr, "trap: out of memory\n");
@@ -154,7 +155,7 @@ PITHY_SHARED _Alignas(4096) unsigned char pithy_empty[1];
 // Allocates or grows a buffer of a header followed by `cap` elements, at an
 // address that is a multiple of `align`. `old_bytes` is the size of the old
 // buffer, if there is one.
-static void *pithy_alloc(void *old, size_t old_bytes, size_t header, size_t cap, size_t elem, size_t align) {
+static inline void *pithy_alloc(void *old, size_t old_bytes, size_t header, size_t cap, size_t elem, size_t align) {
     size_t bytes;
     if (__builtin_mul_overflow(cap, elem, &bytes) || __builtin_add_overflow(bytes, header, &bytes)) {
         pithy_out_of_memory();
@@ -180,7 +181,7 @@ static void *pithy_alloc(void *old, size_t old_bytes, size_t header, size_t cap,
 
 // Writes the decimal digits of `v` at the end of the 24 bytes at `buf`,
 // two at a time, and returns how many there are.
-static inline size_t pithy_uint_text(char *buf, unsigned long long v) {
+static inline inline size_t pithy_uint_text(char *buf, unsigned long long v) {
     static const char pairs[] =
         "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
         "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
@@ -202,7 +203,7 @@ static inline size_t pithy_uint_text(char *buf, unsigned long long v) {
 }
 
 // The same for a signed number, with a `-` in front of a negative one.
-static inline size_t pithy_int_text(char *buf, long long v) {
+static inline inline size_t pithy_int_text(char *buf, long long v) {
     unsigned long long u = v < 0 ? 0ULL - (unsigned long long)v : (unsigned long long)v;
     size_t len = pithy_uint_text(buf, u);
     if (v < 0) {
@@ -212,7 +213,7 @@ static inline size_t pithy_int_text(char *buf, long long v) {
     return len;
 }
 
-static inline size_t pithy_double(size_t cap) {
+static inline inline size_t pithy_double(size_t cap) {
     size_t doubled;
     if (__builtin_mul_overflow(cap, (size_t)2, &doubled)) pithy_out_of_memory();
     return doubled;
@@ -220,18 +221,18 @@ static inline size_t pithy_double(size_t cap) {
 
 // Checks the range `start..end` of `v[start..end]`, where `v` has `len`
 // elements. A negative bound, converted, is too large.
-static inline void pithy_range(uint64_t start, uint64_t end, uint64_t len, int line) {
+static inline inline void pithy_range(uint64_t start, uint64_t end, uint64_t len, int line) {
     if (start > end || end > len) pithy_trap("range out of bounds", line);
 }
 
 // Checks that neither end of a range of text falls inside a character.
-static inline void pithy_text_range(const uint8_t *data, uint64_t start, uint64_t end, uint64_t len, int line) {
+static inline inline void pithy_text_range(const uint8_t *data, uint64_t start, uint64_t end, uint64_t len, int line) {
     if ((start < len && (data[start] & 0xC0) == 0x80) || (end < len && (data[end] & 0xC0) == 0x80)) {
         pithy_trap("range splits a character", line);
     }
 }
 
-static inline size_t pithy_idx(uint64_t i, uint64_t len, int line) {
+static inline inline size_t pithy_idx(uint64_t i, uint64_t len, int line) {
     if (i >= len) pithy_trap("index out of bounds", line);
     return (size_t)i;
 }
@@ -242,7 +243,7 @@ static inline size_t pithy_idx(uint64_t i, uint64_t len, int line) {
 // before the point than digits; a whole number below 1e17 is written out in
 // full instead, its digits followed by zeros, so 30 is "30" and not "3e+01".
 // `buf` holds at least 32 bytes; returns the length.
-static int pithy_float_text(char *buf, double v, bool single) {
+static inline int pithy_float_text(char *buf, double v, bool single) {
     if (v != v) return snprintf(buf, 32, "nan");
     int n = 0;
     for (int p = 1; p <= 17; p++) {
@@ -267,7 +268,7 @@ static int pithy_float_text(char *buf, double v, bool single) {
 
 // An optional `-` and decimal digits, the whole text, as an `i64`. False
 // for anything else, including a value out of range.
-static bool pithy_parse_int(const uint8_t *p, size_t len, int64_t *out) {
+static inline bool pithy_parse_int(const uint8_t *p, size_t len, int64_t *out) {
     size_t i = 0;
     bool neg = len > 0 && p[0] == '-';
     if (neg) i++;
@@ -286,7 +287,7 @@ static bool pithy_parse_int(const uint8_t *p, size_t len, int64_t *out) {
 
 // A float in C's decimal or exponent notation, the whole text, as an `f64`.
 // `inf` and `nan` are accepted as C spells them; leading spaces are not.
-static bool pithy_parse_float(const uint8_t *p, size_t len, double *out) {
+static inline bool pithy_parse_float(const uint8_t *p, size_t len, double *out) {
     if (len == 0 || len > 1000 || p[0] == ' ' || (p[0] >= '\t' && p[0] <= '\r')) return false;
     char buf[1001];
     memcpy(buf, p, len);
@@ -301,7 +302,7 @@ static bool pithy_parse_float(const uint8_t *p, size_t len, double *out) {
 // nothing above U+10FFFF.
 // How many bytes from the start of `p` are valid UTF-8, stopping before the
 // first character that is not.
-static size_t pithy_utf8_prefix(const uint8_t *p, size_t len) {
+static inline size_t pithy_utf8_prefix(const uint8_t *p, size_t len) {
     size_t i = 0;
     while (i < len) {
         uint8_t b = p[i];
@@ -335,13 +336,13 @@ static size_t pithy_utf8_prefix(const uint8_t *p, size_t len) {
     return len;
 }
 
-static bool pithy_utf8(const uint8_t *p, size_t len) {
+static inline bool pithy_utf8(const uint8_t *p, size_t len) {
     return pithy_utf8_prefix(p, len) == len;
 }
 
 // The hash of an integer: every bit of the input affects every bit of the
 // result (the splitmix64 finalizer).
-static inline uint64_t pithy_hash(uint64_t x) {
+static inline inline uint64_t pithy_hash(uint64_t x) {
     x ^= x >> 30;
     x *= 0xBF58476D1CE4E5B9ULL;
     x ^= x >> 27;
@@ -352,26 +353,26 @@ static inline uint64_t pithy_hash(uint64_t x) {
 
 // One hash from two. The order matters, so swapping two fields of a struct
 // changes its hash.
-static inline uint64_t pithy_hash_mix(uint64_t seed, uint64_t h) {
+static inline inline uint64_t pithy_hash_mix(uint64_t seed, uint64_t h) {
     return pithy_hash(seed ^ (h + 0x9E3779B97F4A7C15ULL + (seed << 6) + (seed >> 2)));
 }
 
 // What a `Map` uses of a key's `hash`: the low bits choose the slot and the
 // top bits go into the control byte. A program can write a `hash` whose
 // results differ only in a few bits, so this spreads them over all bits.
-static inline uint64_t pithy_map_hash(uint64_t hash) {
+static inline inline uint64_t pithy_map_hash(uint64_t hash) {
     hash *= 0x9E3779B97F4A7C15ULL;
     return hash ^ (hash >> 32);
 }
 
 // The control byte of a slot that holds a key with this hash: never zero,
 // which marks an empty slot.
-static inline uint8_t pithy_map_tag(uint64_t hash) {
+static inline inline uint8_t pithy_map_tag(uint64_t hash) {
     return (uint8_t)(0x80 | (hash >> 57));
 }
 
 // The hash of a run of bytes (FNV-1a, then mixed).
-static inline uint64_t pithy_hash_bytes(const uint8_t *p, size_t len) {
+static inline inline uint64_t pithy_hash_bytes(const uint8_t *p, size_t len) {
     uint64_t h = 0xCBF29CE484222325ULL;
     for (size_t i = 0; i < len; i++) {
         h ^= p[i];
@@ -391,22 +392,22 @@ struct pithy_env {
     void *slots[];
 };
 
-static inline struct pithy_env *pithy_env_of(void *env) {
+static inline inline struct pithy_env *pithy_env_of(void *env) {
     return (struct pithy_env *)((char *)env - offsetof(struct pithy_env, slots));
 }
 
-static inline void pithy_fn_retain(void *env) {
+static inline inline void pithy_fn_retain(void *env) {
     if (env) pithy_env_of(env)->count++;
 }
 
-static inline void pithy_fn_release(void *env) {
+static inline inline void pithy_fn_release(void *env) {
     if (!env) return;
     struct pithy_env *box = pithy_env_of(env);
     if (--box->count == 0) box->drop(box);
 }
 
 // Ends the lock that a `Shared` box was under while a place in it was found.
-static inline void *pithy_leave(size_t *busy, void *place) {
+static inline inline void *pithy_leave(size_t *busy, void *place) {
     *busy = 0;
     return place;
 }

@@ -63,7 +63,10 @@ pub struct CProgram {
   /// the prelude, it is a file of its own, the one that defines the state
   /// of the runtime. It seldom changes, so it is seldom compiled.
   std_c: String,
-  /// The types, the prototypes and the helpers, after the prelude.
+  /// The types, the prototypes and the helpers, after the prelude. Every
+  /// file but the main one starts with it, so each function it defines is
+  /// `static inline`: a C compiler leaves out one that a file does not use,
+  /// where it compiles every plain `static` one, in every file.
   decls: String,
   /// The code of each of the other files, with a name for it: `main`
   /// first, then the functions of each source file that has any.
@@ -238,7 +241,7 @@ pub fn emit(
     let count = captures.len();
     write!(
             g.out,
-            "\nstruct {name} {{ size_t count; void (*drop)(void *); void *slots[{count}];{fields} }};\n\nstatic void {drop}(void *p) {{\n    struct {name} *box = p;{releases}\n    free(box);\n}}\n"
+            "\nstruct {name} {{ size_t count; void (*drop)(void *); void *slots[{count}];{fields} }};\n\nstatic inline void {drop}(void *p) {{\n    struct {name} *box = p;{releases}\n    free(box);\n}}\n"
         )
         .unwrap();
     g.boxes.insert(id, (name, drop));
@@ -346,8 +349,7 @@ pub fn emit(
   });
   g.out.push_str(&text);
   // The wrappers C calls, which the files share as they share the
-  // functions' declarations. `inline`, so that a file that does not use
-  // one is not warned of it.
+  // functions' declarations, `inline` as the helpers are.
   let mut wrappers: Vec<&(String, String)> = g.c_fns.values().collect();
   wrappers.sort();
   for (_, def) in wrappers {
@@ -841,7 +843,7 @@ impl Gen<'_> {
       let retain = self.count_call("retain", &s.ty, "cell");
       write!(
         self.out,
-        "\nstatic {c_ty} {name}(void) {{\n    static {c_ty} cell;\n    static bool built;\n    if (!built) {{\n{build}        built = true;\n    }}\n    {retain}\n    return cell;\n}}\n"
+        "\nstatic inline {c_ty} {name}(void) {{\n    static {c_ty} cell;\n    static bool built;\n    if (!built) {{\n{build}        built = true;\n    }}\n    {retain}\n    return cell;\n}}\n"
       )
       .unwrap();
       self.static_names.push(name);
@@ -1199,7 +1201,7 @@ impl Gen<'_> {
       self.drain = self.unique("pithy_drain".to_string());
       self.draining = self.unique("pithy_draining".to_string());
       let text = format!(
-        "\nextern bool {};\nstatic void {}(void);\n",
+        "\nextern bool {};\nstatic inline void {}(void);\n",
         self.draining, self.drain
       );
       self.out.push_str(&text);
@@ -1210,7 +1212,7 @@ impl Gen<'_> {
       let name = &self.type_names[ty];
       let (retain, release) = (self.helper("retain", ty), self.helper("release", ty));
       let protos =
-        format!("static void {retain}(const {name} *v);\nstatic void {release}({name} *v);\n");
+        format!("static inline void {retain}(const {name} *v);\nstatic inline void {release}({name} *v);\n");
       self.out.push_str(&protos);
     }
     for ty in &managed {
@@ -1236,7 +1238,7 @@ impl Gen<'_> {
     }
     if !boxes.is_empty() {
       let mut text = format!(
-        "\n// Frees every box that waits in a list. Freeing one can add more.\nstatic void {}(void) {{\n    for (bool more = true; more;) {{\n        more = false;\n",
+        "\n// Frees every box that waits in a list. Freeing one can add more.\nstatic inline void {}(void) {{\n    for (bool more = true; more;) {{\n        more = false;\n",
         self.drain
       );
       for ty in &boxes {
@@ -1293,7 +1295,7 @@ impl Gen<'_> {
       let qualifier = if kind == "retain" { "const " } else { "" };
       writeln!(
         text,
-        "\nstatic void {}({qualifier}{name} *v) {{",
+        "\nstatic inline void {}({qualifier}{name} *v) {{",
         self.helper(kind, ty)
       )
       .unwrap();
@@ -1375,7 +1377,7 @@ impl Gen<'_> {
       r#"
 extern {n} {dead};
 
-static {n} {new}({t} value) {{
+static inline {n} {new}({t} value) {{
     {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
     b->count = 1;
     b->value = value;
@@ -1395,11 +1397,11 @@ static inline {t} *{as_mut}({n} *h) {{
     return &(*h)->value;
 }}
 
-static void {retain}(const {n} *h) {{
+static inline void {retain}(const {n} *h) {{
     if ((*h)->count != PITHY_BORROWED) (*h)->count++;
 }}
 
-static void {release}({n} *h) {{
+static inline void {release}({n} *h) {{
     {n} b = *h;
     if (b->count == PITHY_BORROWED || --b->count > 0) return;
     {free_box}
@@ -1441,7 +1443,7 @@ static void {release}({n} *h) {{
       r#"
 extern {n} {dead};
 
-static {n} {new}({t} value) {{
+static inline {n} {new}({t} value) {{
     {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
     b->count = 1;
     b->weak = 1;
@@ -1468,11 +1470,11 @@ static inline {t} *{enter}({n} b, int line) {{
     return &b->value;
 }}
 
-static void {retain}(const {n} *h) {{
+static inline void {retain}(const {n} *h) {{
     (*h)->count++;
 }}
 
-static void {release}({n} *h) {{
+static inline void {release}({n} *h) {{
     {n} b = *h;
     if (--b->count > 0) return;
     {free_box}
@@ -1499,11 +1501,11 @@ static void {release}({n} *h) {{
     let (retain, release, upgrade) = (h("retain"), h("release"), h("weak_upgrade"));
     let mut text = format!(
       r#"
-static void {retain}(const {n} *h) {{
+static inline void {retain}(const {n} *h) {{
     (*h)->weak++;
 }}
 
-static void {release}({n} *h) {{
+static inline void {release}({n} *h) {{
     {n} b = *h;
     if (--b->weak == 0) free(b);
 }}
@@ -1519,7 +1521,7 @@ static void {release}({n} *h) {{
         text,
         r#"
 // The `Shared` of the box, while its value exists.
-static {opt} {upgrade}({n} b) {{
+static inline {opt} {upgrade}({n} b) {{
     if (b->count == 0) return ({opt}){{ .tag = {none} }};
     b->count++;
     return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ b }} }} }};
@@ -1576,7 +1578,7 @@ static inline {e} *{at}({n} v, uint64_t i, int line) {{
     return &v->data[i];
 }}
 
-static {n} {alloc}(size_t cap) {{
+static inline {n} {alloc}(size_t cap) {{
     {n} v = pithy_alloc(NULL, 0, sizeof *v, cap, sizeof({e}), __alignof__(*v));
     v->count = 1;
     v->len = 0;
@@ -1586,7 +1588,7 @@ static {n} {alloc}(size_t cap) {{
 }}
 
 // Gives the handle its own buffer before a write, if the buffer is shared.
-static void {unique}({n} *h) {{
+static inline void {unique}({n} *h) {{
     {n} old = *h;
     if (!old || old->count == 1) return;
     {n} v = NULL;
@@ -1614,7 +1616,7 @@ static inline void *{lend}({n} *h) {{
 }}
 
 // A copy of `count` elements that C keeps at `p`.
-static {n} {from_ptr}({e} const *p, size_t count) {{
+static inline {n} {from_ptr}({e} const *p, size_t count) {{
     if (count == 0) return NULL;
     {n} v = {alloc}(count);
     for (size_t i = 0; i < count; i++) {{
@@ -1625,7 +1627,7 @@ static {n} {from_ptr}({e} const *p, size_t count) {{
     return v;
 }}
 
-static void {push}({n} *h, {e} value) {{
+static inline void {push}({n} *h, {e} value) {{
     {unique}(h);
     {n} v = *h;
     if (!v) {{
@@ -1642,7 +1644,7 @@ static void {push}({n} *h, {e} value) {{
 
 // Makes room for `extra` more elements in one allocation, so that as many
 // `push`es grow nothing. A count of 0 or less does nothing.
-static void {reserve}({n} *h, int64_t extra) {{
+static inline void {reserve}({n} *h, int64_t extra) {{
     if (extra <= 0) return;
     {unique}(h);
     {n} v = *h;
@@ -1660,7 +1662,7 @@ static void {reserve}({n} *h, int64_t extra) {{
 }}
 
 // Keeps the first `n` elements, releasing the rest.
-static void {truncate}({n} *h, int64_t n, int line) {{
+static inline void {truncate}({n} *h, int64_t n, int line) {{
     if (n < 0) pithy_trap("index out of bounds", line);
     if ((uint64_t)n >= {len}(*h)) return;
     {unique}(h);
@@ -1673,7 +1675,7 @@ static void {truncate}({n} *h, int64_t n, int line) {{
 
 // Copies the elements of `src` from `start` up to `end` over those of `*h`
 // from `at` on, adding those that run past its end.
-static void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t end) {{
+static inline void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t end) {{
     size_t len = {len}(*h);
     if (at < 0 || (uint64_t)at > len || start < 0 || start > end || (uint64_t)end > {len}(src)) {{
         pithy_trap("index out of bounds", 0);
@@ -1697,7 +1699,7 @@ static void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t end) {{
 }}
 
 // Swaps two elements. Each keeps its one owner, so no count changes.
-static void {swap}({n} *h, int64_t i, int64_t j, int line) {{
+static inline void {swap}({n} *h, int64_t i, int64_t j, int line) {{
     size_t len = {len}(*h);
     if ((uint64_t)i >= len || (uint64_t)j >= len) pithy_trap("index out of bounds", line);
     if (i == j) return;
@@ -1711,7 +1713,7 @@ static void {swap}({n} *h, int64_t i, int64_t j, int line) {{
 // Moves element `order[i]` to `i`, for each `i`. Each element still has
 // the one owner, so no count changes. `order` must hold each index once,
 // or two elements would own one value.
-static void {permute}({n} *h, const int64_t *order, size_t n) {{
+static inline void {permute}({n} *h, const int64_t *order, size_t n) {{
     size_t len = {len}(*h);
     if (n != len) pithy_trap("index out of bounds", 0);
     if (len < 2) return;
@@ -1732,7 +1734,7 @@ static void {permute}({n} *h, const int64_t *order, size_t n) {{
 }}
 
 // A view of part of another buffer is copied, as it is being stored.
-static void {retain}(const {n} *h) {{
+static inline void {retain}(const {n} *h) {{
     {n} v = *h;
     if (!v) return;
     if (v->count != PITHY_BORROWED) {{
@@ -1748,7 +1750,7 @@ static void {retain}(const {n} *h) {{
     *({n} *)h = c;
 }}
 
-static void {release}({n} *h) {{
+static inline void {release}({n} *h) {{
     {n} v = *h;
     if (!v || v->count == PITHY_BORROWED || --v->count > 0) return;
     for (size_t i = 0; i < v->len; i++) {{
@@ -1767,7 +1769,7 @@ static void {release}({n} *h) {{
       write!(
         text,
         r#"
-static {opt} {pop}({n} *h) {{
+static inline {opt} {pop}({n} *h) {{
     {unique}(h);
     {n} v = *h;
     if (!v || v->len == 0) return ({opt}){{ .tag = {none} }};
@@ -1840,7 +1842,7 @@ static inline {s} *{table}({n} m) {{
     return ({s} *)((char *)m + {offset}(m->cap));
 }}
 
-static {n} {alloc}(size_t cap) {{
+static inline {n} {alloc}(size_t cap) {{
     {n} m = pithy_alloc(NULL, 0, {offset}(cap), cap, sizeof({s}), PITHY_MAX(_Alignof({s}), _Alignof(struct {n}_buf)));
     m->count = 1;
     m->len = 0;
@@ -1851,7 +1853,7 @@ static {n} {alloc}(size_t cap) {{
 
 // Gives the handle its own table before a write, if the table is shared.
 // Every entry keeps its slot.
-static void {unique}({n} *h) {{
+static inline void {unique}({n} *h) {{
     {n} old = *h;
     if (!old || old->count == 1) return;
     {n} m = NULL;
@@ -1875,11 +1877,11 @@ static inline {s} *{table_mut}({n} *h) {{
     return {table}(*h);
 }}
 
-static void {retain}(const {n} *h) {{
+static inline void {retain}(const {n} *h) {{
     if (*h) (*h)->count++;
 }}
 
-static void {release}({n} *h) {{
+static inline void {release}({n} *h) {{
     {n} m = *h;
     if (!m || --m->count > 0) return;{release_entries}
     free(m);
@@ -1911,7 +1913,7 @@ static void {release}({n} *h) {{
       r#"
 // The slot that holds the key, or NULL. Stops at the first empty slot, and
 // the table always has one.
-static {s} *{probe}({n} m, {k} key, uint64_t hash) {{
+static inline {s} *{probe}({n} m, {k} key, uint64_t hash) {{
     uint8_t tag = pithy_map_tag(hash);
     size_t mask = m->cap - 1;
     {s} *slots = {table}(m);
@@ -1944,7 +1946,7 @@ static inline {v} *{at_or}({n} m, {k} key, {v} *fallback) {{
 
 // Takes the first free slot at or after the one the hash points to, for a
 // key that the table does not hold.
-static {s} *{claim}({n} m, uint64_t hash) {{
+static inline {s} *{claim}({n} m, uint64_t hash) {{
     size_t mask = m->cap - 1;
     size_t i = (size_t)hash & mask;
     while (m->ctrl[i]) i = (i + 1) & mask;
@@ -1955,7 +1957,7 @@ static {s} *{claim}({n} m, uint64_t hash) {{
 
 // The slot of the key, in a table that the handle owns alone. If the key is
 // new it gets a slot, `*added` is set, and the caller fills in the slot.
-static {s} *{entry}({n} *h, {k} key, bool *added) {{
+static inline {s} *{entry}({n} *h, {k} key, bool *added) {{
     {unique}(h);
     {n} m = *h;
     uint64_t hash = pithy_map_hash({hash_fn}(key));
@@ -1979,7 +1981,7 @@ static {s} *{entry}({n} *h, {k} key, bool *added) {{
 }}
 
 // Stores the value under the key. The map takes over both.
-static void {set}({n} *h, {k} key, {v} value) {{
+static inline void {set}({n} *h, {k} key, {v} value) {{
     bool added;
     {s} *slot = {entry}(h, key, &added);
     if (added) {{
@@ -1995,7 +1997,7 @@ static void {set}({n} *h, {k} key, {v} value) {{
 
 // The value under the key, which is first stored as a copy of `fallback` if
 // the key is new.
-static {v} *{at_or_insert}({n} *h, {k} key, {v} fallback) {{
+static inline {v} *{at_or_insert}({n} *h, {k} key, {v} fallback) {{
     bool added;
     {s} *slot = {entry}(h, key, &added);
     if (added) {{
@@ -2023,7 +2025,7 @@ static {v} *{at_or_insert}({n} *h, {k} key, {v} fallback) {{
         r#"
 // The value under the key, as an `Option`. With `remove`, the entry is taken
 // out of the map and its value handed over.
-static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
+static inline {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     {s} *slot = {find}(*h, key);
     if (!slot) return ({opt}){{ .tag = {none} }};
     if (!remove) {{
@@ -2108,7 +2110,7 @@ static {opt} {get_remove}({n} *h, {k} key, bool remove) {{
       write!(
         parses,
         r#"
-static {opt} {name}({n} s) {{
+static inline {opt} {name}({n} s) {{
     {c_ty} v;
     if (!s || !{parse}(s->data, s->len, &v)) return ({opt}){{ .tag = {none} }};
     return ({opt}){{ .tag = {some}, .u = {{ .v_Some = {{ v }} }} }};
@@ -2119,31 +2121,31 @@ static {opt} {name}({n} s) {{
     }
     let numbers = format!(
       r#"
-static {n} {of_int}(long long v) {{
+static inline {n} {of_int}(long long v) {{
     char buf[24];
     size_t len = pithy_int_text(buf, v);
     return {lit}(buf + sizeof buf - len, len);
 }}
 
-static {n} {of_uint}(unsigned long long v) {{
+static inline {n} {of_uint}(unsigned long long v) {{
     char buf[24];
     size_t len = pithy_uint_text(buf, v);
     return {lit}(buf + sizeof buf - len, len);
 }}
 
-static {n} {of_float}(double v, bool single) {{
+static inline {n} {of_float}(double v, bool single) {{
     char buf[32];
     return {lit}(buf, (size_t)pithy_float_text(buf, v, single));
 }}
 
-static {n} {of_bool}(bool v) {{
+static inline {n} {of_bool}(bool v) {{
     return v ? {lit}("true", 4) : {lit}("false", 5);
 }}
 {parses}"#
     );
     format!(
       r#"
-static {n} {lit}(const char *text, size_t len) {{
+static inline {n} {lit}(const char *text, size_t len) {{
     {n} v = {alloc}(len);
     memcpy(v->data, text, len);
     v->len = len;
@@ -2151,7 +2153,7 @@ static {n} {lit}(const char *text, size_t len) {{
 }}
 
 // Appends the bytes of `tail`, which may be the buffer `*h` itself.
-static void {append}({n} *h, {n} tail) {{
+static inline void {append}({n} *h, {n} tail) {{
     size_t add = tail ? tail->len : 0;
     if (add == 0) return;
     {n} old = *h;
@@ -2179,27 +2181,27 @@ static void {append}({n} *h, {n} tail) {{
     *h = v;
 }}
 
-static bool {eq}({n} a, {n} b) {{
+static inline bool {eq}({n} a, {n} b) {{
     size_t len = a ? a->len : 0;
     if (len != (b ? b->len : 0)) return false;
     return len == 0 || memcmp(a->data, b->data, len) == 0;
 }}
 
-static uint64_t {hash}({n} s) {{
+static inline uint64_t {hash}({n} s) {{
     return s ? pithy_hash_bytes(s->data, s->len) : pithy_hash_bytes(NULL, 0);
 }}
 
-static void {print}({n} s) {{
+static inline void {print}({n} s) {{
     if (s) fwrite(s->data, 1, s->len, stdout);
     putchar('\n');
 }}
 
-static void {check}({n} s, int line) {{
+static inline void {check}({n} s, int line) {{
     if (s && !pithy_utf8(s->data, s->len)) pithy_trap("invalid UTF-8", line);
 }}
 
 // The text C keeps at `p`, up to its zero byte.
-static {n} {from_c}(const uint8_t *p, int line) {{
+static inline {n} {from_c}(const uint8_t *p, int line) {{
     size_t len = strlen((const char *)p);
     if (len == 0) return NULL;
     {n} v = {lit}((const char *)p, len);
@@ -2209,7 +2211,7 @@ static {n} {from_c}(const uint8_t *p, int line) {{
 
 // The text followed by a zero byte, to lend to C. The zero goes after the
 // end, where no `String` reads, so a buffer with room is used as it is.
-static {n} {cstr}({n} s, int line) {{
+static inline {n} {cstr}({n} s, int line) {{
     size_t len = s ? s->len : 0;
     if (len > 0 && memchr(s->data, 0, len)) pithy_trap("zero byte in C string", line);
     if (s && s->cap > len && s->count != PITHY_BORROWED) {{
