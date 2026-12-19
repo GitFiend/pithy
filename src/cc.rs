@@ -208,20 +208,36 @@ pub fn build(
     .collect();
 
   let result = objects.and_then(|objects| {
-    let status = Command::new(&compiler)
-      .args(&link_flags)
-      .arg("-o")
-      .arg(exe)
-      .args(&objects)
-      // For the packages' `.c` files, which may include the
-      // libraries' headers.
-      .args(&libraries.cflags)
-      .args(link)
-      .args(&libraries.libs)
-      // The C library's maths, which the `math` package uses, is
-      // apart from the rest of it on Linux.
-      .arg("-lm")
-      .status();
+    let command = |linker: Option<&str>| {
+      let mut c = Command::new(&compiler);
+      if let Some(linker) = linker {
+        c.arg(format!("-fuse-ld={linker}"));
+      }
+      c.args(&link_flags)
+        .arg("-o")
+        .arg(exe)
+        .args(&objects)
+        // For the packages' `.c` files, which may include the
+        // libraries' headers.
+        .args(&libraries.cflags)
+        .args(link)
+        .args(&libraries.libs)
+        // The C library's maths, which the `math` package uses, is
+        // apart from the rest of it on Linux.
+        .arg("-lm");
+      c
+    };
+    // A faster linker is tried quietly. When it fails, for whatever
+    // reason, the usual one links, and reports what is wrong as before.
+    if mode == Mode::Dev
+      && let Some(linker) = fast_linker()
+      && command(Some(linker))
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+      return Ok(());
+    }
+    let status = command(None).status();
     match status {
       Ok(s) if s.success() => Ok(()),
       Ok(_) => Err(
@@ -238,6 +254,22 @@ pub fn build(
     }
   }
   result
+}
+
+/// A linker faster than the system's, for a dev build, which is linked
+/// each time it is built: `mold`, else `lld`, when the C compiler can find
+/// it on `PATH`. Linking pithygame, with wgpu-native's static library, took
+/// 0.54 s with GNU ld and 0.03 s with mold. Not on macOS, whose own linker
+/// is already fast.
+fn fast_linker() -> Option<&'static str> {
+  if cfg!(target_os = "macos") {
+    return None;
+  }
+  let path = env::var_os("PATH")?;
+  let dirs: Vec<PathBuf> = env::split_paths(&path).collect();
+  ["mold", "lld"]
+    .into_iter()
+    .find(|name| dirs.iter().any(|d| d.join(format!("ld.{name}")).is_file()))
 }
 
 /// Removes the object files no build has used for a while, and what builds

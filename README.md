@@ -92,7 +92,7 @@ Only the executable is installed. A program that opens files beside its source b
 
 ### Dev and release builds
 
-A dev build compiles each source file to its own C file, compiles those in parallel, and caches the results in `$XDG_CACHE_HOME/pithy` (or `~/.cache/pithy`), so the next build recompiles only what changed. A release build compiles the program as one C file with `-O2` so the C compiler can optimise across all of it, and drops the functions nothing calls.
+A dev build compiles each source file to its own C file, compiles those in parallel, and caches the results in `$XDG_CACHE_HOME/pithy` (or `~/.cache/pithy`), so the next build recompiles only what changed. On Linux it links with `mold`, or else `lld`, when one is installed, as linking is most of the time of a build that changed little. A release build compiles the program as one C file with `-O2` so the C compiler can optimise across all of it, and drops the functions nothing calls.
 
 ### Debugging
 
