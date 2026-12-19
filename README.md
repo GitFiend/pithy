@@ -52,20 +52,22 @@ During development, `cargo run --` in place of `pithy` rebuilds the compiler fir
 
 ## Using it
 
-A directory is one program: every `.pithy` file in it is compiled together, and a declaration in one file is visible in the others without an import. With no file or directory, every command works on the current directory.
+A directory is one program: every `.pithy` file in it is compiled together, and a declaration in one file is visible in the others without an import. Every command works on the current directory, so from inside a program called `game`:
 
 ```sh
-pithy run game              # compile and run
-pithy build game            # write ./game
-pithy build game --release  # optimised and stripped, for running fast and giving to others
-pithy install game          # build for release into ~/.local/bin, to run as `game` anywhere
+pithy run                   # compile and run
+pithy build                 # write ./game
+pithy build --release       # optimised and stripped, for running fast and giving to others
+pithy install               # build for release into ~/.local/bin, to run as `game` anywhere
 pithy uninstall game        # remove it again
 pithy check                 # report every error in the project, without building
-pithy test game             # run the tests; --filter <word> runs only some
-pithy fmt game              # format in place; --check changes nothing
+pithy test                  # run the tests; --filter <word> runs only some
+pithy fmt                   # format in place; --check changes nothing
 pithy doc                   # documentation, from the compiler itself
-pithy emit-c game           # print the generated C
+pithy emit-c                # print the generated C
 ```
+
+To work on another directory or a single file, name it after the command, as `pithy run tools/gen` or `pithy fmt main.pithy`.
 
 `check` covers test files too, and a library package needs no `main`. It prints nothing when there are no errors, and is the quickest way to know whether a change compiles. `fmt` keeps your line breaks, since they end statements, and sets the indentation (two spaces), the spacing and the columns of trailing comments; it leaves a file with a syntax error as it is.
 
