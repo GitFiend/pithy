@@ -169,20 +169,18 @@ impl Mono<'_> {
     if self.drops.contains_key(ty) {
       return;
     }
+    let want = std::slice::from_ref(ty);
     let found = self
       .overloads
-      .find_for(self.types, "drop", ty)
-      .and_then(|id| {
-        let f = &self.sources[id];
-        let own = f.locals[..f.params].iter().map(|l| &l.ty);
-        let args = instantiate(
-          f.type_params,
-          own,
-          &f.ret,
-          std::slice::from_ref(ty),
-          &Ty::Unit,
-        )?;
-        Some(self.instance(id, args))
+      .find_for(self.types, "drop", ty, &mut |ids| {
+        ids
+          .iter()
+          .copied()
+          .find(|&id| fitting(&self.sources[id], want, &Ty::Unit).is_some())
+      })
+      .map(|id| {
+        let args = fitting(&self.sources[id], want, &Ty::Unit).unwrap();
+        self.instance(id, args)
       });
     self.drops.insert(ty.clone(), found);
   }
@@ -190,7 +188,14 @@ impl Mono<'_> {
   /// The source of the function with this name that takes these parameter
   /// types, and the type arguments that give it them.
   fn required(&mut self, name: &str, params: &[Ty], ret: &Ty) -> (FuncId, Vec<Ty>) {
-    if let Some(id) = self.overloads.find_for(self.types, name, &params[0]) {
+    let sources = &self.sources;
+    let pick = &mut |ids: &[FuncId]| {
+      ids
+        .iter()
+        .copied()
+        .find(|&id| fitting(&sources[id], params, ret).is_some())
+    };
+    if let Some(id) = self.overloads.find_for(self.types, name, &params[0], pick) {
       return (id, type_args_for(&self.sources[id], params, ret));
     }
     // The checker allowed the call, so the function is one to derive.
@@ -210,11 +215,17 @@ impl Mono<'_> {
   }
 }
 
+/// The type arguments with which a function has exactly these parameter
+/// and return types, if there are any.
+fn fitting(f: &Func, params: &[Ty], ret: &Ty) -> Option<Vec<Ty>> {
+  let own = f.locals[..f.params].iter().map(|l| &l.ty);
+  instantiate(f.type_params, own, &f.ret, params, ret)
+}
+
 /// The type arguments with which a function has the parameter and return
 /// types that a bound requires. The checker has made sure they exist.
 fn type_args_for(f: &Func, params: &[Ty], ret: &Ty) -> Vec<Ty> {
-  let own = f.locals[..f.params].iter().map(|l| &l.ty);
-  instantiate(f.type_params, own, &f.ret, params, ret)
+  fitting(f, params, ret)
     .unwrap_or_else(|| panic!("`{}` does not fit a type that passed its bound", f.name))
 }
 

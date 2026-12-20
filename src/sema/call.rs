@@ -13,7 +13,236 @@ pub(super) struct EarlyArg {
   pub(super) code: Vec<ir::Stmt>,
 }
 
+/// What choosing among functions that share a name and a first parameter
+/// found, besides the one chosen: those the arguments ruled out, and those
+/// they could not tell apart.
+#[derive(Default)]
+pub(super) struct Choice {
+  pub(super) rejected: Vec<ir::FuncId>,
+  pub(super) ambiguous: Vec<ir::FuncId>,
+  /// The number of arguments, counting the first.
+  count: usize,
+}
+
+/// An argument whose form says which parameters it can be passed for,
+/// without lowering it, which could need the parameter's type.
+enum Form {
+  /// A closure with this many parameters.
+  Closure(usize),
+  /// A string literal, which C may take as text.
+  Str,
+  Bool,
+  /// `[...]`, which may be a `Vec`, a fixed array, or empty, a `Map`.
+  List {
+    empty: bool,
+  },
+  Map,
+}
+
+impl Form {
+  fn of(e: &Expr) -> Option<Form> {
+    Some(match &e.kind {
+      ExprKind::Closure { params, .. } => Form::Closure(params.len()),
+      ExprKind::Str(_) => Form::Str,
+      ExprKind::Bool(_) => Form::Bool,
+      ExprKind::ArrayLit(elems) => Form::List {
+        empty: elems.is_empty(),
+      },
+      ExprKind::ArrayRepeat(..) => Form::List { empty: false },
+      ExprKind::MapLit(_) => Form::Map,
+      _ => return None,
+    })
+  }
+
+  fn fits(&self, param: &Ty) -> bool {
+    if matches!(param, Ty::Param(..)) {
+      return true;
+    }
+    match self {
+      Form::Closure(n) => matches!(param, Ty::Fn(f) if f.params.len() == *n),
+      Form::Str => matches!(param, Ty::Str | Ty::CStr | Ty::Ptr(_)),
+      Form::Bool => *param == Ty::Bool,
+      Form::List { empty } => {
+        matches!(param, Ty::Vec(_) | Ty::Array(..) | Ty::Ptr(_))
+          || *empty && matches!(param, Ty::Map(..))
+      }
+      Form::Map => matches!(param, Ty::Map(..)),
+    }
+  }
+}
+
+/// Whether a number literal can be passed for a parameter of type `param`.
+fn literal_fits(param: &Ty, literal: Untyped) -> bool {
+  match param {
+    Ty::Float(_) => true,
+    Ty::Int(_) => literal == Untyped::Int,
+    _ => param.has_params(),
+  }
+}
+
+/// The type a number literal has when nothing gives it another.
+fn literal_default(literal: Untyped) -> Ty {
+  match literal {
+    Untyped::Int => Ty::Int(IntTy::I64),
+    Untyped::Float => Ty::Float(FloatTy::F64),
+  }
+}
+
 impl<'a> FnCx<'a> {
+  /// Chooses among `ids`, functions that take a first argument of type
+  /// `first`, by the whole of that type and the arguments after it,
+  /// `later`: by their number, then by the type of each that tells the
+  /// functions apart. A loop's body counts as
+  /// a last argument when `looped`. An argument with a type of its own is
+  /// lowered early for this, into `early`, and keeps its place in the
+  /// order the arguments run; a literal or a closure is told by its form.
+  /// When several fit, a number literal prefers its own default type, as
+  /// `1` is an `i64` when nothing says otherwise.
+  pub(super) fn choose(
+    &mut self,
+    ids: &[ir::FuncId],
+    first: &Ty,
+    later: &[(Option<bool>, &Expr)],
+    looped: bool,
+    early: &mut Vec<EarlyArg>,
+    choice: &mut Choice,
+  ) -> Option<ir::FuncId> {
+    let g = self.g;
+    let count = later.len() + 1;
+    choice.count = count;
+    let mut left: Vec<ir::FuncId> = ids
+      .iter()
+      .copied()
+      .filter(|&id| {
+        let params = &g.sigs[id].params;
+        // One with no parameters has no head either, and is no answer.
+        (params.first()).is_some_and(|p| fits(&p.ty, first, g.sigs[id].type_params.len()))
+          && params.len() == count
+          || looped
+            && params.len() == count + 1
+            && matches!(params.last(), Some(ParamSig { ty: Ty::Fn(f), is_mut: false }) if f.ret == Ty::Bool)
+      })
+      .collect();
+    // The positions of literals that told functions apart, to prefer
+    // their default types among those that are left.
+    let mut literals: Vec<(usize, Untyped)> = Vec::new();
+    for (k, (marker, arg)) in later.iter().enumerate() {
+      if left.len() < 2 {
+        break;
+      }
+      let i = k + 1;
+      let param = |id: ir::FuncId| &g.sigs[id].params[i].ty;
+      if left.iter().all(|&id| param(id) == param(left[0])) {
+        continue;
+      }
+      let type_params = |id: ir::FuncId| g.sigs[id].type_params.len();
+      let keep: Vec<ir::FuncId> = if let Some(literal) = untyped(arg) {
+        literals.push((i, literal));
+        left
+          .iter()
+          .copied()
+          .filter(|&id| literal_fits(param(id), literal))
+          .collect()
+      } else if let Some(form) = Form::of(arg) {
+        left
+          .iter()
+          .copied()
+          .filter(|&id| form.fits(param(id)))
+          .collect()
+      } else if *marker != Some(true) && self.self_typed(arg) {
+        let ty = match early.iter().find(|e| e.index == i) {
+          Some(e) => e.ty.clone(),
+          None => {
+            let mut code = Vec::new();
+            let (op, ty) = self.expr(arg, None, &mut code);
+            early.push(EarlyArg {
+              index: i,
+              op,
+              ty: ty.clone(),
+              code,
+            });
+            ty
+          }
+        };
+        (left.iter().copied())
+          .filter(|&id| fits(param(id), &ty, type_params(id)))
+          .collect()
+      } else {
+        continue;
+      };
+      if keep.is_empty() {
+        choice.rejected.extend_from_slice(&left);
+        return None;
+      }
+      left = keep;
+    }
+    if left.is_empty() {
+      choice.rejected.extend_from_slice(ids);
+      return None;
+    }
+    if left.len() > 1 {
+      let defaults: Vec<ir::FuncId> = (left.iter().copied())
+        .filter(|&id| {
+          (literals.iter()).all(|&(i, lit)| g.sigs[id].params[i].ty == literal_default(lit))
+        })
+        .collect();
+      if let [id] = defaults[..] {
+        return Some(id);
+      }
+      choice.ambiguous = left.clone();
+    }
+    Some(left[0])
+  }
+
+  /// A function as an error message lists it: `name(A, mut B): R`.
+  fn shown_sig(&self, name: &str, id: ir::FuncId) -> String {
+    let sig = &self.g.sigs[id];
+    let params: Vec<String> = sig
+      .params
+      .iter()
+      .map(|p| format!("{}{}", if p.is_mut { "mut " } else { "" }, self.name(&p.ty)))
+      .collect();
+    let ret = match &sig.ret {
+      Ty::Unit => String::new(),
+      ret => format!(": {}", self.name(ret)),
+    };
+    format!("`{name}({}){ret}`", params.join(", "))
+  }
+
+  /// The error for a call whose arguments fit none of the functions that
+  /// take its first one, or more than one.
+  pub(super) fn choice_error(&mut self, span: Span, name: &str, choice: &Choice) {
+    let listed = |ids: &[ir::FuncId]| {
+      let mut shown: Vec<String> = Vec::new();
+      for &id in ids {
+        let s = self.shown_sig(name, id);
+        if !shown.contains(&s) {
+          shown.push(s);
+        }
+      }
+      shown.join(", ")
+    };
+    let g = self.g;
+    let msg = if !choice.ambiguous.is_empty() {
+      format!(
+        "these arguments fit more than one `{name}`: {}; say which by giving an argument its type, as `let v: Vec[i64] = []` does",
+        listed(&choice.ambiguous)
+      )
+    } else if (choice.rejected.iter()).all(|&id| g.sigs[id].params.len() != choice.count) {
+      format!(
+        "no `{name}` takes {} argument(s), counting the first; there are {}",
+        choice.count,
+        listed(&choice.rejected)
+      )
+    } else {
+      format!(
+        "no `{name}` takes these arguments; there are {}",
+        listed(&choice.rejected)
+      )
+    };
+    self.err(span, msg);
+  }
+
   /// For a call that finds no function for the type of its first
   /// argument: another package's public one that takes it, which the file
   /// can import by name or call by the package's name.
@@ -86,19 +315,7 @@ impl<'a> FnCx<'a> {
       .flat_map(|&p| g.overloads.named(&key(p, name)))
       .map(|&(_, id)| id)
       .collect();
-    let shown = |id: usize| {
-      let sig = &g.sigs[id];
-      let params: Vec<String> = sig
-        .params
-        .iter()
-        .map(|p| format!("{}{}", if p.is_mut { "mut " } else { "" }, self.name(&p.ty)))
-        .collect();
-      let ret = match &sig.ret {
-        Ty::Unit => String::new(),
-        ret => format!(": {}", self.name(ret)),
-      };
-      format!("`{name}({}){ret}`", params.join(", "))
-    };
+    let shown = |id: usize| self.shown_sig(name, id);
     let later: Vec<(usize, usize)> = fns
       .iter()
       .filter_map(|&id| {
@@ -180,7 +397,11 @@ impl<'a> FnCx<'a> {
     if numbers < 2 {
       return None;
     }
-    let others = all.iter().enumerate().skip(1).filter(|(_, (m, _))| *m != Some(true));
+    let others = all
+      .iter()
+      .enumerate()
+      .skip(1)
+      .filter(|(_, (m, _))| *m != Some(true));
     let (early, fits) = self.typed_neighbour(literal, others.map(|(k, (_, e))| (k, *e)))?;
     let taken = fits && fns.iter().any(|(h, _)| *h == early.ty.head());
     Some((early, taken))
@@ -202,7 +423,15 @@ impl<'a> FnCx<'a> {
       Ty::Int(_) => literal == Untyped::Int,
       _ => false,
     };
-    Some((EarlyArg { index, op, ty, code }, fits))
+    Some((
+      EarlyArg {
+        index,
+        op,
+        ty,
+        code,
+      },
+      fits,
+    ))
   }
 
   /// Whether an expression has a type of its own, which no context could
@@ -419,7 +648,7 @@ impl<'a> FnCx<'a> {
       };
       if let Some((sid, idx, f)) = field {
         if let Some(Found::Func(_) | Found::Required(_)) =
-          find_fn(g, self.bounds, short, &pi.ty, reach)
+          find_fn(g, self.bounds, short, &pi.ty, reach, &mut any_fn)
         {
           self.field_call_clash(&pi.ty, callee);
         }
@@ -444,9 +673,9 @@ impl<'a> FnCx<'a> {
 
     // The first argument, when it had to be lowered to choose the function.
     let mut first: Option<PlaceInfo> = None;
-    // A later argument lowered before the first, to give a literal there
-    // its type.
-    let mut early: Option<EarlyArg> = None;
+    // Later arguments lowered before the first: to give a literal there
+    // its type, or to choose among functions that take the first.
+    let mut early: Vec<EarlyArg> = Vec::new();
     let derived_sig: Sig;
     let local_sig: Sig;
     let (target, sig) = if let Some((mut place, f)) = value {
@@ -517,6 +746,13 @@ impl<'a> FnCx<'a> {
       };
       self.err(callee.span, msg);
       return bad();
+    } else if all.is_empty()
+      && let Some(&(_, fid)) = fns.iter().find(|&&(_, id)| g.sigs[id].params.is_empty())
+    {
+      // Of the functions that share the name, the one with no parameters.
+      g.check_fn_visible(callee.span, name, fid);
+      g.note_func(callee.span, fid);
+      (Callee::User(fid), &g.sigs[fid])
     } else {
       // Several functions share the name, or a trait requires it. The
       // type of the first argument, found without a hint, picks one.
@@ -529,7 +765,7 @@ impl<'a> FnCx<'a> {
       let mut literal_ty = first_hint.take();
       if let Some((arg, taken)) = self.literal_first_arg(&all, &fns) {
         literal_ty = taken.then(|| arg.ty.clone());
-        early = Some(arg);
+        early.push(arg);
       }
       let pi = match (lowered_recv.take(), literal_ty) {
         (Some(pi), _) => pi,
@@ -557,14 +793,39 @@ impl<'a> FnCx<'a> {
         self.err(arg.span, msg);
         return bad();
       }
-      let found = find_fn(g, self.bounds, short, &pi.ty, reach);
-      if let Some(Found::Func(fid)) = found
-        && let Some(other) = rival(g, short, &pi.ty, reach, fid)
-      {
-        self.clash(callee.span, name, &pi.ty, fid, other);
-        return bad();
+      let bounds = self.bounds;
+      let looped = for_body.is_some();
+      let first_ty = pi.ty.clone();
+      let mut choice = Choice::default();
+      let found = find_fn(g, bounds, short, &pi.ty, reach, &mut |ids| {
+        self.choose(ids, &first_ty, &all[1..], looped, &mut early, &mut choice)
+      });
+      if let Some(Found::Func(fid)) = found {
+        if !choice.ambiguous.is_empty() {
+          self.choice_error(span, name, &choice);
+          return bad();
+        }
+        let mut theirs = Choice::default();
+        let other = rival(g, short, &pi.ty, reach, fid, &mut |ids| {
+          self.choose(ids, &first_ty, &all[1..], looped, &mut early, &mut theirs)
+        });
+        if let Some(other) = other {
+          self.clash(callee.span, name, &pi.ty, fid, other);
+          return bad();
+        }
       }
+      // With only one function to choose, the call goes on with it, to
+      // say which argument does not fit it.
+      let only = choice
+        .rejected
+        .first()
+        .filter(|&&id| choice.rejected.iter().all(|&r| r == id));
+      let found = found.or(only.map(|&id| Found::Func(id)));
       let Some(found) = found else {
+        if !choice.rejected.is_empty() {
+          self.choice_error(span, name, &choice);
+          return bad();
+        }
         let msg = if !method && fns.is_empty() {
           let mut msg = format!("unknown function `{name}`");
           if let Some(hint) = self.elsewhere_hint(callee.span, name, &pi.ty) {
@@ -705,7 +966,11 @@ impl<'a> FnCx<'a> {
     let mut held: Option<(Path, bool)> = None;
     for (i, ((marker, arg), param)) in all.iter().zip(&sig.params).enumerate() {
       let later_calls = all[i + 1..].iter().any(|(_, e)| has_call(e));
-      let mut lowered = match early.take_if(|e| e.index == i) {
+      let mut lowered = match early
+        .iter()
+        .position(|e| e.index == i)
+        .map(|at| early.remove(at))
+      {
         Some(mut e) => {
           out.append(&mut e.code);
           self.temp_place(e.op, e.ty, arg.span, out)

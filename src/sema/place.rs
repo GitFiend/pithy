@@ -596,7 +596,7 @@ impl<'a> FnCx<'a> {
   /// The end of a message about a missing field, for when a function of
   /// that name could be called on the value instead.
   fn method_hint(&self, ty: &Ty, name: &str) -> String {
-    match find_fn(self.g, self.bounds, name, ty, Reach::Type) {
+    match find_fn(self.g, self.bounds, name, ty, Reach::Type, &mut any_fn) {
       Some(Found::Func(_) | Found::Required(_)) => {
         format!("; `{name}` is a function, called as `x.{name}(...)`")
       }

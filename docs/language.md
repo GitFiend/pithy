@@ -159,7 +159,7 @@ p += -p * 2 + Vec2 { x: 0, y: 1 }   // op_add(p, op_add(op_mul(op_neg(p), 2), ..
 ```
 
 - On a struct, an enum or a type parameter, `a + b`, `a - b`, `a * b`, `a / b` and `a % b` mean `op_add(a, b)`, `op_sub(a, b)`, `op_mul(a, b)`, `op_div(a, b)` and `op_rem(a, b)`, and `-a` means `op_neg(a)`. The function is one the [compiler calls](#packages): it is found in the package of the type of `a`, from every package, and is not written `pub`. A function named `add` is an ordinary function.
-- The function takes the operands, neither `mut`, and returns a value. Its second parameter gives the right side its type, and its return type is the result's, so `v * 2` passes an `f32` when `op_mul` takes one, and an `op_div` of two amounts can return a number. Since functions share a name only when their first parameters differ, a type has one `op_mul`: `Vec2 * f32` or `Vec2 * Vec2`, not both.
+- The function takes the operands, neither `mut`, and returns a value. Its second parameter gives the right side its type, and its return type is the result's, so `v * 2` passes an `f32` when `op_mul` takes one, and an `op_div` of two amounts can return a number. A type can have several, told apart by the right side, as `Vec2 * f32` and `Vec2 * Vec2`; see [Sharing a name](#sharing-a-name).
 - The left side picks the function, so `2.0 * v` is an error: write `v * 2.0`.
 - `a += b` is `a = op_add(a, b)`, and so on, and the function must return the type of `a`.
 - A type parameter has the operator when one of its bounds requires the function, as in `trait Add { fn op_add(a: Self, b: Self): Self }`. The numbers have their arithmetic built in and no such functions, so they do not meet that bound.
@@ -656,7 +656,7 @@ fn last_word(text: String): Option[String] {
 
 - A function that can fail returns a `Result[T, E]`, the prelude's enum with variants `Ok(T)` and `Err(E)`. One with nothing to give back returns a `Result[(), E]`.
 - `try e` takes apart a `Result`. For `Ok(x)` its value is `x`. For `Err(e)` it returns `Result.Err(e)` from the function, which must return a `Result`.
-- When the function's error type is another one, `try` converts the error with a function `fn from(e: E): F`, from the error type `E` to the function's `F`. It goes in the package of `F` or of `E`, and is found there from every package, as a type's `eq` is; it is not written `pub`, and both having one is an error. It can be generic. Since functions share a name only when their first parameters differ, a package has at most one `from` for each type of error it converts.
+- When the function's error type is another one, `try` converts the error with a function `fn from(e: E): F`, from the error type `E` to the function's `F`. It goes in the package of `F` or of `E`, and is found there from every package, as a type's `eq` is; it is not written `pub`, and both having one is an error. It can be generic. The result type does not tell functions apart, so a package has at most one `from` for each type of error it converts.
 
   ```
   enum AppError {
@@ -715,13 +715,27 @@ fn total[S: Shape](shapes: Vec[S]): f32 {
 - Only the signatures count, not the trait's name. A `T: Key` can be passed where `T: Eq` is wanted if `Key` requires the same `eq`.
 - Structs and enums take no bounds on their type parameters. The functions that need one carry it.
 
-Functions can share a name when their first parameters have different types:
+### Sharing a name
 
-- There is at most one function per name for each in: a primitive type, `String`, `Vec`, `Map`, arrays of one length, each struct or enum, and a pointer to each of these or to an `extern type`. A pointer is told apart by what it points to, as C's `Device *` and `Buffer *` are, so `ptr[Device]` and `ptr[Buffer]` can each have a `release`. A `ptr[T]` takes any pointer, so it cannot share a name with one for a pointer to a type. A generic one, such as `show` for `Option[T]`, covers all its type arguments, so `show` for `Option[i64]` cannot be added beside it.
-- A function whose first parameter is a bare type parameter, or that has no parameters, cannot share its name.
-- When several functions share a name, or a trait requires the name, the first argument picks the function. That argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a `Vec`.
+Functions can share a name when a call can tell them apart: by the number of parameters, or by the type of any of them.
+
+```
+fn op_mul(a: Vec2, k: f32): Vec2 { ... }
+fn op_mul(a: Vec2, b: Vec2): Vec2 { ... }
+fn put(v: Vec2): String { ... }
+fn put(v: Vec2, n: i64): String { ... }
+fn put(v: Vec2, s: String): String { ... }
+```
+
+- Two functions clash when they have as many parameters and some argument fits both at every place. A type parameter fits any type, so `show[T](x: Option[T])` cannot be added beside `show(x: Option[i64])`, and a `ptr[T]` fits any pointer. The result type does not count.
+- A call finds the functions by its first argument, as a method does, then keeps those with as many parameters as it has arguments, then those whose parameters fit each later argument. A loop's body counts as a last argument.
+- A number literal fits any number type it can be. When it leaves more than one, it takes its own default, so `put(v, 1)` calls the `i64` one if there is one. A closure fits by how many parameters it has, and a string literal, `true`, `[...]` and `[k: v]` by what they are.
+- A later argument with a type of its own, such as a variable or a call, is checked before the first so that it can choose. It still runs in its place, after the arguments before it.
+- A call that fits none, or more than one, is an error that lists the functions. A `mut` argument does not choose, so functions that differ only in a `mut` parameter's type need another argument to tell them apart.
+- When several functions share a name, or a trait requires the name, the first argument gets no type from its context: `hash(5)` hashes an `i64`, and a `[...]` literal there is a `Vec`.
 - A function whose first parameter is a `T: Int` or `T: Signed` is one function for each integer type its bound allows, so it can share its name with functions for other types; see [Integer bounds](#integer-bounds).
-- A number literal there takes the type of the next argument that has one of its own, such as a variable, a field, an `as` or a call of a function that is not generic, when one of the functions takes that type first, as the other side of `1 + x` gives the `1` its type. So `math.max(0.0, x)` with an `f32` `x` calls the `f32` `max`. Otherwise the literal is an `i64` or an `f64`.
+- A number literal first takes the type of the next argument that has one of its own, such as a variable, a field, an `as` or a call of a function that is not generic, when one of the functions takes that type first, as the other side of `1 + x` gives the `1` its type. So `math.max(0.0, x)` with an `f32` `x` calls the `f32` `max`. Otherwise the literal is an `i64` or an `f64`.
+- A function the compiler calls, such as `hash` or `op_mul`, is one only with the number of parameters it is called with. A `hash(x: i64, y: i64, seed: i64)` is an ordinary function, which needs no place in the package of `i64`.
 
 ### Integer bounds
 

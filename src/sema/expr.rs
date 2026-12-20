@@ -1024,7 +1024,14 @@ impl<'a> FnCx<'a> {
       ret: ret.clone(),
       args,
     };
-    let rv = match find_fn(g, self.bounds, name, ty, Reach::Type) {
+    let rv = match find_fn(
+      g,
+      self.bounds,
+      name,
+      ty,
+      Reach::Type,
+      &mut traits::arity(g, arity, ty),
+    ) {
       Some(Found::Required(req)) => {
         let sig = req.sig_for(ty);
         let fits = sig.params.len() == arity

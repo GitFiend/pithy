@@ -201,8 +201,10 @@ pub fn emit(
     // A derived `eq` or `hash` is named after its type, which may be `()`.
     let mut name = format!("p_{}", f.name.replace(UNIT, "unit"));
     if f.overloaded {
-      // Functions that share a name are told apart by their first parameter.
-      write!(name, "_{}", g.mangle(&f.locals[0].ty)).unwrap();
+      // Functions that share a name are told apart by their parameters.
+      for local in &f.locals[..f.params] {
+        write!(name, "_{}", g.mangle(&local.ty)).unwrap();
+      }
     }
     if !f.type_args.is_empty() {
       let args: Vec<String> = f.type_args.iter().map(|t| g.mangle(t)).collect();
@@ -1214,8 +1216,9 @@ impl Gen<'_> {
     for ty in &managed {
       let name = &self.type_names[ty];
       let (retain, release) = (self.helper("retain", ty), self.helper("release", ty));
-      let protos =
-        format!("static inline void {retain}(const {name} *v);\nstatic inline void {release}({name} *v);\n");
+      let protos = format!(
+        "static inline void {retain}(const {name} *v);\nstatic inline void {release}({name} *v);\n"
+      );
       self.out.push_str(&protos);
     }
     for ty in &managed {

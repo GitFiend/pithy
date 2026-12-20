@@ -29,16 +29,92 @@ pub(super) enum Reach {
   In(usize),
 }
 
-/// The meaning of `name` in a call whose first argument has type `first`.
-/// `bounds` are the bounds of the type parameters in scope. Besides the
-/// packages `reach` gives, the prelude is searched, unless the call names a
-/// package.
+/// Chooses among functions that share a name and take the same first
+/// argument, by the rest of their parameters; see `Overloads::find`.
+pub(super) type Pick<'p> = &'p mut dyn FnMut(&[ir::FuncId]) -> Option<ir::FuncId>;
+
+/// A pick for a lookup that only asks whether there is a function.
+pub(super) fn any_fn(ids: &[ir::FuncId]) -> Option<ir::FuncId> {
+  ids.first().copied()
+}
+
+/// Whether an argument of type `arg` can be passed for a parameter of type
+/// `param` in a function with `type_params` type parameters, as far as
+/// choosing a function goes: the call itself checks the rest.
+pub(super) fn fits(param: &Ty, arg: &Ty, type_params: usize) -> bool {
+  match (param, arg) {
+    (_, Ty::Error) => true,
+    _ if param.has_params() => bind(param, arg, &mut vec![None; type_params]),
+    // A fixed array is passed to a `Vec` parameter as a view.
+    (Ty::Vec(elem), Ty::Array(a, _)) => elem == a,
+    // A function that can be stored can be lent.
+    (Ty::Fn(p), Ty::Fn(a)) => p.params == a.params && p.ret == a.ret,
+    // C takes a value to lend for a pointer, by rules of its own.
+    (Ty::Ptr(_) | Ty::CStr, _) => true,
+    _ => param == arg,
+  }
+}
+
+/// Whether every call that could reach one of two functions of a name
+/// could reach the other: when they have as many parameters, and some
+/// argument fits both at each place.
+pub(super) fn same_calls(a: &[ParamSig], b: &[ParamSig]) -> bool {
+  a.len() == b.len() && a.iter().zip(b).all(|(x, y)| could_meet(&x.ty, &y.ty))
+}
+
+/// Whether some type is both of these, a type parameter standing for any.
+fn could_meet(a: &Ty, b: &Ty) -> bool {
+  let all =
+    |xs: &[Ty], ys: &[Ty]| xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| could_meet(x, y));
+  let fns = |p: &FnTy, q: &FnTy| {
+    p.params.len() == q.params.len()
+      && (p.params.iter().zip(&q.params)).all(|((x, xm), (y, ym))| xm == ym && could_meet(x, y))
+      && could_meet(&p.ret, &q.ret)
+  };
+  match (a, b) {
+    (Ty::Param(..), _) | (_, Ty::Param(..)) => true,
+    (Ty::Vec(x), Ty::Vec(y))
+    | (Ty::Rc(x), Ty::Rc(y))
+    | (Ty::Shared(x), Ty::Shared(y))
+    | (Ty::Weak(x), Ty::Weak(y))
+    | (Ty::Ptr(x), Ty::Ptr(y)) => could_meet(x, y),
+    (Ty::Array(x, n), Ty::Array(y, m)) => n == m && could_meet(x, y),
+    (Ty::Map(k, v), Ty::Map(j, w)) => could_meet(k, j) && could_meet(v, w),
+    (Ty::Struct(i, xs), Ty::Struct(j, ys)) | (Ty::Enum(i, xs), Ty::Enum(j, ys)) => {
+      i == j && all(xs, ys)
+    }
+    (Ty::Fn(p), Ty::Fn(q)) | (Ty::CFn(p), Ty::CFn(q)) => fns(p, q),
+    _ => a == b,
+  }
+}
+
+/// A pick of the function with `n` parameters whose first takes `first`,
+/// as the compiler's own calls need, such as `eq` for `==`.
+pub(super) fn arity<'g>(
+  g: &'g Globals<'_>,
+  n: usize,
+  first: &'g Ty,
+) -> impl FnMut(&[ir::FuncId]) -> Option<ir::FuncId> + 'g {
+  move |ids| {
+    ids.iter().copied().find(|&id| {
+      let sig = &g.sigs[id];
+      sig.params.len() == n
+        && (sig.params.first()).is_some_and(|p| fits(&p.ty, first, sig.type_params.len()))
+    })
+  }
+}
+
+/// The meaning of `name` in a call whose first argument has type `first`,
+/// with `pick` choosing among the functions that take it. `bounds` are the
+/// bounds of the type parameters in scope. Besides the packages `reach`
+/// gives, the prelude is searched, unless the call names a package.
 pub(super) fn find_fn<'g>(
   g: &'g Globals,
   bounds: &[Vec<usize>],
   name: &str,
   first: &Ty,
   reach: Reach,
+  pick: Pick,
 ) -> Option<Found<'g>> {
   if !matches!(reach, Reach::In(_))
     && let Ty::Param(i, _) = first
@@ -50,9 +126,9 @@ pub(super) fn find_fn<'g>(
     return Some(Found::Required(req));
   }
   let of_type = g.tt.pkg_of(first);
-  let in_pkg = |pkg: usize| {
+  let mut in_pkg = |pkg: usize| {
     (pkg != PRELUDE_PKG)
-      .then(|| g.overloads.find(&key(pkg, name), first))
+      .then(|| g.overloads.find(&key(pkg, name), first, pick))
       .flatten()
   };
   match reach {
@@ -69,7 +145,7 @@ pub(super) fn find_fn<'g>(
       }
     }
   }
-  if let Some(fid) = g.overloads.find(name, first) {
+  if let Some(fid) = g.overloads.find(name, first, pick) {
     return Some(Found::Func(fid));
   }
   let derived = match first {
@@ -99,6 +175,7 @@ pub(super) fn rival(
   first: &Ty,
   reach: Reach,
   found: ir::FuncId,
+  pick: Pick,
 ) -> Option<ir::FuncId> {
   let Reach::Call { here, named } = reach else {
     return None;
@@ -108,7 +185,7 @@ pub(super) fn rival(
     return None;
   }
   g.overloads
-    .find(&key(of_type, name), first)
+    .find(&key(of_type, name), first, pick)
     .filter(|&fid| fid != found && (of_type == here || g.pub_fns.contains(&fid)))
 }
 
@@ -187,7 +264,8 @@ pub(super) fn missing_requirement(
 ) -> Option<String> {
   for req in &g.traits[trait_id].reqs {
     let shown = req.show(&g.tt, ty);
-    let fid = match find_fn(g, bounds, &req.name, ty, Reach::Type) {
+    let pick = &mut arity(g, req.sig.params.len(), ty);
+    let fid = match find_fn(g, bounds, &req.name, ty, Reach::Type, pick) {
       // A type parameter has what its own bounds require.
       Some(Found::Required(own)) => {
         if own.sig.params != req.sig.params || own.sig.ret != req.sig.ret {

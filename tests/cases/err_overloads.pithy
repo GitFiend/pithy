@@ -1,0 +1,24 @@
+// Functions that share a name must differ in what a call can see, and a
+// call must fit exactly one of them.
+struct P { x: i64 }
+
+fn put(p: P, v: Vec[i64]): i64 { return 1 }
+fn put(p: P, v: Vec[String]): i64 { return 2 }
+fn put(p: P, n: i64): i64 { return 3 }
+fn put(p: P, n: f32): i64 { return 4 }
+
+fn same(p: P, n: i64) {}
+fn same(p: P, n: i64) {}                // error: function `same` is already defined with the parameters `P, i64`
+fn gen[T](p: P, x: T) {}
+fn gen(p: P, x: i64) {}                 // error: function `gen` is already defined; functions can share a name only when their parameters differ in number or in type
+fn wide[T](x: T) {}
+fn wide(x: i64) {}                      // error: function `wide` is already defined
+
+fn main() {
+  let p = P { x: 1 }
+  print(p.put([]))                      // error: these arguments fit more than one `put`: `put(P, Vec[i64]): i64`, `put(P, Vec[String]): i64`; say which
+  print(p.put(true))                    // error: no `put` takes these arguments; there are `put(P, Vec[i64]): i64`, `put(P, Vec[String]): i64`, `put(P, i64): i64`, `put(P, f32): i64`
+  print(p.put(1, 2))                    // error: no `put` takes 3 argument(s), counting the first
+  let s = "x"
+  print(p.put(s))                       // error: no `put` takes these arguments
+}

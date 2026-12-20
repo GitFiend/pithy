@@ -1,0 +1,118 @@
+// Functions share a name when a call can tell them apart: by the number
+// of arguments, or by the type of any of them, not only the first.
+struct Vec2 { x: f32, y: f32 }
+
+// An operator takes either right side.
+fn op_mul(a: Vec2, k: f32): Vec2 { return Vec2 { x: a.x * k, y: a.y * k } }
+fn op_mul(a: Vec2, b: Vec2): Vec2 { return Vec2 { x: a.x * b.x, y: a.y * b.y } }
+
+// The prelude has `hash(x: i64)`, which `Map` keys use; this one is a
+// plain function, as it takes three.
+fn hash(x: i64, y: i64, seed: i64): f32 { return ((x * 31 + y) ^ seed) as f32 }
+
+fn put(v: Vec2): String { return "none" }
+fn put(v: Vec2, n: i64): String { return "i64" }
+fn put(v: Vec2, n: f64): String { return "f64" }
+fn put(v: Vec2, s: String): String { return "String " + s }
+fn put(v: Vec2, f: bool): String { return "bool" }
+
+// The whole type of the first parameter counts, not only its kind.
+fn total(v: Vec[i64]): i64 {
+  var t: i64 = 0
+  for x in v { t += x }
+  return t
+}
+fn total(v: Vec[String]): i64 {
+  var t: i64 = 0
+  for x in v { t += x.len }
+  return t
+}
+
+// A closure is told by how many parameters it has.
+fn apply(v: Vec2, f: fn(f32): f32): f32 { return f(v.x) }
+fn apply(v: Vec2, f: fn(f32, f32): f32): f32 { return f(v.x, v.y) }
+
+// A loop's body counts as the last argument.
+struct Bag { items: Vec[i64] }
+fn each(b: Bag, f: fn(i64): bool) {
+  for x in b.items {
+    if !f(x) { return }
+  }
+}
+fn each(b: Bag, step: i64, f: fn(i64): bool) {
+  var i: i64 = 0
+  while i < b.items.len {
+    if !f(b.items[i]) { return }
+    i += step
+  }
+}
+
+// One with no parameters, beside one with some.
+fn make(): i64 { return 1 }
+fn make(n: i64): i64 { return n }
+
+fn wrap[T](x: T): Vec[T] { return [x] }
+fn wrap[T](x: T, n: i64): Vec[T] {
+  var v: Vec[T] = []
+  for i in 0..n { v.push(x) }
+  return v
+}
+
+fn note(v: Vec2): Vec2 {
+  print("first")
+  return v
+}
+
+fn count(): i64 {
+  print("counted")
+  return 2
+}
+
+fn main() {
+  let v = Vec2 { x: 2, y: 3 }
+  let k: f32 = 0.5
+  print((v * 2.0).x)                  // expect: 4
+  print((v * k).y)                    // expect: 1.5
+  print((v * v).y)                    // expect: 9
+  print(hash(1, 2, 3))                // expect: 34
+  print(hash(7) == 7.hash())          // expect: true
+
+  // A literal fits any type it can be, and prefers its own default.
+  print(v.put())                      // expect: none
+  print(v.put(1))                     // expect: i64
+  print(v.put(1.5))                   // expect: f64
+  print(put(v, "s"))                  // expect: String s
+  print(v.put(false))                 // expect: bool
+  let n: f64 = 2
+  print(v.put(n))                     // expect: f64
+
+  print(total([1, 2, 3]))             // expect: 6
+  print(total(["ab", "c"]))           // expect: 3
+  print(v.apply(fn(a) { return a + 1 }))       // expect: 3
+  print(v.apply(fn(a, b) { return a + b }))    // expect: 5
+
+  let b = Bag { items: [1, 2, 3, 4, 5] }
+  var seen: i64 = 0
+  for x in b.each() { seen += x }
+  print(seen)                         // expect: 15
+  for x in b.each(2) { print(x) }     // expect: 1
+                                      // expect: 3
+                                      // expect: 5
+  print(make())                       // expect: 1
+  print(make(5))                      // expect: 5
+  print(wrap("a").len)                // expect: 1
+  print(wrap("a", 3).len)             // expect: 3
+
+  // A name as a value takes the one its type says.
+  let as_text: fn(Vec2, String): String = put
+  let as_int: fn(Vec2, i64): String = put
+  let none: fn(): i64 = make
+  print(as_text(v, "t"))              // expect: String t
+  print(as_int(v, 2))                 // expect: i64
+  print(none())                       // expect: 1
+
+  // An argument typed early to choose still runs in its place.
+  print(note(v).put(count()))         // expect: first
+                                      // expect: counted
+                                      // expect: i64
+}

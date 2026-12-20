@@ -206,18 +206,6 @@ pub enum Head {
   Enum(usize),
 }
 
-impl Head {
-  /// Whether a function with a first parameter of one head could take an
-  /// argument that one of the other takes: when they are the same, or one
-  /// is `ptr[T]` and the other a pointer.
-  pub fn overlaps(self, other: Head) -> bool {
-    let any = Head::Ptr(Pointee::Any);
-    self == other
-      || (self == any && matches!(other, Head::Ptr(_)))
-      || (other == any && matches!(self, Head::Ptr(_)))
-  }
-}
-
 impl Ty {
   /// Whether a program declares the type, as a struct, an enum or an
   /// `extern type`, rather than the compiler having it built in.
@@ -424,9 +412,10 @@ pub fn instantiate<'a>(
   bindings.into_iter().collect()
 }
 
-/// Every function by name. Functions may share a name when the heads of
-/// their first parameters differ. A function with no parameters, or whose
-/// first parameter is a type parameter, has no head and has its name alone.
+/// Every function by name. Functions may share a name when some call can
+/// tell them apart: by the number of parameters, or by the type of one of
+/// them. A function with no parameters, or whose first parameter is a type
+/// parameter, has no head.
 #[derive(Default)]
 pub struct Overloads {
   by_name: HashMap<String, Vec<(Option<Head>, usize)>>,
@@ -448,31 +437,50 @@ impl Overloads {
   /// The function of this name for a type in its own package, or else in
   /// the prelude: the one a bound reaches, and the `drop`, `eq` and `hash`
   /// that the compiler calls.
-  pub fn find_for(&self, tt: &TypeTable, name: &str, first: &Ty) -> Option<usize> {
+  pub fn find_for(
+    &self,
+    tt: &TypeTable,
+    name: &str,
+    first: &Ty,
+    pick: &mut dyn FnMut(&[usize]) -> Option<usize>,
+  ) -> Option<usize> {
     let pkg = tt.pkg_of(first);
-    self.find(&key(pkg, name), first).or_else(|| {
+    self.find(&key(pkg, name), first, pick).or_else(|| {
       (pkg != PRELUDE_PKG)
-        .then(|| self.find(name, first))
+        .then(|| self.find(name, first, pick))
         .flatten()
     })
   }
 
-  /// The function of this name that takes a first argument of type `first`.
-  pub fn find(&self, name: &str, first: &Ty) -> Option<usize> {
+  /// The function of this name that takes a first argument of type
+  /// `first`, as `pick` chooses it from those that do, by the rest of
+  /// their parameters. They come in tiers, each tried only if `pick` finds
+  /// nothing in the ones before it: those for the type itself, then those
+  /// for any pointer, if it is one, then those with a type parameter
+  /// first.
+  pub fn find(
+    &self,
+    name: &str,
+    first: &Ty,
+    pick: &mut dyn FnMut(&[usize]) -> Option<usize>,
+  ) -> Option<usize> {
     let fns = self.named(name);
     let head = first.head();
-    let exact = fns.iter().find(|(h, _)| h.is_some() && *h == head);
-    // A `ptr[T]` takes any pointer.
-    let any_ptr = || {
-      let is_ptr = matches!(head, Some(Head::Ptr(_)));
+    let tier = |keep: &dyn Fn(Option<Head>) -> bool| -> Vec<usize> {
       fns
         .iter()
-        .find(|(h, _)| is_ptr && *h == Some(Head::Ptr(Pointee::Any)))
+        .filter(|(h, _)| keep(*h))
+        .map(|(_, id)| *id)
+        .collect()
     };
-    exact
-      .or_else(any_ptr)
-      .or_else(|| fns.iter().find(|(h, _)| h.is_none()))
-      .map(|(_, id)| *id)
+    let is_ptr = matches!(head, Some(Head::Ptr(_)));
+    let tiers = [
+      tier(&|h| h.is_some() && h == head),
+      // A `ptr[T]` takes any pointer.
+      tier(&|h| is_ptr && h == Some(Head::Ptr(Pointee::Any))),
+      tier(&|h| h.is_none()),
+    ];
+    tiers.iter().filter(|t| !t.is_empty()).find_map(|t| pick(t))
   }
 }
 

@@ -1289,7 +1289,7 @@ fn check_with<'a>(
       let called_by = if name == "main" {
         Some("is called when the program starts")
       } else {
-        crate::ast::implicit_fn(name)
+        crate::ast::implicit_fn(name, params.len())
       };
       if f.is_unsafe
         && let Some(by) = called_by
@@ -1310,23 +1310,27 @@ fn check_with<'a>(
           .then(|| "; another test has this name".to_string())
       } else if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
         Some(String::new())
-      } else if let Some(h) = head
-        && let Some(other) = others.iter().find_map(|(o, _)| o.filter(|o| o.overlaps(h)))
+      } else if params.iter().all(|p| p.ty != Ty::Error)
+        && let Some(&(_, other)) =
+          (others.iter()).find(|&&(_, id)| same_calls(&params, &g.sigs[id].params))
       {
-        let shown = if other == h {
-          h
-        } else {
-          Head::Ptr(Pointee::Any)
-        };
-        Some(format!(" for `{}`", head_name(&g.tt, shown)))
-      } else if !others.is_empty()
-        && first != Some(&Ty::Error)
-        && (head.is_none() || others.iter().any(|(h, _)| h.is_none()))
-      {
-        Some(
-          "; functions can share a name only when their first parameters have different types"
-            .to_string(),
-        )
+        let theirs = &g.sigs[other].params;
+        let same = params.iter().zip(theirs).all(|(a, b)| a.ty == b.ty);
+        Some(match first {
+          None => String::new(),
+          Some(ty) if same && params.len() == 1 => format!(" for `{}`", g.tt.name(ty)),
+          Some(_) if same => {
+            let shown: Vec<String> = params.iter().map(|p| g.tt.name(&p.ty)).collect();
+            format!(" with the parameters `{}`", shown.join(", "))
+          }
+          // One for any type is just the function of that name.
+          Some(_) if params.len() == 1 && matches!(theirs[0].ty, Ty::Param(..)) => String::new(),
+          Some(_) if params.len() == 1 => format!(" for `{}`", g.tt.name(&theirs[0].ty)),
+          Some(_) => {
+            "; functions can share a name only when their parameters differ in number or in type"
+              .to_string()
+          }
+        })
       } else {
         None
       };
@@ -1349,7 +1353,7 @@ fn check_with<'a>(
       // every package releases, compares, hashes and prints a type the same
       // way. A `from` converts between two types, and goes with either.
       let pkg = g.pkg_at(f.name.span);
-      let implicit = crate::ast::implicit_fn(name).is_some();
+      let implicit = crate::ast::implicit_fn(name, params.len()).is_some();
       if implicit
         && pkg != PRELUDE_PKG
         && let Some(first) = params.first()

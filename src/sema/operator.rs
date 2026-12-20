@@ -2,6 +2,7 @@
 //! `op_add(a, b)`, and `-a` is `op_neg(a)`, found in the package of the
 //! type of `a`.
 
+use super::call::Choice;
 use super::*;
 
 /// Where an operator is written: `span` is the whole expression, which
@@ -56,7 +57,43 @@ impl<'a> FnCx<'a> {
       Some(rhs) => self.pin(l, lty, has_call(rhs), span, out),
       None => l,
     };
-    let found = find_fn(g, self.bounds, name, lty, Reach::Type);
+    // Functions for the left operand's type are chosen between by the
+    // right one, which may be lowered for that now.
+    let later: Vec<(Option<bool>, &Expr)> = rhs.iter().map(|r| (Some(false), *r)).collect();
+    let mut early = Vec::new();
+    let mut choice = Choice::default();
+    let bounds = self.bounds;
+    let mut found = find_fn(g, bounds, name, lty, Reach::Type, &mut |ids| {
+      self.choose(ids, lty, &later, false, &mut early, &mut choice)
+    });
+    if !choice.ambiguous.is_empty() {
+      self.choice_error(span, name, &choice);
+      return bad();
+    }
+    if found.is_none() && !choice.rejected.is_empty() {
+      // One that takes the wrong number of operands is told below.
+      let only = choice.rejected.iter().all(|&id| id == choice.rejected[0]);
+      if only
+        || choice
+          .rejected
+          .iter()
+          .all(|&id| g.sigs[id].params.len() != arity)
+      {
+        found = Some(Found::Func(choice.rejected[0]));
+      } else {
+        self.choice_error(span, name, &choice);
+        return bad();
+      }
+    }
+    let mut early = early.pop();
+    let mut rhs_expr =
+      |this: &mut Self, rhs: &Expr, want: &Ty, out: &mut Vec<ir::Stmt>| match early.take() {
+        Some(mut e) => {
+          out.append(&mut e.code);
+          (e.op, e.ty)
+        }
+        None => this.expr(rhs, Some(want), out),
+      };
     let required: Sig;
     let (callee, sig) = match found {
       Some(Found::Func(fid)) => {
@@ -108,7 +145,7 @@ impl<'a> FnCx<'a> {
         self.unify(&mut inf, &sig.params[0].ty, lty, span);
         if let Some(rhs) = rhs {
           let want = inf.hint(&sig.params[1].ty);
-          let (r, rty) = self.expr(rhs, Some(&want), out);
+          let (r, rty) = rhs_expr(self, rhs, &want, out);
           self.unify(&mut inf, &sig.params[1].ty, &rty, rhs.span);
           args.push(ir::Arg::Value(r));
         }
@@ -122,7 +159,7 @@ impl<'a> FnCx<'a> {
       None => {
         if let Some(rhs) = rhs {
           let want = &sig.params[1].ty;
-          let (r, rty) = self.expr(rhs, Some(want), out);
+          let (r, rty) = rhs_expr(self, rhs, want, out);
           self.expect(&rty, want, rhs.span);
           args.push(ir::Arg::Value(r));
         }

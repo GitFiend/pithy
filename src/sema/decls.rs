@@ -46,7 +46,10 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
     );
     vec![stmt(copy), stmt(ir::StmtKind::Return(None))]
   } else if f.name.name == "clear" {
-    vec![stmt(ir::StmtKind::MapClear(first)), stmt(ir::StmtKind::Return(None))]
+    vec![
+      stmt(ir::StmtKind::MapClear(first)),
+      stmt(ir::StmtKind::Return(None)),
+    ]
   } else if let "push" | "reserve" | "truncate" | "permute" = f.name.name.as_str() {
     let kind = match f.name.name.as_str() {
       "push" => ir::StmtKind::Push(first, second),
@@ -213,35 +216,6 @@ pub(super) fn check_align(a: Align, diags: &mut Vec<Diag>) -> Option<u64> {
       "an alignment is a power of two from 1 to 4096",
     ));
     None
-  }
-}
-
-/// A head as it is named in a diagnostic.
-pub(super) fn head_name(tt: &TypeTable, head: Head) -> String {
-  match head {
-    Head::Int(t) => t.name().to_string(),
-    Head::Float(t) => t.name().to_string(),
-    Head::Bool => "bool".to_string(),
-    Head::Str => "String".to_string(),
-    Head::Vec => "Vec".to_string(),
-    Head::Map => "Map".to_string(),
-    Head::Rc => "Rc".to_string(),
-    Head::Shared => "Shared".to_string(),
-    Head::Weak => "Weak".to_string(),
-    Head::Ptr(Pointee::Any) => "ptr[T]".to_string(),
-    Head::Ptr(Pointee::Int(t)) => format!("ptr[{}]", t.name()),
-    Head::Ptr(Pointee::Float(t)) => format!("ptr[{}]", t.name()),
-    Head::Ptr(Pointee::Bool) => "ptr[bool]".to_string(),
-    Head::Ptr(Pointee::Extern(id)) => format!("ptr[{}]", tt.externs[id]),
-    Head::Ptr(Pointee::Struct(id)) => format!("ptr[{}]", tt.structs[id].name),
-    Head::Ptr(Pointee::Enum(id)) => format!("ptr[{}]", tt.enums[id].name),
-    Head::Ptr(Pointee::Other) => "pointers to other pointers or built-in collections".to_string(),
-    Head::CFn => "extern fn".to_string(),
-    Head::CStr => "cstr".to_string(),
-    Head::Extern(id) => tt.externs[id].clone(),
-    Head::Array(len) => format!("arrays of length {len}"),
-    Head::Struct(id) => tt.structs[id].name.clone(),
-    Head::Enum(id) => tt.enums[id].name.clone(),
   }
 }
 

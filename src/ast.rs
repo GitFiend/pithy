@@ -548,29 +548,32 @@ impl BinOp {
 }
 
 /// The functions the compiler calls for the program, each with what calls
-/// it, worded to follow the function's name. Each is found in the package
-/// of its type, from every package, so it is never written `pub`, cannot
-/// be declared anywhere else, and cannot be an `unsafe fn`. A `from` has
-/// two types, and goes in the package of either.
-pub const IMPLICIT_FNS: &[(&str, &str)] = &[
-  ("eq", "is called by `==`"),
-  ("hash", "is called for `Map` keys"),
-  ("compare", "is called by `<`"),
-  ("str", "is called by `print`"),
-  ("drop", "runs by itself"),
-  ("from", "is called by `try`"),
-  ("op_add", "is called by `+`"),
-  ("op_sub", "is called by `-`"),
-  ("op_mul", "is called by `*`"),
-  ("op_div", "is called by `/`"),
-  ("op_rem", "is called by `%`"),
-  ("op_neg", "is called by `-`"),
+/// it, worded to follow the function's name, and how many parameters it
+/// is called with. Each is found in the package of its type, from every
+/// package, so it is never written `pub`, cannot be declared anywhere
+/// else, and cannot be an `unsafe fn`. A `from` has two types, and goes in
+/// the package of either. A function of one of these names with another
+/// number of parameters is an ordinary one.
+pub const IMPLICIT_FNS: &[(&str, &str, usize)] = &[
+  ("eq", "is called by `==`", 2),
+  ("hash", "is called for `Map` keys", 1),
+  ("compare", "is called by `<`", 2),
+  ("str", "is called by `print`", 1),
+  ("drop", "runs by itself", 1),
+  ("from", "is called by `try`", 1),
+  ("op_add", "is called by `+`", 2),
+  ("op_sub", "is called by `-`", 2),
+  ("op_mul", "is called by `*`", 2),
+  ("op_div", "is called by `/`", 2),
+  ("op_rem", "is called by `%`", 2),
+  ("op_neg", "is called by `-`", 1),
 ];
 
-/// What calls `name`, if the compiler calls it; see `IMPLICIT_FNS`.
-pub fn implicit_fn(name: &str) -> Option<&'static str> {
+/// What calls a function `name` with `params` parameters, if the compiler
+/// calls it; see `IMPLICIT_FNS`.
+pub fn implicit_fn(name: &str, params: usize) -> Option<&'static str> {
   IMPLICIT_FNS
     .iter()
-    .find(|(n, _)| *n == name)
-    .map(|(_, by)| *by)
+    .find(|(n, _, count)| *n == name && *count == params)
+    .map(|(_, by, _)| *by)
 }
