@@ -451,6 +451,7 @@ shop/inventory/inventory_test.pithy
 - A test's name is not one of the package's, so `@test fn add()` can test `add`.
 - `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it, and `--filter word` only those whose names contain `word`. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
 - `pithy dead shop` lists the declarations that no `main` and no test in the project uses, and those that only tests use.
+- `pithy run --copies shop` lists, after the program ends, the lines that copied a shared `Vec`, `String`, `Map` or box by writing to it, with how often and how many bytes; `pithy test` takes `--copies` too. Use it when a program is slower than expected: `var list = m[k]`, `list.push(x)`, `m[k] = list` copies the list each time, and `m[k].push(x)` does not.
 - `pithy check shop` reports the compile errors of every package in `shop` and below it, with their test files, and builds nothing. A library package needs no `main` for it.
 - `pithy fmt shop` formats every `.pithy` file below `shop`, so give sample inputs for a program you write another extension.
 - The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` functions need no import.

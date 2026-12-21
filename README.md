@@ -80,6 +80,7 @@ To work on another directory or a single file, name it after the command, as `pi
 | `--check` | `fmt` | Changes nothing, lists the files that are not formatted, and exits with code 1 if there are any. |
 | `--filter <word>` | `test` | Runs only the tests whose names contain the word. |
 | `--release` | `build`, `run`, `test` | Optimises the program, leaves out the code it does not use, and strips it. |
+| `--copies` | `run`, `test` | Says afterwards which lines [copied a shared buffer](#finding-copies) by writing to it. |
 | `--sanitize` | `build`, `run`, `test` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
 | `<file>.c`, `.o`, `.a`, `.so`, `.dylib` | `build`, `run`, `test`, `install` | Compiled and linked with the program, for [calling C](docs/language.md#calling-c). |
 | `-l<name>`, `-L<dir>` | `build`, `run`, `test`, `install` | Links a C library, and adds a directory to search for libraries. A program usually names its libraries itself, with [`link`](docs/language.md#calling-c). |
@@ -115,6 +116,23 @@ $ gdb ./game
 - A function is `p_` and its name, with its package's in front outside the main package: `break p_area`, `break p_geom_area`.
 - `break pithy_trap` stops at a trap before it prints its message, so `bt` shows how the program got there.
 - Code the compiler wrote, such as `vec_at_Vec_i64`, which checks an index, is shown as C.
+
+### Finding copies
+
+A `Vec`, `String` or `Map` that is shared is copied when something writes to it, which nothing in the code shows. `--copies` counts those copies and lists the lines that made them, the most bytes first, on standard error after the program has ended:
+
+```
+$ pithy run --copies
+shared buffers copied by a write:
+  99,996 copies  10.0 GB  main.pithy:5  Vec[i64]  list.push(i)
+```
+
+Here `list` came from `var list = m[k else []]`, so each `push` copied the whole list; `m[k else []].push(i)` changes it in place. A copy is not a mistake in itself: `var next = grid` followed by a write to `next` asks for one. What to look for is a count or a size that is larger than the program needs.
+
+- A copy made inside a library function, such as `sort`, is counted for the line that called it. The first write to a buffer in a loop may be counted for the line of the loop.
+- The boxes of recursive types are counted too. Making a new value is not, as `a + b` and storing a part, `let w = v[a..b]`, do.
+- `pithy test --copies` adds up the tests of each package. With `--release` the copies are the same, and a long run is quicker.
+- The counts are kept when the program traps or exits early, but there is no report when `pithy` itself is stopped, as Ctrl-C does.
 
 ## Documentation
 

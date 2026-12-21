@@ -142,6 +142,7 @@ pub fn find(project: &Project) -> Result<Report, Failure> {
     // No package needs a `main`.
     tests: true,
     debug: false,
+    copies: false,
   };
   let parsed = crate::parse(&project.packages, options);
   let (result, uses) = parsed.check(true, mono::Keep::Declared);

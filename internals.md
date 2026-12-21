@@ -20,6 +20,14 @@ A value read out of a place, by `let x = v[i]` (which until Dec 15, 2026 went th
 - **A place passed by address is not copied first** (built Dec 10, 2026). An argument read out of a place, as `is_alive(w, e)` with `w` a `mut` parameter or `get(w.pos, e)`, is given as the place's own address when nothing can change the place before the callee returns: no `Shared` box, global or C memory is on the way to it, the call lends its variable to no `mut` parameter and passes no closure, and nothing but plain values is worked out between the read and the call. Before, the caller copied the value into its frame and passed the copy's address; in `bench/ecs` that was the whole `World`, for each attacker of each frame.
 - **Lending to C.** A borrowed value that the ABI passes by copy is stored to a temporary first when it is lent to a `ptr[T]` parameter, so that C has an address.
 
+### Counting copies
+
+`--copies` (built Dec 22, 2026) adds `src/copies.h` and a call where a write copies a shared buffer: in `vec_unique`, `map_unique`, `rc_mut` and `str_append`. Without the option the C is the same as before.
+
+- **The line** is in a variable, `pithy_at`, that each statement of the program sets first and each function of the program gives back when it returns. The standard library's functions leave it alone, so a copy in one is its caller's, also after it has called a closure. Passing the line as `@caller_line` does would have meant marking every library function that writes, and functions that call others.
+- **`a + b` starts as a copy of `a`** that is then appended to. Its temporary has no name, which tells it from `s += b`, and it is not counted.
+- **The counts** are in a file that `pithy` makes and the program maps into memory, shared. A program can end by a trap, `os.exit` or a signal, and each test is a process of its own; a table printed at the end would have needed code for each of these, in more than one place.
+
 ## Loops
 
 ### Uniqueness checks

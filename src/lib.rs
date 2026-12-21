@@ -5,6 +5,7 @@ pub mod ast;
 pub mod bounds;
 pub mod cc;
 pub mod cgen;
+pub mod copies;
 pub mod dead;
 pub mod diag;
 pub mod doc;
@@ -141,6 +142,9 @@ pub struct Options {
   /// The C names, with `#line`, the Pithy line each of its lines comes
   /// from, so that a debugger shows the Pithy source.
   pub debug: bool,
+  /// For `--copies`: the program counts the shared buffers it copies, and
+  /// where, for `copies::Counts` to read.
+  pub copies: bool,
 }
 
 /// Why a program did not compile.
@@ -256,6 +260,7 @@ pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<
     names: &names,
     fn_locs: &fn_locs,
     line_files: line_files.as_deref(),
+    copies: options.copies,
   };
   Ok(cgen::emit(&program_ir, program, &sources, &std_c))
 }

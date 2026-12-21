@@ -37,6 +37,7 @@ The first section is the copies and allocations a program could not avoid, becau
 - [ ] **Changing a `Map`'s value through a local copies it every time.** `var list = by_region[k else []]; list.push(c); by_region[k] = list` reads like the way to add to a list in a map, but `list` shares its buffer with the map's value, so each `push` copies the whole list.
   - Seen in `bench/orders`, Dec 9, 2026, writing it the obvious way first. `by_region[k else []].push(c)` changes it in place.
   - **Cost:** orders ran at 3.9 times Rust's time instead of 2.0; half the time was `vec_unique` and the release of the old copy. Nothing warns, and the slow form is the one a reader of other languages writes.
+  - **Can be found since Dec 22, 2026:** `pithy run --copies` lists the line of each `push` with how many copies it made. The slow form still compiles without a word. design.md: Finding copies.
 - [ ] **Parts of a split that are indexed are copies.** `let parts = line.split(",")` and then `parts[3]` gives a `Vec[String]` of copies, where only reading the parts is needed; Rust collects views.
   - Seen in `bench/orders`: six allocations per line, most of the extra 4.5 million allocations against Rust.
   - **Partly fixed Dec 15, 2026:** `for part in text.split_each("\n")` lends each part to the loop body. `orders` uses it for its lines, and went from 1.47 times Rust's time to 1.37 and from 48 MB to 32.

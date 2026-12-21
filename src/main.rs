@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
+use pithy::copies::Counts;
 use pithy::{cc, log};
 
 const USAGE: &str =
@@ -42,6 +43,8 @@ options:
   --release     for `build`, `run` and `test`: optimise the program, leave out
                 the code it does not use, and strip it. It takes longer to
                 build. Without it a build is quick, and can be debugged
+  --copies      for `run` and `test`: say afterwards which lines copied a
+                shared buffer by writing to it, how often and how much
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
   -- <args>     for `run`: pass the rest of the arguments to the program
   --version     print the git commit the compiler was built from
@@ -83,6 +86,7 @@ const COMMANDS: &[&str] = &[
 const TAKES: &[(&str, &[&str])] = &[
   ("`-o`", &["build"]),
   ("`--sanitize`", &["build", "run", "test"]),
+  ("`--copies`", &["run", "test"]),
   ("`--release`", &["build", "run", "test", "install"]),
   ("`--check`", &["fmt"]),
   ("`--filter`", &["test"]),
@@ -109,6 +113,7 @@ fn run() -> Result<u8, String> {
   let mut input = None;
   let mut output = None;
   let mut sanitize = false;
+  let mut copies = false;
   let mut release = false;
   let mut fmt_check = false;
   // Passed on to the C compiler after the generated C, in order.
@@ -124,6 +129,7 @@ fn run() -> Result<u8, String> {
       }
       "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
       "--sanitize" => sanitize = true,
+      "--copies" => copies = true,
       "--release" => release = true,
       "--check" => fmt_check = true,
       "--filter" => filter = Some(args.next().ok_or("`--filter` needs a word")?),
@@ -159,6 +165,7 @@ fn run() -> Result<u8, String> {
   let given = [
     (output.is_some(), "`-o`"),
     (sanitize, "`--sanitize`"),
+    (copies, "`--copies`"),
     (release, "`--release`"),
     (fmt_check, "`--check`"),
     (filter.is_some(), "`--filter`"),
@@ -218,9 +225,10 @@ fn run() -> Result<u8, String> {
   }
 
   if command == "test" {
-    return test(&input, filter.as_deref(), &link, mode, sanitize);
+    return test(&input, filter.as_deref(), &link, mode, sanitize, copies);
   }
 
+  let counts = copies.then(Counts::new).transpose()?;
   log::stage("load");
   let packages = pithy::load(&input)?;
   log::packages(&packages);
@@ -229,6 +237,7 @@ fn run() -> Result<u8, String> {
     tests: false,
     // `emit-c` shows the C as it is, without `#line`.
     debug: mode == cc::Mode::Dev && command != "emit-c",
+    copies: counts.is_some(),
   };
   let c_source =
     pithy::compile(&pithy::program_name(&input), &packages, options).inspect_err(log::failure)?;
@@ -290,9 +299,17 @@ fn run() -> Result<u8, String> {
       log::stage("cc");
       cc::build(&c_source, &exe, mode, sanitize, &link, &libraries()?)?;
       log::stage("run");
-      let status = Command::new(&exe).args(&program_args).status();
+      let mut command = Command::new(&exe);
+      command.args(&program_args);
+      if let Some(counts) = &counts {
+        command.env(pithy::copies::VAR, counts.path());
+      }
+      let status = command.status();
       let _ = fs::remove_file(&exe);
       let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
+      if let Some(counts) = &counts {
+        eprint!("{}", counts.report(&c_source.sources, &packages)?);
+      }
       // A program killed by a signal has no exit code.
       Ok(status.code().unwrap_or(1) as u8)
     }
@@ -314,6 +331,7 @@ fn test(
   link: &[String],
   mode: cc::Mode,
   sanitize: bool,
+  copies: bool,
 ) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
@@ -342,7 +360,7 @@ fn test(
       println!("{}", shown.unwrap_or(dir).display());
     }
     let _ = std::io::stdout().flush();
-    match test_package(dir, filter, link, mode, sanitize) {
+    match test_package(dir, filter, link, mode, sanitize, copies) {
       Ok(passed) => ok &= passed,
       Err(msg) => {
         log::error(&msg);
@@ -365,7 +383,9 @@ fn test_package(
   link: &[String],
   mode: cc::Mode,
   sanitize: bool,
+  copies: bool,
 ) -> Result<bool, String> {
+  let counts = copies.then(Counts::new).transpose()?;
   log::stage("load");
   let packages = pithy::load_tests(input)?;
   log::packages(&packages);
@@ -373,6 +393,7 @@ fn test_package(
   let options = pithy::Options {
     tests: true,
     debug: mode == cc::Mode::Dev,
+    copies: counts.is_some(),
   };
   let c_source =
     pithy::compile(&input.to_string_lossy(), &packages, options).inspect_err(log::failure)?;
@@ -399,6 +420,9 @@ fn test_package(
   if let Some(results) = &results {
     command.env("PITHY_TEST_RESULTS", results);
   }
+  if let Some(counts) = &counts {
+    command.env(pithy::copies::VAR, counts.path());
+  }
   let status = command.status();
   let _ = fs::remove_file(&exe);
   if let Some(results) = &results {
@@ -408,6 +432,9 @@ fn test_package(
     let _ = fs::remove_file(results);
   }
   let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
+  if let Some(counts) = &counts {
+    eprint!("{}", counts.report(&c_source.sources, &packages)?);
+  }
   Ok(status.success())
 }
 
@@ -448,6 +475,7 @@ fn check(input: &Path) -> Result<u8, String> {
         let options = pithy::Options {
           tests: true,
           debug: false,
+          copies: false,
         };
         match pithy::check(&packages, options) {
           Ok(()) => continue,

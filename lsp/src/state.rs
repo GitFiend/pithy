@@ -85,6 +85,7 @@ impl State {
         let options = Options {
           tests: true,
           debug: false,
+          copies: false,
         };
         let analysis = pithy::analyse_names(&packages, options);
         std_files::write(&analysis);

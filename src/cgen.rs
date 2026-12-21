@@ -55,6 +55,9 @@ use crate::types::*;
 
 const RUNTIME: &str = include_str!("runtime.h");
 
+/// What a program that counts its copies has after the runtime.
+const COPIES: &str = include_str!("copies.h");
+
 /// The C of a program, as the text of the files it is compiled from.
 pub struct CProgram {
   /// The runtime, with the program's name and the names of its files.
@@ -71,6 +74,8 @@ pub struct CProgram {
   /// The code of each of the other files, with a name for it: `main`
   /// first, then the functions of each source file that has any.
   parts: Vec<(String, String)>,
+  /// The name of each source file, in the order a trap's place counts them.
+  pub sources: Vec<String>,
 }
 
 impl CProgram {
@@ -107,6 +112,8 @@ pub struct Sources<'a> {
   /// For a debugger: the path of each file, which `#line` gives for every
   /// line of a function's C. `None` leaves `#line` out.
   pub line_files: Option<&'a [String]>,
+  /// Whether the program counts the shared buffers it copies.
+  pub copies: bool,
 }
 
 /// `program` names the program in traps with no line. `std_c` is the C
@@ -142,6 +149,8 @@ pub fn emit(
     loc: 0,
     next_loc: None,
     place_args: RefCell::new(HashMap::new()),
+    copies: sources.copies,
+    mark_lines: false,
   };
   let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
   let names: Vec<String> = files.iter().map(|f| quote(f)).collect();
@@ -151,6 +160,13 @@ pub fn emit(
     crate::diag::LINE_BITS,
     names.join(", ")
   );
+  let prelude = match sources.copies {
+    true => format!(
+      "{prelude}\n#define PITHY_COPY_SLOTS {}\n{COPIES}\n",
+      crate::copies::SLOTS
+    ),
+    false => prelude,
+  };
   let mut std_text = String::new();
   for (prefix, c) in std_c {
     let reached = program.funcs.iter().any(|f| {
@@ -259,7 +275,8 @@ pub fn emit(
     }
     let loc = sources.fn_locs[id];
     let file = (loc >> crate::diag::LINE_BITS) as usize - 1;
-    let part = if files[file].starts_with("<std>/") {
+    let is_std = files[file].starts_with("<std>/");
+    let part = if is_std {
       0
     } else {
       *part_of_file.entry(file).or_insert_with(|| {
@@ -273,6 +290,12 @@ pub fn emit(
     let sig = g.signature(id, f);
     g.out.push('\n');
     g.line(0, &format!("{sig} {{"));
+    // Lines of the standard library are not marked, so that a copy made
+    // there counts for the line of the program that called it.
+    g.mark_lines = g.copies && !is_std;
+    if g.mark_lines {
+      g.line(1, "PITHY_KEEP_AT;");
+    }
     // A closure reaches each variable it captured through its address.
     for (slot, local) in f.captures.iter().flatten().enumerate() {
       let text = format!(
@@ -292,6 +315,9 @@ pub fn emit(
     parts[part].1.push_str(&code);
   }
   let mut text = "\nint main(int argc, char **argv) {\n    pithy_argc = argc;\n    pithy_argv = argv;\n    pithy_stack_init();\n".to_string();
+  if sources.copies {
+    text.push_str("    pithy_copies_start();\n");
+  }
   if let Some(init) = program.init {
     writeln!(text, "    {}();", g.fn_names[init]).unwrap();
   }
@@ -366,6 +392,7 @@ pub fn emit(
     std_c: std_text,
     decls,
     parts,
+    sources: files.iter().map(|f| f.to_string()).collect(),
   }
 }
 
@@ -473,6 +500,10 @@ struct Gen<'a> {
   /// The C place each `Local::place_arg` temporary stands for, given to
   /// the call in its place.
   place_args: RefCell<HashMap<LocalId, String>>,
+  /// Whether the program counts the shared buffers it copies, and whether
+  /// the function being written says which line is running, for that.
+  copies: bool,
+  mark_lines: bool,
   out: String,
   /// C name of every struct, enum, array and `Vec` type defined so far.
   type_names: HashMap<Ty, String>,
@@ -1366,6 +1397,7 @@ impl Gen<'_> {
       h("rc_dead"),
     );
     let retain_copy = self.count_call("retain", inner, "b->value");
+    let counted = self.count_copy(&self.p.types.name(rc), "sizeof old->value");
     let (drain, draining) = (&self.drain, &self.draining);
     let free_box = if self.p.types.managed(inner) {
       format!(
@@ -1394,7 +1426,7 @@ static inline {n} {new}({t} value) {{
 // counted `PITHY_BORROWED`, is shared by every use and never counted.
 static inline {t} *{as_mut}({n} *h) {{
     {n} old = *h;
-    if (old->count > 1) {{
+    if (old->count > 1) {{{counted}
         {n} b = {new}(old->value);
         {retain_copy}
         if (old->count != PITHY_BORROWED) old->count--;
@@ -1551,6 +1583,12 @@ static inline {opt} {upgrade}({n} b) {{
       h("vec_unique"),
       h("vec_push"),
     );
+    // A `String` has the helpers of a `Vec[u8]`.
+    let shown = match *vec == Ty::bytes() && self.type_names.contains_key(&Ty::Str) {
+      true => "String or Vec[u8]".to_string(),
+      false => self.p.types.name(vec),
+    };
+    let counted = self.count_copy(&shown, "old->len * sizeof *old->data");
     let reserve = h("vec_reserve");
     let truncate = h("vec_truncate");
     let copy = h("vec_copy");
@@ -1596,7 +1634,7 @@ static inline {n} {alloc}(size_t cap) {{
 // Gives the handle its own buffer before a write, if the buffer is shared.
 static inline void {unique}({n} *h) {{
     {n} old = *h;
-    if (!old || old->count == 1) return;
+    if (!old || old->count == 1) return;{counted}
     {n} v = NULL;
     if (old->len > 0) {{
         v = {alloc}(old->len);
@@ -1804,6 +1842,7 @@ static inline {opt} {pop}({n} *h) {{
       h("map_alloc"),
       h("map_unique"),
     );
+    let counted = self.count_copy(&self.p.types.name(map), &format!("old->cap * sizeof({s})"));
     let clear = h("map_clear");
     let (retain, release) = (h("retain"), h("release"));
     let count_entry = |kind, slot: &str| {
@@ -1862,7 +1901,7 @@ static inline {n} {alloc}(size_t cap) {{
 // Every entry keeps its slot.
 static inline void {unique}({n} *h) {{
     {n} old = *h;
-    if (!old || old->count == 1) return;
+    if (!old || old->count == 1) return;{counted}
     {n} m = NULL;
     if (old->len > 0) {{
         m = {alloc}(old->cap);
@@ -2097,6 +2136,7 @@ static inline {opt} {get_remove}({n} *h, {k} key, bool remove) {{
       h("str_print"),
       h("str_check"),
     );
+    let counted = self.count_copy("String", "len");
     let hash = h("str_hash");
     let (of_int, of_uint, of_float, of_bool) = (
       h("str_of_int"),
@@ -2185,7 +2225,7 @@ static inline void {append}({n} *h, {n} tail) {{
     if (!old || old->count > 1) {{
         // Shared or empty: the result gets a buffer of its own.
         v = {alloc}(total);
-        if (old) {{
+        if (old) {{{counted}
             memcpy(v->data, old->data, len);
             if (old->count != PITHY_BORROWED) old->count--;
         }}
@@ -2469,9 +2509,37 @@ static inline {n} {cstr}({n} s, int line) {{
     }
   }
 
+  /// Writes `text`, which appends to the `String` at the place. The place
+  /// is a temporary for `a + b`, which starts it as `a`: a new `String` is
+  /// what that asks for, so it does not count as a copy of a shared buffer.
+  fn append_line(&mut self, f: &Func, place: &Place, indent: usize, text: &str) {
+    let joins = place.proj.is_empty() && f.locals[place.local].name.is_none();
+    if self.copies && joins {
+      let text =
+        format!("{{ int at = pithy_at; pithy_at = PITHY_NOT_COUNTED; {text} pithy_at = at; }}");
+      self.line(indent, &text);
+    } else {
+      self.line(indent, text);
+    }
+  }
+
+  /// The C that counts a copy of the shared buffer `old`, of a type and a
+  /// size in bytes, or nothing. A buffer counted `PITHY_BORROWED` is a view
+  /// or static, not shared.
+  fn count_copy(&self, ty: &str, bytes: &str) -> String {
+    if !self.copies {
+      return String::new();
+    }
+    let ty = c_string(ty);
+    format!("\n    if (old->count != PITHY_BORROWED) pithy_copied({ty}, {bytes});")
+  }
+
   fn stmt(&mut self, f: &Func, s: &Stmt, indent: usize) {
     if s.line != 0 {
       self.loc = s.line;
+      if self.mark_lines {
+        self.line(indent, &format!("pithy_at = {};", s.line));
+      }
     }
     let line = TrapLine::of(f, s.line);
     match &s.kind {
@@ -2594,7 +2662,7 @@ static inline {n} {cstr}({n} s, int line) {{
             "struct {n}_buf h = {{ .count = PITHY_BORROWED, .len = n, .cap = n, .data = (uint8_t *)({start}) }};"
           ),
         );
-        self.line(indent + 1, &format!("{append}(&{target}, &h);"));
+        self.append_line(f, place, indent + 1, &format!("{append}(&{target}, &h);"));
         self.line(indent, "}");
       }
       StmtKind::Append(place, value) => {
@@ -2604,7 +2672,7 @@ static inline {n} {cstr}({n} s, int line) {{
           self.helper("str_append", &ty),
           operand(f, value)
         );
-        self.line(indent, &text);
+        self.append_line(f, place, indent, &text);
       }
       StmtKind::CheckUtf8(value) => {
         let text = format!(
