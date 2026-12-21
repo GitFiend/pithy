@@ -777,19 +777,16 @@ impl<'a> FnCx<'a> {
     span: Span,
     out: &mut Vec<ir::Stmt>,
     then: &mut Vec<ir::Stmt>,
-  ) -> (Operand, Held) {
+  ) -> (Operand, bool) {
     let Some(binds) = binds else {
       let (c, ty) = self.expr(cond, Some(&Ty::Bool), out);
       self.expect(&ty, &Ty::Bool, cond.span);
-      return (c, Held::Nothing);
+      return (c, false);
     };
     if !binds.is_mut {
       let m = self.match_value(&binds.pat, cond, span, out);
       self.pattern_bind(&m.pat, &m.place, &m.ty, VarKind::IfLetBinding, then);
-      return (
-        m.hit.map_or(Operand::Bool(true), Operand::Local),
-        Held::Nothing,
-      );
+      return (m.hit.map_or(Operand::Bool(true), Operand::Local), false);
     }
     let Some((pi, place)) = self.scrutinee(cond, true, "if mut", out) else {
       let pat = self.check_pattern(&binds.pat, &Ty::Error);
@@ -798,7 +795,7 @@ impl<'a> FnCx<'a> {
         proj: Vec::new(),
       };
       self.pattern_bind(&pat, &none, &Ty::Error, VarKind::MatchMut, then);
-      return (Operand::Bool(false), Held::Nothing);
+      return (Operand::Bool(false), false);
     };
     let pat = self.check_pattern(&binds.pat, &pi.ty);
     let hit = self.pattern_test(&pat, &place, &pi.ty, span, out);
@@ -841,32 +838,21 @@ impl<'a> FnCx<'a> {
     Some((pi, place))
   }
 
-  /// The borrow of the scrutinee held by a branch whose pattern binds
-  /// names: `match mut` and `if mut` (`by` names which) lock it, so it
-  /// cannot be used in any other way, and `match` freezes it, so it cannot
-  /// change. A pattern that binds nothing holds nothing.
-  fn hold(&mut self, pi: &PlaceInfo, is_mut: bool, pat: &Pat, by: &'static str) -> Held {
-    if pi.var.is_none() || !pat.binds() {
-      return Held::Nothing;
-    }
-    if is_mut && matches!(pi.ty, Ty::Enum(..)) {
+  /// Locks the scrutinee for a branch of `match mut` or `if mut` (`by` names
+  /// which) whose pattern binds names, so that it cannot be used in any
+  /// other way, and returns whether it did. The names of a `match` or an
+  /// `if let` are copies, so those hold nothing.
+  fn hold(&mut self, pi: &PlaceInfo, is_mut: bool, pat: &Pat, by: &'static str) -> bool {
+    let locks = is_mut && matches!(pi.ty, Ty::Enum(..)) && pi.var.is_some() && pat.binds();
+    if locks {
       self.f.locked.push((pi.path.clone(), by));
-      Held::Locked
-    } else {
-      self.f.frozen.push((pi.path.clone(), "match"));
-      Held::Frozen
     }
+    locks
   }
 
-  fn release(&mut self, held: Held) {
-    match held {
-      Held::Nothing => {}
-      Held::Locked => {
-        self.f.locked.pop();
-      }
-      Held::Frozen => {
-        self.f.frozen.pop();
-      }
+  fn release(&mut self, held: bool) {
+    if held {
+      self.f.locked.pop();
     }
   }
 
@@ -1092,12 +1078,11 @@ impl<'a> FnCx<'a> {
     }
   }
 
-  /// `match` copies each value a pattern binds, and an arm that binds one
-  /// borrows the scrutinee, so it cannot change it. `match mut` makes each
-  /// binding the value itself. An arm that binds one borrows the scrutinee
-  /// mutably and cannot use it in any other way. Either way, an arm that
-  /// binds nothing holds no borrow and can change the scrutinee, for example
-  /// to assign another variant, or pass the struct it is a field of as `mut`.
+  /// `match` copies each value a pattern binds, so an arm can change the
+  /// scrutinee, for example to assign another variant, or pass the struct it
+  /// is a field of as `mut`. `match mut` makes each binding the value
+  /// itself. An arm that binds one borrows the scrutinee mutably and cannot
+  /// use it in any other way; one that binds nothing holds no borrow.
   ///
   /// When every arm is a variant whose values are bound to names or `_`,
   /// the `match` is a `switch` on the tag. Otherwise it is a chain: each
@@ -1192,8 +1177,6 @@ impl<'a> FnCx<'a> {
       let mut body = Vec::new();
       self.f.scopes.push(HashMap::new());
       self.pattern_bind(pat, &place, &pi.ty, kind, &mut body);
-      // Arm bindings borrow the scrutinee, so it may not change inside
-      // an arm that has them.
       let held = self.hold(&pi, is_mut, pat, "`match mut` arm");
       match value.as_deref_mut() {
         Some(target) => self.value_block(&arm.body, target, &mut body),
@@ -1259,11 +1242,4 @@ struct Matched {
 /// takes the loop's body.
 fn is_call(e: &Expr) -> bool {
   matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. })
-}
-
-/// The borrow a branch holds on its scrutinee, released when it ends.
-enum Held {
-  Nothing,
-  Locked,
-  Frozen,
 }

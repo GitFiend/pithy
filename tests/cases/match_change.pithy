@@ -1,0 +1,86 @@
+// The names a `match` binds are copies, so an arm can change the value it
+// matched, and anything that value is part of. The names keep what they
+// were bound with, also where the compiler could have skipped the copy.
+enum Tree {
+  Leaf(String)
+  Node(Tree, Tree)
+}
+
+enum Place {
+  Dock(Vec[i64])
+  Fly(String, i64)
+  Lost
+}
+
+struct Game { place: Place, places: Vec[Place], log: String }
+
+fn leave(mut g: Game, list: Vec[i64]) {
+  g.place = Place.Lost
+  g.log += "left " + list.len.str()
+}
+
+// `g` changes while `list`, a part of what it held, is lent to the call.
+fn step(mut g: Game) {
+  match g.place {
+    Place.Dock(list) => {
+      g.leave(list)
+      print(list[0] + list[1])
+    }
+    Place.Fly(name, n) if n > 1 => {
+      g.place = Place.Fly(name + "!", n - 1)
+      print(name)
+    }
+    Place.Fly(name, _) => {
+      g = Game { place: Place.Dock([7, 8]), places: [], log: name }
+      print(name)
+    }
+    Place.Lost => g.place = Place.Fly("a" + "b", 2)
+  }
+}
+
+fn main() {
+  var g = Game { place: Place.Dock([1, 2]), places: [], log: "" }
+  g.step()                            // expect: 3
+  print(g.log)                        // expect: left 2
+  g.step()
+  g.step()                            // expect: ab
+  g.step()                            // expect: ab!
+  print(g.log)                        // expect: ab!
+  g.step()                            // expect: 15
+
+  // As a value, and with the elements of a `Vec`, whose buffer grows.
+  g.places = [Place.Dock([5, 6])]
+  let sum = match g.places[0] {
+    Place.Dock(list) => {
+      for i in 0..20 { g.places.push(Place.Lost) }
+      g.places[0] = Place.Lost
+      list[0] + list[1]
+    }
+    _ => 0
+  }
+  print(sum)                          // expect: 11
+  print(g.places.len)                 // expect: 21
+
+  // A list changed in place leaves the copy as it was.
+  g.place = Place.Dock([1])
+  match g.place {
+    Place.Dock(list) => {
+      if mut Place.Dock(inner) = g.place { inner.push(2) }
+      print(list.len)                 // expect: 1
+    }
+    _ => {}
+  }
+
+  // Down a recursive type: the arm replaces the tree it holds a part of.
+  var t = Tree.Node(Tree.Node(Tree.Leaf("x" + "y"), Tree.Leaf("z")), Tree.Leaf("w"))
+  while true {
+    match t {
+      Tree.Node(left, _) => t = left
+      Tree.Leaf(s) => {
+        t = Tree.Leaf("")
+        print(s)                      // expect: xy
+        break
+      }
+    }
+  }
+}

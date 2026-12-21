@@ -223,7 +223,7 @@ impl<'a> FnCx<'a> {
   }
 
   /// Reports an error unless the place may be written: it must be rooted in
-  /// a `var` variable or a `mut` borrow, and not borrowed by a `match` or `for`.
+  /// a `var` variable or a `mut` borrow, and not borrowed by a `for` or by the guard of a `match mut`.
   pub(super) fn check_writable(&mut self, pi: &PlaceInfo, span: Span, action: &str) {
     if pi.string_byte {
       let msg = format!(

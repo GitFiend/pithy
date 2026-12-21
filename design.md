@@ -255,9 +255,9 @@ At each call site the compiler computes a path for every borrowed argument: a ro
 
 ### Scoped borrows
 
-`for` and `match` hold a borrow for the length of their body, checked the same way. `for x in v` borrows `v`, so iterator invalidation is a compile error; `for mut x in v` and `match mut` lend the elements and payloads themselves, so changing the variant while a payload is borrowed is a compile error too. What each form borrows is in the guide under Control flow.
+`for` and `match mut` hold a borrow for the length of their body, checked the same way. `for x in v` borrows `v`, so iterator invalidation is a compile error; `for mut x in v` and `match mut` lend the elements and payloads themselves, so changing the variant while a payload is borrowed is a compile error too. What each form borrows is in the guide under Control flow.
 
-- `match` arm bindings are copies today, so no arm needs a borrow. An arm that binds a value still holds one, so that binding by reference stays open; an arm that binds nothing holds none, so `match g.phase { Phase.Title => start(mut g) }` works.
+- `match` arm bindings are copies, so no arm holds a borrow, and `match g.place { Place.Approach(a) => g.approach(a) }` works (since Dec 21, 2026). An arm that bound a value used to hold one, to keep binding by reference open, but that rejected code that was safe, and `if let` with the same pattern allowed it. The compiler still skips the copy when nothing in the arm could change the value, so binding by reference would gain little.
 - `let Pattern = value else { ... }` and `if let` copy the payload out and hold no borrow.
 
 ### What the static check cannot see

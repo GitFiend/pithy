@@ -109,9 +109,10 @@ The first section is the copies and allocations a program could not avoid, becau
   - Seen in pithygame's `noise/noise.pithy` and `designs/asteroids/main.pithy`, Dec 19, 2026. The error is clear; the cost is that a package named for what it does cannot have its main function share that name and still be imported by name, which is the usual way to name both.
   - **Possible direction:** let a listed name shadow the package's own name in that file, as a local variable already does, since `noise.` is then never written.
 
-- [ ] **A `match` on a field borrows the whole value for its arms, even when they bind copies.** `match g.place { Place.Approach(a) => g.approach(a) }` is "cannot mutably borrow this place: `g` is borrowed by the enclosing `match`", though `a` is a copy and nothing in the arm reads `g.place` through the match.
+- [x] **A `match` on a field borrows the whole value for its arms, even when they bind copies.** `match g.place { Place.Approach(a) => g.approach(a) }` is "cannot mutably borrow this place: `g` is borrowed by the enclosing `match`", though `a` is a copy and nothing in the arm reads `g.place` through the match.
   - Seen in pithygame's `game/dive.pithy`, `fly` and `back_to_space` (Dec 20, 2026). The fix was to copy it first, `let place = g.place` and `match place`. That costs a copy of a struct that holds the parked world's `Cmp`s (shared buffers, so cheap here), and a line that reads as noise.
   - A `match` whose arms bind by value could end the borrow once the arm's bindings are copied.
+  - **Fixed Dec 21, 2026:** a `match` arm holds no borrow, as its names are copies; `match mut` still does. design.md: Scoped borrows.
 
 ## Learning Pithy from its docs
 

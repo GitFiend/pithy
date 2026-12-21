@@ -7,8 +7,8 @@ fn main() {
   var s = Shape.Circle(1)
   match s {                       // error: 8:3: error: `match` does not cover `Shape.Rect(_, _)`, `Shape.Empty`
     Shape.Circle(r) => {
-      s = Shape.Empty         // error: `s` is borrowed by the enclosing `match`
-      reset(mut s)            // error: 11:17: error: cannot mutably borrow this place: `s` is borrowed
+      s = Shape.Empty         // allowed, as `r` is a copy
+      reset(mut s)
       r = 2                   // error: `r` is a copy bound by a `match` pattern
     }
   }
@@ -25,17 +25,4 @@ fn main() {
   print(r)
   let Shape.Rect(w, h) = s else { return }
   w = h                           // error: `w` is a copy bound by a `let ... else` pattern
-}
-
-struct Holder { shape: Shape, n: i64 }
-fn clear(mut h: Holder) { h.n = 0 }
-
-// An arm that binds a value borrows the scrutinee, and so everything that
-// contains it; one that binds nothing does not.
-fn arms(mut h: Holder) {
-  match h.shape {
-    Shape.Circle(r) => clear(mut h)     // error: cannot mutably borrow this place: `h` is borrowed by the enclosing `match`
-    Shape.Rect(_, _) => clear(mut h)
-    Shape.Empty => h.shape = Shape.Circle(1)
-  }
 }
