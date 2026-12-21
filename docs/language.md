@@ -674,6 +674,22 @@ A `thread.Chan[T]` is a queue that any number of threads can send to and receive
 - A `recv` that nothing will ever answer waits for ever: close a channel when its last value is sent.
 - A channel that can reach itself, through a channel in one of its own values, is never freed.
 
+### Parallel loops
+
+```
+let paths = units.par_map(fn(u) { return find_path(grid, u.at, u.goal) })
+```
+
+`v.par_map(f)` gives what `v.map(f)` does, with the calls split between threads, one for each core. It needs no import, and returns when every element is done.
+
+- `f` is a closure written in the call, or the name of a function. It reads what is around it with nothing sent or copied, but cannot change it: `return` what each element gives, and put the results together after the loop.
+- What it uses, the elements and the results must be of types that can be sent. As for a thread, no function it runs can use a mutable global.
+- The calls run in no set order. The results are in the order of the elements.
+- It cannot wait: `join`, and `recv` on a channel, trap in the body. `send` and `try_recv` do not wait, so they are allowed.
+- A `par_map` in the body of another runs on the thread that reached it.
+- Waking the threads takes some microseconds, so it pays when the calls together take much longer than that.
+- Copying a `Vec`, `String` or `Map` that other threads are using too, as `let row = grid.rows[y]` can, takes them turns to count. Where the body does little else, read in place, as `grid.rows[y][x]`, which counts nothing.
+
 ## Generics
 
 ```
@@ -1290,6 +1306,7 @@ Inference flows from the context into an expression and never from later code:
 | `invalid UTF-8` | `b.utf8()` on bytes that are not UTF-8 |
 | `shift out of range` | `<<` or `>>` by less than 0, or by at least the number of bits in the type |
 | `this thread was joined already` | A second `join` of one thread |
+| `the body of a parallel loop cannot wait for another thread` | `join`, or `recv` on a channel, in the function given to `par_map` |
 | `the system cannot start another thread` | `thread.spawn` when the system is out of threads or memory for one |
 | `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |
 | `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |
@@ -1302,7 +1319,7 @@ Inference flows from the context into an expression and never from later code:
 
 ## Not implemented yet
 
-- Loops that run in parallel, and values that several threads can change.
+- Parallel loops that change elements in place, and values that several threads can change.
 - A `const` that is a `Map`, a `const` inside a function, and a global whose first value is computed.
 - For strings: interpolation such as `"{x}"`.
 - A part that can be kept without a copy: `let w = v[a..b]` and returning a part copy the elements.

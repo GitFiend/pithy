@@ -24,7 +24,7 @@ fn main() {
   let b = thread.spawn(fn() { return h.len })        // error: a thread cannot be sent `h`: `Vec[Holder]` does not satisfy `Send`: `Shared[i64]` is a handle
   let f = fn() { return 1 }
   let c = thread.spawn(fn() { return f() })          // error: a thread cannot be sent `f`: `escaping fn(): i64` does not satisfy `Send`: `escaping fn(): i64` is a function
-  let d = thread.spawn(f)                            // error: `spawn` takes a closure written here
+  let d = thread.spawn(f)                            // error: `thread.spawn` takes a closure written here
   let e = thread.spawn(fn() { return shared(1) })    // error: `Shared[i64]` does not satisfy `Send`
   let t = thread.spawn(work)
   let g = thread.spawn(fn() { return t.join() })     // error: a thread cannot be sent `t`

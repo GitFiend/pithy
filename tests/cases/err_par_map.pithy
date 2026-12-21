@@ -1,0 +1,28 @@
+// What the body of a parallel loop cannot do.
+
+struct Cell { box: Shared[i64] }
+
+fn apply(v: Vec[i64], f: fn(i64): i64): Vec[i64] {
+  let a = v.par_map(f)                               // error: `par_map` takes a closure written here
+  return v.par_map(fn(x) { return f(x) })            // error: the threads of a parallel loop cannot share `f`
+}
+
+fn main() {
+  let v = [1, 2, 3]
+  let box = shared(1)
+  var sum = 0
+  var seen: Vec[i64] = []
+  let a = v.par_map(fn(x) {
+    sum += x                                         // error: several threads run a parallel loop's body at once, so it cannot change `sum`
+    seen.push(x)                                     // error: so it cannot change `seen`
+    let inner = v.map(fn(y) {
+      sum += y                                       // error: so it cannot change `sum`
+      return y
+    })
+    return x
+  })
+  let b = v.par_map(fn(x) { return x + box.value })  // error: the threads of a parallel loop cannot share `box`
+  let cells = [Cell { box: box }]
+  let c = cells.par_map(fn(x) { return 1 })          // error: `Cell` does not satisfy `Send`
+  let d = v.par_map(fn(x) { return shared(x) })      // error: `Shared[i64]` does not satisfy `Send`
+}

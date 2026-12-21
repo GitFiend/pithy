@@ -1,0 +1,115 @@
+// `par_map`: `map` with the calls split between threads. The workers read
+// what the caller lends them, and keep parts of it.
+
+import "thread"
+
+struct Unit { id: i64, name: String, path: Vec[i64], at: Pos }
+
+struct Pos { x: i64, y: i64, z: i64 }
+
+struct Tree { value: i64, left: Option[Tree], right: Option[Tree] }
+
+struct World { units: Vec[Unit], names: Map[String, Vec[i64]], tree: Tree }
+
+const WORDS: Vec[String] = ["one", "two", "three"]
+
+fn tree(depth: i64): Tree {
+  if depth == 0 { return Tree { value: 1, left: Option.None, right: Option.None } }
+  let half = Option.Some(tree(depth - 1))
+  return Tree { value: 1, left: half, right: half }
+}
+
+fn size(t: Tree): i64 {
+  var n = t.value
+  if let Option.Some(l) = t.left { n += size(l) }
+  if let Option.Some(r) = t.right { n += size(r) }
+  return n
+}
+
+// Copies, changes and keeps parts of what every worker reads.
+fn step(w: World, u: Unit): Unit {
+  var mine = u
+  mine.path.push(w.names[u.name].len)
+  let all = w.names.get("u1").unwrap()
+  var copy = all
+  copy.push(u.id)
+  mine.at.x += copy.len
+  var t = w.tree
+  t.value = u.id
+  mine.at.y = size(t)
+  let word = WORDS[u.id % 3]
+  mine.name = u.name + word
+  return mine
+}
+
+fn double(x: i64): i64 { return x * 2 }
+
+fn total(v: Vec[i64]): i64 {
+  var sum = 0
+  for x in v { sum += x }
+  return sum
+}
+
+fn all[T: Send](v: Vec[T]): Vec[T] { return v.par_map(fn(x) { return x }) }
+
+fn main() {
+  let none: Vec[i64] = []
+  print(none.par_map(double).len)          // expect: 0
+  print([21].par_map(double))              // expect: [42]
+  var many: Vec[i64] = []
+  for i in 0..100000 { many.push(i) }
+  let doubled = many.par_map(double)
+  print(doubled.len)                       // expect: 100000
+  var in_order = true
+  for i in 0..doubled.len { in_order = in_order && doubled[i] == 2 * i }
+  print(in_order)                          // expect: true
+
+  var world = World { units: [], names: [], tree: tree(6) }
+  for i in 0..500 {
+    let name = "u" + i.str()
+    world.units.push(Unit { id: i, name: name, path: [i, i], at: Pos { x: 0, y: 0, z: i } })
+    world.names[name] = [i, i, i]
+  }
+  for _ in 0..5 {
+    let next = world.units.par_map(fn(u) { return step(world, u) })
+    let last = next[499]
+    assert_eq(last.name, "u499two")
+    assert_eq(last.path, [499, 499, 3])
+    assert_eq(last.at.x, 4)
+    assert_eq(last.at.y, 625)
+    assert_eq(world.units[499].name, "u499")
+    assert_eq(world.names["u1"], [1, 1, 1])
+  }
+
+  // The results own what they share with the elements, with each other and
+  // with a worker's constants.
+  var kept = all(world.units)
+  kept[3].path[0] = 100
+  kept[3].name += "!"
+  print(world.units[3].path[0])            // expect: 3
+  print(kept[3].name + kept[4].name)       // expect: u3!u4
+  let tags = many[..64].par_map(fn(i) { return [WORDS[i % 3], world.units[0].name] })
+  world.units = []
+  var tag = tags[2]
+  tag[0] += "!"
+  print(tag.join(" ") + " " + tags[5].join(" ")) // expect: three! u0 three u0
+  print(WORDS.join(" "))                         // expect: one two three
+
+  // One in another, and one in a thread.
+  let rows = many[..20].par_map(fn(i) {
+    return total(many[..i + 1].par_map(fn(j) { return i * j }))
+  })
+  print(total(rows))                       // expect: 19285
+  let t = thread.spawn(fn() { return total(many.par_map(double)) })
+  print(total(many.par_map(double)) == t.join())  // expect: true
+
+  // A channel can be sent to from the body.
+  let c: thread.Chan[i64] = thread.chan()
+  let sent = many[..100].par_map(fn(i) { return c.send(i) })
+  var sum = 0
+  while true {
+    let Option.Some(n) = c.try_recv() else { break }
+    sum += n
+  }
+  print(sum)                               // expect: 4950
+}

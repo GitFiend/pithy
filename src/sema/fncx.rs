@@ -285,6 +285,8 @@ pub(super) enum VarKind {
   Captured,
   /// In a closure given to `thread.spawn`: the thread's own copy.
   Sent,
+  /// In a closure given to a parallel loop: read by several threads.
+  Lent,
   /// A `const`, which has a value and no place.
   Const,
 }
@@ -324,6 +326,9 @@ impl VarKind {
       ),
       VarKind::Sent => format!(
         "`{name}` is the thread's own, and a change would not reach the variable outside; copy it into a `var` to change it here, and `return` what the other thread needs"
+      ),
+      VarKind::Lent => format!(
+        "several threads run a parallel loop's body at once, so it cannot change `{name}`; `return` what each element gives, and put the results together after the loop"
       ),
       VarKind::LoopVar => format!("`{name}` is a loop variable"),
       VarKind::Const => format!("`{name}` is a constant"),
@@ -406,6 +411,8 @@ pub(super) struct FnState {
   pub(super) boxed: bool,
   /// In a closure given to `thread.spawn`: it owns its captures.
   pub(super) spawned: bool,
+  /// In a closure given to a parallel loop.
+  pub(super) parallel: bool,
   /// Each view, `v[a..b]` read only until its statement is done, and the
   /// place it views.
   pub(super) view_roots: HashMap<LocalId, Path>,
@@ -439,6 +446,7 @@ impl FnState {
       infer_ret: false,
       boxed: false,
       spawned: false,
+      parallel: false,
       view_roots: HashMap::new(),
       never: false,
       loop_body: None,
@@ -522,6 +530,8 @@ pub(super) struct FnCx<'a> {
   pub(super) next_body: Option<LoopBody>,
   /// Set by a call of `thread.spawn` for the closure that is its argument.
   pub(super) spawning: bool,
+  /// The same, by a call of a parallel loop.
+  pub(super) parallel: bool,
   /// Set once the body has been checked: what the code after the call
   /// needs.
   pub(super) for_done: Option<LoopBody>,
@@ -564,6 +574,7 @@ impl<'a> FnCx<'a> {
       for_call: None,
       next_body: None,
       spawning: false,
+      parallel: false,
       for_done: None,
     }
   }

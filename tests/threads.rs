@@ -52,6 +52,8 @@ fn threads_share_no_memory() {
     "threads_programs",
     "channels",
     "channels_busy",
+    "par_map",
+    "par_map_busy",
   ] {
     let Some(out) = run(case, &c_of(&format!("{case}.pithy"))) else {
       return;
@@ -80,6 +82,20 @@ fn unsent_values_are_found() {
   }
   assert!(unsent.len() > c.len() + 1);
   let Some(out) = run("unsent", &unsent) else {
+    return;
+  };
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(stderr.contains("data race"), "{stderr}");
+}
+
+/// The same for a parallel loop, whose workers share buffers: without atomic
+/// counts there is a race to find.
+#[test]
+fn plain_counts_in_a_loop_are_found() {
+  let c = c_of("par_map_busy.pithy");
+  let atomic = "__atomic_add_fetch(count, 1, __ATOMIC_RELAXED)";
+  assert!(c.contains(atomic));
+  let Some(out) = run("plain", &c.replace(atomic, "++*count")) else {
     return;
   };
   let stderr = String::from_utf8_lossy(&out.stderr);

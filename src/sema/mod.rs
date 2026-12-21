@@ -300,6 +300,8 @@ struct Globals<'a> {
   send_trait: usize,
   /// `spawn` of package `thread`, whose argument is checked as no other is.
   spawn_fn: Option<ir::FuncId>,
+  /// `par_map` on a `Vec`, whose argument several threads run.
+  par_fn: Option<ir::FuncId>,
   /// Names that some trait requires. A call to one is always chosen by the
   /// type of its first argument.
   required: HashSet<String>,
@@ -776,6 +778,7 @@ fn check_with<'a>(
     signed_trait: 0,
     send_trait: 0,
     spawn_fn: None,
+    par_fn: None,
     order: 0,
     required: HashSet::new(),
     globals: Vec::new(),
@@ -1432,6 +1435,9 @@ fn check_with<'a>(
       if f.body.is_none() && f.extern_sym.is_none() && name == "get" {
         g.map_get = Some(g.sigs.len());
       }
+      if f.body.is_none() && f.extern_sym.is_none() && name == "par_map" {
+        g.par_fn = Some(g.sigs.len());
+      }
       if name == "spawn" && pkg == g.std_pkg("thread") {
         g.spawn_fn = Some(g.sigs.len());
       }
@@ -1945,6 +1951,7 @@ fn check_func(
     captures: None,
     boxed: false,
     spawned: false,
+    parallel: false,
     caller_line: f.caller_line,
     extern_sym: None,
   }
@@ -2028,6 +2035,7 @@ fn check_globals(
     captures: None,
     boxed: false,
     spawned: false,
+    parallel: false,
     caller_line: false,
     extern_sym: None,
   }

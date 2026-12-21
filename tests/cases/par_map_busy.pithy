@@ -1,0 +1,32 @@
+// Many short loops, from several threads at once, whose bodies share and
+// keep the same buffers. `tests/threads.rs` runs it under ThreadSanitizer.
+
+import "thread"
+
+const PAIR: Vec[String] = ["a", "b"]
+
+fn round(names: Vec[String], n: i64): Vec[Vec[String]] {
+  var out = [names]
+  for i in 0..n {
+    let before = out
+    out = names.par_map(fn(name) {
+      var row = before[0]
+      row[i % row.len] = name + PAIR[i % 2]
+      if i % 3 == 0 { return names }
+      return row
+    })
+  }
+  return out
+}
+
+fn main() {
+  var names: Vec[String] = []
+  for i in 0..12 { names.push("n" + i.str()) }
+  var threads: Vec[thread.Thread[Vec[Vec[String]]]] = []
+  for _ in 0..3 { threads.push(thread.spawn(fn() { return round(names, 100) })) }
+  let here = round(names, 100)
+  var same = true
+  for t in threads { same = same && t.join() == here }
+  print(same)                    // expect: true
+  print(here[5][0] + here[5][1]) // expect: n0n1
+}

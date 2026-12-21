@@ -150,15 +150,15 @@ pub fn emit(
     next_loc: None,
     place_args: RefCell::new(HashMap::new()),
     copies: sources.copies,
-    threads: program.funcs.iter().any(|f| {
+    par: uses(program, |rv| matches!(rv, Rvalue::ParMap(..))),
+    threads: uses(program, |rv| {
+      matches!(rv, Rvalue::ChanNew | Rvalue::ParMap(..))
+    }) || program.funcs.iter().any(|f| {
       let of_thread = |s: &String| s.starts_with(THREAD_C);
-      let mut chan = false;
-      walk(&f.body, &mut |s| {
-        chan |= matches!(s.kind, StmtKind::Let(_, Rvalue::ChanNew));
-      });
-      f.spawned || chan || f.extern_sym.as_ref().is_some_and(of_thread)
+      f.spawned || f.extern_sym.as_ref().is_some_and(of_thread)
     }),
     chan_drops: HashMap::new(),
+    par_runs: HashMap::new(),
     thread_runs: HashMap::new(),
     mark_lines: false,
   };
@@ -172,6 +172,10 @@ pub fn emit(
   );
   let prelude = match g.threads {
     true => format!("#define PITHY_THREADS\n{prelude}"),
+    false => prelude,
+  };
+  let prelude = match g.par {
+    true => format!("#define PITHY_PAR\n{prelude}"),
     false => prelude,
   };
   let prelude = match sources.copies {
@@ -409,6 +413,7 @@ pub fn emit(
     .thread_runs
     .values()
     .chain(g.chan_drops.values())
+    .chain(g.par_runs.values())
     .collect();
   runs.sort();
   let runs: String = runs.iter().map(|(_, def)| def.as_str()).collect();
@@ -569,6 +574,8 @@ struct Gen<'a> {
   /// that says it is running.
   drain: String,
   draining: String,
+  /// The program has a parallel loop, so counts are atomic in its workers.
+  par: bool,
   /// The program uses package `thread`, so what each has its own of is kept per
   /// thread, and `send` is written for each type.
   threads: bool,
@@ -577,6 +584,9 @@ struct Gen<'a> {
   thread_runs: HashMap<Ty, (String, String)>,
   /// The same for each type of a channel's values, of what releases one.
   chan_drops: HashMap<Ty, (String, String)>,
+  /// The same for the function type of each parallel loop, of what calls the
+  /// function for a run of the elements.
+  par_runs: HashMap<Ty, (String, String)>,
 }
 
 fn int_c_name(t: IntTy) -> &'static str {
@@ -626,6 +636,17 @@ fn c_string(text: &str) -> String {
 /// Every managed type has these two; the lists below are the rest, by type.
 /// Each list only reserves a C name per helper: the type's `*_helpers`
 /// function writes those it can.
+/// Whether any function of the program works out such a value.
+fn uses(program: &Program, is: impl Fn(&Rvalue) -> bool) -> bool {
+  let mut found = false;
+  for f in &program.funcs {
+    walk(&f.body, &mut |s| {
+      found |= matches!(&s.kind, StmtKind::Let(_, rv) if is(rv));
+    });
+  }
+  found
+}
+
 /// What the C symbols of package `thread` start with.
 const THREAD_C: &str = "pithy_thread_";
 const COUNT_HELPERS: &[&str] = &["retain", "release", "send"];
@@ -912,27 +933,32 @@ impl Gen<'_> {
       }
       let name = self.unique(format!("k_{}", s.name.replace('.', "_")));
       let c_ty = self.c_type(&s.ty);
+      if self.threads {
+        // Each thread builds its own, so that it alone counts its owners,
+        // and releases it when it ends. A worker of parallel loops does at
+        // the end of each loop, and builds it again when it next needs it.
+        let (kind, drop) = (
+          self.unique(format!("{name}_own")),
+          self.unique(format!("{name}_drop")),
+        );
+        let release = self.count_call("release", &s.ty, "k->cell");
+        let mut build = String::new();
+        self.static_build("k.cell", &s.ty, &s.value, &mut build);
+        let retain = self.count_call("retain", &s.ty, "k.cell");
+        write!(
+          self.out,
+          "\nstruct {kind} {{ {c_ty} cell; bool built; struct pithy_kept kept; }};\n\nstatic inline void {drop}(void *p) {{\n    struct {kind} *k = p;\n    k->built = false;\n    {release}\n}}\n\nstatic inline {c_ty} {name}(void) {{\n    static PITHY_TLS struct {kind} k;\n    if (!k.built) {{\n{build}        pithy_keep(&k.kept, &k, {drop});\n        k.built = true;\n    }}\n    {retain}\n    return k.cell;\n}}\n"
+        )
+        .unwrap();
+        self.static_names.push(name);
+        continue;
+      }
       let mut build = String::new();
       self.static_build("cell", &s.ty, &s.value, &mut build);
       let retain = self.count_call("retain", &s.ty, "cell");
-      // Each thread builds its own, so that it alone counts its owners, and
-      // releases it when it ends.
-      let mut keep = String::new();
-      if self.threads {
-        let drop = self.unique(format!("{name}_drop"));
-        let release = self.count_call("release", &s.ty, "(*v)");
-        write!(
-          self.out,
-          "\nstatic inline void {drop}(void *p) {{\n    {c_ty} *v = p;\n    {release}\n}}\n"
-        )
-        .unwrap();
-        keep = format!(
-          "        static PITHY_TLS struct pithy_kept kept;\n        pithy_keep(&kept, &cell, {drop});\n"
-        );
-      }
       write!(
         self.out,
-        "\nstatic inline {c_ty} {name}(void) {{\n    static PITHY_TLS {c_ty} cell;\n    static PITHY_TLS bool built;\n    if (!built) {{\n{build}{keep}        built = true;\n    }}\n    {retain}\n    return cell;\n}}\n"
+        "\nstatic inline {c_ty} {name}(void) {{\n    static {c_ty} cell;\n    static bool built;\n    if (!built) {{\n{build}        built = true;\n    }}\n    {retain}\n    return cell;\n}}\n"
       )
       .unwrap();
       self.static_names.push(name);
@@ -1428,7 +1454,7 @@ impl Gen<'_> {
       }
       // A chain of boxes is followed by recursion, as `eq` and `hash` do.
       Ty::Rc(inner) => format!(
-        "    PITHY_STACK_CHECK(0);\n    if ((*h)->count == PITHY_BORROWED) return;\n    {}(h);\n    {}\n",
+        "    PITHY_STACK_CHECK(0);\n    if (PITHY_COUNT(*h) == PITHY_BORROWED) return;\n    {}(h);\n    {}\n",
         h("rc_mut"),
         self.count_call("send", inner, "(*h)->value")
       ),
@@ -1455,6 +1481,26 @@ impl Gen<'_> {
       "\nstatic void {name}(struct pithy_thread *t) {{\n    {c_ty} *result = t->result;\n    *result = (({c_ty} (*)(void *))t->fn)(t->env);\n    {send}\n}}\n"
     );
     self.thread_runs.insert(ret.clone(), (name.clone(), def));
+    name
+  }
+
+  /// The C function that a parallel loop's workers call for the elements from
+  /// one index up to another, which stores the results in place, and the
+  /// struct `<name>_of` with what it works on.
+  fn par_run(&mut self, body: &Ty, out: &Ty) -> String {
+    if let Some((name, _)) = self.par_runs.get(body) {
+      return name.clone();
+    }
+    let Ty::Fn(f) = body else {
+      unreachable!("a parallel loop calls a function")
+    };
+    let from = self.c_type(&Ty::Vec(Rc::new(f.params[0].0.clone())));
+    let name = self.unique(format!("pithy_par_{}", self.mangle(out)));
+    let (body_c, out_c) = (self.c_type(body), self.c_type(out));
+    let def = format!(
+      "\nstruct {name}_of {{ {from} from; {body_c} body; {out_c} out; }};\n\nstatic void {name}(void *p, size_t i, size_t end) {{\n    struct {name}_of *of = p;\n    for (; i < end; i++) of->out->data[i] = of->body.fn(of->body.env, of->from->data[i]);\n}}\n"
+    );
+    self.par_runs.insert(body.clone(), (name.clone(), def));
     name
   }
 
@@ -1582,22 +1628,22 @@ static inline {n} {new}({t} value) {{
 // counted `PITHY_BORROWED`, is shared by every use and never counted.
 static inline {t} *{as_mut}({n} *h) {{
     {n} old = *h;
-    if (old->count > 1) {{{counted}
+    if (PITHY_COUNT(old) > 1) {{{counted}
         {n} b = {new}(old->value);
         {retain_copy}
-        if (old->count != PITHY_BORROWED) old->count--;
+        if (PITHY_COUNT(old) != PITHY_BORROWED) PITHY_LESS(old);
         *h = b;
     }}
     return &(*h)->value;
 }}
 
 static inline void {retain}(const {n} *h) {{
-    if ((*h)->count != PITHY_BORROWED) (*h)->count++;
+    if (PITHY_COUNT(*h) != PITHY_BORROWED) PITHY_MORE(*h);
 }}
 
 static inline void {release}({n} *h) {{
     {n} b = *h;
-    if (b->count == PITHY_BORROWED || --b->count > 0) return;
+    if (PITHY_COUNT(b) == PITHY_BORROWED || PITHY_LESS(b) > 0) return;
     {free_box}
 }}
 "#
@@ -1800,13 +1846,13 @@ static inline void {own}({n} *h, size_t keep) {{
         }}
         v->len = keep;
     }}
-    if (old->count != PITHY_BORROWED) old->count--;
+    if (PITHY_COUNT(old) != PITHY_BORROWED) PITHY_LESS(old);
     *h = v;
 }}
 
 // Gives the handle its own buffer before a write, if the buffer is shared.
 static inline void {unique}({n} *h) {{
-    if (*h && (*h)->count != 1) {own}(h, (*h)->len);
+    if (*h && PITHY_COUNT(*h) != 1) {own}(h, (*h)->len);
 }}
 
 static inline {e} *{at_mut}({n} *h, uint64_t i, int line) {{
@@ -1871,7 +1917,7 @@ static inline void {truncate}({n} *h, int64_t n, int line) {{
     if (n < 0) pithy_trap("index out of bounds", line);
     if ((uint64_t)n >= {len}(*h)) return;
     {n} v = *h;
-    if (v->count != 1) {{
+    if (PITHY_COUNT(v) != 1) {{
         // Only what stays is copied.
         {own}(h, (size_t)n);
         return;
@@ -1894,7 +1940,7 @@ static inline void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t en
     // When `src` is the buffer being written, a count of its own makes
     // `unique` give `*h` a copy, so `src` stays as it was.
     int same = src == *h;
-    if (same) src->count++;
+    if (same) PITHY_MORE(src);
     size_t need = (size_t)at + count;
     if (need > len) {{
         {reserve}(h, (int64_t)(need - len));
@@ -1946,8 +1992,8 @@ static inline void {permute}({n} *h, const int64_t *order, size_t n) {{
 static inline void {retain}(const {n} *h) {{
     {n} v = *h;
     if (!v) return;
-    if (v->count != PITHY_BORROWED) {{
-        v->count++;
+    if (PITHY_COUNT(v) != PITHY_BORROWED) {{
+        PITHY_MORE(v);
         return;
     }}
     {n} c = {alloc}(v->len);
@@ -1961,7 +2007,7 @@ static inline void {retain}(const {n} *h) {{
 
 static inline void {release}({n} *h) {{
     {n} v = *h;
-    if (!v || v->count == PITHY_BORROWED || --v->count > 0) return;
+    if (!v || PITHY_COUNT(v) == PITHY_BORROWED || PITHY_LESS(v) > 0) return;
     for (size_t i = 0; i < v->len; i++) {{
         {release_elem}
     }}
@@ -2066,7 +2112,7 @@ static inline {n} {alloc}(size_t cap) {{
 // Every entry keeps its slot.
 static inline void {unique}({n} *h) {{
     {n} old = *h;
-    if (!old || old->count == 1) return;{counted}
+    if (!old || PITHY_COUNT(old) == 1) return;{counted}
     {n} m = NULL;
     if (old->len > 0) {{
         m = {alloc}(old->cap);
@@ -2079,7 +2125,7 @@ static inline void {unique}({n} *h) {{
             {retain_copy}
         }}
     }}
-    old->count--;
+    PITHY_LESS(old);
     *h = m;
 }}
 
@@ -2088,8 +2134,8 @@ static inline void {unique}({n} *h) {{
 static inline void {clear}({n} *h) {{
     {n} m = *h;
     if (!m || m->len == 0) return;
-    if (m->count > 1) {{
-        m->count--;
+    if (PITHY_COUNT(m) > 1) {{
+        PITHY_LESS(m);
         *h = {alloc}(m->cap);
         return;
     }}{release_entries}
@@ -2103,12 +2149,12 @@ static inline {s} *{table_mut}({n} *h) {{
 }}
 
 static inline void {retain}(const {n} *h) {{
-    if (*h) (*h)->count++;
+    if (*h) PITHY_MORE(*h);
 }}
 
 static inline void {release}({n} *h) {{
     {n} m = *h;
-    if (!m || --m->count > 0) return;{release_entries}
+    if (!m || PITHY_LESS(m) > 0) return;{release_entries}
     free(m);
 }}
 "#
@@ -2387,12 +2433,12 @@ static inline void {append}({n} *h, {n} tail) {{
     size_t total;
     if (__builtin_add_overflow(len, add, &total)) pithy_out_of_memory();
     {n} v = old;
-    if (!old || old->count > 1) {{
+    if (!old || PITHY_COUNT(old) > 1) {{
         // Shared or empty: the result gets a buffer of its own.
         v = {alloc}(total);
         if (old) {{{counted}
             memcpy(v->data, old->data, len);
-            if (old->count != PITHY_BORROWED) old->count--;
+            if (PITHY_COUNT(old) != PITHY_BORROWED) PITHY_LESS(old);
         }}
     }} else if (total > old->cap) {{
         size_t cap = pithy_double(old->cap);
@@ -2438,11 +2484,12 @@ static inline {n} {from_c}(const uint8_t *p, int line) {{
 }}
 
 // The text followed by a zero byte, to lend to C. The zero goes after the
-// end, where no `String` reads, so a buffer with room is used as it is.
+// end, where no `String` reads, so a buffer with room is used as it is, but not
+// one that other workers of a parallel loop could be lending too.
 static inline {n} {cstr}({n} s, int line) {{
     size_t len = s ? s->len : 0;
     if (len > 0 && memchr(s->data, 0, len)) pithy_trap("zero byte in C string", line);
-    if (s && s->cap > len && s->count != PITHY_BORROWED) {{
+    if (s && s->cap > len && !PITHY_IN_PAR && s->count != PITHY_BORROWED) {{
         s->count++;
         s->data[len] = 0;
         return s;
@@ -2698,7 +2745,7 @@ static inline {n} {cstr}({n} s, int line) {{
       return String::new();
     }
     let ty = c_string(ty);
-    format!("\n    if (old->count != PITHY_BORROWED) pithy_copied({ty}, {bytes});")
+    format!("\n    if (PITHY_COUNT(old) != PITHY_BORROWED) pithy_copied({ty}, {bytes});")
   }
 
   fn stmt(&mut self, f: &Func, s: &Stmt, indent: usize) {
@@ -3600,6 +3647,23 @@ static inline {n} {cstr}({n} s, int line) {{
         format!(
           "({c_ty})pithy_thread_start({run}, (void (*)(void)){v}.fn, {v}.env, pithy_alloc(NULL, 0, 0, 1, PITHY_MAX(sizeof({ret}), 1), __alignof__({ret})))"
         )
+      }
+      Rvalue::ParMap(v, body) => {
+        let Operand::Local(id) = body else {
+          unreachable!("a function value is in a local")
+        };
+        let (from, body_ty) = (op(v), f.locals[*id].ty.clone());
+        let run = self.par_run(&body_ty, ty);
+        let alloc = self.helper("vec_alloc", ty).to_string();
+        self.line(indent, &format!("{c_ty} {name} = NULL;"));
+        self.line(
+          indent,
+          &format!(
+            "if ({from} && {from}->len > 0) {{ {name} = {alloc}({from}->len); struct {run}_of of_ = {{ {from}, {}, {name} }}; pithy_par_run({from}->len, {run}, &of_); {name}->len = {from}->len; }}",
+            op(body)
+          ),
+        );
+        return;
       }
       Rvalue::ThreadTake(raw) => {
         format!("*({c_ty} *)*(void **){}", op(raw))

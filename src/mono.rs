@@ -443,6 +443,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
     captures: None,
     boxed: false,
     spawned: false,
+    parallel: false,
     caller_line: false,
     extern_sym: None,
   }
@@ -529,6 +530,7 @@ fn derive_compare(ty: &Ty, order: &Ty) -> Func {
     captures: None,
     boxed: false,
     spawned: false,
+    parallel: false,
     caller_line: false,
     extern_sym: None,
   }

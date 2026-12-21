@@ -186,6 +186,34 @@ PITHY_SHARED _Alignas(4096) unsigned char pithy_empty[1];
 // a call and lives in the caller's frame; see the C emitter.
 #define PITHY_BORROWED SIZE_MAX
 
+// The count of a buffer or a box, whose first field it is.
+//
+// One thread at a time uses a count, so it is a plain number, except in a
+// parallel loop: there the workers read what the loop's caller lent them, and
+// each can become an owner of parts of it. So a thread that is running a
+// loop's body counts atomically. The caller owns all it lends until the loop
+// ends, so a worker never finds itself the one owner of something lent, and
+// never writes to it or frees it. PITHY_PAR is defined for a program that
+// has a parallel loop.
+#ifdef PITHY_PAR
+PITHY_SHARED PITHY_TLS bool pithy_in_par;
+#define PITHY_IN_PAR pithy_in_par
+static inline size_t pithy_count_more(size_t *count) {
+    return pithy_in_par ? __atomic_add_fetch(count, 1, __ATOMIC_RELAXED) : ++*count;
+}
+static inline size_t pithy_count_less(size_t *count) {
+    return pithy_in_par ? __atomic_sub_fetch(count, 1, __ATOMIC_ACQ_REL) : --*count;
+}
+#define PITHY_COUNT(p) __atomic_load_n(&(p)->count, __ATOMIC_ACQUIRE)
+#define PITHY_MORE(p) pithy_count_more(&(p)->count)
+#define PITHY_LESS(p) pithy_count_less(&(p)->count)
+#else
+#define PITHY_IN_PAR false
+#define PITHY_COUNT(p) ((p)->count)
+#define PITHY_MORE(p) (++(p)->count)
+#define PITHY_LESS(p) (--(p)->count)
+#endif
+
 // Allocates or grows a buffer of a header followed by `cap` elements, at an
 // address that is a multiple of `align`. `old_bytes` is the size of the old
 // buffer, if there is one.
@@ -456,7 +484,9 @@ static inline void pithy_keep(struct pithy_kept *k, void *value, void (*release)
 }
 
 static inline void pithy_release_kept(void) {
-    for (struct pithy_kept *k = pithy_kept_list; k; k = k->next) k->release(k->value);
+    struct pithy_kept *k = pithy_kept_list;
+    pithy_kept_list = NULL;
+    for (; k; k = k->next) k->release(k->value);
 }
 
 // A box that several threads can hold handles to: the start of a channel.
@@ -497,6 +527,10 @@ struct pithy_thread {
     pthread_mutex_t lock;
     struct pithy_chan *waiting;
 };
+// In `thread.c`. Calls `run` for all of the `n` elements, a range at a time,
+// on this thread and the pool's, and returns when all are done.
+void pithy_par_run(size_t n, void (*run)(void *of, size_t i, size_t end), void *of);
+
 // In `thread.c`. `result` is room for the result.
 struct pithy_thread *pithy_thread_start(void (*run)(struct pithy_thread *), void (*fn)(void), void *env, void *result);
 #endif

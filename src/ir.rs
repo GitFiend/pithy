@@ -92,6 +92,9 @@ pub struct Func {
   /// thread. Its captures are sent when it is made, and are not `by_ref`: it
   /// takes them out of the box as it starts, and owns them.
   pub spawned: bool,
+  /// For a closure given to a parallel loop: several threads run it at once,
+  /// so it changes none of its captures.
+  pub parallel: bool,
   /// A trap in it gives the line of the call, which each call passes it.
   pub caller_line: bool,
   /// For an `extern fn`: the C symbol it calls. Such a function has no
@@ -510,6 +513,9 @@ pub enum Rvalue {
   ChanSend(Operand, LocalId),
   /// The pointer by which C knows the channel.
   ChanRaw(Operand),
+  /// A new `Vec` of what the function gives for each element of the `Vec`,
+  /// called by several threads at once.
+  ParMap(Operand, Operand),
   /// The result of the thread at the pointer, which has ended, or the value
   /// of the message there. It is owned by whoever takes it, so it can be
   /// taken once.
@@ -821,7 +827,8 @@ impl Rvalue {
         op.each_local(visit);
         visit(*value);
       }
-      Rvalue::PtrOffset(a, b)
+      Rvalue::ParMap(a, b)
+      | Rvalue::PtrOffset(a, b)
       | Rvalue::PtrToVec(a, b)
       | Rvalue::VecRepeat(a, b)
       | Rvalue::Bin(_, a, b, _)

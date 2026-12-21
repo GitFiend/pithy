@@ -1,7 +1,8 @@
 //! Checks that nothing a thread runs uses a mutable global.
 //!
 //! A thread can be running while the thread that started it changes a
-//! global, so it may use none. Each closure given to `thread.spawn` is
+//! global, so it may use none. Each closure given to `thread.spawn`,
+//! or to a parallel loop, is
 //! followed through everything it could run: the functions it calls and
 //! makes into values, those C can call back, the `hash` and `eq` of the
 //! keys of its maps, and the `drop` of every box it could let go of. No
@@ -25,7 +26,7 @@ struct Reach {
 
 pub fn check(p: &Program) -> Result<(), Diag> {
   for (id, f) in p.funcs.iter().enumerate() {
-    if f.spawned
+    if (f.spawned || f.parallel)
       && !p.globals.is_empty()
       && let Some((path, global)) = find_global(p, id)
     {
@@ -39,8 +40,12 @@ pub fn check(p: &Program) -> Result<(), Diag> {
         true => String::new(),
         false => format!(", through {}", through.join(" and then ")),
       };
+      let (what, before) = match f.spawned {
+        true => ("this thread", "`spawn`"),
+        false => ("this parallel loop", "the loop"),
+      };
       let msg = format!(
-        "this thread uses the global `{global}`{through}, which other code could change while it runs; read what it needs before `spawn`, and use that in the closure"
+        "{what} uses the global `{global}`{through}, which other code could change while it runs; read what it needs before {before}, and use that in the closure"
       );
       return Err(Diag::new(f.span, msg));
     }

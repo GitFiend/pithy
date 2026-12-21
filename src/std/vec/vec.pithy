@@ -151,6 +151,15 @@ pub fn map[T, R](v: Vec[T], f: fn(T): R): Vec[R] {
   return out
 }
 
+// What `f` gives for each element of `v`, in order, as `map` does, with the
+// calls split between threads, one for each core. Worth it when the calls
+// together take much longer than waking the threads, which is some
+// microseconds. `f` is a closure written in the call, or the name of a
+// function. It can read what is around it, but not change it, and cannot use
+// a mutable global, a `Shared` or a function given as a value. It traps if it
+// waits for another thread, by `join` or `recv`.
+@builtin pub fn par_map[T: Send, R: Send](v: Vec[T], f: fn(T): R): Vec[R]
+
 // The elements of `v` for which `keep` is true, in order, as a new `Vec`.
 pub fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
   var out: Vec[T] = []

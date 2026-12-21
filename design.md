@@ -8,7 +8,7 @@ Every type is a value, heap data is reference-counted and copy-on-write, and ref
 
 This document records what was decided and why, and what is proposed. What the language does, rule by rule, is in the guide, `docs/language.md`, which is right where the two differ. How the compiler does it, and what each optimization measured, is in `internals.md`.
 
-Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step, calling Pithy from C. The examples use the compiler's syntax. Threads are begun: `spawn`, `join` and channels are built. For calling Pithy from C, and for the rest of threads, syntax and names are still placeholders.
+Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step, calling Pithy from C. The examples use the compiler's syntax. Threads are begun: `spawn`, `join`, channels and `par_map` are built. For calling Pithy from C, and for the rest of threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared[T]` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -359,9 +359,9 @@ A function that wants to return part of a collection returns an index or a key, 
 
 ## Threads and reference counting
 
-Proposed Dec 12, 2026, and revised Dec 22, 2026. Sending, `spawn`, `join` and channels are built (Dec 22, 2026), and are in the guide under Threads; how they work is in `internals.md`. Of the rest, names and syntax are placeholders.
+Proposed Dec 12, 2026, and revised Dec 22, 2026. Sending, `spawn`, `join`, channels and `par_map` are built (Dec 22, 2026), and are in the guide under Threads; how they work is in `internals.md`. Of the rest, names and syntax are placeholders.
 
-There is one reference count and it stays non-atomic. Threads are isolated: no ordinary heap buffer has its count changed by two threads. Threads share memory in two ways only: data that a parallel loop reads or splits between its workers, and a few runtime-owned boxes whose own counts are atomic. Rust gets the same safety from `Send`, `Sync` and lifetimes. Here most of it comes from the rules the language already has, since references cannot escape and only `Shared` aliases. The proposal has four layers, built in this order, each usable on its own.
+There is one reference count, and it is non-atomic outside the workers of a parallel loop. Threads are isolated: no ordinary heap buffer has its count changed by two threads, except by the workers of one loop. Threads share memory in two ways only: data that a parallel loop reads or splits between its workers, and a few runtime-owned boxes whose own counts are atomic. Rust gets the same safety from `Send`, `Sync` and lifetimes. Here most of it comes from the rules the language already has, since references cannot escape and only `Shared` aliases. The proposal has four layers, built in this order, each usable on its own.
 
 ### Sending values
 
@@ -435,17 +435,15 @@ particles.par_each(fn(i, mut p) { p.pos += p.vel * dt + wind[i] })
 - **The body is a literal or a named function,** as for `spawn`, and cannot reach a mutable global.
 - **Captures are read-only.** The closure is non-escaping and captures by borrow, as usual, but no capture can be written, since several threads run the closure at once.
 - **Captures and elements are of types that can be sent.** `Chan`, `Locked` and `Atomic` handles are among them, since their counts are atomic.
-- **Results are sent.** What a call of `par_map` returns is the worker's own, or copied if it has another owner, such as a constant's buffer. So a result can hold a `String` or a `Vec`.
-- **No waiting inside.** `recv`, `join` and `send` on a full channel trap in the body, as they do under a lock, because they would hold up the pool. A parallel loop in the body runs on the worker that reached it.
+- **Results can hold anything that can be sent,** and can share buffers with the elements and with each other.
+- **No waiting inside.** `recv` and `join` trap in the body, as they do under a lock, because they would hold up the pool. A parallel loop in the body runs on the worker that reached it.
 
-**Shared data is lent, so that no count changes.** The non-atomic count is what limits sharing: a worker that copied a `Vec` out of a captured `Map` would change its count while another did the same. The first plan allowed only plain captures, and `Vec`s of plain data used by element, which rules out passing a struct that holds a `Map` to an ordinary function. Instead, before the loop, the calling thread walks every buffer that the captures, and the elements of `par_map`, reach. It writes down each one's count and puts a marker in its place, and restores the counts after. Under the marker, retaining a handle copies the buffer and releasing one does nothing, which is what a view of part of a buffer does already. Workers then read shared data through any function, and what they keep is their own.
+**Workers count atomically, and nobody else does** (tried and built Dec 22, 2026, with `par_map`). The non-atomic count is what limits sharing: a worker that copied a `Vec` out of a captured `Map` would change its count while another did the same. The plan was to keep every count non-atomic: before the loop, walk every buffer that the captures and the elements reach, put a marker in place of its count, under which retaining copies the buffer, and restore the counts after. Instead, a thread that is running a loop's body counts atomically, and no other thread does.
 
-- **What it costs.** One visit per buffer reached, for each loop. A large `Vec` of plain data is one buffer; a `Vec[String]` is one more for each element. A worker that keeps part of the shared data copies that part in full, so taking a `Vec` out of a `Map` with `get` copies the `Vec`, where reading it in place, as `m[key]`, does not. A program with no parallel loop is compiled without the marker.
-- **The marker is a new one.** `PITHY_BORROWED` means "copy when stored" in the count of a `Vec` or `String`, and "in static memory, never freed" in that of the box of a recursive field. A lent box must be copied when it is stored, or it would outlive the loop with a count that is restored under it.
-- **What must change.** `Map` tables and recursive boxes have no such check in `retain` and `release` yet. Retaining a view replaces the handle it is given, so code that retains a handle where it lies in shared data, as `get` on a `Map` does in its slot, must copy the handle out first, or it would write to memory that other threads read.
-- **Elements that `par_each` changes** are plain at first. Others can follow by the same means: each element is made the only owner of what it reaches before the loop, before anything is lent, and again after its call.
-
-This is designed and not tried. If the walk or the copies turn out to cost too much, the first plan's narrower captures are still sound, and need no walk.
+- **Why it is sound.** The caller owns what it lends until the loop ends, so no worker ever finds itself the only owner of any of it: a write copies, and nothing lent is freed. Buffers that a worker makes are its own.
+- **Why it is better.** There is no walk, which would have made the cost of a small loop grow with the size of the world it reads. What a worker keeps is shared, not copied, so results need no sending. `Map`s and recursive boxes need nothing new. Elements of `par_each` need not be plain.
+- **What it costs.** Code outside loops checks a flag at each count, in a program that has a parallel loop: up to 3% in the benchmarks. And many workers that keep copying one handle hold each other up, where the marker would have made each a copy of its own: worse for a small buffer, better for a large one. Reading in place counts nothing, and is what most bodies do.
+- **What it changes in the rule above.** An ordinary buffer's count can now be changed by two threads, but only by the workers of one loop.
 
 - **Left open:** how small a chunk is worth a worker, and a way to give each worker a scratch value of its own, which a body that fills a buffer for each element now has to allocate each time.
 
@@ -835,7 +833,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 8. **Threads.** Designed under Threads and reference counting, and built in this order:
     1. The runtime made per thread, the `Send` bound, sending, `spawn` and `join`, tested under ThreadSanitizer (done).
     2. `Chan`, with `try_recv` and cancelling (done).
-    3. `par_map`, then `par_each`, with lent captures.
+    3. `par_map` (done), then `par_each`.
     4. `Locked` and `Atomic`, and read locks, when a program needs them.
 9. **Later.** `Slice`, local reference bindings, projections, and disjoint-index borrows.
 

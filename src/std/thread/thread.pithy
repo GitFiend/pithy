@@ -36,6 +36,9 @@ pub fn spawn[T: Send](body: escaping fn(): T): Thread[T] {
 // thread. The result is handed over, so a thread can be joined only once: a
 // second time traps.
 @caller_line pub fn join[T](t: Thread[T]): T {
+  if in_loop() {
+    cannot_wait()
+  }
   if t.running.value.joined {
     joined_twice()
   }
@@ -73,7 +76,10 @@ pub struct Chan[T] {
 // Takes the oldest value out, and waits for one while there is none. Gives
 // `None` once the channel is closed and empty, or this thread is cancelled,
 // even if there are values left.
-pub fn recv[T](ch: Chan[T]): Option[T] {
+@caller_line pub fn recv[T](ch: Chan[T]): Option[T] {
+  if in_loop() {
+    cannot_wait()
+  }
   return opened(next(raw(ch), true))
 }
 
@@ -136,6 +142,13 @@ extern type Raw
 @builtin fn take[T](raw: ptr[Raw]): T
 
 @builtin @caller_line fn joined_twice()
+
+@builtin @caller_line fn cannot_wait()
+
+// Whether this is in the body of a parallel loop, which must not wait: it
+// would hold up a worker that what it waits for may need.
+@name("pithy_thread_in_loop")
+extern fn in_loop(): bool
 
 @name("pithy_thread_cancel")
 extern fn cancel(raw: ptr[Raw])

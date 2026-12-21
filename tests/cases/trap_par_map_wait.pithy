@@ -1,0 +1,8 @@
+// The trap is at the line that would wait.
+
+import "thread"
+
+fn main() {
+  let c: thread.Chan[i64] = thread.chan()
+  print([1].par_map(fn(x) { return c.recv().unwrap() })) // trap: the body of a parallel loop cannot wait for another thread at
+}

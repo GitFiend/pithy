@@ -38,6 +38,11 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       what: "this thread was joined already",
       error: None,
     })]
+  } else if f.name.name == "cannot_wait" {
+    vec![stmt(ir::StmtKind::Trap {
+      what: "the body of a parallel loop cannot wait for another thread",
+      error: None,
+    })]
   } else if f.name.name == "swap" {
     let swap = ir::StmtKind::VecSwap(first, second, Operand::Local(2));
     vec![stmt(swap), stmt(ir::StmtKind::Return(None))]
@@ -79,6 +84,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       "start" => Rvalue::ThreadStart(Operand::Local(0)),
       "take" => Rvalue::ThreadTake(Operand::Local(0)),
       "chan" => Rvalue::ChanNew,
+      "par_map" => Rvalue::ParMap(Operand::Local(0), second),
       "send" => Rvalue::ChanSend(Operand::Local(0), 1),
       "raw" => Rvalue::ChanRaw(Operand::Local(0)),
       "pop" => Rvalue::Pop(first),
@@ -138,6 +144,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
     captures: None,
     boxed: false,
     spawned: false,
+    parallel: false,
     caller_line: f.caller_line,
     extern_sym: None,
   }
@@ -178,6 +185,7 @@ pub(super) fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func
     captures: None,
     boxed: false,
     spawned: false,
+    parallel: false,
     caller_line: false,
     extern_sym: f.extern_sym.clone(),
   }

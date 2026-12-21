@@ -39,6 +39,8 @@ impl<'a> FnCx<'a> {
         false => VarKind::Captured,
       };
       kind.map(|_| own)
+    } else if self.f.parallel {
+      kind.map(|_| VarKind::Lent)
     } else {
       kind
     };
@@ -84,6 +86,7 @@ impl<'a> FnCx<'a> {
     // A loop's body, which the call checking it has set aside.
     let lb = self.next_body.take();
     let spawned = std::mem::take(&mut self.spawning);
+    let parallel = std::mem::take(&mut self.parallel);
     let unit = Ty::Struct(self.g.unit(), Vec::new());
     let mut ok = true;
     if let Some(want) = want
@@ -185,6 +188,7 @@ impl<'a> FnCx<'a> {
       infer_ret,
       boxed,
       spawned,
+      parallel,
       loop_body: lb.clone(),
       ..FnState::new(Ty::Unit)
     };
@@ -298,6 +302,19 @@ impl<'a> FnCx<'a> {
 
     // What the closure captured, as locals of this function.
     let mut outer_ids: Vec<LocalId> = done.captures.iter().map(|(outer, _)| *outer).collect();
+    if parallel {
+      for outer in &outer_ids {
+        let local = &self.f.locals[*outer];
+        let (ty, name) = (local.ty.clone(), local.name.clone().unwrap_or_default());
+        if let Err(why) = satisfies(self.g, self.bounds, &ty, self.g.send_trait, &mut Vec::new()) {
+          self.err(
+            e.span,
+            format!("the threads of a parallel loop cannot share `{name}`: {why}"),
+          );
+          ok = false;
+        }
+      }
+    }
     if boxed {
       for outer in &mut outer_ids {
         let (ty, name) = (
@@ -387,6 +404,7 @@ impl<'a> FnCx<'a> {
       captures: Some(done.captures.iter().map(|(_, inner)| *inner).collect()),
       boxed,
       spawned,
+      parallel,
       caller_line: false,
       extern_sym: None,
     });

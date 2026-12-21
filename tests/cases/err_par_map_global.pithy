@@ -1,0 +1,7 @@
+var scale = 2
+
+fn scaled(x: i64): i64 { return x * scale }
+
+fn main() {
+  print([1, 2].par_map(scaled))                      // error: this parallel loop uses the global `scale`, through `scaled`, which other code could change while it runs; read what it needs before the loop
+}
