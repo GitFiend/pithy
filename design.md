@@ -16,7 +16,7 @@ Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step,
 4. **References are second-class.** They cannot be returned, stored, or captured by a closure that escapes. There is no reference type to write.
 5. **Exclusivity.** While a place is mutably borrowed, nothing else may access it. The compiler checks this at each call site.
 6. **Shared mutable state is opt-in.** `Shared[T]` is the only aliasable mutable box. It is checked at runtime and is the only type that can form cycles.
-7. **One reference count, non-atomic.** Threads are isolated and exchange values by copy or transfer. Proposed (Dec 12, 2026): they also share plain data in parallel loops, and changing state in `Locked` boxes.
+7. **One reference count, non-atomic.** Threads are isolated and exchange values by copy or transfer. Decided in outline (Dec 22, 2026), and not built: they also read shared data in parallel loops without touching its counts. Proposed: changing state in `Locked` boxes.
 8. **An unsafe corner for C.** `extern` declarations are trusted promises about C, and raw pointers are used only inside `unsafe`. Lending a place to C is an ordinary borrow.
 
 ### Changes from the original plan
@@ -48,7 +48,7 @@ The design trades some peak performance for a small surface: one annotation (`mu
 
 - Zero overhead everywhere. Reference counts and uniqueness checks are accepted costs.
 - First-class references, lifetimes, or views stored in structs.
-- Shared heap data between threads. Threads share plain data, and boxes that copy values at their edge (see Threads and reference counting).
+- Shared heap data between threads. Threads share data that a parallel loop only reads, and boxes that copy values at their edge (see Threads and reference counting).
 - Non-copyable types in v1. A resource type is copyable too: its `drop` belongs to the `Shared` box that holds it.
 
 ## Values and copying
@@ -359,28 +359,35 @@ A function that wants to return part of a collection returns an index or a key, 
 
 ## Threads and reference counting
 
-Proposed Dec 12, 2026, and not built. Names and syntax are placeholders.
+Proposed Dec 12, 2026, revised Dec 22, 2026, and not built. Names and syntax are placeholders.
 
-There is one reference count and it stays non-atomic. Threads are isolated: no ordinary heap buffer is reachable from two threads at once. Threads share memory in two ways only: plain data split between workers, and a few runtime-owned boxes whose own counts are atomic. Rust gets the same safety from `Send`, `Sync` and lifetimes. Here it comes from the rules the language already has, since references cannot escape and only `Shared` aliases. The proposal has four layers, built in this order, each usable on its own.
+There is one reference count and it stays non-atomic. Threads are isolated: no ordinary heap buffer has its count changed by two threads. Threads share memory in two ways only: data that a parallel loop reads or splits between its workers, and a few runtime-owned boxes whose own counts are atomic. Rust gets the same safety from `Send`, `Sync` and lifetimes. Here most of it comes from the rules the language already has, since references cannot escape and only `Shared` aliases. The proposal has four layers, built in this order, each usable on its own.
 
 ### Sending values
 
 Values cross from one thread to another by **sending**, which is a deep copy with transfer where it is free.
 
-- **Deep copy.** Sending copies every heap buffer the value reaches, so nothing on the new thread shares a count with the old one. Static constants are skipped, as retain and release skip them.
-- **Transfer.** A buffer whose count is 1, in a value at its last use, is handed over instead of copied. Last-use moves make this the common case: a `Vec` built and then sent costs nothing.
-- **What can be sent** is a structural check by the compiler, with no user-visible trait. A type cannot be sent if it contains `Shared` or `Weak`, a function value or a raw pointer. A function type does not show what the function captured, so it cannot be checked. Whether a pointer can be sent inside `unsafe` is left open.
+- **Deep copy.** Sending copies every heap buffer the value reaches that has another owner, so nothing on the new thread shares a count with the old one. Data in static memory is skipped, as retain and release skip it.
+- **Transfer.** A buffer whose count is 1, in a value at its last use, is handed over instead of copied. Last-use moves make this the common case for a value that was built to be sent.
+- **What a transfer costs.** Sending a `Vec` of plain data that has one owner is one check, whatever its length. When the elements hold handles, each has to be looked at, so sending a `Vec[String]` that has one owner copies nothing but takes time in proportion to its length.
+- **What can be sent** is a structural check by the compiler. A type cannot be sent if it contains `Shared` or `Weak`, a function value or a raw pointer. A function type does not show what the function captured, so it cannot be checked. Whether a pointer can be sent inside `unsafe` is left open.
+- **`Send` is a bound.** Generic code has to be able to ask for a type that can be sent, as in `struct Pool[J: Send]`. It is built in, and a type has it by its structure, as with a derived `eq`, so no program declares it.
 
 ### `spawn` and `join`
 
 ```
-let h = thread.spawn(fn() { simulate(world, steps) })
+let h = thread.spawn(fn() { return simulate(world, steps) })
 let result = h.join()
 ```
 
-- **The closure is sent.** `spawn` takes an escaping closure, which already captures by copy. Spawning sends its captures. The literal's captures are visible where it is written, so the check applies to each of them, and the rule against sending function values does not stop it.
+- **The closure is sent.** `spawn` takes a closure literal or the name of a function. Spawning sends the literal's captures. They are visible where it is written, so the check applies to each of them, and the rule against sending function values does not stop it.
+- **The captures belong to the thread.** `spawn` runs its closure once, so unlike those of any other escaping closure, its captures are locals of the body, and the last use of one moves it. Otherwise the closure would stay an owner of each: `var w = world` and a write to `w` would copy a buffer that had been handed over for nothing (measured with `--copies` on a stored closure, 800 kB for a `Vec` of 100,000 `i64`s).
 - **The result is sent back.** `join` waits for the thread and returns its result. The result's type must be sendable.
-- **The handle stays home.** A `Thread[T]` cannot be sent, and its count is non-atomic like any other. Releasing the last handle joins the thread, so no thread outlives its handles, and none outlives `main` or its globals. This keeps destruction deterministic.
+- **The handle stays home.** A `Thread[T]` cannot be sent, and its count is non-atomic like any other.
+- **Releasing the last handle cancels the thread, then joins it** (decided Dec 22, 2026). No thread outlives its handles, and none outlives `main`. Cancelling asks the thread to stop: every `recv` in it that would block, or is blocking, returns `None`, and so does one with values still queued. `thread.cancelled()` lets a long computation look for itself. Nothing is interrupted, so a thread that never looks is waited for. C++'s `jthread` does the same.
+- **`join` does not cancel.** It is how a program says that it wants the work finished. The cost of cancelling is that forgetting `join` drops queued work.
+- **A `spawn` whose handle is discarded is an error,** as a statement or bound to `_`. The handle would be released at the end of the statement, which would cancel the thread at once.
+- **No mutable globals** (decided Dec 22, 2026). It is an error for code that a thread runs to reach a mutable global, to read or to write. The first plan gave each thread its own copy, which would hold the global's first value and not what `main` had set, silently. After monomorphization the compiler has every function that is called, made into a closure or given to C, and no function value can come from another thread, so following these from the body finds every use in Pithy code. The error names the global and the path of calls to it. C code is not checked: that an `extern fn` can be called from a thread is part of its declaration's promise.
 - **Stack size.** `spawn` can take a stack size, which also gives a deeply recursive program a way to ask for more stack (see friction.md).
 
 ### Channels
@@ -389,39 +396,53 @@ let result = h.join()
 
 ```
 let jobs: Chan[Job] = thread.chan()
-thread.spawn(fn() {
+let worker = thread.spawn(fn() {
   while true {
     let Option.Some(job) = jobs.recv() else { return }
     run(job)
   }
 })
 jobs.send(make_job())
+jobs.close()       // no more jobs; the worker finishes those queued
+worker.join()
 ```
 
 - **A shared handle.** A `Chan` handle can be sent, and its count is atomic. Every handle names the same queue. Equality compares identity, as for `Shared`.
-- **`send` sends.** The value is deep-copied or transferred into the queue, and `recv` hands it to the receiving thread with no further copy, since only the queue held it.
-- **Closing.** `recv` blocks until a value arrives. It returns `None` once the channel is closed and empty. `close` closes it, and so does releasing the last handle. Whether a channel has a bound, and what `send` does when it is full, is left open.
+- **`send` sends.** The value is deep-copied or transferred into the queue, and `recv` hands it to the receiving thread with no further copy, since only the queue held it. A buffer can go to a worker, be filled there and come back without being copied.
+- **`recv` waits.** It blocks until a value arrives, and returns `None` once the channel is closed and empty, or its thread is cancelled.
+- **`try_recv` does not wait.** It returns `None` when nothing is ready, for a loop that has other work, such as one that draws frames. `done()` says whether the channel is closed and empty. That never stops being so, so asking after a `None` tells the two reasons for it apart, with no race.
+- **Closing.** `close` closes it, and so does releasing the last handle. A worker holds a handle to the channel it reads, so the last handle never goes while it waits. That is why releasing a `Thread` cancels it: without the two lines after `send` above, the worker would still end, leaving any jobs it had not started.
+- **Left open:** whether a channel has a bound, what `send` does when it is full, and what it does when the channel is closed.
+
+Separate handles for sending and receiving, as in Rust, were considered instead of cancelling, so that the channel closes when the last sender goes. They depend on the order of release: variables are released newest first, so in `let jobs = ...` and then `let worker = ...`, the worker would be joined while `jobs` was still open, and wait forever. They also leave the queued jobs to be run first by a program that quits.
 
 Channels could be built from `Locked` and a way to wait, but built in they are simpler to use and faster.
 
-### Parallel loops over plain data
+### Parallel loops
 
 ```
-vec.par_each(mut particles, fn(mut p) { p.pos += p.vel * dt })
+let paths = units.par_map(fn(u) { return find_path(grid, u.at, u.goal) })
+particles.par_each(fn(i, mut p) { p.pos += p.vel * dt + wind[i] })
 ```
 
-`par_each` splits a `Vec` into chunks and runs the closure on each element from a pool of worker threads, one per core. It returns when every element is done. This is the job system that rendering and simulation need, and the exclusivity rule already proves it safe: `for mut` hands out disjoint elements, so chunks of them can go to different threads without any new reasoning about aliasing.
+`v.par_map(f)` is `v.map(f)` with the calls split between a pool of worker threads, one per core, and gives the results in the order of the elements. `v.par_each(f)` changes each element in place, and gives the body its index as well. Both return when every element is done. This is the job system that rendering and simulation need. For `par_each` the exclusivity rule already proves the elements safe to split: `for mut` hands out disjoint elements, so chunks of them can go to different threads without any new reasoning about aliasing. For `par_map` each worker writes only the results of its own chunk.
 
-The non-atomic count is the limit. If an element held a `String`, two elements could share one buffer at count 2, and two threads copying it on write would both release it at once. So the threads share **plain data** only. A type is plain when it has no heap handles: numbers, `bool`, and structs, enums and fixed arrays of those.
-
-- **Elements are plain.** The element type must be plain.
+- **The body is a literal or a named function,** as for `spawn`, and cannot reach a mutable global.
 - **Captures are read-only.** The closure is non-escaping and captures by borrow, as usual, but no capture can be written, since several threads run the closure at once.
-- **Captures are plain, or used by element.** A capture must be plain, or a `Vec` or `String` of plain data that the body uses only by element and by `len`, as `grid[i]` or `weights.len`. Copying such a `Vec` whole, which would change its count, is an error. This is the same test the uniqueness pass makes on a loop (see Uniqueness checks).
-- **Thread-safe handles may be captured.** `Locked`, `Atomic` and `Chan` handles can be used in the body, since their counts are atomic.
-- **The body may allocate.** Each worker has its own heap values, and none of them can be stored in an element, since elements are plain.
-- **The diagnostic names the way out.** Elements that are not plain go to `spawn` and are sent, or are rearranged into plain arrays and indices.
+- **Captures and elements are of types that can be sent.** `Chan`, `Locked` and `Atomic` handles are among them, since their counts are atomic.
+- **Results are sent.** What a call of `par_map` returns is the worker's own, or copied if it has another owner, such as a constant's buffer. So a result can hold a `String` or a `Vec`.
+- **No waiting inside.** `recv`, `join` and `send` on a full channel trap in the body, as they do under a lock, because they would hold up the pool. A parallel loop in the body runs on the worker that reached it.
 
-The cost is nothing beyond splitting the work: no counts change and no data is copied.
+**Shared data is lent, so that no count changes.** The non-atomic count is what limits sharing: a worker that copied a `Vec` out of a captured `Map` would change its count while another did the same. The first plan allowed only plain captures, and `Vec`s of plain data used by element, which rules out passing a struct that holds a `Map` to an ordinary function. Instead, before the loop, the calling thread walks every buffer that the captures, and the elements of `par_map`, reach. It writes down each one's count and puts a marker in its place, and restores the counts after. Under the marker, retaining a handle copies the buffer and releasing one does nothing, which is what a view of part of a buffer does already. Workers then read shared data through any function, and what they keep is their own.
+
+- **What it costs.** One visit per buffer reached, for each loop. A large `Vec` of plain data is one buffer; a `Vec[String]` is one more for each element. A worker that keeps part of the shared data copies that part in full, so taking a `Vec` out of a `Map` with `get` copies the `Vec`, where reading it in place, as `m[key]`, does not. A program with no parallel loop is compiled without the marker.
+- **The marker is a new one.** `PITHY_BORROWED` means "copy when stored" in the count of a `Vec` or `String`, and "in static memory, never freed" in that of the box of a recursive field. A lent box must be copied when it is stored, or it would outlive the loop with a count that is restored under it.
+- **What must change.** `Map` tables and recursive boxes have no such check in `retain` and `release` yet. Retaining a view replaces the handle it is given, so code that retains a handle where it lies in shared data, as `get` on a `Map` does in its slot, must copy the handle out first, or it would write to memory that other threads read.
+- **Elements that `par_each` changes** are plain at first. Others can follow by the same means: each element is made the only owner of what it reaches before the loop, before anything is lent, and again after its call.
+
+This is designed and not tried. If the walk or the copies turn out to cost too much, the first plan's narrower captures are still sound, and need no walk.
+
+- **Left open:** how small a chunk is worth a worker, and a way to give each worker a scratch value of its own, which a body that fills a buffer for each element now has to allocate each time.
 
 ### Shared mutable state between threads
 
@@ -430,11 +451,12 @@ The cost is nothing beyond splitting the work: no counts change and no data is c
 ```
 let queue = locked(Queue { items: [] })
 
-thread.spawn(fn() {
+let maker = thread.spawn(fn() {
   queue.with(fn(mut q) { q.items.push(make_job()) })
 })
 
 let next = queue.with(fn(mut q) { q.items.pop() })
+maker.join()
 ```
 
 A plain lock is not enough. The value in the box can hold `String`s and `Vec`s with non-atomic counts, so if a thread could copy a `String` out while holding the lock, only its count would change, and after the lock is released two threads would share one buffer. So the value in a `Locked` is treated as an island of its own, and values cross its edge as they cross between threads.
@@ -449,22 +471,24 @@ A plain lock is not enough. The value in the box can hold `String`s and `Vec`s w
 
 **`Atomic[T]`** holds a number or a `bool` that threads share without a lock: counters, flags, progress. It is a handle with an atomic count, like `Locked`, and has `load`, `store`, `add` and `compare_exchange`, all sequentially consistent. Other memory orderings are left out.
 
-**No read locks at first.** If several threads read inside one box at once, any read that copies a part out changes the part's count while the other threads may be changing it too. Read locks would be safe only if every read out of the box were a deep copy, which code generation does not do. When `T` is plain, though, readers touch no counts, so a `read` that shares the lock among readers can be added for plain `T` without new rules. That covers large read-mostly tables. A general read lock waits for a program that needs one.
+**No read locks at first.** If several threads read inside one box at once, any read that copies a part out changes the part's count while the other threads may be changing it too. Lending (see Parallel loops) removes that problem for a loop's captures, and could do so for a box whose readers share the lock. For plain `T`, readers touch no counts, so a `read` needs no new rules at all. Either waits for a program that needs it.
 
 ### What the runtime needs
 
-These assume one thread today, and must change before any thread runs Pithy code:
+These assume one thread today, and must change before any thread runs Pithy code. They are made per thread only in a program that uses threads: every function reads the stack limit, and a thread-local costs more than a global on some systems, macOS among them.
 
 - **The stack limit is per thread.** `pithy_stack_limit` in `runtime.h` is one value for the process.
-- **Globals are per thread.** Each thread has its own copy of every mutable global, in `_Thread_local` static boxes set up and torn down with the thread. A use of a global costs a thread-local lookup. A function called from `par_each` that uses a global would see the worker's copy, which is surprising; whether that is an error is left open, as checking it needs the call graph.
 - **The lists of dead boxes are per thread.** Each box type has one list, and the function that frees them has a flag, all declared once for the program (`src/cgen.rs`, where `rc_dead` and `shared_dead` are made).
+- **Constants that hold a `Vec` are per thread.** Such a constant is built the first time it is used and each use adds a count (see Constants beyond numbers under Open questions), so each thread builds its own, and releases it when it ends. Making them static data, which any thread could read, would avoid that. String literals and the boxes of variants with no payload, such as a `Tree.Leaf` in a boxed field, are static already.
+- **Mutable globals stay as they are,** since only the main thread can reach them.
+- **The line `--copies` counts for is per thread,** and its table needs a lock (`pithy_at` in `copies.h`).
 - **A trap ends the process.** The first thread to trap runs the trap hooks and exits, and a second trap waits for it. Traps keep their current meaning, and no thread is left running with half-updated state.
-- **Static constants are immortal.** String literals and constant data live in static memory, and retain and release skip them, so any thread can read them. String literals already do: each is a view of its static bytes, which `release` leaves alone and storing copies. So do the boxes of variants with no payload, such as a `Tree.Leaf` in a boxed field. A constant that holds a `Vec` does not yet: it is built the first time it is used and each use adds a count (see Constants beyond numbers under Open questions). It must become static data, or be built once under a lock with its count made immortal.
+- **Starting a program needs a lock.** `os` makes its pipes and then marks them to be closed in other programs. A program that another thread starts in between would inherit them, and hold them open.
 - **Callbacks stay on their thread.** A C callback still runs only on the thread that called into C (see Callbacks).
 
 ### What it costs
 
-Ordinary values keep the non-atomic count and change nothing, so a program that uses no threads runs as it does today. Only `Chan`, `Locked` and `Atomic` handles have atomic counts. This avoids splitting the count into local and atomic kinds, and avoids the sendability rules that a split would bring into the type system. The proposal does not need biased reference counting or atomic counts on ordinary buffers. Either stays possible if a program needs to share heap data more widely than this.
+Ordinary values keep the non-atomic count, and a program that uses no threads runs as it does today. Only `Chan`, `Locked` and `Atomic` handles have atomic counts. This avoids splitting the count into local and atomic kinds, and the rules that a split would bring into the type system. The proposal does not need biased reference counting or atomic counts on ordinary buffers. Either stays possible if a program needs to share heap data more widely than this.
 
 ## C interop and GPU primitives
 
@@ -804,10 +828,10 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     5. The functions of `Vec`, `String` and `Map` moved out of the prelude into the packages `vec`, `string` and `map` (done).
 7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), passing large borrows by address and small ones by copy (done), and `restrict`. Measured Dec 9, 2026: `restrict` on `mut` parameters changed no benchmark beyond noise, since it covers the handle and not the buffer behind it, and it was left out. What `bench/matmul` needs instead is the bounds and overflow checks out of its inner loop: with both removed by hand from the generated C it runs as fast as Rust (0.16 s against 1.19 s), with either one left it is still four times slower, and `restrict` or `-O3` add little. That means checking an index's range once before a loop when the index is the loop variable plus something the loop does not change: built the same day, see "Bounds and overflow checks in loops", and matmul now runs at 1.03 times Rust's time.
 8. **Threads.** Proposed under Threads and reference counting, to be built in this order:
-    1. The runtime made per thread, sending, `spawn` and `join`.
-    2. `Chan`.
-    3. `par_each` over plain data.
-    4. `Locked` and `Atomic`, and read locks for plain data if a program needs them.
+    1. The runtime made per thread, the `Send` bound, sending, `spawn` and `join`, tested under ThreadSanitizer.
+    2. `Chan`, with `try_recv` and cancelling.
+    3. `par_map`, then `par_each`, with lent captures.
+    4. `Locked` and `Atomic`, and read locks, when a program needs them.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
 
 Phase 7 changes no program's meaning, so it can move earlier if benchmarks demand it.
@@ -816,7 +840,7 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 
 ## Open questions
 
-- [ ] **Shared-memory threads.** Does a job system for rendering or simulation need to share data across threads? If so, atomic counts for a sendable subset should be designed before phase 2 fixes the buffer header. Proposed Dec 12, 2026, not yet decided: yes, without atomic counts on ordinary buffers. Workers share plain data through `par_each`, and changing state lives in `Locked` boxes that send values in and out, so the buffer header is unchanged (see Threads and reference counting).
+- [ ] **Shared-memory threads.** Does a job system for rendering or simulation need to share data across threads? If so, atomic counts for a sendable subset should be designed before phase 2 fixes the buffer header. Yes, without atomic counts on ordinary buffers (proposed Dec 12, 2026, revised Dec 22). The workers of `par_map` and `par_each` read shared data whose counts are set aside for the loop, and changing state lives in `Locked` boxes that send values in and out, so the buffer header is unchanged. To be closed when `par_map` is built (see Threads and reference counting).
 - [x] **`Shared` access syntax.** An explicit step, `state.value.count` (decided Nov 15, 2026). It shows where aliasing and runtime checks happen, and transparent access would leave no way to name the whole value.
 - [x] **Integer overflow.** Traps, for safety (decided Nov 10, 2026). This adds a seventh trap and a branch per operation. May be revisited.
 - [x] **String mutability.** Copy-on-write like `Vec` (decided Nov 13, 2026). A `String` is a `Vec[u8]` with its own type.
@@ -843,7 +867,8 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **Error propagation.** `try e` on a `Result` returns the `Err` from a function with the same error type, with no conversion, and on an `Option` returns `None` (decided Nov 22, 2026). A unit type `()` lets an action with nothing to give back return `Result[(), E]`; it is a struct with no fields that the prelude declares. Since Nov 27, 2026, `try` converts an error whose type differs from the function's with `fn from(e: E): F`, as Rust's `?` uses `From`. It goes in the package of `F` or of `E`, and is found there from every package like a type's `eq`, without `pub` (since Dec 8, 2026; before, `F`'s package was searched first, and `pub` was needed from another package); it can be generic, and cannot be `unsafe`. Because functions share a name only when their first parameters differ, a package can convert each error type to only one other; that was accepted for a rule users already know. An LLM porting a program wrote one wrapper function per error type before this.
 - [x] **Blocks on their own.** A `{ ... }` statement is a scope, whose variables end at its `}` (decided Nov 27, 2026). It is how a value, or a `Shared` handle and so its `drop`, is released before the end of a function, which an LLM writing a resource pool reached for. A statement could not start with `{` before, so nothing changes meaning.
 - [x] **Padding text.** `s.pad_start(width)` and `s.pad_end(width)` in `string`, with spaces, named as in JavaScript since "left" and "right" do not say which side is filled (decided Nov 27, 2026). The width counts characters, as Python's `ljust` and Rust's `{:<10}` do, the one exception to `string` counting bytes, because padding lines text up. Two LLMs porting programs wrote these by hand. `s.chars()`, the number of characters, was made public with them (Nov 27, 2026), after an LLM sizing table columns wrote its own. `s.pad_start(width, fill)` and `s.pad_end(width, fill)` take what to fill with, as JavaScript's do (added Dec 21, 2026), since cents and clock times were padded with zeros by hand. A `pad_start` with `"0"` does not move a minus sign, unlike Python's `zfill`: it pads text.
-- [x] **Filtering a `Vec`.** `v.filter(keep)` gives a new `Vec` and `v.retain(keep)` removes elements in place, both keeping the order, in `vec` (decided Nov 27, 2026), with Rust's names. LLMs wrote the loop by hand in three rounds of testing. `map` is left out for now, since the name is also a package's.
+- [x] **Filtering a `Vec`.** `v.filter(keep)` gives a new `Vec` and `v.retain(keep)` removes elements in place, both keeping the order, in `vec` (decided Nov 27, 2026), with Rust's names. LLMs wrote the loop by hand in three rounds of testing. `map` was left out, since the name is also a package's.
+- [x] **Mapping a `Vec`.** `v.map(f)` gives a new `Vec` of what `f` returns for each element, in `vec` (decided and built Dec 22, 2026). The package's name turned out not to clash: a method is found through the type, and `map.keys(m)` through the import. The loop it replaces, a `for` whose body is one `push`, came up dozens of times in a port of a game. The cost is that a program with a `map` of its own that takes a `Vec` first has to rename it, as for any function added to `vec`. It also fixes the form of `par_map` (see Threads and reference counting).
 - [x] **Discarding with `_`.** `let _ = value` evaluates the value and releases it at once, binding nothing, and can be repeated in a scope (decided Nov 27, 2026), as in Rust, Go and Swift. An LLM wrote `let _ = try check(x)` twice and got "`_` is already declared". It releases at once rather than at the end of the block, so a `Shared` whose `drop` matters runs it there, as Rust's `let _ =` does.
 - [x] **Text and numbers.** `str(x)` gives the text of a number or `bool`, with floats as the shortest text that reads back as the same value of their type (an `f32` as an `f32`; a whole number below 1e17 is written out in full, so 30 is `30`, fixed Dec 5, 2026, when an `f32` kept digits that did not matter), and `parse_int`/`parse_float` read one; a character literal `'a'` is one ASCII byte, a `u8` by default (decided Nov 22, 2026). Helpers for `String` and `Vec` are written in Pithy. They were first in the prelude, and are now in the packages `vec` and `string` (decided Nov 22, 2026), which method syntax reaches through the type, from every package.
 - [x] **Ordering.** `a < b` on a type that is not a number means `compare(a, b) == Order.Less`, as `==` means `eq` (decided Nov 23, 2026). `compare` returns `enum Order { Less Equal Greater }` and is required by the trait `Ord`. It exists for the integers, `bool`, `String`, `Vec` and arrays, but not floats, because of `NaN`. It existed for `()`, `Option` (`None` first) and `Result` (`Ok` first) until Dec 2, 2026, when an LLM in testing wrote `text.find(a) < text.find(b)`, which compiled and quietly put a missing match first; where `None` goes is a choice for each program, made with `sort_by`. The compiler writes none for a struct or an enum, since an order that followed the fields would change when they were reordered. `v.sort()` needs `Ord`; `v.sort_by(order)` takes a function that returns an `Order`. Floats have `total_compare` in the prelude instead (added Dec 21, 2026), for `sort_by` and `then`: the order of `<`, with a `NaN` last. It is a separate name so that `<` and `sort` keep treating `NaN` as having no order. `-0.0` equals `0.0`, as for `==`, where IEEE's totalOrder and Rust's `total_cmp` tell them apart.

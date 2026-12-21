@@ -8,7 +8,7 @@ fn each[T](v: Vec[T], f: fn(T)) {
   }
 }
 
-fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
+fn mapped[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
   var out: Vec[U] = []
   for x in v {
     out.push(f(x))
@@ -71,11 +71,11 @@ fn main() {
   print(total)                    // expect: 10
 
   // The return type comes from the first `return`.
-  let doubled = map(nums, fn(x) { return x * 2 })
+  let doubled = mapped(nums, fn(x) { return x * 2 })
   print(doubled[3])               // expect: 8
-  let big = map(nums, fn(x) { return x as i64 * 1000000000000 })
+  let big = mapped(nums, fn(x) { return x as i64 * 1000000000000 })
   print(big[1])                   // expect: 2000000000000
-  let names = map(nums, fn(x): String {
+  let names = mapped(nums, fn(x): String {
     if x % 2 == 0 { return "even" }
     return "odd"
   })

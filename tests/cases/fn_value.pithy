@@ -12,7 +12,7 @@ fn each(mut v: Vec[i64], f: fn(mut i64)) {
   for mut x in v { f(mut x) }
 }
 fn apply(f: escaping fn(i64): i64, x: i64): i64 { return f(x) }
-fn map[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
+fn mapped[T, U](v: Vec[T], f: fn(T): U): Vec[U] {
   var out: Vec[U] = []
   for x in v { out.push(f(x)) }
   return out
@@ -28,10 +28,10 @@ fn main() {
   each(mut v, bump)        // a `mut` parameter
   print(v)                 // expect: [4, 3, 2]
   print(apply(double, 4))  // expect: 8
-  print(map(v, double))    // expect: [8, 6, 4]
+  print(mapped(v, double))    // expect: [8, 6, 4]
   // A generic function, or one of several of a name, takes the types the
   // context wants.
-  print(map(v, str))       // expect: [4, 3, 2]
+  print(mapped(v, str))       // expect: [4, 3, 2]
   let same_int: fn(i64): i64 = same
   print(same_int(7))       // expect: 7
   // A function of another package.

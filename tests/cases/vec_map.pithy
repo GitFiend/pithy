@@ -1,0 +1,35 @@
+// `map` makes a new `Vec` of what a function gives for each element.
+
+import "map"
+
+struct Item { name: String, sizes: Vec[i64] }
+
+fn double(x: i64): i64 { return x * 2 }
+
+fn main() {
+  let v = [1, 2, 3]
+  let k = 10
+  var calls = 0
+  let texts = v.map(fn(x) {
+    calls += 1
+    return (x * k).str() + "!"
+  })
+  print(texts.join(","))                                // expect: 10!,20!,30!
+  print(calls)                                          // expect: 3
+  print(v.map(double))                                  // expect: [2, 4, 6]
+  print(v[1..].map(double))                             // expect: [4, 6]
+  let items = [Item { name: "a", sizes: [1, 2] }, Item { name: "b", sizes: [] }]
+  // Each result shares the element's buffer until one is changed.
+  var sizes = items.map(fn(i) { return i.sizes })
+  sizes[0].push(3)
+  print(sizes)                                          // expect: [[1, 2, 3], []]
+  print(items[0].sizes.len)                             // expect: 2
+  print(items.map(fn(i) { return i.name }).join(" "))   // expect: a b
+  let fixed: [i64; 2] = [5, 6]
+  print(fixed.map(double))                              // expect: [10, 12]
+  let none: Vec[i64] = []
+  print(none.map(fn(x) { return x.str() }).len)         // expect: 0
+  let counts = ["x": 1]
+  // The package `map` is a different name from the method.
+  print(map.keys(counts).map(fn(key) { return key + key }).join(",")) // expect: xx
+}

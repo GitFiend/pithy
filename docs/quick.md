@@ -159,6 +159,8 @@ fn demo_collections() {
   print(tail.len)
   let big = v.filter(fn(x) { return x > 2 }) // a new Vec
   v.retain(fn(x) { return x != 2 })          // removes in place
+  let texts = v.map(fn(x) { return x.str() }) // a new Vec[String]
+  print(texts.join(", "))
   print(big.len + v.len)
 }
 

@@ -140,6 +140,17 @@ pub fn reverse[T](mut v: Vec[T]) {
   }
 }
 
+// What `f` gives for each element of `v`, in order, as a new `Vec`. It calls
+// `f` once per element, in order.
+pub fn map[T, R](v: Vec[T], f: fn(T): R): Vec[R] {
+  var out: Vec[R] = []
+  out.reserve(v.len)
+  for x in v {
+    out.push(f(x))
+  }
+  return out
+}
+
 // The elements of `v` for which `keep` is true, in order, as a new `Vec`.
 pub fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
   var out: Vec[T] = []
