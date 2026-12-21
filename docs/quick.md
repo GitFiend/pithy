@@ -450,6 +450,7 @@ shop/inventory/inventory_test.pithy
 - `pithy run shop` runs the program. `pithy build` inside `shop` writes the executable `./shop`, named by the module in `pithy.mod`, whatever the directory is called; a package below the root is named by the last part of its import path, and a directory outside a project by its own name. `-o path` names it, and is needed when a subdirectory already has that name. A directory with no `main` is a library package: it is built only as part of a program that imports it.
 - A test's name is not one of the package's, so `@test fn add()` can test `add`.
 - `pithy test shop` runs the tests in the `*_test.pithy` files of every package in `shop` and below it, and `--filter word` only those whose names contain `word`. Each test runs in its own process. `assert(cond)` and `assert_eq(a, b)` fail a test.
+- `pithy dead shop` lists the declarations that no `main` and no test in the project uses, and those that only tests use.
 - `pithy check shop` reports the compile errors of every package in `shop` and below it, with their test files, and builds nothing. A library package needs no `main` for it.
 - `pithy fmt shop` formats every `.pithy` file below `shop`, so give sample inputs for a program you write another extension.
 - The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` functions need no import.

@@ -61,6 +61,35 @@ pub enum Item {
   Import(ImportDecl),
 }
 
+impl Item {
+  /// The name it declares: none, for an import.
+  pub fn name(&self) -> Option<&Ident> {
+    match self {
+      Item::Struct(d) => Some(&d.name),
+      Item::Enum(d) => Some(&d.name),
+      Item::Func(d) => Some(&d.name),
+      Item::Trait(d) => Some(&d.name),
+      Item::Global(d) => Some(&d.name),
+      Item::Const(d) => Some(&d.name),
+      Item::ExternType(name, _) => Some(name),
+      Item::Import(_) => None,
+    }
+  }
+
+  pub fn is_pub(&self) -> bool {
+    match self {
+      Item::Struct(d) => d.is_pub,
+      Item::Enum(d) => d.is_pub,
+      Item::Func(d) => d.is_pub,
+      Item::Trait(d) => d.is_pub,
+      Item::Global(d) => d.is_pub,
+      Item::Const(d) => d.is_pub,
+      Item::ExternType(_, is_pub) => *is_pub,
+      Item::Import(_) => false,
+    }
+  }
+}
+
 /// `import "game/geom"` or `import "game/geom" as g`, at the top of a file,
 /// optionally followed by names to use alone: `{ Point, distance as dist }`.
 #[derive(Debug)]

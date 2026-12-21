@@ -24,6 +24,8 @@ commands:
             and below it: the `@test` functions in its `*_test.pithy` files
   check     find the errors in a package and its test files, without
             building it; in a directory, every package in it and below it
+  dead      list the declarations that no program of the project uses, and
+            those that only its tests use
   emit-c    print the generated C
   fmt       format a file, or every .pithy file in a directory and below it
   doc       print documentation: `pithy doc` says of what
@@ -70,6 +72,7 @@ const COMMANDS: &[&str] = &[
   "uninstall",
   "test",
   "check",
+  "dead",
   "emit-c",
   "fmt",
   "doc",
@@ -210,6 +213,10 @@ fn run() -> Result<u8, String> {
     return check(&input);
   }
 
+  if command == "dead" {
+    return dead(&input);
+  }
+
   if command == "test" {
     return test(&input, filter.as_deref(), &link, mode, sanitize);
   }
@@ -310,7 +317,7 @@ fn test(
 ) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
-    package_dirs(input, &pithy::is_test_file, &mut dirs)?;
+    pithy::package_dirs(input, &pithy::is_test_file, &mut dirs)?;
   } else {
     dirs.push(input.to_path_buf());
   }
@@ -411,7 +418,7 @@ fn test_package(
 fn check(input: &Path) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
-    package_dirs(
+    pithy::package_dirs(
       input,
       &|p| p.extension().is_some_and(|e| e == "pithy"),
       &mut dirs,
@@ -464,28 +471,36 @@ fn check(input: &Path) -> Result<u8, String> {
   Ok(u8::from(!ok))
 }
 
-/// The directories at and below `dir` that hold a file `wanted` picks, in
-/// name order, leaving out hidden directories and symbolic links.
-fn package_dirs(
-  dir: &Path,
-  wanted: &dyn Fn(&Path) -> bool,
-  out: &mut Vec<PathBuf>,
-) -> Result<(), String> {
-  let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
-  let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-  paths.sort();
-  if paths.iter().any(|p| p.is_file() && wanted(p)) {
-    out.push(dir.to_path_buf());
+/// `pithy dead`: lists the declarations in `input` that nothing uses, and
+/// those that only tests use, and fails if any are of the first kind. The
+/// unused parts of a C binding are no failure, and are only counted unless
+/// `input` is its file.
+fn dead(input: &Path) -> Result<u8, String> {
+  log::stage("load");
+  let mut unused = Vec::new();
+  let mut tests_only = Vec::new();
+  for project in pithy::dead::projects(input)? {
+    log::packages(&project.packages);
+    log::stage("check");
+    let report = pithy::dead::find(&project).map_err(|failure| {
+      log::failure(&failure);
+      failure.text()
+    })?;
+    unused.extend(report.unused);
+    tests_only.extend(report.tests_only);
   }
-  for path in paths {
-    let hidden = path
-      .file_name()
-      .and_then(|n| n.to_str())
-      .is_some_and(|n| n.starts_with('.'));
-    let link = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
-    if path.is_dir() && !hidden && !link {
-      package_dirs(&path, wanted, out)?;
+  let (bindings, unused): (Vec<_>, Vec<_>) = unused.into_iter().partition(|d| d.in_binding);
+  for (title, found) in [
+    ("unused", &unused),
+    ("used only by tests", &tests_only),
+    ("unused C bindings", &bindings),
+  ] {
+    if !found.is_empty() {
+      println!("{title}:");
+      for line in pithy::dead::lines(found, input.is_dir()) {
+        println!("  {line}");
+      }
     }
   }
-  Ok(())
+  Ok(u8::from(!unused.is_empty()))
 }

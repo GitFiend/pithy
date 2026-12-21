@@ -13,7 +13,17 @@ use crate::types::{IntTy, Overloads, Ty, TypeTable, instantiate};
 /// infinitely many instances; past this nesting depth it is reported instead.
 const MAX_TYPE_DEPTH: usize = 32;
 
-pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
+/// Which functions of a program to make copies of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+  /// Those that `main`, or a test, reaches: all that the C needs.
+  Reached,
+  /// Also every non-generic function the program declares, called or not,
+  /// so that `check` finds the errors of this stage in all of them.
+  Declared,
+}
+
+pub fn monomorphize(mut program: Program, keep: Keep) -> Result<Program, Diag> {
   let mut m = Mono {
     types: &program.types,
     overloads: &program.overloads,
@@ -26,20 +36,21 @@ pub fn monomorphize(mut program: Program) -> Result<Program, Diag> {
     drops: HashMap::new(),
   };
 
-  // Every non-generic function the program declares is emitted, called or not.
-  for id in 0..m.sources.len() {
-    if m.sources[id].type_params == 0 && !m.sources[id].builtin {
-      m.instance(id, Vec::new());
+  if keep == Keep::Declared {
+    for id in 0..m.sources.len() {
+      if m.sources[id].type_params == 0 && !m.sources[id].builtin {
+        m.instance(id, Vec::new());
+      }
     }
   }
-  let main = program.main.map(|id| m.instances[&(id, Vec::new())]);
+  let main = program.main.map(|id| m.instance(id, Vec::new()));
   let tests = program.tests.as_ref().map(|tests| {
     tests
       .iter()
-      .map(|(name, id)| (name.clone(), m.instances[&(*id, Vec::new())]))
+      .map(|(name, id)| (name.clone(), m.instance(*id, Vec::new())))
       .collect()
   });
-  let init = program.init.map(|id| m.instances[&(id, Vec::new())]);
+  let init = program.init.map(|id| m.instance(id, Vec::new()));
   let args_fn = program.args_fn.map(|id| m.instance(id, Vec::new()));
 
   while let Some((src, args)) = m.work.pop() {

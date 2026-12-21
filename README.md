@@ -61,6 +61,7 @@ pithy build --release       # optimised and stripped, for running fast and givin
 pithy install               # build for release into ~/.local/bin, to run as `game` anywhere
 pithy uninstall game        # remove it again
 pithy check                 # report every error in the project, without building
+pithy dead                  # list the code that no program or test uses
 pithy test                  # run the tests; --filter <word> runs only some
 pithy fmt                   # format in place; --check changes nothing
 pithy doc                   # documentation, from the compiler itself
@@ -70,6 +71,8 @@ pithy emit-c                # print the generated C
 To work on another directory or a single file, name it after the command, as `pithy run tools/gen` or `pithy fmt main.pithy`.
 
 `check` covers test files too, and a library package needs no `main`. It prints nothing when there are no errors, and is the quickest way to know whether a change compiles. `fmt` keeps your line breaks, since they end statements, and sets the indentation (two spaces), the spacing and the columns of trailing comments; it leaves a file with a syntax error as it is.
+
+`dead` lists the functions, types, constants and variables that nothing uses, then those that only tests use, and exits with code 1 if there are any of the first kind. It reads the whole project, the one with the `pithy.mod`, and code is in use when any `main` in it reaches it; in a project with no `main`, whatever is `pub` is in use. Given a directory or a file, it lists what is in there, still looking for uses everywhere. What nothing uses can all be deleted at once, with the imports that list it. Unused parts of a binding to a C library are listed last and do not affect the exit code, since a binding usually covers more than a program needs; they are only counted, unless you name the file.
 
 | Option | Applies to | Effect |
 | --- | --- | --- |

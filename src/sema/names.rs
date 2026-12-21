@@ -110,11 +110,12 @@ impl Globals<'_> {
   }
 }
 
-/// The names that were noted, each once: a name can be looked up more than
-/// once on its way to a meaning, and the first is kept.
+/// The names that were noted, each once for each declaration it refers to: a
+/// name can be looked up more than once on its way to a meaning, and in a
+/// function written for several types it can refer to several.
 pub(super) fn take_names(defs: Defs) -> Vec<NameUse> {
   let mut uses = defs.uses.map(RefCell::into_inner).unwrap_or_default();
   let mut seen = HashSet::new();
-  uses.retain(|u| seen.insert((u.span.start, u.span.end)));
+  uses.retain(|u| seen.insert((u.span, u.def)));
   uses
 }

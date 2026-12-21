@@ -12,7 +12,7 @@ lexer → parser → sema → mono → own → cgen → cc
 - `sema/` resolves names, checks types and exclusivity, and lowers to the IR. `mono` makes one copy of each generic function per set of type arguments, `own` adds the reference-count retains and drops, `cgen` writes C, and `cc` runs the C compiler with its cache.
 - `std/` holds the prelude and the standard library's packages, embedded in the compiler. A package's `.c` file is its C side.
 - `fmt/fmt.pithy` is the formatter, a Pithy program that `fmt.rs` compiles on first use. Its tokens must match `lexer.rs`.
-- `doc.rs` is `pithy doc`, `log.rs` the diagnostics log, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
+- `dead.rs` is `pithy dead`, which follows the names the checker resolved from every `main` of a project. `doc.rs` is `pithy doc`, `log.rs` the diagnostics log, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
 - `lsp/` is the language server, a crate of its own so that the compiler has no dependencies.
 - `docs/language.md` and `docs/quick.md` are embedded by `pithy doc`.
 - `bench/` holds the same programs in Pithy and Rust, and `bench/run.py` times them against each other; see `bench/README.md`. Run it before and after a change meant to make programs faster.

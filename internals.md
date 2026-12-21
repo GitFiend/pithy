@@ -119,7 +119,7 @@ As built in step 3:
 As built in step 4:
 
 - **The standard library is compiled with every program,** as the prelude is, and its packages come after the program's. A file sees one only through `import "os"`, but `fn main(args: Vec[String])` always has `os.args` to call, with no import. The loader does not look for these paths on disk, so a single file may import them with no `pithy.mod`, and a module may not take one of their names.
-- **The sources are in `src/std`,** one directory per package, and the compiler embeds them. Their functions are emitted only when reached, as the prelude's are.
+- **The sources are in `src/std`,** one directory per package, and the compiler embeds them. Their functions are emitted only when reached, as the prelude's are, and since Dec 21, 2026 as the program's own are: `mono` starts from `main` or the tests. `examples/triangle` in pithygame, a small program that imports large packages, went from 1.67 MB of C to 0.20 MB. `pithy check` still starts from every function, to find a series of ever larger types in one that nothing calls.
 - **A standard package's C is included in the generated file,** as `os.c` was, when the program reaches an `extern fn` whose symbol starts `pithy_<package>_`. `time` has its own `time.c`, and `c` has none.
 - **A program's own packages give `cc` their `.c` files** as separate inputs, ahead of those on the command line, the main package's included. Compiled apart from the generated C, each keeps its own `#include`s and warnings.
 - **Two renames, beyond the table:** `file_exists` and `remove_file` became `os.exists` and `os.remove`. `os.remove` shares a name with the prelude's `remove` for a `Map`, which its `String` first parameter tells apart.

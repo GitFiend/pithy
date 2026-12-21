@@ -6,8 +6,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// The C body of `main` for a program.
-fn main_c(name: &str, program: &str) -> String {
+/// The C for a program.
+fn whole_c(name: &str, program: &str) -> String {
   let dir = std::env::temp_dir().join(format!("pithy-emit-{name}-{}", std::process::id()));
   let _ = fs::remove_dir_all(&dir);
   fs::create_dir_all(&dir).unwrap();
@@ -23,7 +23,12 @@ fn main_c(name: &str, program: &str) -> String {
     "{}",
     String::from_utf8_lossy(&out.stderr)
   );
-  let c = String::from_utf8(out.stdout).unwrap();
+  String::from_utf8(out.stdout).unwrap()
+}
+
+/// The C body of `main` for a program.
+fn main_c(name: &str, program: &str) -> String {
+  let c = whole_c(name, program);
   let start = c.find("void p_main(void) {").expect("a `main`");
   let end = start + c[start..].find("\n}\n").unwrap();
   c[start..end].to_string()
@@ -166,4 +171,50 @@ fn main() {
   );
   assert!(!body.contains("vec_unique"), "{body}");
   assert!(body.contains("vec_at_mut_Vec_i64(&v"), "{body}");
+}
+
+#[test]
+fn only_what_the_program_reaches_is_in_the_c() {
+  let c = whole_c(
+    "reached",
+    r#"
+struct Key { n: i64 }
+struct Held { n: i64 }
+extern fn each(f: extern fn(i32))
+
+fn hash(k: Key): u64 { return 1 }
+fn eq(a: Key, b: Key): bool { return a.n == b.n }
+fn drop(mut h: Held) { on_drop() }
+fn on_drop() { print("dropped") }
+fn from_c(n: i32) { print(n) }
+fn from_closure() { print("closure") }
+fn from_global() { print("global") }
+var act: escaping fn() = from_global
+fn unused() { unused_too() }
+fn unused_too() { unused() }
+
+fn main() {
+  let m = [Key { n: 1 }: 2]
+  print(m.has(Key { n: 1 }))
+  let h = shared(Held { n: 1 })
+  print(h.value.n)
+  each(from_c)
+  let f = fn() { from_closure() }
+  f()
+  act()
+}
+"#,
+  );
+  for name in [
+    "p_hash",
+    "p_eq",
+    "p_drop",
+    "p_on_drop",
+    "p_from_c",
+    "p_from_closure",
+    "p_from_global",
+  ] {
+    assert!(c.contains(name), "{name} is missing from\n{c}");
+  }
+  assert!(!c.contains("p_unused"), "{c}");
 }

@@ -127,3 +127,14 @@ fn it_takes_no_build_options() {
   assert!(stderr.starts_with("only `build` takes `-o`"), "{stderr}");
   // `--release`, which only builds take, is in build_cmd.rs.
 }
+
+#[test]
+fn a_function_nothing_calls_is_checked_to_the_end() {
+  let root = scratch("uncalled");
+  let grow = "fn grow[T](x: T, n: i64) {\n  if n > 0 { grow([x], n - 1) }\n}\n";
+  let main = format!("{grow}fn uncalled() {{ grow(1, 2) }}\nfn main() {{}}\n");
+  fs::write(root.join("main.pithy"), main).unwrap();
+  let (code, stderr) = check(&root, &[]);
+  assert_eq!(code, 1);
+  assert!(stderr.contains("endless series"), "{stderr}");
+}

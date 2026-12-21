@@ -440,29 +440,13 @@ fn comment_in(line: &str) -> Option<String> {
 }
 
 fn is_pub(item: &Item) -> bool {
-  match item {
-    Item::Struct(d) => d.is_pub,
-    Item::Enum(d) => d.is_pub,
-    Item::Func(d) => d.is_pub || crate::ast::implicit_fn(&d.name.name, d.params.len()).is_some(),
-    Item::Trait(d) => d.is_pub,
-    Item::Global(d) => d.is_pub,
-    Item::Const(d) => d.is_pub,
-    Item::ExternType(_, is_pub) => *is_pub,
-    Item::Import(_) => false,
-  }
+  let implicit = matches!(item, Item::Func(d)
+    if crate::ast::implicit_fn(&d.name.name, d.params.len()).is_some());
+  item.is_pub() || implicit
 }
 
 fn name_of(item: &Item) -> &str {
-  match item {
-    Item::Struct(d) => &d.name.name,
-    Item::Enum(d) => &d.name.name,
-    Item::Func(d) => &d.name.name,
-    Item::Trait(d) => &d.name.name,
-    Item::Global(d) => &d.name.name,
-    Item::Const(d) => &d.name.name,
-    Item::ExternType(name, _) => &name.name,
-    Item::Import(_) => "",
-  }
+  item.name().map_or("", |n| &n.name)
 }
 
 /// The source of a declaration, without what other packages cannot see: a

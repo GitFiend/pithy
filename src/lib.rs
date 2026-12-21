@@ -5,6 +5,7 @@ pub mod ast;
 pub mod bounds;
 pub mod cc;
 pub mod cgen;
+pub mod dead;
 pub mod diag;
 pub mod doc;
 pub mod fmt;
@@ -23,7 +24,7 @@ pub mod unique;
 
 pub use cgen::CProgram;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -113,13 +114,7 @@ impl Package {
   fn read(path: String, dir: &Path, tests: bool) -> Result<Package, String> {
     let files = read_dir_or_file(dir, tests)?;
     // A path in a `link` line is relative to the package's directory.
-    let pkg_dir = if dir.is_dir() {
-      dir.to_path_buf()
-    } else {
-      (dir.parent())
-        .filter(|p| !p.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-    };
+    let pkg_dir = dir_of(dir);
     let links = (files.iter())
       .flat_map(|f| header_of(f).1)
       .map(|l| link::Library {
@@ -158,6 +153,13 @@ pub struct Failure {
 }
 
 impl Failure {
+  fn new(sm: &diag::SourceMap, diags: &[diag::Diag]) -> Failure {
+    Failure {
+      messages: diags.iter().map(|d| sm.render(d)).collect(),
+      records: diags.iter().map(|d| sm.record(d)).collect(),
+    }
+  }
+
   /// All the diagnostics, rendered.
   pub fn text(&self) -> String {
     self.messages.concat()
@@ -225,7 +227,7 @@ pub fn for_this_os(path: &Path) -> bool {
 /// names the program in a trap that has no line. On failure, returns the
 /// rendered diagnostics.
 pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<CProgram, Failure> {
-  let (mut program_ir, sm) = analyse(packages, options)?;
+  let (mut program_ir, sm) = analyse(packages, options, mono::Keep::Reached)?;
   own::insert(&mut program_ir);
   unique::hoist(&mut program_ir);
   abi::choose(&mut program_ir);
@@ -259,9 +261,10 @@ pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<
 }
 
 /// Checks a program as `compile` does, without making C: it finds every
-/// error `compile` would, sooner.
+/// error `compile` would, sooner, and those in functions the program never
+/// calls, which `compile` leaves out.
 pub fn check(packages: &[Package], options: Options) -> Result<(), Failure> {
-  analyse(packages, options).map(|_| ())
+  analyse(packages, options, mono::Keep::Declared).map(|_| ())
 }
 
 /// What a tool, such as an editor's language server, is told of a program.
@@ -277,9 +280,14 @@ pub struct Analysis {
 /// Checks a program as `check` does, and also finds what each name written
 /// in it refers to, for tools.
 pub fn analyse_names(packages: &[Package], options: Options) -> Analysis {
-  let (sm, result, names) = front(packages, options, true);
+  let parsed = parse(packages, options);
+  let (result, mut names) = parsed.check(true, mono::Keep::Declared);
+  // In a function written for several types, a name can refer to several
+  // declarations. A tool is told of the first.
+  let mut seen = HashSet::new();
+  names.retain(|n| seen.insert((n.span.start, n.span.end)));
   Analysis {
-    sm,
+    sm: parsed.sm,
     diags: result.err().unwrap_or_default(),
     names,
   }
@@ -290,27 +298,49 @@ pub fn analyse_names(packages: &[Package], options: Options) -> Analysis {
 fn analyse(
   packages: &[Package],
   options: Options,
+  keep: mono::Keep,
 ) -> Result<(ir::Program, diag::SourceMap), Failure> {
-  let (sm, result, _) = front(packages, options, false);
-  match result {
-    Ok(program) => Ok((program, sm)),
-    Err(diags) => Err(Failure {
-      messages: diags.iter().map(|d| sm.render(d)).collect(),
-      records: diags.iter().map(|d| sm.record(d)).collect(),
-    }),
+  let parsed = parse(packages, options);
+  match parsed.check(false, keep).0 {
+    Ok(program) => Ok((program, parsed.sm)),
+    Err(diags) => Err(Failure::new(&parsed.sm, &diags)),
   }
 }
 
-/// `analyse`, which with `names` also finds what each name refers to.
-fn front(
-  packages: &[Package],
-  options: Options,
-  names: bool,
-) -> (
-  diag::SourceMap,
-  Result<ir::Program, Vec<diag::Diag>>,
-  Vec<sema::NameUse>,
-) {
+/// A program that has been read, before it is checked.
+struct Parsed {
+  sm: diag::SourceMap,
+  pkgs: sema::Packages,
+  /// Every declaration of every file.
+  module: ast::Module,
+  /// What is wrong with how it is written. A program with any is not
+  /// checked further.
+  diags: Vec<diag::Diag>,
+}
+
+impl Parsed {
+  /// Checks the program and makes the copies of its functions that `keep`
+  /// asks for. With `names`, also finds what each name refers to.
+  fn check(
+    &self,
+    names: bool,
+    keep: mono::Keep,
+  ) -> (Result<ir::Program, Vec<diag::Diag>>, Vec<sema::NameUse>) {
+    if !self.diags.is_empty() {
+      return (Err(self.diags.clone()), Vec::new());
+    }
+    let (result, uses) = match names {
+      true => sema::check_names(&self.module, &self.sm, &self.pkgs),
+      false => (sema::check(&self.module, &self.sm, &self.pkgs), Vec::new()),
+    };
+    let result = result.and_then(|p| mono::monomorphize(p, keep).map_err(|d| vec![d]));
+    (result, uses)
+  }
+}
+
+/// Parses the packages, the prelude and the standard library, and finds
+/// what each file imports.
+fn parse(packages: &[Package], options: Options) -> Parsed {
   let mut sm = diag::SourceMap::new();
   // The prelude is package 0, the given packages follow it, and the
   // standard library's come last.
@@ -436,16 +466,12 @@ fn front(
     program_module.items.append(&mut module.items);
     program_module.spans.append(&mut module.spans);
   }
-  if !diags.is_empty() {
-    return (sm, Err(diags), Vec::new());
+  Parsed {
+    sm,
+    pkgs,
+    module: program_module,
+    diags,
   }
-
-  let (result, uses) = match names {
-    true => sema::check_names(&program_module, &sm, &pkgs),
-    false => (sema::check(&program_module, &sm, &pkgs), Vec::new()),
-  };
-  let result = result.and_then(|program| mono::monomorphize(program).map_err(|d| vec![d]));
-  (sm, result, uses)
 }
 
 /// The file that marks the root of a project and names its module.
@@ -524,6 +550,32 @@ fn load_with(input: &Path, tests: bool) -> Result<Vec<Package>, String> {
   Ok(packages)
 }
 
+/// The directories at and below `dir` that hold a file `wanted` picks, in
+/// name order, leaving out hidden directories and symbolic links.
+pub fn package_dirs(
+  dir: &Path,
+  wanted: &dyn Fn(&Path) -> bool,
+  out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+  let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+  let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+  paths.sort();
+  if paths.iter().any(|p| p.is_file() && wanted(p)) {
+    out.push(dir.to_path_buf());
+  }
+  for path in paths {
+    let hidden = path
+      .file_name()
+      .and_then(|n| n.to_str())
+      .is_some_and(|n| n.starts_with('.'));
+    let link = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+    if path.is_dir() && !hidden && !link {
+      package_dirs(&path, wanted, out)?;
+    }
+  }
+  Ok(())
+}
+
 /// Reads the package that `input`, a file or a directory, is, and none of
 /// the packages it imports.
 fn load_one(input: &Path) -> Result<Package, String> {
@@ -560,8 +612,9 @@ fn dir_of(input: &Path) -> PathBuf {
   if input.is_dir() {
     return input.to_path_buf();
   }
-  input
-    .parent()
+  // The parent of a bare `main.pithy` is an empty path.
+  (input.parent())
+    .filter(|p| !p.as_os_str().is_empty())
     .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
