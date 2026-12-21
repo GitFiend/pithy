@@ -208,7 +208,7 @@ References are created only by the compiler, in three places: call arguments, `f
 | --- | --- | --- | --- | --- |
 | Borrow | `x: T` | `f(a)` | Read | v1, default |
 | Mutable borrow | `mut x: T` | `f(mut a)` | Read and write in place | v1 |
-| Move | `own x: T` | `f(a)` at last use | Consume without a count increment | Later |
+| Move | `x: T` | `f(a)` at last use | Store it with no copy | Found by the compiler |
 
 ```
 fn scale(mut p: Point, k: f32) {
@@ -227,7 +227,7 @@ scale(mut shapes[i].origin, 3)   // any place expression works
 - **The ABI is the compiler's choice.** An immutable borrow of a small value is passed by copy, and of a large value by address. Exclusivity makes the two indistinguishable. What it does is in `internals.md`.
 - **Returns are moves.** Returning a local transfers it to the caller with no copy.
 
-Without `own`, a callee that stores its argument pays one increment, and the caller pays one decrement later. Deferring `own` costs only that.
+**Moves are found, not declared** (decided Dec 22, 2026). The first plan had `own x: T`, put off because without it a callee that stores its argument pays only one increment, and the caller one decrement. Threads changed that: a value sent while its caller still owns it is copied in full, and so is one that is changed after it is stored. The compiler now finds the parameters that a function stores, and lets a call hand them over (how is in `internals.md`). It needs no syntax, since a program cannot tell a move from a borrow except by `--copies`. `own` would add only a promise, that a call which copies is an error; it can come later if a program needs one.
 
 ## The exclusivity rule
 
@@ -417,7 +417,7 @@ worker.join()
 - **`send` on a closed channel gives `false`** and drops the value. A trap, as in Go, would end the program when a receiver closes the channel just as a worker sends a result, which no check beforehand can rule out.
 - **`try_recv` ignores cancelling,** since it does not wait: a loop that polls already runs, and can ask `cancelled()`.
 - **No limit.** A channel holds any number of values, so `send` never waits, and two threads that send to each other cannot lock up. A limit can be added as another way to make a channel.
-- **`send` is done where it is called,** not by a function, which would borrow the value and leave its caller a second owner. A program's own wrapper, such as `pool.submit(job)`, has that problem still, and copies. So does taking one field out of a value, `var data = job.data`, while `job` is alive. Both need the ownership pass to follow a value further than it does: into a call that uses its argument up, and field by field.
+- **`send` is done where it is called,** not by a function, which would borrow the value and leave its caller a second owner. A program's own wrapper, such as `pool.submit(job)`, moves the value too, since a function owns what it stores. Taking one field out of a value, `var data = job.data`, while `job` is alive still copies: the ownership pass would have to follow a value field by field.
 
 Separate handles for sending and receiving, as in Rust, were considered instead of cancelling, so that the channel closes when the last sender goes. They depend on the order of release: variables are released newest first, so in `let jobs = ...` and then `let worker = ...`, the worker would be joined while `jobs` was still open, and wait forever. They also leave the queued jobs to be run first by a program that quits.
 
@@ -837,7 +837,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     2. `Chan`, with `try_recv` and cancelling (done).
     3. `par_map`, then `par_each`, with lent captures.
     4. `Locked` and `Atomic`, and read locks, when a program needs them.
-9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.
+9. **Later.** `Slice`, local reference bindings, projections, and disjoint-index borrows.
 
 Phase 7 changes no program's meaning, so it can move earlier if benchmarks demand it.
 
@@ -932,4 +932,4 @@ Generics, structural traits and derived `eq`/`hash` were built alongside phase 2
 - [x] **Field defaults.** A struct's field can have a default, `pub count: u32 = 1`, and a literal that leaves the field out gives it that value; a field without one must still be given (decided Dec 7, 2026). WebGPU's descriptors made this pressing: in pithygame's hello triangle, 65 of 136 field lines were a null pointer, 0 or an empty label, and the renderer has a few dozen such descriptors. A default is a constant, worked out once while compiling, in the declaring package (so it can use that package's private constants), and built at each literal as a named constant is; so a literal runs no code that is not written at it, and the default is the same everywhere. Kotlin and Swift evaluate any expression at each literal, which would allow `next_id()` but hides a call in a literal. A literal does not mark that it leaves fields out (Rust's `..Default::default()`): the struct's declaration says which fields have defaults, and a field without one still gives the missing-field error. For WebGPU's defaults, a constant can now hold a null pointer, from `c.null()`, of a `ptr` or `extern fn` type, which is the one pointer the compiler has a value for. A field of a `@union` struct cannot have one, as a literal sets one field, nor can a field whose type has a type parameter, as a constant has one type. A struct whose fields are not all `pub` still cannot be written as a literal in another package, even if its private fields have defaults; that could be allowed later.
 - [ ] **Ranges.** Being considered: `..=`, and ranges as values outside `for` and `v[a..b]`. Taking part of a collection with one, `v[a..b]`, `v[a..]` and `v[..b]`, is built as a view (Dec 8, 2026); see Views of part of a buffer.
 - [ ] **Checked lengths for C.** A parameter annotation tying a size argument to a lent `Vec`, such as `mut out: ptr[u8] @len(size)`, so that the compiler can check the size against `len`, or pass it.
-- [ ] **Names.** `own` is a placeholder. For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@size_of`, `@align_of`, `@offset_of`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. The standard library's names, such as `os.Error`, `os.read_file`, `os.eprint`, `time.now_ns` and `math.hypot`, and `pithy.mod`, are placeholders.
+- [ ] **Names.** For phase 5, `ptr`, `cstr`, `null`, `is_null`, `offset`, `copy_to_vec`, `from_cstr`, `@size_of`, `@align_of`, `@offset_of`, `@name`, `@export` and the `extern fn(...)` type are placeholders. `Shared`, `Weak`, `shared(value)`, `weak(s)`, `upgrade(w)` and `.value` are in use and can still change. `escaping` is in use, as a word that is special only in front of `fn`. The standard library's names, such as `os.Error`, `os.read_file`, `os.eprint`, `time.now_ns` and `math.hypot`, and `pithy.mod`, are placeholders.

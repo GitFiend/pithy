@@ -1,0 +1,159 @@
+// A function owns a parameter that it stores as its last use of it. Nothing
+// a program does can tell, so these are the cases where it could go wrong.
+
+struct Item { name: String, tags: Vec[String], pos: Pos, next: Option[Item] }
+
+struct Pos { a: i64, b: i64, c: i64, d: i64 }
+
+struct Res { name: String }
+
+fn drop(mut r: Res) { print("drop " + r.name) }
+
+fn item(name: String): Item {
+  return Item {
+    name: name + "!"
+    tags: [name + "1", name + "2"]
+    pos: Pos { a: 1, b: 2, c: 3, d: 4 }
+    next: Option.None
+  }
+}
+
+fn put(mut v: Vec[Item], x: Item) { v.push(x) }
+
+// Both parameters are the same value, or one is part of the other.
+fn put_named(mut v: Vec[Item], x: Item, name: String, tags: Vec[String], pos: Pos): i64 {
+  v.push(x)
+  v.clear_items()
+  return name.len + tags.len + pos.a + pos.d
+}
+
+fn clear_items(mut v: Vec[Item]) { v = [] }
+
+fn put_two(mut v: Vec[Item], a: Item, b: Item) {
+  v.push(a)
+  v.push(b)
+}
+
+fn put_if(mut v: Vec[Item], x: Item, when: i64): String {
+  if when == 0 { return "no" }
+  match when {
+    1 => v.push(x)
+    2 => {
+      let y = x
+      v.push(y)
+      return y.name
+    }
+    _ => {}
+  }
+  return "end"
+}
+
+fn put_loop(mut v: Vec[Item], x: Item, n: i64) {
+  for _ in 0..n { v.push(x) }
+}
+
+fn last_name(x: Item): String {
+  match x.next {
+    Option.Some(n) => return last_name(n)
+    Option.None => return x.name
+  }
+}
+
+fn link(x: Item, onto: Option[Item]): Option[Item] {
+  var y = x
+  y.next = onto
+  return Option.Some(y)
+}
+
+fn chain(n: i64, onto: Option[Item]): Option[Item] {
+  if n == 0 { return onto }
+  return chain(n - 1, link(item(n.str()), onto))
+}
+
+fn even(mut v: Vec[Item], x: Item, n: i64) {
+  if n == 0 { v.push(x) } else { odd(mut v, x, n - 1) }
+}
+
+fn odd(mut v: Vec[Item], x: Item, n: i64) {
+  if n == 0 { put(mut v, x) } else { even(mut v, x, n - 1) }
+}
+
+// A literal or a part is a view, which is copied when it is stored.
+fn join(a: String, b: Vec[String]): Vec[String] {
+  var out = b
+  out.push(a)
+  return out
+}
+
+fn same(s: String): String { return s }
+
+fn keep_box(mut v: Vec[Shared[Res]], r: Shared[Res], keep: bool) {
+  if keep { v.push(r) }
+}
+
+fn main() {
+  var v: Vec[Item] = []
+  let a = item("a")
+  put(mut v, a)
+  put(mut v, a)
+  v[0].name += "?"
+  print(v[0].name + v[1].name + a.name)      // expect: a!?a!a!
+
+  let b = item("b")
+  print(put_named(mut v, b, b.name, b.tags, b.pos)) // expect: 9
+  let c = Option.Some(item("c"))
+  if let Option.Some(x) = c {
+    print(put_named(mut v, x, x.name, x.tags, x.pos)) // expect: 9
+  }
+  var linked = item("d")
+  linked.next = Option.Some(item("e"))
+  if let Option.Some(n) = linked.next {
+    print(put_named(mut v, linked, n.name, n.tags, n.pos)) // expect: 9
+  }
+
+  let f = item("f")
+  put_two(mut v, f, f)
+  v[0].tags[0] = "changed"
+  print(v[1].tags[0] + f.tags[0])            // expect: f1f1
+
+  for when in 0..4 { print(put_if(mut v, item(when.str()), when)) }
+  // expect: no
+  // expect: end
+  // expect: 2!
+  // expect: end
+  print(v.len)                               // expect: 4
+  put_loop(mut v, item("g"), 3)
+  v[6].name = "z"
+  print(v[4].name + v[5].name + v[6].name)   // expect: g!g!z
+
+  let list = chain(5, Option.None)
+  if let Option.Some(head) = list { print(head.name + last_name(head)) } // expect: 1!5!
+  even(mut v, item("h"), 5)
+  even(mut v, item("i"), 4)
+  print(v[7].name + v[8].name)               // expect: h!i!
+
+  let parts = ["x" + "1", "y" + "1", "z" + "1"]
+  let joined = join("lit", parts[..2])
+  print(joined.join(",") + parts.join(","))  // expect: x1,y1,litx1,y1,z1
+  let text = "a literal"
+  print(same(text) + same(text[2..5]) + same("b")) // expect: a literallitb
+  var s = same(text)
+  s += "!"
+  print(text + s)                            // expect: a literala literal!
+
+  // As functions given by value, which lend what they are given.
+  let stored = same
+  let word = "w" + "1"
+  print(stored(word) + word)                 // expect: w1w1
+  print(["q" + "1", "r"].map(same).join("")) // expect: q1r
+
+  // A box is dropped where its variable's block ends, whatever a function
+  // that it was given to does with it.
+  var boxes: Vec[Shared[Res]] = []
+  if boxes.len == 0 {
+    let r = shared(Res { name: "r" })
+    keep_box(mut boxes, r, false)
+    print("still here")                      // expect: still here
+  }                                          // expect: drop r
+  print("done")                              // expect: done
+}

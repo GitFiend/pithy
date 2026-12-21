@@ -669,7 +669,7 @@ A `thread.Chan[T]` is a queue that any number of threads can send to and receive
 
 - `send` moves `x` if this is its last use, and copies it in full otherwise. What `recv` gives has one owner, so a value can go to a thread, be changed there and come back with no copy.
 - For that, change the value whole: `var mine = job`, then `mine.data[0] = 1`. After `var data = job.data`, both `job` and `data` own the buffer, so the first change copies it.
-- A function's parameter is borrowed from its caller, so a function that sends one of its parameters copies it. Call `send` where the value is made.
+- A function that sends one of its parameters takes it over from a caller that does not use it again, so a wrapper such as `submit(pool, job)` moves `job` too. A `Vec` or `String` parameter is taken over only if every path through the function stores it; and a value that holds a `Shared` or a function never is.
 - A channel has no limit, so a sender that is always faster than the receivers fills memory.
 - A `recv` that nothing will ever answer waits for ever: close a channel when its last value is sent.
 - A channel that can reach itself, through a channel in one of its own values, is never freed.

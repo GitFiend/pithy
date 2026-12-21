@@ -4,13 +4,18 @@
 //! handle. Only locals of those types are affected.
 //!
 //! - A local declared by `Let` owns its value. Parameters are borrowed from
-//!   the caller and are never dropped here.
+//!   the caller and are never dropped here, apart from those the function
+//!   owns.
 //! - Storing a local somewhere (a variable, an aggregate, a place, a `Vec`,
 //!   a `Map`, an `Rc`, a `Shared`, the return value) takes ownership of it. If that is the local's final
 //!   use, in the block that declares it, the value is moved. Otherwise the
 //!   local is retained first, so there are two owners.
-//! - Passing a local as a call argument lends it and changes nothing. The
-//!   same goes for the `String` appended to another, whose bytes are copied,
+//! - Passing a local as a call argument lends it and changes nothing, unless
+//!   the function owns the parameter: then the call stores it, and it is
+//!   moved or retained as for any other store. A function owns a parameter
+//!   that it would itself store as its last use of it, so that a value can
+//!   go through a call to where it is kept with one owner. See `owned`.
+//! - Lending changes nothing for the `String` appended to another, whose bytes are copied,
 //!   and for a key that is looked up in a `Map`.
 //! - A local that copies a value out of a place shares the place's count
 //!   instead of taking one when nothing can change the place, or the local,
@@ -51,12 +56,13 @@ use crate::ir::*;
 use crate::types::{Ty, TypeTable};
 
 pub fn insert(program: &mut Program) {
+  let owns = &owned(program);
   let types = &program.types;
-  for f in &mut program.funcs {
+  for (fid, f) in program.funcs.iter_mut().enumerate() {
     let types_of = f.locals.iter().map(|l| l.ty.clone()).collect();
     let mut closures = HashMap::new();
     find_closures(&f.body, &mut closures);
-    let boxed = find_boxed(&f.body, &f.locals, &program.drops);
+    let boxed = find_boxed(&f.body, &f.locals, &program.drops, owns);
     let mut kept = vec![false; f.locals.len()];
     for (id, l) in f.locals.iter().enumerate() {
       if l.name.is_some() && program.drops.contains_key(&l.ty) {
@@ -69,12 +75,14 @@ pub fn insert(program: &mut Program) {
     let sent: Vec<LocalId> = (f.captures.iter().filter(|_| f.spawned).flatten().copied())
       .filter(|&id| types.managed(&f.locals[id].ty))
       .collect();
+    let given = (0..f.params).filter(|&p| owns[fid][p]);
     let entry: Vec<LocalId> = (0..f.params)
       .filter(|&p| {
         let l = &f.locals[p];
-        !l.by_ref
+        !owns[fid][p]
+          && !l.by_ref
           && matches!(l.ty, Ty::Vec(_) | Ty::Str)
-          && stored_then_used(&f.body, p, &closures, false, false)
+          && stored_then_used(&f.body, p, &closures, owns, false, false)
       })
       .collect();
     let mut cx = Cx {
@@ -90,9 +98,11 @@ pub fn insert(program: &mut Program) {
       kept,
       types_of,
       types,
+      silent: f.locals.iter().map(|l| silent(types, &l.ty)).collect(),
       views: HashSet::new(),
       frames: Vec::new(),
-      entry: entry.iter().chain(&sent).copied().collect(),
+      entry: (entry.iter().chain(&sent).copied()).chain(given).collect(),
+      owns,
     };
     let mut body: Vec<Stmt> = entry
       .iter()
@@ -137,6 +147,9 @@ struct Cx<'a> {
   /// a `drop`, is in a variable. It owns a count of its own, dropped when
   /// its block ends, as a variable is.
   kept: Vec<bool>,
+  /// Whether nothing shows when each local is dropped.
+  silent: Vec<bool>,
+  owns: Owns<'a>,
   /// The type of each local.
   types_of: Vec<Ty>,
   types: &'a TypeTable,
@@ -144,7 +157,7 @@ struct Cx<'a> {
   views: HashSet<LocalId>,
   frames: Vec<Frame>,
   /// What the next block owns from its start: for the function's own, the
-  /// parameters retained on entry and a thread's captures, and for a branch,
+  /// parameters it owns and a thread's captures, and for a branch,
   /// what is handed to it.
   entry: Vec<LocalId>,
 }
@@ -182,7 +195,7 @@ impl Cx<'_> {
 
     let entry = take(&mut self.entry);
     for &id in entry.iter().filter(|&&id| !self.is_var[id]) {
-      if !self.takes(&stmts, id) {
+      if !self.takes(&stmts, id) && !moves(&stmts, id, &self.closures, self.owns) {
         // Nothing here gains from dropping it before the end.
         last.insert(id, usize::MAX);
       }
@@ -210,7 +223,7 @@ impl Cx<'_> {
 
       // Values the statement takes ownership of: moved on their final
       // use, copied otherwise.
-      for id in consumed(&stmt.kind) {
+      for id in consumed(&stmt.kind, self.owns) {
         if !self.managed[id] {
           continue;
         }
@@ -339,9 +352,10 @@ impl Cx<'_> {
 }
 
 impl Cx<'_> {
-  /// Takes from the current block the temporaries that the branches of the
+  /// Takes from the current block the locals that the branches of the
   /// statement are to own instead: those that `ends` says are not used after
-  /// it, when a branch stores a value read out of one. Every branch then
+  /// it, when a branch stores a value read out of a temporary, or stores a
+  /// variable whose drop does not show. Every branch then
   /// drops them. Left with this block, each would be a second owner of what
   /// the branch stores, and the first change to that would copy it.
   fn handed(&mut self, stmt: &Stmt, ends: impl Fn(LocalId) -> bool) -> Vec<LocalId> {
@@ -352,15 +366,22 @@ impl Cx<'_> {
     let owned = &self.frames.last().unwrap().owned;
     let handed: Vec<LocalId> = (owned.iter().copied())
       .filter(|&id| {
-        !self.is_var[id]
+        (!self.is_var[id] || self.silent[id])
           && !self.kept[id]
           && !self.guard[id]
           // The box of a `Shared` keeps its value, whoever reads it.
           && !matches!(self.types_of[id], Ty::Shared(_))
           && ends(id)
-          && branches.iter().any(|b| self.takes(b, id))
+          && branches.iter().any(|b| match self.is_var[id] {
+            true => moves(b, id, &self.closures, self.owns),
+            false => self.takes(b, id),
+          })
       })
       .collect();
+    for &id in &handed {
+      // Dropped after its last use from here on, as a temporary is.
+      self.is_var[id] = false;
+    }
     let owned = &mut self.frames.last_mut().unwrap().owned;
     owned.retain(|id| !handed.contains(id));
     handed
@@ -373,7 +394,7 @@ impl Cx<'_> {
       StmtKind::Let(id, Rvalue::Read(place)) if place.local == from && self.managed[*id] => {
         let mut stored = false;
         walk(&stmts[i + 1..], &mut |s| {
-          stored |= consumed(&s.kind).contains(id)
+          stored |= consumed(&s.kind, self.owns).contains(id)
             || matches!(&s.kind, StmtKind::Return(Some(Operand::Local(r))) if r == id);
         });
         stored
@@ -480,7 +501,7 @@ impl Cx<'_> {
       {
         found = true;
       }
-      if consumed(&s.kind).contains(&root) {
+      if consumed(&s.kind, self.owns).contains(&root) {
         found = true;
       }
       s.kind.each_local(&mut |l| {
@@ -497,6 +518,164 @@ impl Cx<'_> {
   }
 }
 
+/// For each function, whether it owns each of its parameters.
+type Owns<'a> = &'a [Vec<bool>];
+
+/// Finds the parameters that functions own: those a function would store,
+/// or pass to one that owns it, as its last use. A borrowed one would leave
+/// the caller a second owner, so that the first change to what was stored,
+/// or sending it to a thread, would copy it.
+///
+/// - Whether a value is borrowed or owned decides when it is dropped, so
+///   only types whose drop does not show are owned.
+/// - A `Vec` or `String` argument can be a view, which is copied when it is
+///   stored, so one that the function only stores on some paths is
+///   borrowed: a caller that lends a literal would copy it for nothing.
+/// - A function that is called in another way than by its name lends its
+///   parameters, as every function type does.
+fn owned(program: &Program) -> Vec<Vec<bool>> {
+  let mut by_name = vec![true; program.funcs.len()];
+  for fns in program.key_fns.values() {
+    by_name[fns.hash] = false;
+    by_name[fns.eq] = false;
+  }
+  for &id in program.drops.values() {
+    by_name[id] = false;
+  }
+  for f in &program.funcs {
+    walk(&f.body, &mut |s| {
+      if let StmtKind::Let(_, Rvalue::Closure(id, ..) | Rvalue::CFn(id, _)) = &s.kind {
+        by_name[*id] = false;
+      }
+    });
+  }
+  let mut owns: Vec<Vec<bool>> = (program.funcs.iter())
+    .map(|f| vec![false; f.params])
+    .collect();
+  // What could be owned, and the closures of its function.
+  let mut left: Vec<(FuncId, LocalId)> = Vec::new();
+  let mut closures = HashMap::new();
+  for (id, f) in program.funcs.iter().enumerate() {
+    if !by_name[id] || f.captures.is_some() || f.extern_sym.is_some() {
+      continue;
+    }
+    let before = left.len();
+    left.extend((0..f.params).map(|p| (id, p)).filter(|&(_, p)| {
+      let l = &f.locals[p];
+      !l.by_ref && program.types.managed(&l.ty) && silent(&program.types, &l.ty)
+    }));
+    if left.len() > before {
+      let mut found = HashMap::new();
+      find_closures(&f.body, &mut found);
+      closures.insert(id, found);
+    }
+  }
+  // Owning one can make a caller's own parameter one that it passes on.
+  loop {
+    let before = left.len();
+    left.retain(|&(id, p)| {
+      let f = &program.funcs[id];
+      let found = moves(&f.body, p, &closures[&id], &owns)
+        && (!matches!(f.locals[p].ty, Ty::Vec(_) | Ty::Str)
+          || always_moves(&f.body, p, &closures[&id], &owns));
+      owns[id][p] = found;
+      !found
+    });
+    if left.len() == before {
+      return owns;
+    }
+  }
+}
+
+/// Whether nothing a program does can tell when a value of the type is
+/// dropped: it holds no `Shared`, whose box may have a `drop` or a `Weak`,
+/// and no function, which may hold one.
+fn silent(types: &TypeTable, ty: &Ty) -> bool {
+  fn look(types: &TypeTable, ty: &Ty, seen: &mut HashSet<Ty>) -> bool {
+    if !seen.insert(ty.clone()) {
+      return true;
+    }
+    match ty {
+      Ty::Shared(_) | Ty::Fn(_) => false,
+      Ty::Vec(t) | Ty::Rc(t) | Ty::Array(t, _) => look(types, t, seen),
+      Ty::Map(k, v) => look(types, k, seen) && look(types, v, seen),
+      Ty::Struct(..) | Ty::Enum(..) => (types.members(ty).iter()).all(|t| look(types, t, seen)),
+      _ => true,
+    }
+  }
+  look(types, ty, &mut HashSet::new())
+}
+
+/// Where the block last mentions `id`, itself or through a closure or a
+/// pointer, and how often it does there.
+fn last_mention(
+  stmts: &[Stmt],
+  id: LocalId,
+  closures: &HashMap<LocalId, Vec<LocalId>>,
+) -> Option<(usize, usize)> {
+  stmts.iter().enumerate().rev().find_map(|(i, s)| {
+    let mut n = 0;
+    walk(std::slice::from_ref(s), &mut |s| {
+      s.kind.each_local(&mut |l| {
+        n += usize::from(l == id);
+        // As in `Cx::block`: never a final use to move from.
+        n += 2 * usize::from(closures.get(&l).is_some_and(|r| r.contains(&id)));
+      })
+    });
+    (n > 0).then_some((i, n))
+  })
+}
+
+/// Whether the statement returns `id`, or stores it as its one mention.
+fn hands_over(stmt: &Stmt, id: LocalId, mentions: usize, owns: Owns) -> bool {
+  matches!(&stmt.kind, StmtKind::Return(Some(Operand::Local(l))) if *l == id)
+    || (mentions == 1 && consumed(&stmt.kind, owns).contains(&id))
+}
+
+/// Whether some path through the block moves `id`, which it owns.
+fn moves(
+  stmts: &[Stmt],
+  id: LocalId,
+  closures: &HashMap<LocalId, Vec<LocalId>>,
+  owns: Owns,
+) -> bool {
+  let mut returned = false;
+  walk(stmts, &mut |s| {
+    returned |= matches!(&s.kind, StmtKind::Return(Some(Operand::Local(l))) if *l == id);
+  });
+  returned
+    || last_mention(stmts, id, closures).is_some_and(|(i, n)| {
+      let kind = &stmts[i].kind;
+      hands_over(&stmts[i], id, n, owns)
+        || (!matches!(kind, StmtKind::Loop(_) | StmtKind::ForRange { .. })
+          && (kind.blocks().into_iter()).any(|b| moves(b, id, closures, owns)))
+    })
+}
+
+/// Whether every path through the block that does not trap moves `id`.
+fn always_moves(
+  stmts: &[Stmt],
+  id: LocalId,
+  closures: &HashMap<LocalId, Vec<LocalId>>,
+  owns: Owns,
+) -> bool {
+  let Some((i, n)) = last_mention(stmts, id, closures) else {
+    return matches!(stmts.last().map(|s| &s.kind), Some(StmtKind::Unreachable));
+  };
+  let mut left = false;
+  walk(&stmts[..i], &mut |s| {
+    left |=
+      matches!(&s.kind, StmtKind::Return(op) if !matches!(op, Some(Operand::Local(l)) if *l == id));
+  });
+  let kind = &stmts[i].kind;
+  let branches = kind.blocks();
+  !left
+    && (hands_over(&stmts[i], id, n, owns)
+      || (!branches.is_empty()
+        && !matches!(kind, StmtKind::Loop(_) | StmtKind::ForRange { .. })
+        && (branches.into_iter()).all(|b| always_moves(b, id, closures, owns))))
+}
+
 /// The handles behind every value of a type with a `drop` read out of its
 /// box, and behind every value made with one: the value is a copy, and the
 /// `drop` must not run while the copy is used.
@@ -504,6 +683,7 @@ fn find_boxed(
   stmts: &[Stmt],
   locals: &[Local],
   drops: &HashMap<Ty, FuncId>,
+  owns: Owns,
 ) -> HashMap<LocalId, Vec<LocalId>> {
   let mut out: HashMap<LocalId, Vec<LocalId>> = HashMap::new();
   if drops.is_empty() {
@@ -520,7 +700,7 @@ fn find_boxed(
         handles.extend(out.get(&place.local).into_iter().flatten());
       }
       _ => {
-        for made_with in consumed(&stmt.kind) {
+        for made_with in consumed(&stmt.kind, owns) {
           handles.extend(out.get(&made_with).into_iter().flatten());
         }
       }
@@ -596,6 +776,7 @@ fn stored_then_used(
   stmts: &[Stmt],
   p: LocalId,
   closures: &HashMap<LocalId, Vec<LocalId>>,
+  owns: Owns,
   in_loop: bool,
   used_after: bool,
 ) -> bool {
@@ -614,9 +795,9 @@ fn stored_then_used(
   for stmt in stmts.iter().rev() {
     let kind = &stmt.kind;
     let is_loop = matches!(kind, StmtKind::Loop(_) | StmtKind::ForRange { .. });
-    if (consumed(kind).contains(&p) && (in_loop || later))
+    if (consumed(kind, owns).contains(&p) && (in_loop || later))
       || (kind.blocks().into_iter())
-        .any(|body| stored_then_used(body, p, closures, in_loop || is_loop, later))
+        .any(|body| stored_then_used(body, p, closures, owns, in_loop || is_loop, later))
     {
       return true;
     }
@@ -654,12 +835,20 @@ fn leaves(stmt: &Stmt) -> bool {
 
 /// The locals whose value the statement stores somewhere. `Return` is
 /// handled separately, because it may move a local of any enclosing block.
-fn consumed(kind: &StmtKind) -> Vec<LocalId> {
+fn consumed(kind: &StmtKind, owns: Owns) -> Vec<LocalId> {
   // A closure that can be stored takes a copy of each capture.
   if let StmtKind::Let(_, Rvalue::Closure(_, _, captures, true)) = kind {
     return captures.clone();
   }
   let ops: Vec<&Operand> = match kind {
+    StmtKind::Let(_, Rvalue::Call(fid, _, args)) | StmtKind::Eval(Rvalue::Call(fid, _, args)) => {
+      (args.iter().zip(&owns[*fid]))
+        .filter_map(|(arg, owned)| match arg {
+          Arg::Value(op) if *owned => Some(op),
+          _ => None,
+        })
+        .collect()
+    }
     StmtKind::Let(_, Rvalue::Use(op) | Rvalue::RcNew(op) | Rvalue::SharedNew(op))
     | StmtKind::Assign(_, op)
     | StmtKind::GlobalInit(_, op)

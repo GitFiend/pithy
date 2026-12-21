@@ -422,3 +422,103 @@ fn main() {
 "#,
   );
 }
+
+#[test]
+fn a_function_owns_what_it_stores() {
+  check(
+    "owned",
+    r#"
+import "thread"
+
+struct Job { id: i64, data: Vec[i64] }
+
+struct Pool { jobs: thread.Chan[Job], closed: bool, sent: i64 }
+
+fn job(n: i64): Job {
+  var data: Vec[i64] = []
+  for i in 0..n { data.push(i) }
+  return Job { id: n, data: data }
+}
+
+fn submit(mut p: Pool, j: Job) {
+  if p.closed { return }
+  if j.id > 0 {
+    p.sent += 1
+    p.jobs.send(j) // copies: 1 Vec[i64]
+  }
+}
+
+// Passes on what it was given.
+fn submit_all(mut p: Pool, first: Job, second: Job) {
+  submit(mut p, first)
+  p.submit(second)
+}
+
+fn relay[T: Send](c: thread.Chan[T], x: T) { c.send(x) }
+
+// Changes what it was given, and gives it back.
+fn with(j: Job, x: i64): Job {
+  var mine = j
+  mine.data.push(x) // copies: 1 Vec[i64]
+  return mine
+}
+
+fn pick(a: Vec[i64], b: Vec[i64], first: bool): Vec[i64] {
+  if first { return a }
+  return b
+}
+
+struct Named { name: String, parts: Vec[String] }
+
+fn named(name: String, parts: Vec[String]): Named {
+  return Named { name: name, parts: parts }
+}
+
+fn total(j: Job): i64 {
+  var sum = 0
+  for x in j.data { sum += x }
+  return sum
+}
+
+fn main() {
+  var pool = Pool { jobs: thread.chan(), closed: false, sent: 0 }
+  pool.submit(job(1))
+  let held = job(2)
+  pool.submit(held)
+  submit_all(mut pool, job(3), job(4))
+  relay(pool.jobs, job(5))
+  for i in 6..9 {
+    let j = job(i)
+    if i != 7 { pool.submit(j) }
+  }
+  var sum = 0
+  while true {
+    let Option.Some(j) = pool.jobs.try_recv() else { break }
+    var mine = j
+    mine.data[0] = 1
+    sum += total(mine)
+  }
+  print(sum)
+
+  let grown = job(3).with(1).with(2)
+  print(total(grown) + with(grown, 4).data.len) // the call was the last use
+  var kept = job(2) // used after the call, so `with` copies it
+  let more = with(kept, 5)
+  kept.data[0] = 7
+  print(total(kept) + total(more))
+
+  var n = named("a", ["b", "c"])
+  n.name += "!"
+  n.parts[0] += "!"
+  var p = pick([1], [2], false)
+  p[0] = 3
+  print(n.name + n.parts[0] + p[0].str())
+
+  // Used after the call too, so `submit` copies it.
+  let again = job(2)
+  pool.submit(again)
+  print(again.data.len)
+}
+"#,
+  );
+}

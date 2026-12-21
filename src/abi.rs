@@ -72,7 +72,8 @@ pub fn choose(program: &mut Program) {
 ///   later than it would have;
 /// - the call lends the local the place starts from to no `mut` parameter
 ///   and gives it no closure, which could change it while the callee reads
-///   the place; a function can reach a caller's local in no other way;
+///   the place, and does not pass that local whole, which the callee could
+///   then own and drop; a function can reach a caller's local in no other way;
 /// - the place is in no `Shared` box or global, which another handle could
 ///   change, nor in C memory, nor a fallback for a missing key.
 fn place_args(
@@ -131,6 +132,8 @@ fn place_args(
       let Some(at) = at else { break };
       let safe = args.iter().all(|a| match a {
         Arg::Mut(p) => p.local != root,
+        // The callee may own it, and free a box that the place is in.
+        Arg::Value(Operand::Local(l)) if *l == root => !types.managed(&locals[root].ty),
         Arg::Value(Operand::Local(l)) => !matches!(locals[*l].ty, Ty::Fn(_)),
         Arg::Value(_) => true,
       });

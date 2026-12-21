@@ -20,9 +20,15 @@ A value read out of a place, by `let x = v[i]` (which until Dec 15, 2026 went th
 - **A place passed by address is not copied first** (built Dec 10, 2026). An argument read out of a place, as `is_alive(w, e)` with `w` a `mut` parameter or `get(w.pos, e)`, is given as the place's own address when nothing can change the place before the callee returns: no `Shared` box, global or C memory is on the way to it, the call lends its variable to no `mut` parameter and passes no closure, and nothing but plain values is worked out between the read and the call. Before, the caller copied the value into its frame and passed the copy's address; in `bench/ecs` that was the whole `World`, for each attacker of each frame.
 - **Lending to C.** A borrowed value that the ABI passes by copy is stored to a temporary first when it is lent to a `ptr[T]` parameter, so that C has an address.
 
+- **A parameter that is stored is owned** (built Dec 22, 2026). A function owns a parameter when its last use of it stores, returns or sends it, or passes it to a function that owns it. The call is then a store: the caller moves its value in at its last use, and retains it otherwise. Before, the caller stayed an owner until the call returned, so a function that sent its parameter to a thread, or changed a copy of it, copied the buffer in full. Nothing is written in the program, and `owned` in `src/own.rs` finds the parameters.
+    - **Release order must not show.** An owned value can be released sooner than its variable's block ends, so a type that holds a `Shared` or a function, whose release could run a `drop` or empty a `Weak`, stays borrowed.
+    - **A `Vec` or `String` must be stored on every path.** A literal or a part is lent as a view, and is copied when it is stored; a function that stores its parameter only sometimes would have it copied every time.
+    - **Only calls by name.** A closure, a function given as a value, and the `hash` and `eq` that the map helpers call borrow as before.
+    - **Speed.** The benchmarks moved by 2% or less, in both directions, which is their noise.
+
 ### Values taken out in a branch
 
-In `if let Option.Some(x) = v.pop()`, the `Option` is in a temporary that the whole `if` uses, so it was dropped after it, and was a second owner of `x` all through the branch: the first change to `x` copied it. Since Dec 22, 2026, a temporary whose last use is in the branches of an `if` or a `match`, one of which stores a value read out of it, is handed to the branches, and the one that takes the value drops the temporary at once. A binding that is only read still shares the temporary's count, as before.
+In `if let Option.Some(x) = v.pop()`, the `Option` is in a temporary that the whole `if` uses, so it was dropped after it, and was a second owner of `x` all through the branch: the first change to `x` copied it. Since Dec 22, 2026, a temporary whose last use is in the branches of an `if` or a `match`, one of which stores a value read out of it, is handed to the branches, and the one that takes the value drops the temporary at once. A variable that a branch stores whole is handed to the branches too, if its release cannot show. A binding that is only read still shares the temporary's count, as before.
 
 ### Counting copies
 
