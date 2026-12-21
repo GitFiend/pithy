@@ -158,6 +158,37 @@ fn main() {
   );
 }
 
+/// Cutting a shared `Vec` short copies only what stays.
+#[test]
+fn truncate_copies_what_it_keeps() {
+  let run = pithy(
+    "truncate",
+    &["run", "--sanitize"],
+    &[(
+      "main.pithy",
+      r#"
+fn main() {
+  let v = ["a".upper(), "b".upper(), "c".upper()]
+  var cleared = v
+  cleared.clear()
+  cleared.push("d")
+  var cut = v
+  cut.truncate(1)
+  cut.push("e")
+  print(v)
+  print(cleared)
+  print(cut)
+}
+"#,
+    )],
+  );
+  assert_eq!(run.stdout, "[A, B, C]\n[d]\n[A, e]\n");
+  assert_eq!(
+    run.stderr,
+    format!("{HEADING}\n  1 copy    8 B  main.pithy:8  Vec[String]  cut.truncate(1)\n")
+  );
+}
+
 /// Making a new value is not a copy of a shared one.
 #[test]
 fn what_is_not_counted() {

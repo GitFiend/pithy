@@ -22,7 +22,7 @@ A value read out of a place, by `let x = v[i]` (which until Dec 15, 2026 went th
 
 ### Counting copies
 
-`--copies` (built Dec 22, 2026) adds `src/copies.h` and a call where a write copies a shared buffer: in `vec_unique`, `map_unique`, `rc_mut` and `str_append`. Without the option the C is the same as before.
+`--copies` (built Dec 22, 2026) adds `src/copies.h` and a call where a write copies a shared buffer: in `vec_own`, `map_unique`, `rc_mut` and `str_append`. Without the option the C is the same as before.
 
 - **The line** is in a variable, `pithy_at`, that each statement of the program sets first and each function of the program gives back when it returns. The standard library's functions leave it alone, so a copy in one is its caller's, also after it has called a closure. Passing the line as `@caller_line` does would have meant marking every library function that writes, and functions that call others.
 - **`a + b` starts as a copy of `a`** that is then appended to. Its temporary has no name, which tells it from `s += b`, and it is not counted.

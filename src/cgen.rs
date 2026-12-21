@@ -598,6 +598,7 @@ const VEC_HELPERS: &[&str] = &[
   "vec_at",
   "vec_at_mut",
   "vec_alloc",
+  "vec_own",
   "vec_unique",
   "vec_push",
   "vec_reserve",
@@ -1588,7 +1589,8 @@ static inline {opt} {upgrade}({n} b) {{
       true => "String or Vec[u8]".to_string(),
       false => self.p.types.name(vec),
     };
-    let counted = self.count_copy(&shown, "old->len * sizeof *old->data");
+    let counted = self.count_copy(&shown, "keep * sizeof *old->data");
+    let own = h("vec_own");
     let reserve = h("vec_reserve");
     let truncate = h("vec_truncate");
     let copy = h("vec_copy");
@@ -1631,21 +1633,25 @@ static inline {n} {alloc}(size_t cap) {{
     return v;
 }}
 
-// Gives the handle its own buffer before a write, if the buffer is shared.
-static inline void {unique}({n} *h) {{
+// Gives the handle, whose buffer is shared, one of its own with the first
+// `keep` elements and room for them all.
+static inline void {own}({n} *h, size_t keep) {{
     {n} old = *h;
-    if (!old || old->count == 1) return;{counted}
-    {n} v = NULL;
-    if (old->len > 0) {{
-        v = {alloc}(old->len);
-        for (size_t i = 0; i < old->len; i++) {{
+    {n} v = old->len > 0 ? {alloc}(old->len) : NULL;
+    if (keep > 0) {{{counted}
+        for (size_t i = 0; i < keep; i++) {{
             v->data[i] = old->data[i];
             {retain_copy}
         }}
-        v->len = old->len;
+        v->len = keep;
     }}
     if (old->count != PITHY_BORROWED) old->count--;
     *h = v;
+}}
+
+// Gives the handle its own buffer before a write, if the buffer is shared.
+static inline void {unique}({n} *h) {{
+    if (*h && (*h)->count != 1) {own}(h, (*h)->len);
 }}
 
 static inline {e} *{at_mut}({n} *h, uint64_t i, int line) {{
@@ -1709,8 +1715,12 @@ static inline void {reserve}({n} *h, int64_t extra) {{
 static inline void {truncate}({n} *h, int64_t n, int line) {{
     if (n < 0) pithy_trap("index out of bounds", line);
     if ((uint64_t)n >= {len}(*h)) return;
-    {unique}(h);
     {n} v = *h;
+    if (v->count != 1) {{
+        // Only what stays is copied.
+        {own}(h, (size_t)n);
+        return;
+    }}
     for (size_t i = (size_t)n; i < v->len; i++) {{
         {release_elem}
     }}
