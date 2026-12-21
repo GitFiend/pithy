@@ -825,12 +825,13 @@ impl FnCx<'_> {
     (Operand::Local(local), ty)
   }
 
-  /// A fixed array passed for a `Vec` parameter, as a view of all of it.
-  pub(super) fn array_view(
+  /// A fixed array used as a `Vec`: a view of all of it, or a copy.
+  pub(super) fn array_as_vec(
     &mut self,
     op: Operand,
     elem: &Rc<Ty>,
     n: u64,
+    view: bool,
     span: Span,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
@@ -845,10 +846,10 @@ impl FnCx<'_> {
       of: PartOf::Array(n),
       start: None,
       end: None,
-      view: true,
+      view,
     };
     self.push(out, span, ir::StmtKind::Let(local, rv));
-    if self.f.vars[root].is_some() {
+    if view && self.f.vars[root].is_some() {
       let path = Path {
         root,
         steps: Vec::new(),

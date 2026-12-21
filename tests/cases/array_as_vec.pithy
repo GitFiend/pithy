@@ -1,0 +1,78 @@
+// A fixed array is taken wherever a `Vec` of its elements is wanted: read
+// where it is when it is only read, and copied when it is stored.
+const FLAT: [i64; 3] = [1, 2, 3]
+const LIST: Vec[i64] = FLAT
+const ZEROS: [u8; 4] = [0; 4]
+const BLANK: Vec[u8] = ZEROS
+
+struct Bag { items: Vec[i64] = FLAT, names: Vec[String] = [] }
+enum E { Many(Vec[String]), None }
+
+var kept: Vec[i64] = FLAT
+
+fn give(a: [String; 2]): Vec[String] { return a }
+fn kind(v: Vec[i64]): String { return "ints" }
+fn kind(v: Vec[String]): String { return "strings" }
+fn grow(mut v: Vec[i64], more: Vec[i64]) { for x in more { v.push(x) } }
+
+fn main() {
+  // Compared, on either side.
+  var v = [1, 2, 3]
+  print(v == FLAT)                      // expect: true
+  print(FLAT == v[0..3])                // expect: true
+  print(FLAT != v[1..])                 // expect: true
+  print(FLAT < v[1..])                  // expect: true
+  print([1, 2, 3] == FLAT)              // expect: true
+  print(Option.Some(v) == Option.Some(FLAT)) // expect: true
+
+  // Stored, as a copy: neither changes with the other.
+  var a: [String; 2] = ["a" + "b", "c" + "d"]
+  var stored: Vec[String] = a
+  stored.push("e")
+  stored[0] = "x"
+  a[1] = "y"
+  print(stored)                         // expect: [x, cd, e]
+  print(a)                              // expect: [ab, y]
+  stored = a
+  print(give(a) == stored)              // expect: true
+  let bag = Bag { names: a }
+  a[0] = "z"
+  print(bag.names)                      // expect: [ab, y]
+  print(bag.items)                      // expect: [1, 2, 3]
+  match E.Many(a) {
+    E.Many(names) => print(names)       // expect: [z, y]
+    E.None => {}
+  }
+  var lists: Vec[Vec[String]] = [a, stored]
+  lists.push(a)
+  a[0] = "changed"
+  print(lists)                          // expect: [[z, y], [ab, y], [z, y]]
+  let by: Map[i64, Vec[String]] = [1: a]
+  print(by[1].len)                      // expect: 2
+
+  // A branch, once a `Vec` is wanted.
+  for pick in [true, false] {
+    let got = if pick { v[..1] } else { FLAT }
+    print(got.len)                      // expect: 1
+                                        // expect: 3
+    print((match pick { true => v, false => FLAT }).len) // expect: 3
+                                        // expect: 3
+  }
+
+  // The functions of a `Vec` that only read it.
+  print(FLAT.contains(2))               // expect: true
+  print(FLAT.filter(fn(x) { return x > 1 })) // expect: [2, 3]
+  print(a.kind() + " " + kind(FLAT))    // expect: strings ints
+  print([v].contains(FLAT))             // expect: true
+  print(FLAT.str())                     // expect: [1, 2, 3]
+
+  kept.push(4)
+  print(kept)                           // expect: [1, 2, 3, 4]
+  print(LIST)                           // expect: [1, 2, 3]
+  print(BLANK)                          // expect: [0, 0, 0, 0]
+
+  // The same variable changed and read in one call.
+  var pair: [Vec[i64]; 1] = [[7]]
+  grow(mut pair[0], FLAT)
+  print(pair)                           // expect: [[7, 1, 2, 3]]
+}

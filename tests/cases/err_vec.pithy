@@ -12,7 +12,7 @@ fn main() {
     x += 1
   }
   var fixed: [i64; 3] = [1, 2, 3]
-  fixed.push(4)                       // error: there is no function `push` for a first argument of type `[i64; 3]`
+  fixed.push(4)                       // error: `push` changes the `Vec` it is given, and this is a `[i64; 3]`, whose length is fixed
   let grown = [1, 2]
   let back: [i64; 2] = grown          // error: found `Vec[i64]`; a `[...]` is a `Vec` unless its type says otherwise
   let e = []                          // error: cannot tell what type this empty `[]` is

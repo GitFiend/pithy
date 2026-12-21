@@ -519,6 +519,20 @@ pub(super) fn const_rvalue(
       ConstValue::Op(Operand::Int(len as i128, IntTy::I64))
     }
     Rvalue::Repeat(op, n) => ConstValue::Repeat(ty.clone(), Box::new(const_get(op, env)?), *n),
+    // A whole fixed array where a `Vec` is wanted; see `array_as_vec`.
+    Rvalue::Part {
+      src,
+      of: PartOf::Array(_),
+      start: None,
+      end: None,
+      ..
+    } => match const_place(src, env)? {
+      ConstValue::Array(_, items) => ConstValue::Vec(ty.clone(), items.clone()),
+      ConstValue::Repeat(_, item, n) => {
+        ConstValue::Vec(ty.clone(), vec![(**item).clone(); *n as usize])
+      }
+      _ => return Err(NOT_CONST),
+    },
     Rvalue::PtrNull => ConstValue::Null(ty.clone()),
     Rvalue::Read(place) => const_place(place, env)?.clone(),
     Rvalue::Bin(op @ (BinOp::Eq | BinOp::Ne), a, b, Ty::Str) => {

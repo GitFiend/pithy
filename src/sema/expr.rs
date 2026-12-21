@@ -11,7 +11,15 @@ impl<'a> FnCx<'a> {
     hint: Option<&Ty>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
+    let view = self.next.view;
     let (op, ty) = self.expr_inner(e, hint, out);
+    // A fixed array where a `Vec` is wanted is one of its elements, as
+    // `a[0..]` is: borrowed if it is only read, and otherwise a copy.
+    if let (Some(Ty::Vec(want)), Ty::Array(elem, n)) = (hint, &ty)
+      && want == elem
+    {
+      return self.array_as_vec(op, elem, *n, view, e.span, out);
+    }
     // A function lent for a call points at variables of the function
     // that made it, so it must not outlive the call.
     if let Ty::Fn(f) = &ty
@@ -642,6 +650,14 @@ impl<'a> FnCx<'a> {
     if *lty == Ty::Error || *rty == Ty::Error {
       return bad();
     }
+    // The right side of `v == a` became a `Vec` to match the left.
+    if let (Ty::Array(elem, n), Ty::Vec(other)) = (lty, rty)
+      && op.is_comparison()
+      && elem == other
+    {
+      let (l, lty) = self.array_as_vec(l, elem, *n, true, span, out);
+      return self.bin_result(op, l, &lty, r, rty, at, out);
+    }
     if lty != rty {
       let mut msg = format!(
         "`{}` needs operands of the same type, found `{}` and `{}`",
@@ -785,8 +801,12 @@ impl<'a> FnCx<'a> {
         "`print` needs a value, but this call returns none",
       ),
       // Anything else is printed as its `str` gives it, found as `==`
-      // finds `eq`.
+      // finds `eq`. A fixed array has that of a `Vec`.
       _ => {
+        let (op, ty) = match &ty {
+          Ty::Array(elem, n) => self.array_as_vec(op, elem, *n, true, arg.span, out),
+          _ => (op, ty),
+        };
         if let Some(text) = self.operator_call(
           "`print`",
           "str",

@@ -1,0 +1,12 @@
+// Where a fixed array is still not a `Vec`.
+fn main() {
+  var a: [i64; 3] = [1, 2, 3]
+  let v = [1, 2, 3]
+  a.sort()                              // error: `sort` changes the `Vec` it is given, and this is a `[i64; 3]`, whose length is fixed; make a `Vec` of it first, `var v = a[0..]`
+  a.push(4)                             // error: `push` changes the `Vec` it is given
+  a.nope()                              // error: there is no function `nope` for a first argument of type `[i64; 3]`
+  let words: Vec[String] = a            // error: expected `Vec[String]`, found `[i64; 3]`
+  let b: [i64; 3] = v                   // error: expected `[i64; 3]`, found `Vec[i64]`
+  let c = if a.len == 3 { a } else { v } // error: expected `[i64; 3]`, found `Vec[i64]`
+  print([a] == [v])                     // error: `==` needs operands of the same type, found `Vec[[i64; 3]]` and `Vec[Vec[i64]]`
+}

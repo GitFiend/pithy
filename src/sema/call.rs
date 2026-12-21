@@ -822,6 +822,37 @@ impl<'a> FnCx<'a> {
         .first()
         .filter(|&&id| choice.rejected.iter().all(|&r| r == id));
       let found = found.or(only.map(|&id| Found::Func(id)));
+      // A fixed array with no function of its own has those of a `Vec`.
+      let mut pi = pi;
+      let mut found = found;
+      if found.is_none()
+        && let Ty::Array(elem, n) = pi.ty.clone()
+      {
+        let vec_ty = Ty::Vec(elem.clone());
+        found = find_fn(g, bounds, short, &vec_ty, reach, &mut |ids| {
+          self.choose(ids, &vec_ty, &all[1..], looped, &mut early, &mut choice)
+        });
+        if !choice.ambiguous.is_empty() {
+          self.choice_error(span, name, &choice);
+          return bad();
+        }
+        if let Some(Found::Func(fid)) = found {
+          if g.sigs[fid].params[0].is_mut {
+            let msg = format!(
+              "`{name}` changes the `Vec` it is given, and this is a `{}`, whose length is fixed; make a `Vec` of it first, `var v = a[0..]`",
+              self.name(&pi.ty)
+            );
+            self.err(arg.span, msg);
+            return bad();
+          }
+          let (op, _) = self.read(pi, arg.span, out);
+          let (op, ty) = self.array_as_vec(op, &elem, n, true, arg.span, out);
+          pi = match self.temp_place(op, ty, arg.span, out) {
+            Some(pi) => pi,
+            None => return bad(),
+          };
+        }
+      }
       let Some(found) = found else {
         if !choice.rejected.is_empty() {
           self.choice_error(span, name, &choice);
@@ -1086,7 +1117,7 @@ impl<'a> FnCx<'a> {
             };
             let mut r = self.expr(arg, Some(&want), out);
             if to_vec && let Ty::Array(elem, n) = r.1.clone() {
-              r = self.array_view(r.0, &elem, n, arg.span, out);
+              r = self.array_as_vec(r.0, &elem, n, true, arg.span, out);
             }
             self.into_shared = false;
             if new_box && self.g.has_drop(&r.1) && !self.is_literal(arg) {
