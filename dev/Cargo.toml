@@ -1,0 +1,8 @@
+[package]
+name = "pithy-dev"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# None, so that `cargo dev` starts at once.
+[dependencies]

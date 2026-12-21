@@ -1,5 +1,9 @@
 # Working on Pithy
 
+## Jobs
+
+`cargo dev` lists the jobs of working on this repository, such as installing, testing and regenerating the grammar, and asks which to do. `cargo dev install lsp` does one directly, and what follows `test` or `bench` is passed on, as in `cargo dev bench nbody --no-record`. It prints each command it runs. The list is in `dev/src/main.rs`, and `cargo dev` is an alias in `.cargo/config.toml`; `cargo run` still runs the compiler.
+
 ## Layout
 
 The compiler is a pipeline, one stage per file or directory under `src/`:

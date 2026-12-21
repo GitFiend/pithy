@@ -1,0 +1,3 @@
+# `cargo dev` lists the jobs of working on this repository, and does one.
+[alias]
+dev = "run --quiet --package pithy-dev --"
