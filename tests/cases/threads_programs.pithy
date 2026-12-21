@@ -1,0 +1,17 @@
+// Threads that start programs do not hold each other's pipes open.
+
+import "os"
+import "thread"
+
+fn main() {
+  var threads: Vec[thread.Thread[String]] = []
+  for i in 0..8 {
+    threads.push(thread.spawn(fn() {
+      let Result.Ok(out) = os.run(["echo", i.str()], "") else { return "failed" }
+      return out.stdout.utf8().trim()
+    }))
+  }
+  var got: Vec[String] = []
+  for t in threads { got.push(t.join()) }
+  print(got.join(" ")) // expect: 0 1 2 3 4 5 6 7
+}

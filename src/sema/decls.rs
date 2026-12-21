@@ -33,6 +33,11 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
     // Never called: each call is written where it is, even through a
     // function value, whose closure makes the call.
     vec![stmt(ir::StmtKind::Unreachable)]
+  } else if f.name.name == "joined_twice" {
+    vec![stmt(ir::StmtKind::Trap {
+      what: "this thread was joined already",
+      error: None,
+    })]
   } else if f.name.name == "swap" {
     let swap = ir::StmtKind::VecSwap(first, second, Operand::Local(2));
     vec![stmt(swap), stmt(ir::StmtKind::Return(None))]
@@ -71,6 +76,8 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       "shared" => Rvalue::SharedNew(Operand::Local(0)),
       "weak" => Rvalue::WeakNew(Operand::Local(0)),
       "upgrade" => Rvalue::Upgrade(Operand::Local(0)),
+      "start" => Rvalue::ThreadStart(Operand::Local(0)),
+      "take" => Rvalue::ThreadTake(Operand::Local(0)),
       "pop" => Rvalue::Pop(first),
       "null" => Rvalue::PtrNull,
       "is_null" => Rvalue::PtrIsNull(Operand::Local(0)),
@@ -127,6 +134,7 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
     map_keys,
     captures: None,
     boxed: false,
+    spawned: false,
     caller_line: f.caller_line,
     extern_sym: None,
   }
@@ -166,6 +174,7 @@ pub(super) fn extern_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Func
     map_keys: Vec::new(),
     captures: None,
     boxed: false,
+    spawned: false,
     caller_line: false,
     extern_sym: f.extern_sym.clone(),
   }

@@ -619,6 +619,26 @@ fn tick() {
 - A function can reach a global without being passed it, so the exclusivity rule is checked when the program runs, as it is for a [`Shared`](#shared). A `mut` borrow locks the global until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` or `if mut` for the whole statement. Any other use of the global while it is locked traps with `borrow conflict`, and so do two `mut` arguments into the same global, even for different fields.
 - Globals are released when `main` returns.
 
+## Threads
+
+```
+import "thread"
+
+let t = thread.spawn(fn() { return count(words) })  // runs at the same time as what follows
+draw()
+let counts = t.join()                                // waits for it, and gives its result
+```
+
+- `thread.spawn(body)` starts a thread that runs `body`: a closure written in the call, or the name of a function. It gives a `Thread[T]`, where `T` is what `body` returns, or `()` when it returns nothing.
+- **Threads share no variables.** What the closure uses from around it is sent to the thread when it starts, and the result is sent back by `join`. A value that nothing else uses is moved, however large it is, so make the call its last use. Anything else is copied in full, with every `Vec`, `String` and `Map` in it, and `--copies` lists the line. Sending has to look at each part of a value, so a `Vec` of plain data takes no longer when it is large, and a `Vec[String]` does.
+- What a closure uses belongs to the thread, and is read-only as a `let` is. `var mine = v` as its last use moves it into a variable that can be changed.
+- **What can be sent:** numbers, `bool`s, `String`s, and any type made only of those, such as a `Vec` of structs. Not a `Shared`, a `Weak`, a function or a `ptr`, nor anything that holds one. Generic code that sends a `T` needs the bound `T: Send`, which a type meets by what it holds, never by declaring something.
+- **A thread cannot use a mutable global,** in its closure or in any function it calls, since other code could change it meanwhile. Copy the global to a `let` before `spawn`, and use that. What a C function does is not checked: call one from a thread only if the library allows it.
+- `t.join()` can be called once, as it hands the result over; a second time traps.
+- **When the last handle to a thread goes without a `join`, the thread is cancelled and then waited for.** Nothing stops it: it runs until it returns. One that runs for long asks `thread.cancelled()` now and then, and returns early when it is `true`. A `Thread` that nothing keeps would be cancelled at once, so a `spawn` whose result is not used is an error.
+- A trap in any thread ends the program. Lines printed by several threads come in no set order, but each `print` stays whole.
+- A thread has 8 MB of stack.
+
 ## Generics
 
 ```
@@ -924,7 +944,7 @@ Each function in `math` takes and returns an `f64`, or an `f32` when its first a
 - `Result[T, E]` is the prelude's: an enum with the variants `Ok(T)` and `Err(E)`. `os.Error` is a struct with C's `errno` value as `code: i32` and its description as `message: String`.
 - An argument, an environment variable or a line of input that is not UTF-8 traps with `invalid UTF-8`, and so does a path or name containing a zero byte, with `zero byte in C string`. A program that needs raw bytes calls C itself.
 - A program may declare these names for itself, since they are in their packages. The packages' C bindings are private to them.
-- A package of the standard library that has a C side, `os.c`, `time.c` or `math.c`, has it compiled with the program when the program reaches one of its functions.
+- A package of the standard library that has a C side, `os.c`, `time.c`, `thread.c` or `math.c`, has it compiled with the program when the program reaches one of its functions.
 
 ## Tests
 
@@ -1234,6 +1254,8 @@ Inference flows from the context into an expression and never from later code:
 | `conversion out of range` | `as` to an integer type, from a value it cannot hold or from `NaN` |
 | `invalid UTF-8` | `b.utf8()` on bytes that are not UTF-8 |
 | `shift out of range` | `<<` or `>>` by less than 0, or by at least the number of bits in the type |
+| `this thread was joined already` | A second `join` of one thread |
+| `the system cannot start another thread` | `thread.spawn` when the system is out of threads or memory for one |
 | `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |
 | `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |
 | `zero byte in C string` | A `String` that contains a zero byte, passed as a `cstr` |
@@ -1245,6 +1267,7 @@ Inference flows from the context into an expression and never from later code:
 
 ## Not implemented yet
 
+- Channels between threads, and loops that run in parallel.
 - A `const` that is a `Map`, a `const` inside a function, and a global whose first value is computed.
 - For strings: interpolation such as `"{x}"`.
 - A part that can be kept without a copy: `let w = v[a..b]` and returning a part copy the elements.

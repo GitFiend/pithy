@@ -185,6 +185,7 @@ fn run_case(path: &Path) -> Result<(), String> {
     .args(&libraries.libs)
     // As `pithy build` does, for the `math` package.
     .arg("-lm")
+    .arg("-pthread")
     .output()
     .map_err(|e| format!("cannot run cc: {e}"))?;
   if !cc.status.success() {

@@ -1051,7 +1051,26 @@ impl<'a> FnCx<'a> {
             } else {
               inf.hint(&param.ty)
             };
+            let spawns = matches!(target, Callee::User(fid) if Some(fid) == g.spawn_fn);
+            if spawns {
+              // Only what is written here shows what the thread will use.
+              let shown = match &arg.kind {
+                ExprKind::Closure { .. } => true,
+                ExprKind::Name(n) => matches!(self.meaning(n, arg.span), Meaning::Fns(_)),
+                _ => false,
+              };
+              if !shown {
+                self.err(
+                  arg.span,
+                  "`spawn` takes a closure written here, or the name of a function, so that what the thread uses can be checked; write `fn() { return f() }` with what `f` needs",
+                );
+                inf.tainted = true;
+                continue;
+              }
+              self.spawning = true;
+            }
             let (op, ty) = self.fn_arg(arg, &want, &mut captured, out);
+            self.spawning = false;
             if concrete {
               self.expect(&ty, &param.ty, arg.span);
             } else {

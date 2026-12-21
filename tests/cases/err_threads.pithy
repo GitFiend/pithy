@@ -1,0 +1,39 @@
+// What `thread.spawn` turns down: values that would still reach something
+// of this thread, functions it cannot see into, and threads nobody keeps.
+
+import "thread"
+
+struct Holder { box: Shared[i64] }
+
+fn work(): i64 { return 1 }
+
+fn unbounded[T](x: T): T {
+  let t = thread.spawn(fn() { return x })            // error: a thread cannot be sent `x`: `T` does not satisfy `Send`: `T` can be any type; give it the bound `Send`
+  return t.join()
+}
+
+fn start(): thread.Thread[i64] {
+  let t = thread.spawn(work)
+  return t
+}
+
+fn main() {
+  let box = shared(1)
+  let a = thread.spawn(fn() { return box.value })    // error: a thread cannot be sent `box`: `Shared[i64]` does not satisfy `Send`: `Shared[i64]` is a handle
+  let h = [Holder { box: box }]
+  let b = thread.spawn(fn() { return h.len })        // error: a thread cannot be sent `h`: `Vec[Holder]` does not satisfy `Send`: `Shared[i64]` is a handle
+  let f = fn() { return 1 }
+  let c = thread.spawn(fn() { return f() })          // error: a thread cannot be sent `f`: `escaping fn(): i64` does not satisfy `Send`: `escaping fn(): i64` is a function
+  let d = thread.spawn(f)                            // error: `spawn` takes a closure written here
+  let e = thread.spawn(fn() { return shared(1) })    // error: `Shared[i64]` does not satisfy `Send`
+  let t = thread.spawn(work)
+  let g = thread.spawn(fn() { return t.join() })     // error: a thread cannot be sent `t`
+  thread.spawn(work)                                 // error: nothing keeps this thread's handle
+  let _ = thread.spawn(work)                         // error: nothing keeps this thread's handle
+  start()                                            // error: nothing keeps this thread's handle
+  let v = [1]
+  let i = thread.spawn(fn() {
+    v[0] = 2                                         // error: `v` is the thread's own
+    return v
+  })
+}

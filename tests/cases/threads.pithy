@@ -1,0 +1,149 @@
+// `thread.spawn` and `join`: what a thread uses is sent to it, and its
+// result is sent back.
+
+import "thread"
+
+struct Item { name: String, tags: Vec[String] }
+
+struct Tree { value: i64, left: Option[Tree], right: Option[Tree] }
+
+enum Shape { Dot, Named(String), Many(Vec[Shape]) }
+
+struct Noisy { name: String }
+
+fn drop(mut n: Noisy) { print("drop " + n.name) }
+
+const WORDS: Vec[String] = ["one", "two", "three"]
+
+fn count_up(n: i64): Vec[i64] {
+  var v: Vec[i64] = []
+  for i in 0..n { v.push(i) }
+  return v
+}
+
+fn sum(v: Vec[i64]): i64 {
+  var total = 0
+  for x in v { total += x }
+  return total
+}
+
+fn tree(depth: i64): Tree {
+  if depth == 0 { return Tree { value: 1, left: Option.None, right: Option.None } }
+  return Tree { value: 1, left: Option.Some(tree(depth - 1)), right: Option.Some(tree(depth - 1)) }
+}
+
+fn size(t: Tree): i64 {
+  var n = t.value
+  if let Option.Some(l) = t.left { n += size(l) }
+  if let Option.Some(r) = t.right { n += size(r) }
+  return n
+}
+
+fn answer(): i64 { return 42 }
+
+// Generic code says that it sends its values.
+fn elsewhere[T: Send](x: T): T {
+  let t = thread.spawn(fn() { return x })
+  return t.join()
+}
+
+fn quiet() {}
+
+fn wait_for_cancel(): i64 {
+  while !thread.cancelled() {}
+  return 1
+}
+
+fn main() {
+  // Moved in, changed there, and moved back.
+  let big = count_up(1000)
+  let t = thread.spawn(fn() {
+    var mine = big
+    mine[0] = 7
+    return mine
+  })
+  let back = t.join()
+  print(back[0] + back.len)                             // expect: 1007
+
+  // Used here as well, so the thread has a copy.
+  var shared_v = [1, 2, 3]
+  let u = thread.spawn(fn() {
+    var mine = shared_v
+    mine.push(4)
+    return sum(mine)
+  })
+  shared_v.push(10)
+  print(sum(shared_v))                                  // expect: 16
+  print(u.join())                                       // expect: 10
+
+  // Values that share buffers with each other and with this thread.
+  let name = "ann" + "!"
+  let items = [Item { name: name, tags: [name, name] }, Item { name: name, tags: [] }]
+  let by_name = ["a": items, "b": items]
+  let w = thread.spawn(fn() {
+    var m = by_name
+    m["a"][0].tags[1] += "?"
+    m["b"][1].name = "bo"
+    return m
+  })
+  print(by_name["a"][0].tags.join(","))                 // expect: ann!,ann!
+  let changed = w.join()
+  print(changed["a"][0].tags.join(","))                 // expect: ann!,ann!?
+  print(changed["b"][0].tags.join(","))                 // expect: ann!,ann!
+  print(changed["b"][1].name + name)                    // expect: boann!
+
+  let whole = tree(6)
+  let half = whole
+  let s = thread.spawn(fn() { return size(whole) })
+  print(size(half) + s.join())                          // expect: 254
+
+  let shape = Shape.Many([Shape.Dot, Shape.Named(name), Shape.Many([Shape.Dot])])
+  let shape2 = thread.spawn(fn() { return shape }).join()
+  print(shape2 == shape)                                // expect: true
+
+  // Many at once, each building its own copy of a constant.
+  var threads: Vec[thread.Thread[String]] = []
+  for i in 0..8 {
+    threads.push(thread.spawn(fn() {
+      var mine = WORDS
+      for _ in 0..200 {
+        let again = WORDS
+        mine[i % 3] = again[(i + 1) % 3] + i.str()
+      }
+      return mine.join(" ")
+    }))
+  }
+  print(threads[0].join())                              // expect: two0 two three
+  print(threads[7].join())                              // expect: one three7 three
+  print(WORDS.join(" "))                                // expect: one two three
+
+  print(thread.spawn(answer).join())                    // expect: 42
+  print(elsewhere(["x": "y"])["x"])                     // expect: y
+
+  // One that gives nothing.
+  let q: thread.Thread[()] = thread.spawn(fn() { quiet() })
+  q.join()
+  thread.spawn(quiet).join()
+  let early = thread.spawn(fn() {
+    if name.len > 2 { return }
+    quiet()
+  })
+  early.join()
+
+  // A thread can use boxes of its own, and start threads.
+  let n = thread.spawn(fn() {
+    let box = shared(Noisy { name: "inside" })
+    let inner = thread.spawn(fn() { return 5 })
+    return inner.join() + box.value.name.len
+  })
+  print(n.join())                                       // expect: drop inside
+                                                        // expect: 11
+
+  // Without a `join`, a thread is cancelled and waited for.
+  {
+    let c = thread.spawn(wait_for_cancel)
+    let same = c
+    print(thread.cancelled())                           // expect: false
+  }
+  print("done")                                         // expect: done
+}

@@ -24,6 +24,17 @@ _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 #define PITHY_SHARED extern
 #endif
 
+// State that each thread has its own of. PITHY_THREADS is defined for a
+// program that uses package `thread`; any other keeps plain variables, which are
+// cheaper to reach on some systems.
+#ifdef PITHY_THREADS
+#include <pthread.h>
+#include <unistd.h>
+#define PITHY_TLS _Thread_local
+#else
+#define PITHY_TLS
+#endif
+
 // Binds a declaration to a C symbol whatever its name in the generated code,
 // so an `extern fn` needs no header and cannot clash with one.
 #define PITHY_STR2(x) #x
@@ -55,6 +66,31 @@ static inline void pithy_run_trap_hooks(void) {
     for (int i = pithy_trap_hook_count - 1; i >= 0; i--) pithy_trap_hooks[i]();
 }
 
+// Every trap starts here. The first thread to trap ends the program, and any
+// other that traps meanwhile waits for that.
+#ifdef PITHY_THREADS
+PITHY_SHARED char pithy_trapped;
+PITHY_SHARED PITHY_TLS bool pithy_trapping;
+static inline void pithy_trap_start(void) {
+    if (!pithy_trapping && __atomic_test_and_set(&pithy_trapped, __ATOMIC_SEQ_CST)) {
+        for (;;) pause();
+    }
+    pithy_trapping = true;
+    fflush(stdout);
+    pithy_run_trap_hooks();
+}
+// Keeps what one `print` writes together.
+#define PITHY_PRINT_START() flockfile(stdout)
+#define PITHY_PRINT_END() funlockfile(stdout)
+#else
+static inline void pithy_trap_start(void) {
+    fflush(stdout);
+    pithy_run_trap_hooks();
+}
+#define PITHY_PRINT_START() ((void)0)
+#define PITHY_PRINT_END() ((void)0)
+#endif
+
 // A trap's message. `loc` holds the index of the file in `pithy_files`, plus
 // one, above its low PITHY_LINE_BITS bits, and the line in them.
 static inline void pithy_trap_print(const char *what, int loc) {
@@ -71,8 +107,7 @@ static inline void pithy_trap_print(const char *what, int loc) {
 // A trap ends the program at once, without running exit handlers, but after
 // the hooks registered with `pithy_on_trap`.
 static inline _Noreturn void pithy_trap(const char *what, int loc) {
-    fflush(stdout);
-    pithy_run_trap_hooks();
+    pithy_trap_start();
     pithy_trap_print(what, loc);
     fflush(stderr);
     _Exit(101);
@@ -81,8 +116,7 @@ static inline _Noreturn void pithy_trap(const char *what, int loc) {
 // A trap that shows the error that caused it, such as the `Err` of a
 // `Result` that `unwrap` was given.
 static inline _Noreturn void pithy_trap_error(const char *what, const uint8_t *e, size_t en, int loc) {
-    fflush(stdout);
-    pithy_run_trap_hooks();
+    pithy_trap_start();
     pithy_trap_print(what, loc);
     fprintf(stderr, "  error: %.*s\n", (int)en, e ? (const char *)e : "");
     fflush(stderr);
@@ -92,8 +126,7 @@ static inline _Noreturn void pithy_trap_error(const char *what, const uint8_t *e
 // The trap of an `assert_eq` whose values differ: the message, then each
 // value as its `str` gives it, quoted when it was a `String`.
 static inline _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, const uint8_t *r, size_t rn, bool quote, int loc) {
-    fflush(stdout);
-    pithy_run_trap_hooks();
+    pithy_trap_start();
     pithy_trap_print("assertion failed: the values differ", loc);
     const char *q = quote ? "\"" : "";
     fprintf(stderr, "  left:  %s%.*s%s\n", q, (int)ln, l ? (const char *)l : "", q);
@@ -105,11 +138,13 @@ static inline _Noreturn void pithy_assert_eq_fail(const uint8_t *l, size_t ln, c
 // The lowest address a function's frame may start at. Below it, a call could
 // run off the end of the stack, so each function checks on entry and traps
 // first. The margin leaves room for the frames of C library calls and of the
-// trap itself. Zero until `main` sets it, which turns the check off.
-PITHY_SHARED uintptr_t pithy_stack_limit;
+// trap itself. Zero until `main`, or the start of a thread, sets it, which
+// turns the check off.
+PITHY_SHARED PITHY_TLS uintptr_t pithy_stack_limit;
+#define PITHY_STACK_MARGIN ((uintptr_t)256 * 1024)
 
 static inline void pithy_stack_init(void) {
-    const uintptr_t margin = 256 * 1024;
+    const uintptr_t margin = PITHY_STACK_MARGIN;
     uintptr_t size = 8 * 1024 * 1024;
     struct rlimit rl;
     if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
@@ -130,8 +165,7 @@ static inline void pithy_stack_init(void) {
     } while (0)
 
 static inline _Noreturn void pithy_out_of_memory(void) {
-    fflush(stdout);
-    pithy_run_trap_hooks();
+    pithy_trap_start();
     fprintf(stderr, "trap: out of memory\n");
     fflush(stderr);
     _Exit(101);
@@ -405,6 +439,40 @@ static inline inline void pithy_fn_release(void *env) {
     struct pithy_env *box = pithy_env_of(env);
     if (--box->count == 0) box->drop(box);
 }
+
+#ifdef PITHY_THREADS
+// Something a thread keeps until it ends, such as its own copy of a constant
+// that holds a `Vec`, and the function that releases it.
+struct pithy_kept {
+    struct pithy_kept *next;
+    void *value;
+    void (*release)(void *value);
+};
+PITHY_SHARED PITHY_TLS struct pithy_kept *pithy_kept_list;
+
+static inline void pithy_keep(struct pithy_kept *k, void *value, void (*release)(void *)) {
+    *k = (struct pithy_kept){pithy_kept_list, value, release};
+    pithy_kept_list = k;
+}
+
+static inline void pithy_release_kept(void) {
+    for (struct pithy_kept *k = pithy_kept_list; k; k = k->next) k->release(k->value);
+}
+
+struct pithy_thread {
+    pthread_t id;
+    // Calls the function and stores its result, sent, in `result`.
+    void (*run)(struct pithy_thread *t);
+    // The function value the thread runs. Its box is the starting thread's,
+    // which alone counts it; the thread takes the captured values out.
+    void (*fn)(void);
+    void *env;
+    void *result;
+    bool cancelled; // atomic
+};
+// In `thread.c`. `result` is room for the result.
+struct pithy_thread *pithy_thread_start(void (*run)(struct pithy_thread *), void (*fn)(void), void *env, void *result);
+#endif
 
 // Ends the lock that a `Shared` box was under while a place in it was found.
 static inline inline void *pithy_leave(size_t *busy, void *place) {

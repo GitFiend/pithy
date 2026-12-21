@@ -61,6 +61,10 @@ pub fn insert(program: &mut Program) {
         }
       }
     }
+    // A thread's captures were sent to it, and it owns them from the start.
+    let sent: Vec<LocalId> = (f.captures.iter().filter(|_| f.spawned).flatten().copied())
+      .filter(|&id| types.managed(&f.locals[id].ty))
+      .collect();
     let entry: Vec<LocalId> = (0..f.params)
       .filter(|&p| {
         let l = &f.locals[p];
@@ -84,7 +88,7 @@ pub fn insert(program: &mut Program) {
       types,
       views: HashSet::new(),
       frames: Vec::new(),
-      entry: entry.clone(),
+      entry: entry.iter().chain(&sent).copied().collect(),
     };
     let mut body: Vec<Stmt> = entry
       .iter()
@@ -135,7 +139,7 @@ struct Cx<'a> {
   /// The views declared so far, to check that storing one is its last use.
   views: HashSet<LocalId>,
   frames: Vec<Frame>,
-  /// The parameters retained on entry, which the function's own block
+  /// The parameters retained on entry, and a thread's captures, which the function's own block
   /// owns from its start.
   entry: Vec<LocalId>,
 }

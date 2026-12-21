@@ -17,12 +17,14 @@ struct pithy_copy {
 };
 _Static_assert(sizeof(struct pithy_copy) == 128, "src/copies.rs reads slots of 128 bytes");
 
+// Set while a thread is counting.
+PITHY_SHARED char pithy_copies_busy;
 // NULL when nobody is counting.
 PITHY_SHARED struct pithy_copy *pithy_copies;
 // The line of the program that is running, packed as a trap's is. A function
 // of the standard library leaves it as its caller's. PITHY_NOT_COUNTED
 // while a copy is what the line asks for.
-PITHY_SHARED int pithy_at;
+PITHY_SHARED PITHY_TLS int pithy_at;
 #define PITHY_NOT_COUNTED (-1)
 
 // Gives the caller its line back, when a function returns.
@@ -45,6 +47,8 @@ static inline void pithy_copies_start(void) {
 // Counts a copy of a shared buffer. The last slot takes what does not fit.
 static inline void pithy_copied(const char *type, size_t bytes) {
     if (!pithy_copies || pithy_at == PITHY_NOT_COUNTED) return;
+    while (__atomic_test_and_set(&pithy_copies_busy, __ATOMIC_ACQUIRE)) {
+    }
     const size_t last = PITHY_COPY_SLOTS - 1;
     size_t i = (uint32_t)pithy_at * 2654435761u % last;
     for (size_t tried = 0;; tried++) {
@@ -57,8 +61,9 @@ static inline void pithy_copied(const char *type, size_t bytes) {
         if (same || tried == last) {
             c->copies++;
             c->bytes += bytes;
-            return;
+            break;
         }
         i = (i + 1) % last;
     }
+    __atomic_clear(&pithy_copies_busy, __ATOMIC_RELEASE);
 }

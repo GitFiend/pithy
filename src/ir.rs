@@ -88,6 +88,10 @@ pub struct Func {
   /// For a closure that can be stored: the captures point into a box on
   /// the heap that holds a copy of each captured value.
   pub boxed: bool,
+  /// For a closure given to `thread.spawn`, which runs once, on another
+  /// thread. Its captures are sent when it is made, and are not `by_ref`: it
+  /// takes them out of the box as it starts, and owns them.
+  pub spawned: bool,
   /// A trap in it gives the line of the call, which each call passes it.
   pub caller_line: bool,
   /// For an `extern fn`: the C symbol it calls. Such a function has no
@@ -496,6 +500,12 @@ pub enum Rvalue {
   WeakNew(Operand),
   /// The `Shared` of a `Weak` as an `Option`: `None` once the value is gone.
   Upgrade(Operand),
+  /// Starts a thread that calls the function value, whose closure is
+  /// `spawned`, and gives a pointer to what C knows of the thread.
+  ThreadStart(Operand),
+  /// The result of the thread at the pointer, which has ended. It is owned
+  /// by whoever takes it, so it can be taken once.
+  ThreadTake(Operand),
   /// A new `String` holding the text of a literal.
   Str(String),
   /// The elements from `start`, or 0, up to `end`, or the end, of what is at
@@ -786,6 +796,8 @@ impl Rvalue {
       | Rvalue::SharedNew(op)
       | Rvalue::WeakNew(op)
       | Rvalue::Upgrade(op)
+      | Rvalue::ThreadStart(op)
+      | Rvalue::ThreadTake(op)
       | Rvalue::ToCStr(op)
       | Rvalue::PtrIsNull(op)
       | Rvalue::FromCStr(op)

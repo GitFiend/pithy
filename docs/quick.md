@@ -400,6 +400,28 @@ fn demo_shared() {
 - `drop(mut x: T)` runs by itself, once, when the last handle to a box holding a `T` goes: at the end of a block, or when a variable or field gets another handle. A `{ ... }` block on its own ends its variables early. A value of a type with a `drop` can only be made inside `shared(...)` and kept in the box; `let v = s.value` gives a read-only copy of it and keeps the box until the block ends. The program never calls `drop`.
 - Using a box's value while a `mut` borrow of it is in progress traps with `borrow conflict`.
 
+## Threads
+
+```
+import "thread"
+
+fn total(v: Vec[i64]): i64 {
+  var sum = 0
+  for x in v { sum += x }
+  return sum
+}
+
+fn demo_threads() {
+  let numbers = [1, 2, 3]
+  let t = thread.spawn(fn() { return total(numbers) }) // `numbers` is moved: this is its last use
+  print(t.join()) // waits, and gives the result: 6
+}
+```
+
+- What the closure uses is sent to the thread, moved if this was its last use and otherwise copied in full. To change it there, `var mine = numbers` first, and return it.
+- A `Shared`, a function or a `ptr` cannot be sent, and a thread cannot use a mutable global. Generic code needs `T: Send`.
+- Keep the `Thread` and `join` it once. If its last handle goes without a `join`, the thread is cancelled, which it sees only by asking `thread.cancelled()`, and waited for.
+
 ## The program
 
 ```pithy
@@ -456,4 +478,4 @@ shop/inventory/inventory_test.pithy
 - `pithy run --copies shop` lists, after the program ends, the lines that copied a shared `Vec`, `String`, `Map` or box by writing to it, with how often and how many bytes; `pithy test` takes `--copies` too. Use it when a program is slower than expected: `var list = m[k]`, `list.push(x)`, `m[k] = list` copies the list each time, and `m[k].push(x)` does not.
 - `pithy check shop` reports the compile errors of every package in `shop` and below it, with their test files, and builds nothing. A library package needs no `main` for it.
 - `pithy fmt shop` formats every `.pithy` file below `shop`, so give sample inputs for a program you write another extension.
-- The standard packages are imported by name: `import "os"`, `"math"`, `"time"`. `Vec`, `String` and `Map` functions need no import.
+- The standard packages are imported by name: `import "os"`, `"math"`, `"thread"`, `"time"`. `Vec`, `String` and `Map` functions need no import.

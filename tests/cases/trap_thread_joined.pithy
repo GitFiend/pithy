@@ -1,0 +1,7 @@
+import "thread"
+
+fn main() {
+  let t = thread.spawn(fn() { return 1 })
+  print(t.join()) // expect: 1
+  print(t.join()) // trap: this thread was joined already at
+}

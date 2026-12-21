@@ -34,7 +34,11 @@ impl<'a> FnCx<'a> {
     // A closure that can be stored has a copy, which it cannot change
     // and which no borrow of the variable concerns.
     let kind = if self.f.boxed {
-      kind.map(|_| VarKind::Captured)
+      let own = match self.f.spawned {
+        true => VarKind::Sent,
+        false => VarKind::Captured,
+      };
+      kind.map(|_| own)
     } else {
       kind
     };
@@ -44,7 +48,7 @@ impl<'a> FnCx<'a> {
     }
     let id = self.new_local(Some(name), ty, kind);
     self.f.local_spans[id] = def;
-    self.f.locals[id].by_ref = true;
+    self.f.locals[id].by_ref = !self.f.spawned;
     self.f.captures.push((outer, id));
     for (path, _) in frozen.iter_mut().chain(&mut locked) {
       path.root = id;
@@ -79,6 +83,8 @@ impl<'a> FnCx<'a> {
   ) -> (Operand, Ty) {
     // A loop's body, which the call checking it has set aside.
     let lb = self.next_body.take();
+    let spawned = std::mem::take(&mut self.spawning);
+    let unit = Ty::Struct(self.g.unit(), Vec::new());
     let mut ok = true;
     if let Some(want) = want
       && params.len() != want.params.len()
@@ -156,6 +162,13 @@ impl<'a> FnCx<'a> {
       None => None,
     };
 
+    // A thread that gives nothing gives `()`, so that there is a type for
+    // what `join` returns. Its body is checked as one that returns nothing.
+    let known = match known {
+      Some(ty) if spawned && ty == unit => Some(Ty::Unit),
+      known => known,
+    };
+
     // Set the function around the closure aside and check the body as a
     // function of its own.
     let ret = known.clone().unwrap_or(wanted_ret);
@@ -171,6 +184,7 @@ impl<'a> FnCx<'a> {
       ret,
       infer_ret,
       boxed,
+      spawned,
       loop_body: lb.clone(),
       ..FnState::new(Ty::Unit)
     };
@@ -264,7 +278,16 @@ impl<'a> FnCx<'a> {
       .enclosing
       .pop()
       .expect("the function around the closure");
-    let done = std::mem::replace(&mut self.f, outer);
+    let mut done = std::mem::replace(&mut self.f, outer);
+    if spawned && done.ret == Ty::Unit {
+      done.ret = unit.clone();
+      give_unit(
+        &mut body_ir,
+        &unit,
+        &mut done.locals,
+        self.g.sm.loc(body.span.end),
+      );
+    }
     if let Some(lb) = lb {
       // The body's first `return` decided what the function returns.
       if inferring && !lb.infer_ret {
@@ -297,6 +320,13 @@ impl<'a> FnCx<'a> {
             &found,
           );
           self.err(e.span, msg);
+          ok = false;
+          continue;
+        }
+        if spawned
+          && let Err(why) = satisfies(self.g, self.bounds, &ty, self.g.send_trait, &mut Vec::new())
+        {
+          self.err(e.span, format!("a thread cannot be sent `{name}`: {why}"));
           ok = false;
           continue;
         }
@@ -356,11 +386,55 @@ impl<'a> FnCx<'a> {
       map_keys: done.map_keys,
       captures: Some(done.captures.iter().map(|(_, inner)| *inner).collect()),
       boxed,
+      spawned,
       caller_line: false,
       extern_sym: None,
     });
     let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids, boxed);
     (self.temp(out, ty.clone(), rv, e.span), ty)
+  }
+}
+
+/// Makes a body that returns nothing return a `()`, wherever it ends.
+fn give_unit(body: &mut Vec<ir::Stmt>, unit: &Ty, locals: &mut Vec<ir::Local>, line: u32) {
+  fn returns(stmts: &mut Vec<ir::Stmt>, value: &mut impl FnMut(u32) -> [ir::Stmt; 2]) {
+    let mut i = 0;
+    while i < stmts.len() {
+      for block in stmts[i].kind.blocks_mut() {
+        returns(block, value);
+      }
+      if matches!(stmts[i].kind, ir::StmtKind::Return(None)) {
+        let line = stmts[i].line;
+        stmts.splice(i..=i, value(line));
+        i += 1;
+      }
+      i += 1;
+    }
+  }
+  let mut value = |line: u32| {
+    let id = locals.len();
+    locals.push(ir::Local {
+      name: None,
+      ty: unit.clone(),
+      by_ref: false,
+      guard: false,
+      global: false,
+      by_addr: false,
+      place_arg: false,
+    });
+    [
+      ir::StmtKind::Let(id, Rvalue::Struct(Vec::new())),
+      ir::StmtKind::Return(Some(Operand::Local(id))),
+    ]
+    .map(|kind| ir::Stmt { kind, line })
+  };
+  returns(body, &mut value);
+  let ends = matches!(
+    body.last().map(|s| &s.kind),
+    Some(ir::StmtKind::Return(_) | ir::StmtKind::Unreachable)
+  );
+  if !ends {
+    body.extend(value(line));
   }
 }
 

@@ -254,6 +254,40 @@ pub(super) fn satisfies(
   }
 }
 
+/// Why a value of the type cannot be sent to another thread, if it cannot:
+/// what it holds that would still reach something of this one.
+fn unsendable(
+  g: &Globals,
+  bounds: &[Vec<usize>],
+  ty: &Ty,
+  seen: &mut HashSet<Ty>,
+) -> Option<String> {
+  if !seen.insert(ty.clone()) {
+    return None;
+  }
+  let holds = |why: &str| Some(format!("`{}` {why}", g.tt.name(ty)));
+  let mut each = |parts: Vec<Ty>| parts.iter().find_map(|t| unsendable(g, bounds, t, seen));
+  match ty {
+    // Its bounds are all that is known of it.
+    Ty::Param(i, name) => (!bounds[*i].contains(&g.send_trait)).then(|| {
+      format!("`{name}` can be any type; give it the bound `Send`, as in `[{name}: Send]`")
+    }),
+    Ty::Shared(_) | Ty::Weak(_) => {
+      holds("is a handle to a box that only one thread can use; send the value in it")
+    }
+    Ty::Fn(_) | Ty::CFn(_) => {
+      holds("is a function, whose type does not say what the function uses")
+    }
+    Ty::Ptr(_) | Ty::CStr | Ty::Extern(_) => {
+      holds("points at memory that this thread could still use")
+    }
+    Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => each(vec![(**elem).clone()]),
+    Ty::Map(key, value) => each(vec![(**key).clone(), (**value).clone()]),
+    Ty::Struct(..) | Ty::Enum(..) => each(g.tt.members(ty)),
+    Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => None,
+  }
+}
+
 /// Why the type does not satisfy the trait, if it does not.
 pub(super) fn missing_requirement(
   g: &Globals,
@@ -262,6 +296,9 @@ pub(super) fn missing_requirement(
   trait_id: usize,
   open: &mut Vec<(Ty, usize)>,
 ) -> Option<String> {
+  if trait_id == g.send_trait {
+    return unsendable(g, bounds, ty, &mut HashSet::new());
+  }
   for req in &g.traits[trait_id].reqs {
     let shown = req.show(&g.tt, ty);
     let pick = &mut arity(g, req.sig.params.len(), ty);

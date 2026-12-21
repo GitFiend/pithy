@@ -1,0 +1,13 @@
+// A thread has a stack limit of its own.
+
+import "thread"
+
+fn down(n: i64): i64 { // trap: stack overflow at
+  if n < 0 { return 0 }
+  return 1 + down(n + 1)
+}
+
+fn main() {
+  let t = thread.spawn(fn() { return down(0) })
+  print(t.join())
+}

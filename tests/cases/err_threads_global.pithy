@@ -1,0 +1,19 @@
+// A thread cannot use a mutable global, however far from its closure.
+
+import "thread"
+
+struct Res { n: i64 }
+
+var closed = 0
+
+fn drop(mut r: Res) { closed += r.n }
+
+fn use_box(): i64 {
+  let r = shared(Res { n: 1 })
+  return r.value.n
+}
+
+fn main() {
+  let t = thread.spawn(fn() { return use_box() })  // error: this thread uses the global `closed`, through `use_box` and then `drop`
+  print(t.join())
+}

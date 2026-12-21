@@ -20,6 +20,7 @@ pub mod mono;
 pub mod own;
 pub mod parser;
 pub mod sema;
+pub mod threads;
 pub mod types;
 pub mod unique;
 
@@ -71,6 +72,11 @@ const STD: &[StdPackage] = &[
       include_str!("std/string/case.c"),
       include_str!("std/string/string.c")
     )),
+  },
+  StdPackage {
+    path: "thread",
+    pithy: include_str!("std/thread/thread.pithy"),
+    c: Some(include_str!("std/thread/thread.c")),
   },
   StdPackage {
     path: "time",
@@ -338,7 +344,11 @@ impl Parsed {
       true => sema::check_names(&self.module, &self.sm, &self.pkgs),
       false => (sema::check(&self.module, &self.sm, &self.pkgs), Vec::new()),
     };
-    let result = result.and_then(|p| mono::monomorphize(p, keep).map_err(|d| vec![d]));
+    let result = result.and_then(|p| {
+      let p = mono::monomorphize(p, keep).map_err(|d| vec![d])?;
+      threads::check(&p).map_err(|d| vec![d])?;
+      Ok(p)
+    });
     (result, uses)
   }
 }

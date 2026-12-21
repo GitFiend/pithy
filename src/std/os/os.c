@@ -201,6 +201,18 @@ void pithy_os_write_stream(bool to_stderr, const uint8_t *data, size_t size) {
 
 int32_t pithy_os_wait(int32_t pid);
 
+// Held from making a pipe until the program it is for has started. Another
+// that a thread started in between would inherit the pipe's ends, and one
+// waiting for the pipe to close would wait for that program too.
+#ifdef PITHY_THREADS
+static pthread_mutex_t pithy_os_starting = PTHREAD_MUTEX_INITIALIZER;
+#define PITHY_OS_LOCK() pthread_mutex_lock(&pithy_os_starting)
+#define PITHY_OS_UNLOCK() pthread_mutex_unlock(&pithy_os_starting)
+#else
+#define PITHY_OS_LOCK() ((void)0)
+#define PITHY_OS_UNLOCK() ((void)0)
+#endif
+
 static int pithy_os_cloexec(int fd, bool nonblocking) {
     if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return errno;
     if (nonblocking) {
@@ -231,6 +243,7 @@ int32_t pithy_os_spawn(const uint8_t *args, size_t len, int32_t argc, const char
     // when the `exec` succeeds.
     int o[2] = {-1, -1}, e[2] = {-1, -1}, report[2] = {-1, -1};
     int code = 0;
+    PITHY_OS_LOCK();
     if (pipe(o) != 0 || pipe(e) != 0 || pipe(report) != 0) {
         code = errno;
         goto fail;
@@ -278,6 +291,7 @@ int32_t pithy_os_spawn(const uint8_t *args, size_t len, int32_t argc, const char
         }
         goto fail;
     }
+    PITHY_OS_UNLOCK();
     free(argv);
     *pid = child;
     *out = o[0];
@@ -290,6 +304,7 @@ fail:
         if (e[i] >= 0) close(e[i]);
         if (report[i] >= 0) close(report[i]);
     }
+    PITHY_OS_UNLOCK();
     return code ? code : EIO;
 }
 
@@ -309,8 +324,10 @@ int32_t pithy_os_run_attached(const uint8_t *args, size_t len, int32_t argc, con
     }
     argv[argc] = NULL;
     int report[2];
+    PITHY_OS_LOCK();
     if (pipe(report) != 0) {
         int e = errno;
+        PITHY_OS_UNLOCK();
         free(argv);
         return e;
     }
@@ -318,6 +335,7 @@ int32_t pithy_os_run_attached(const uint8_t *args, size_t len, int32_t argc, con
     if (code != 0) {
         close(report[0]);
         close(report[1]);
+        PITHY_OS_UNLOCK();
         free(argv);
         return code;
     }
@@ -347,11 +365,13 @@ int32_t pithy_os_run_attached(const uint8_t *args, size_t len, int32_t argc, con
     close(report[1]);
     if (child < 0) {
         code = errno;
+        PITHY_OS_UNLOCK();
     } else {
         int c = 0;
         ssize_t r;
         while ((r = read(report[0], &c, sizeof c)) < 0 && errno == EINTR) {
         }
+        PITHY_OS_UNLOCK();
         int st = pithy_os_wait(child);
         if (r == (ssize_t)sizeof c) {
             code = c;

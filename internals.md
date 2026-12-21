@@ -74,6 +74,17 @@ The text of a number or a `bool` appended to a `String`, `s += n.str()` or `s + 
 - **Set up and torn down around `main`.** A generated function stores the first values before `main` runs, and the values are released after it returns, last declared first.
 - **Handles to globals are not counted.** A use of a global takes its static box's address and locks it for a `mut` borrow, with no retain or release, since the box cannot die (Nov 28, 2026; before, each use counted, and gcc warned about freeing a static object when a release was inlined into a `drop`).
 
+## Threads
+
+Built Dec 22, 2026: `spawn`, `join` and cancelling, in package `thread`. A `Thread[T]` is a struct with a `Shared` in it, whose `drop` cancels and joins, so the compiler has no type for it. The rest is two builtins, `start` and `take`, and the checks.
+
+- **Sending** is `send_T(T *h)`, written for each type as `retain` and `release` are: it makes the value the only owner of all it reaches, copying a buffer only when its count is not 1. It runs on the thread that gives the value away, once the other owners of a buffer are all its own. A chain of boxes is followed by recursion, with a stack check.
+- **The captures** are sent as the closure's box is filled. The body, a function marked `spawned`, takes each out of the box as it starts, and the ownership pass treats it as a local the function owns, so its last use moves it. The box is freed by the thread that made it, after the join, so its count is never touched by two.
+- **The result** is sent by the thread, into room allocated for it, and `join` takes it out.
+- **Mutable globals** are looked for in `threads.rs`, after monomorphization, by following every function a thread's closure could run.
+- **State of each thread's own** is marked `PITHY_TLS`: the stack limit, the lists of dead boxes, the line `--copies` counts for, and each constant that holds a `Vec`, which a thread releases as it ends. It is `_Thread_local` only when `PITHY_THREADS` is defined, for a program that uses the package, so any other program is compiled as before.
+- **Tested** under AddressSanitizer with the other cases, and under ThreadSanitizer by `tests/threads.rs`, which also checks that it reports a race when `send` does nothing. On Linux only so far.
+
 ## C interop as built
 
 - **Prototypes with `asm` labels.** The compiler writes its own prototype for each `extern fn`, bound to the symbol with an `asm` label so that it cannot clash with a declaration in a system header the runtime includes. A binding therefore needs no C header, and the generated C does not depend on the headers being installed.

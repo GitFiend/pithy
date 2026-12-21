@@ -1,0 +1,16 @@
+// A trap in a thread ends the program, even while others are trapping.
+
+import "thread"
+
+fn at(v: Vec[i64], i: i64): i64 {
+  return v[i] // trap: index out of bounds at
+}
+
+fn main() {
+  let v = [1, 2, 3]
+  var threads: Vec[thread.Thread[i64]] = []
+  for i in 0..6 {
+    threads.push(thread.spawn(fn() { return at(v, i + 3) }))
+  }
+  for t in threads { print(t.join()) }
+}

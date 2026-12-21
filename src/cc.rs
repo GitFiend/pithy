@@ -224,7 +224,9 @@ pub fn build(
         .args(&libraries.libs)
         // The C library's maths, which the `math` package uses, is
         // apart from the rest of it on Linux.
-        .arg("-lm");
+        .arg("-lm")
+        // For the `thread` package, on systems where it is apart.
+        .arg("-pthread");
       c
     };
     // A faster linker is tried quietly. When it fails, for whatever

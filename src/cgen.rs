@@ -150,6 +150,11 @@ pub fn emit(
     next_loc: None,
     place_args: RefCell::new(HashMap::new()),
     copies: sources.copies,
+    threads: program.funcs.iter().any(|f| {
+      let of_thread = |s: &String| s.starts_with("pithy_thread_");
+      f.spawned || f.extern_sym.as_ref().is_some_and(of_thread)
+    }),
+    thread_runs: HashMap::new(),
     mark_lines: false,
   };
   let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
@@ -160,6 +165,10 @@ pub fn emit(
     crate::diag::LINE_BITS,
     names.join(", ")
   );
+  let prelude = match g.threads {
+    true => format!("#define PITHY_THREADS\n{prelude}"),
+    false => prelude,
+  };
   let prelude = match sources.copies {
     true => format!(
       "{prelude}\n#define PITHY_COPY_SLOTS {}\n{COPIES}\n",
@@ -251,7 +260,11 @@ pub fn emit(
     for (slot, local) in captures.iter().enumerate() {
       let ty = &f.locals[*local].ty;
       write!(fields, " {} c{slot};", g.c_type(ty)).unwrap();
-      let release = g.count_call("release", ty, &format!("box->c{slot}"));
+      // A thread has taken its captures out of the box.
+      let release = match f.spawned {
+        true => String::new(),
+        false => g.count_call("release", ty, &format!("box->c{slot}")),
+      };
       if !release.is_empty() {
         write!(releases, "\n    {release}").unwrap();
       }
@@ -298,11 +311,11 @@ pub fn emit(
     }
     // A closure reaches each variable it captured through its address.
     for (slot, local) in f.captures.iter().flatten().enumerate() {
-      let text = format!(
-        "{} *{} = ((void **)env_)[{slot}];",
-        g.c_type(&f.locals[*local].ty),
-        local_ident(f, *local)
-      );
+      let (c_ty, name) = (g.c_type(&f.locals[*local].ty), local_ident(f, *local));
+      let text = match f.spawned {
+        true => format!("{c_ty} {name} = *({c_ty} *)((void **)env_)[{slot}];"),
+        false => format!("{c_ty} *{name} = ((void **)env_)[{slot}];"),
+      };
       g.line(1, &text);
     }
     if f.captures.as_ref().is_some_and(Vec::is_empty) {
@@ -386,7 +399,10 @@ pub fn emit(
   // `main` and the state come before the functions, whose every line is
   // given a Pithy line by `#line` when there are any.
   let functions = std::mem::take(&mut parts[0].1);
-  parts[0].1 = format!("{main_part}{}{}{functions}", g.shared, g.out);
+  let mut runs: Vec<&(String, String)> = g.thread_runs.values().collect();
+  runs.sort();
+  let runs: String = runs.iter().map(|(_, def)| def.as_str()).collect();
+  parts[0].1 = format!("{main_part}{}{}{runs}{functions}", g.shared, g.out);
   CProgram {
     prelude,
     std_c: std_text,
@@ -543,6 +559,12 @@ struct Gen<'a> {
   /// that says it is running.
   drain: String,
   draining: String,
+  /// The program uses package `thread`, so what each has its own of is kept per
+  /// thread, and `send` is written for each type.
+  threads: bool,
+  /// For each type of a thread's result, the C function that runs such a
+  /// thread, by name, and its definition.
+  thread_runs: HashMap<Ty, (String, String)>,
 }
 
 fn int_c_name(t: IntTy) -> &'static str {
@@ -592,7 +614,7 @@ fn c_string(text: &str) -> String {
 /// Every managed type has these two; the lists below are the rest, by type.
 /// Each list only reserves a C name per helper: the type's `*_helpers`
 /// function writes those it can.
-const COUNT_HELPERS: &[&str] = &["retain", "release"];
+const COUNT_HELPERS: &[&str] = &["retain", "release", "send"];
 const VEC_HELPERS: &[&str] = &[
   "vec_len",
   "vec_at",
@@ -878,9 +900,24 @@ impl Gen<'_> {
       let mut build = String::new();
       self.static_build("cell", &s.ty, &s.value, &mut build);
       let retain = self.count_call("retain", &s.ty, "cell");
+      // Each thread builds its own, so that it alone counts its owners, and
+      // releases it when it ends.
+      let mut keep = String::new();
+      if self.threads {
+        let drop = self.unique(format!("{name}_drop"));
+        let release = self.count_call("release", &s.ty, "(*v)");
+        write!(
+          self.out,
+          "\nstatic inline void {drop}(void *p) {{\n    {c_ty} *v = p;\n    {release}\n}}\n"
+        )
+        .unwrap();
+        keep = format!(
+          "        static PITHY_TLS struct pithy_kept kept;\n        pithy_keep(&kept, &cell, {drop});\n"
+        );
+      }
       write!(
         self.out,
-        "\nstatic inline {c_ty} {name}(void) {{\n    static {c_ty} cell;\n    static bool built;\n    if (!built) {{\n{build}        built = true;\n    }}\n    {retain}\n    return cell;\n}}\n"
+        "\nstatic inline {c_ty} {name}(void) {{\n    static PITHY_TLS {c_ty} cell;\n    static PITHY_TLS bool built;\n    if (!built) {{\n{build}{keep}        built = true;\n    }}\n    {retain}\n    return cell;\n}}\n"
       )
       .unwrap();
       self.static_names.push(name);
@@ -1238,11 +1275,11 @@ impl Gen<'_> {
       self.drain = self.unique("pithy_drain".to_string());
       self.draining = self.unique("pithy_draining".to_string());
       let text = format!(
-        "\nextern bool {};\nstatic inline void {}(void);\n",
+        "\nextern PITHY_TLS bool {};\nstatic inline void {}(void);\n",
         self.draining, self.drain
       );
       self.out.push_str(&text);
-      writeln!(self.shared, "bool {};", self.draining).unwrap();
+      writeln!(self.shared, "PITHY_TLS bool {};", self.draining).unwrap();
     }
     self.out.push('\n');
     for ty in &managed {
@@ -1252,6 +1289,13 @@ impl Gen<'_> {
         "static inline void {retain}(const {name} *v);\nstatic inline void {release}({name} *v);\n"
       );
       self.out.push_str(&protos);
+      if self.threads {
+        let text = format!(
+          "static inline void {}({name} *h);\n",
+          self.helper("send", ty)
+        );
+        self.out.push_str(&text);
+      }
     }
     for ty in &managed {
       let text = match ty {
@@ -1263,6 +1307,10 @@ impl Gen<'_> {
         _ => self.aggregate_helpers(ty),
       };
       self.out.push_str(&text);
+      if self.threads {
+        let text = self.send_helper(ty);
+        self.out.push_str(&text);
+      }
       // The list of dead boxes, which every file's helpers add to.
       let dead = match ty {
         Ty::Rc(_) => Some(self.helper("rc_dead", ty)),
@@ -1270,7 +1318,7 @@ impl Gen<'_> {
         _ => None,
       };
       if let Some(dead) = dead {
-        let def = format!("{} {dead};\n", self.type_names[ty]);
+        let def = format!("PITHY_TLS {} {dead};\n", self.type_names[ty]);
         self.shared.push_str(&def);
       }
     }
@@ -1314,7 +1362,7 @@ impl Gen<'_> {
   fn count_call(&self, kind: &'static str, ty: &Ty, lvalue: &str) -> String {
     if let Ty::Fn(f) = ty {
       // Every function type keeps its captures in the same kind of box.
-      if f.escaping {
+      if f.escaping && kind != "send" {
         format!("pithy_fn_{kind}({lvalue}.env);")
       } else {
         String::new()
@@ -1326,56 +1374,125 @@ impl Gen<'_> {
     }
   }
 
+  /// `send`, which makes the value at `h` the only owner of everything it
+  /// reaches, so that it can be handed to another thread: what has one owner
+  /// stays where it is, and what is shared is copied. Every part has to be
+  /// looked at, but a `Vec` of plain data is one part.
+  fn send_helper(&self, ty: &Ty) -> String {
+    let name = &self.type_names[ty];
+    let h = |kind| self.helper(kind, ty);
+    let body = match ty {
+      Ty::Vec(elem) => {
+        let each = self.count_call("send", elem, "(*h)->data[i]");
+        let each = match each.is_empty() {
+          true => each,
+          false => format!("\n    for (size_t i = 0; *h && i < (*h)->len; i++) {each}"),
+        };
+        format!("    {}(h);{each}\n", h("vec_unique"))
+      }
+      Ty::Map(key, value) => {
+        let each = [
+          self.count_call("send", key, "slots[i].key"),
+          self.count_call("send", value, "slots[i].value"),
+        ]
+        .concat();
+        let each = match each.is_empty() {
+          true => each,
+          false => format!(
+            "\n    struct {name}_slot *slots = *h ? {}(*h) : NULL;\n    for (size_t i = 0; slots && i < (*h)->cap; i++) {{\n        if ((*h)->ctrl[i]) {{ {each} }}\n    }}",
+            h("map_table")
+          ),
+        };
+        format!("    {}(h);{each}\n", h("map_unique"))
+      }
+      // A chain of boxes is followed by recursion, as `eq` and `hash` do.
+      Ty::Rc(inner) => format!(
+        "    PITHY_STACK_CHECK(0);\n    if ((*h)->count == PITHY_BORROWED) return;\n    {}(h);\n    {}\n",
+        h("rc_mut"),
+        self.count_call("send", inner, "(*h)->value")
+      ),
+      // No value that is sent holds one.
+      Ty::Shared(_) | Ty::Weak(_) => "    (void)h;\n".to_string(),
+      _ => return self.member_helper("send", ty),
+    };
+    format!(
+      "\nstatic inline void {}({name} *h) {{\n{body}}}\n",
+      h("send")
+    )
+  }
+
+  /// The C function that runs a thread whose result has the type: it calls
+  /// the function, and sends what it returns.
+  fn thread_run(&mut self, ret: &Ty) -> String {
+    if let Some((name, _)) = self.thread_runs.get(ret) {
+      return name.clone();
+    }
+    let name = self.unique(format!("pithy_run_{}", self.mangle(ret)));
+    let c_ty = self.c_type(ret);
+    let send = self.count_call("send", ret, "*result");
+    let def = format!(
+      "\nstatic void {name}(struct pithy_thread *t) {{\n    {c_ty} *result = t->result;\n    *result = (({c_ty} (*)(void *))t->fn)(t->env);\n    {send}\n}}\n"
+    );
+    self.thread_runs.insert(ret.clone(), (name.clone(), def));
+    name
+  }
+
   fn aggregate_helpers(&self, ty: &Ty) -> String {
+    ["retain", "release"]
+      .map(|kind| self.member_helper(kind, ty))
+      .concat()
+  }
+
+  /// A helper that does the same to each member of a struct, an enum or an
+  /// array.
+  fn member_helper(&self, kind: &'static str, ty: &Ty) -> String {
     let name = &self.type_names[ty];
     let mut text = String::new();
-    for kind in ["retain", "release"] {
-      let qualifier = if kind == "retain" { "const " } else { "" };
-      writeln!(
-        text,
-        "\nstatic inline void {}({qualifier}{name} *v) {{",
-        self.helper(kind, ty)
-      )
-      .unwrap();
-      match ty {
-        Ty::Struct(sid, args) => {
-          for (fname, fty) in &self.p.types.structs[*sid].fields {
-            let call = self.count_call(kind, &fty.subst(args), &format!("v->f_{fname}"));
-            if !call.is_empty() {
-              writeln!(text, "    {call}").unwrap();
-            }
+    let qualifier = if kind == "retain" { "const " } else { "" };
+    writeln!(
+      text,
+      "\nstatic inline void {}({qualifier}{name} *v) {{",
+      self.helper(kind, ty)
+    )
+    .unwrap();
+    match ty {
+      Ty::Struct(sid, args) => {
+        for (fname, fty) in &self.p.types.structs[*sid].fields {
+          let call = self.count_call(kind, &fty.subst(args), &format!("v->f_{fname}"));
+          if !call.is_empty() {
+            writeln!(text, "    {call}").unwrap();
           }
         }
-        Ty::Enum(eid, args) => {
-          text.push_str("    switch (v->tag) {\n");
-          for (tag, variant) in self.p.types.enums[*eid].variants.iter().enumerate() {
-            let calls: Vec<String> = variant
-              .payload
-              .iter()
-              .enumerate()
-              .map(|(i, fty)| {
-                self.count_call(
-                  kind,
-                  &fty.subst(args),
-                  &format!("v->u.v_{}._{i}", variant.name),
-                )
-              })
-              .filter(|call| !call.is_empty())
-              .collect();
-            if !calls.is_empty() {
-              writeln!(text, "        case {tag}: {} break;", calls.join(" ")).unwrap();
-            }
-          }
-          text.push_str("        default: break;\n    }\n");
-        }
-        Ty::Array(elem, len) => {
-          let call = self.count_call(kind, elem, "v->data[i]");
-          writeln!(text, "    for (size_t i = 0; i < {len}; i++) {call}").unwrap();
-        }
-        _ => unreachable!(),
       }
-      text.push_str("}\n");
+      Ty::Enum(eid, args) => {
+        text.push_str("    switch (v->tag) {\n");
+        for (tag, variant) in self.p.types.enums[*eid].variants.iter().enumerate() {
+          let calls: Vec<String> = variant
+            .payload
+            .iter()
+            .enumerate()
+            .map(|(i, fty)| {
+              self.count_call(
+                kind,
+                &fty.subst(args),
+                &format!("v->u.v_{}._{i}", variant.name),
+              )
+            })
+            .filter(|call| !call.is_empty())
+            .collect();
+          if !calls.is_empty() {
+            writeln!(text, "        case {tag}: {} break;", calls.join(" ")).unwrap();
+          }
+        }
+        text.push_str("        default: break;\n    }\n");
+      }
+      Ty::Array(elem, len) => {
+        let call = self.count_call(kind, elem, "v->data[i]");
+        writeln!(text, "    for (size_t i = 0; i < {len}; i++) {call}").unwrap();
+      }
+      _ => unreachable!(),
     }
+    text.push_str("}\n");
     text
   }
 
@@ -1414,7 +1531,7 @@ impl Gen<'_> {
     };
     format!(
       r#"
-extern {n} {dead};
+extern PITHY_TLS {n} {dead};
 
 static inline {n} {new}({t} value) {{
     {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
@@ -1480,7 +1597,7 @@ static inline void {release}({n} *h) {{
     };
     format!(
       r#"
-extern {n} {dead};
+extern PITHY_TLS {n} {dead};
 
 static inline {n} {new}({t} value) {{
     {n} b = pithy_alloc(NULL, 0, sizeof *b, 0, 0, __alignof__(*b));
@@ -2263,8 +2380,10 @@ static inline uint64_t {hash}({n} s) {{
 }}
 
 static inline void {print}({n} s) {{
+    PITHY_PRINT_START();
     if (s) fwrite(s->data, 1, s->len, stdout);
     putchar('\n');
+    PITHY_PRINT_END();
 }}
 
 static inline void {check}({n} s, int line) {{
@@ -2868,7 +2987,7 @@ static inline {n} {cstr}({n} s, int line) {{
           Ty::Int(t) if t.signed() => format!("printf(\"%lld\\n\", (long long){v});"),
           Ty::Int(_) => format!("printf(\"%llu\\n\", (unsigned long long){v});"),
           Ty::Float(t) => format!(
-            "{{ char b_[32]; fwrite(b_, 1, pithy_float_text(b_, {v}, {}), stdout); putchar('\\n'); }}",
+            "{{ char b_[32]; int n_ = pithy_float_text(b_, {v}, {}); b_[n_++] = '\\n'; fwrite(b_, 1, n_, stdout); }}",
             *t == FloatTy::F32
           ),
           Ty::Str => format!("{}({v});", self.helper("str_print", ty)),
@@ -3245,6 +3364,14 @@ static inline {n} {cstr}({n} s, int line) {{
           self.line(indent, &format!("{b}->c{slot} = {value};"));
           self.line(indent, &format!("{b}->slots[{slot}] = &{b}->c{slot};"));
         }
+        if self.p.funcs[*fid].spawned {
+          for (slot, id) in captures.iter().enumerate() {
+            let send = self.count_call("send", &f.locals[*id].ty, &format!("{b}->c{slot}"));
+            if !send.is_empty() {
+              self.line(indent, &send);
+            }
+          }
+        }
         format!("{{ .fn = {}, .env = {b}->slots }}", self.fn_names[*fid])
       }
       Rvalue::Closure(fid, _, captures, _) => {
@@ -3422,6 +3549,22 @@ static inline {n} {cstr}({n} s, int line) {{
         };
         let upgrade = self.helper("weak_upgrade", &f.locals[*weak].ty);
         format!("{upgrade}({})", op(value))
+      }
+      Rvalue::ThreadStart(body) => {
+        let Operand::Local(id) = body else {
+          unreachable!("a function value is in a local")
+        };
+        let Ty::Fn(fn_ty) = &f.locals[*id].ty else {
+          unreachable!("a thread runs a function")
+        };
+        let ret = fn_ty.ret.clone();
+        let (run, ret, v) = (self.thread_run(&ret), self.c_type(&ret), op(body));
+        format!(
+          "({c_ty})pithy_thread_start({run}, (void (*)(void)){v}.fn, {v}.env, pithy_alloc(NULL, 0, 0, 1, PITHY_MAX(sizeof({ret}), 1), __alignof__({ret})))"
+        )
+      }
+      Rvalue::ThreadTake(raw) => {
+        format!("*({c_ty} *)((struct pithy_thread *){})->result", op(raw))
       }
       Rvalue::CLit(text) => c_string(text),
       Rvalue::PtrNull => "NULL".to_string(),

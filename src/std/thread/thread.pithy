@@ -1,0 +1,84 @@
+// Threads: work that runs at the same time as the rest of the program. Its
+// C side is `thread.c`.
+//
+// Threads share no variables. What a thread uses from around it is sent to
+// it when it starts, and its result is sent back: moved when nothing else
+// uses it, and copied in full otherwise. So nothing one thread does can
+// change a value another is using.
+
+// A running thread, which gives a `T`. When the last handle to one that was
+// not joined goes, as at the end of the block, the thread is cancelled, and
+// then waited for. A handle cannot be sent to another thread.
+pub struct Thread[T] {
+  running: Shared[Running[T]]
+}
+
+struct Running[T] {
+  raw: ptr[Raw]
+  joined: bool
+}
+
+// Starts a thread that runs `body`, which is a closure written in the call,
+// or the name of a function. The thread owns what the closure uses from
+// around it: each such value must be one that can be sent (see `Send`), and
+// is moved to the thread if this was its last use, or else copied. Nothing
+// a thread runs can use a mutable global.
+//
+//   let t = thread.spawn(fn() { return count(words) })
+//   let counts = t.join()
+pub fn spawn[T: Send](body: escaping fn(): T): Thread[T] {
+  return Thread { running: shared(Running { raw: start(body), joined: false }) }
+}
+
+// Waits for the thread to end, and gives its result. It does not cancel the
+// thread. The result is handed over, so a thread can be joined only once: a
+// second time traps.
+@caller_line pub fn join[T](t: Thread[T]): T {
+  if t.running.value.joined {
+    joined_twice()
+  }
+  t.running.value.joined = true
+  return finish(t.running.value.raw)
+}
+
+// Whether the thread that calls this was cancelled: its last handle went
+// without a `join`, so nobody will have its result. Nothing stops a thread
+// that is cancelled, so one that runs for long asks this now and then, and
+// returns early. It is never so for the main thread.
+@name("pithy_thread_cancelled")
+pub extern fn cancelled(): bool
+
+fn drop[T](mut r: Running[T]) {
+  if !r.joined {
+    cancel(r.raw)
+    let unused: T = finish(r.raw)
+  }
+}
+
+// Waits for the thread, and takes its result out.
+fn finish[T](raw: ptr[Raw]): T {
+  wait(raw)
+  let result: T = take(raw)
+  free(raw)
+  return result
+}
+
+// ---- the C side ----
+
+// A thread as C sees it.
+extern type Raw
+
+// Starts a thread that calls `body`, whose captures belong to the thread.
+@builtin fn start[T](body: escaping fn(): T): ptr[Raw]
+
+// The result of a thread that has ended, which must be taken once.
+@builtin fn take[T](raw: ptr[Raw]): T
+
+@builtin @caller_line fn joined_twice()
+
+@name("pithy_thread_cancel")
+extern fn cancel(raw: ptr[Raw])
+@name("pithy_thread_wait")
+extern fn wait(raw: ptr[Raw])
+@name("pithy_thread_free")
+extern fn free(raw: ptr[Raw])

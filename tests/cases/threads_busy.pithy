@@ -1,0 +1,46 @@
+// Threads that all copy, change and drop values that began as one, while
+// this thread does the same. `tests/threads.rs` runs it under
+// ThreadSanitizer, which finds any count that two of them share.
+
+import "thread"
+
+struct Row { name: String, cells: Vec[i64] }
+
+struct List { value: i64, next: Option[List] }
+
+const NAMES: Vec[String] = ["a", "b"]
+
+fn churn(rows: Vec[Row], by_name: Map[String, Row], list: List): i64 {
+  var total = 0
+  for i in 0..300 {
+    var mine = rows
+    let row = mine[i % mine.len]
+    mine[0].cells.push(i)
+    let found = by_name["r1"]
+    var copy = found
+    copy.name += NAMES[i % 2]
+    let tail = list.next
+    if let Option.Some(l) = tail { total += l.value }
+    total += row.cells.len + mine[0].cells.len + copy.name.len + rows[0].cells.len
+  }
+  return total
+}
+
+fn main() {
+  var rows: Vec[Row] = []
+  var by_name: Map[String, Row] = []
+  for i in 0..4 {
+    let row = Row { name: "r" + i.str(), cells: [i, i, i] }
+    rows.push(row)
+    by_name[row.name] = row
+  }
+  let list = List { value: 1, next: Option.Some(List { value: 2, next: Option.None }) }
+  var threads: Vec[thread.Thread[i64]] = []
+  for _ in 0..4 {
+    threads.push(thread.spawn(fn() { return churn(rows, by_name, list) }))
+  }
+  let here = churn(rows, by_name, list)
+  var same = true
+  for t in threads { same = same && t.join() == here }
+  print(same) // expect: true
+}

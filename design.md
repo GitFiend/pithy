@@ -8,7 +8,7 @@ Every type is a value, heap data is reference-counted and copy-on-write, and ref
 
 This document records what was decided and why, and what is proposed. What the language does, rule by rule, is in the guide, `docs/language.md`, which is right where the two differ. How the compiler does it, and what each optimization measured, is in `internals.md`.
 
-Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step, calling Pithy from C. The examples use the compiler's syntax. For calling Pithy from C and for threads, syntax and names are still placeholders.
+Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step, calling Pithy from C. The examples use the compiler's syntax. Threads are begun: `spawn` and `join` are built. For calling Pithy from C, and for the rest of threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared[T]` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -359,7 +359,7 @@ A function that wants to return part of a collection returns an index or a key, 
 
 ## Threads and reference counting
 
-Proposed Dec 12, 2026, revised Dec 22, 2026, and not built. Names and syntax are placeholders.
+Proposed Dec 12, 2026, and revised Dec 22, 2026. Sending, `spawn` and `join` are built (Dec 22, 2026), and are in the guide under Threads; how they work is in `internals.md`. Of the rest, names and syntax are placeholders.
 
 There is one reference count and it stays non-atomic. Threads are isolated: no ordinary heap buffer has its count changed by two threads. Threads share memory in two ways only: data that a parallel loop reads or splits between its workers, and a few runtime-owned boxes whose own counts are atomic. Rust gets the same safety from `Send`, `Sync` and lifetimes. Here most of it comes from the rules the language already has, since references cannot escape and only `Shared` aliases. The proposal has four layers, built in this order, each usable on its own.
 
@@ -388,7 +388,9 @@ let result = h.join()
 - **`join` does not cancel.** It is how a program says that it wants the work finished. The cost of cancelling is that forgetting `join` drops queued work.
 - **A `spawn` whose handle is discarded is an error,** as a statement or bound to `_`. The handle would be released at the end of the statement, which would cancel the thread at once.
 - **No mutable globals** (decided Dec 22, 2026). It is an error for code that a thread runs to reach a mutable global, to read or to write. The first plan gave each thread its own copy, which would hold the global's first value and not what `main` had set, silently. After monomorphization the compiler has every function that is called, made into a closure or given to C, and no function value can come from another thread, so following these from the body finds every use in Pithy code. The error names the global and the path of calls to it. C code is not checked: that an `extern fn` can be called from a thread is part of its declaration's promise.
-- **Stack size.** `spawn` can take a stack size, which also gives a deeply recursive program a way to ask for more stack (see friction.md).
+- **A function that returns nothing gives `()`,** so that `Thread[()]` can be written.
+- **`join` hands the result over,** so a second one traps. Giving a copy each time would leave the handle an owner of the result, and the first change to it would copy it.
+- **Stack size.** A thread has 8 MB. Not built: `spawn` could take a size, which also gives a deeply recursive program a way to ask for more stack (see friction.md).
 
 ### Channels
 
@@ -475,9 +477,9 @@ A plain lock is not enough. The value in the box can hold `String`s and `Vec`s w
 
 ### What the runtime needs
 
-These assume one thread today, and must change before any thread runs Pithy code. They are made per thread only in a program that uses threads: every function reads the stack limit, and a thread-local costs more than a global on some systems, macOS among them.
+Built Dec 22, 2026, with `spawn`. These assumed one thread. They are made per thread only in a program that uses threads: every function reads the stack limit, and a thread-local costs more than a global on some systems, macOS among them.
 
-- **The stack limit is per thread.** `pithy_stack_limit` in `runtime.h` is one value for the process.
+- **The stack limit is per thread.** `pithy_stack_limit` in `runtime.h` was one value for the process.
 - **The lists of dead boxes are per thread.** Each box type has one list, and the function that frees them has a flag, all declared once for the program (`src/cgen.rs`, where `rc_dead` and `shared_dead` are made).
 - **Constants that hold a `Vec` are per thread.** Such a constant is built the first time it is used and each use adds a count (see Constants beyond numbers under Open questions), so each thread builds its own, and releases it when it ends. Making them static data, which any thread could read, would avoid that. String literals and the boxes of variants with no payload, such as a `Tree.Leaf` in a boxed field, are static already.
 - **Mutable globals stay as they are,** since only the main thread can reach them.
@@ -827,8 +829,8 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
     4. The standard library split into `os`, `time` and `c`, `Result` moved to the prelude, and a package's `.c` files built with it (done).
     5. The functions of `Vec`, `String` and `Map` moved out of the prelude into the packages `vec`, `string` and `map` (done).
 7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), passing large borrows by address and small ones by copy (done), and `restrict`. Measured Dec 9, 2026: `restrict` on `mut` parameters changed no benchmark beyond noise, since it covers the handle and not the buffer behind it, and it was left out. What `bench/matmul` needs instead is the bounds and overflow checks out of its inner loop: with both removed by hand from the generated C it runs as fast as Rust (0.16 s against 1.19 s), with either one left it is still four times slower, and `restrict` or `-O3` add little. That means checking an index's range once before a loop when the index is the loop variable plus something the loop does not change: built the same day, see "Bounds and overflow checks in loops", and matmul now runs at 1.03 times Rust's time.
-8. **Threads.** Proposed under Threads and reference counting, to be built in this order:
-    1. The runtime made per thread, the `Send` bound, sending, `spawn` and `join`, tested under ThreadSanitizer.
+8. **Threads.** Designed under Threads and reference counting, and built in this order:
+    1. The runtime made per thread, the `Send` bound, sending, `spawn` and `join`, tested under ThreadSanitizer (done).
     2. `Chan`, with `try_recv` and cancelling.
     3. `par_map`, then `par_each`, with lent captures.
     4. `Locked` and `Atomic`, and read locks, when a program needs them.

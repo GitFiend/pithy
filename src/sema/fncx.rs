@@ -283,6 +283,8 @@ pub(super) enum VarKind {
   MatchMut,
   /// In a closure that can be stored: its own copy of a variable.
   Captured,
+  /// In a closure given to `thread.spawn`: the thread's own copy.
+  Sent,
   /// A `const`, which has a value and no place.
   Const,
 }
@@ -319,6 +321,9 @@ impl VarKind {
       VarKind::IfLetBinding => pattern_copy(name, "an `if let`", "if mut"),
       VarKind::Captured => format!(
         "`{name}` is the closure's own copy, made when the closure was; a change would not reach the variable outside. Keep the value in a `Shared` to change it from both"
+      ),
+      VarKind::Sent => format!(
+        "`{name}` is the thread's own, and a change would not reach the variable outside; copy it into a `var` to change it here, and `return` what the other thread needs"
       ),
       VarKind::LoopVar => format!("`{name}` is a loop variable"),
       VarKind::Const => format!("`{name}` is a constant"),
@@ -399,6 +404,8 @@ pub(super) struct FnState {
   pub(super) infer_ret: bool,
   /// In a closure that can be stored: it holds copies of its captures.
   pub(super) boxed: bool,
+  /// In a closure given to `thread.spawn`: it owns its captures.
+  pub(super) spawned: bool,
   /// Each view, `v[a..b]` read only until its statement is done, and the
   /// place it views.
   pub(super) view_roots: HashMap<LocalId, Path>,
@@ -431,6 +438,7 @@ impl FnState {
       captures: Vec::new(),
       infer_ret: false,
       boxed: false,
+      spawned: false,
       view_roots: HashMap::new(),
       never: false,
       loop_body: None,
@@ -512,6 +520,8 @@ pub(super) struct FnCx<'a> {
   pub(super) for_call: Option<(Span, Expr)>,
   /// Set by that call for the closure it is checking as a loop body.
   pub(super) next_body: Option<LoopBody>,
+  /// Set by a call of `thread.spawn` for the closure that is its argument.
+  pub(super) spawning: bool,
   /// Set once the body has been checked: what the code after the call
   /// needs.
   pub(super) for_done: Option<LoopBody>,
@@ -553,6 +563,7 @@ impl<'a> FnCx<'a> {
       constant: None,
       for_call: None,
       next_body: None,
+      spawning: false,
       for_done: None,
     }
   }

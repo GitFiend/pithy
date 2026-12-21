@@ -293,6 +293,9 @@ struct Globals<'a> {
   /// function can have as a bound to stand for each integer type in turn.
   int_trait: usize,
   signed_trait: usize,
+  send_trait: usize,
+  /// `spawn` of package `thread`, whose argument is checked as no other is.
+  spawn_fn: Option<ir::FuncId>,
   /// Names that some trait requires. A call to one is always chosen by the
   /// type of its first argument.
   required: HashSet<String>,
@@ -537,6 +540,20 @@ impl Globals<'_> {
     }
   }
 
+  /// The prelude's `struct ()`.
+  fn unit(&self) -> usize {
+    match self.types.get(UNIT) {
+      Some(&TypeDef::Struct(id)) => id,
+      _ => panic!("the prelude declares `struct ()`"),
+    }
+  }
+
+  /// Whether the type is package `thread`'s `Thread`.
+  fn is_thread(&self, ty: &Ty) -> bool {
+    let thread = self.types.get(&key(self.std_pkg("thread"), "Thread"));
+    matches!((ty, thread), (Ty::Struct(id, _), Some(TypeDef::Struct(t))) if id == t)
+  }
+
   /// The package of the standard library with an import path.
   fn std_pkg(&self, path: &str) -> usize {
     let std = &self.pkgs.paths[self.pkgs.std_base..];
@@ -753,6 +770,8 @@ fn check_with<'a>(
     str_trait: 0,
     int_trait: 0,
     signed_trait: 0,
+    send_trait: 0,
+    spawn_fn: None,
     order: 0,
     required: HashSet::new(),
     globals: Vec::new(),
@@ -1163,6 +1182,7 @@ fn check_with<'a>(
   };
   g.int_trait = closed_trait("Int");
   g.signed_trait = closed_trait("Signed");
+  g.send_trait = closed_trait("Send");
   g.order = match g.types.get("Order") {
     Some(&TypeDef::Enum(id))
       if g.tt.enums[id]
@@ -1407,6 +1427,9 @@ fn check_with<'a>(
       }
       if f.body.is_none() && f.extern_sym.is_none() && name == "get" {
         g.map_get = Some(g.sigs.len());
+      }
+      if name == "spawn" && pkg == g.std_pkg("thread") {
+        g.spawn_fn = Some(g.sigs.len());
       }
       if f.is_unsafe {
         g.unsafe_fns.insert(g.sigs.len());
@@ -1917,6 +1940,7 @@ fn check_func(
     map_keys: cx.f.map_keys,
     captures: None,
     boxed: false,
+    spawned: false,
     caller_line: f.caller_line,
     extern_sym: None,
   }
@@ -1999,6 +2023,7 @@ fn check_globals(
     map_keys: cx.f.map_keys,
     captures: None,
     boxed: false,
+    spawned: false,
     caller_line: false,
     extern_sym: None,
   }

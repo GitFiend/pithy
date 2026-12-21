@@ -54,6 +54,7 @@ impl<'a> FnCx<'a> {
         if let Some(want) = want {
           self.expect(&got, &want, init.span);
         }
+        self.check_kept(&got, init.span);
       }
       StmtKind::Let {
         name,
@@ -143,6 +144,7 @@ impl<'a> FnCx<'a> {
             "this expression is not used; only calls can be statements",
           );
         }
+        self.check_kept(&ty, e.span);
       }
       StmtKind::If {
         binds,
@@ -317,6 +319,17 @@ impl<'a> FnCx<'a> {
         };
         self.push(out, s.span, kind);
       }
+    }
+  }
+
+  /// Reports a `Thread` that nothing keeps, whose thread would be cancelled
+  /// as soon as it had started.
+  fn check_kept(&mut self, ty: &Ty, span: Span) {
+    if self.g.is_thread(ty) {
+      self.err(
+        span,
+        "nothing keeps this thread's handle, and a thread is cancelled when its last handle goes; put it in a variable, as in `let t = thread.spawn(...)`, and `t.join()` it",
+      );
     }
   }
 

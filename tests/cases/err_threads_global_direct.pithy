@@ -1,0 +1,8 @@
+import "thread"
+
+var count = 0
+
+fn main() {
+  let t = thread.spawn(fn() { return count })      // error: this thread uses the global `count`, which other code could change
+  print(t.join())
+}
