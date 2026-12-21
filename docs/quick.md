@@ -70,6 +70,8 @@ fn demo_borrowing() {
 
 Two `mut` arguments of one call cannot overlap, so `swap(mut v[i], mut v[j])` is an error.
 
+Functions can share a name when they differ in their number of parameters or in the type of any of them, so `op_mul(a: Vec2, k: f32)` and `op_mul(a: Vec2, b: Vec2)` can both exist. The return type does not count.
+
 ## Control flow and patterns
 
 ```pithy
