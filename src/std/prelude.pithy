@@ -118,7 +118,7 @@ enum Order {
 // follow, for a type that is not a number. The prelude has `compare` for the
 // integers and `bool`, the packages `string` and `vec` have it for theirs, and
 // the compiler writes it for an array. A float has none, since `NaN` has no
-// place in an order. `Option`, `Result` and `()` have none either: where `None`
+// place in an order, but `total_compare` gives one for sorting. `Option`, `Result` and `()` have none either: where `None`
 // or an `Err` goes is a choice each program makes, with `sort_by`. A struct or
 // an enum gets one only by declaring it.
 
@@ -234,6 +234,21 @@ fn compare(a: bool, b: bool): Order {
     return Order.Less
   }
   return Order.Greater
+}
+
+// The order of two floats, for sorting: that of `<`, with a `NaN` after every
+// other number and equal to another `NaN`. It has a name of its own, and
+// `<` and `sort` do not use it, since to them a `NaN` has no place in an
+// order: `v.sort_by(fn(a, b) { return a.total_compare(b) })`.
+fn total_compare(a: f64, b: f64): Order {
+  if a < b { return Order.Less }
+  if a > b { return Order.Greater }
+  // Equal, or one is a `NaN`, the only value not equal to itself.
+  return (a != a).compare(b != b)
+}
+
+fn total_compare(a: f32, b: f32): Order {
+  return (a as f64).total_compare(b as f64)
 }
 
 // The text of an `Option` or a `Result` as it is written: `Option.Some(3)`,

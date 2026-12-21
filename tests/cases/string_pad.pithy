@@ -8,4 +8,14 @@ fn main() {
   print("[" + "toolong".pad_start(3) + "]")                   // expect: [toolong]
   print("[" + "x".pad_start(-2) + "]")                        // expect: [x]
   print(42.str().pad_start(6) + "|" + "ann".pad_end(5) + "|") // expect:     42|ann  |
+
+  // With something other than spaces.
+  print(7.str().pad_start(3, "0"))        // expect: 007
+  print("1234".pad_start(3, "0"))         // expect: 1234
+  print("-7".pad_start(3, "0"))           // expect: 0-7
+  print("ab".pad_end(5, "."))             // expect: ab...
+  print("x".pad_start(6, "ab"))           // expect: ababax
+  print("x".pad_end(6, "é→"))             // expect: xé→é→é
+  print("x".pad_end(3, "→é"))             // expect: x→é
+  print("x".pad_start(5, "") + "|")       // expect: x|
 }

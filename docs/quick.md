@@ -179,6 +179,7 @@ fn demo_strings() {
   print(first + s[3..7])       // s[a..b] and s[i] trap when out of bounds
   print(s.contains("40") && s.trim().starts_with("w"))
   print("ann".pad_end(6) + 42.str().pad_start(4)) // "ann     42": widths in characters
+  print(7.str().pad_start(2, "0")) // "07"
   // 5 characters and 6 bytes:
   print("héllo".chars() + "héllo".len)
   print("tab\there, quote \" and \x41")

@@ -1,0 +1,6 @@
+pub fn noise(x: i64): i64 { return x * 10 }
+pub fn noise(x: i64, seed: i64): i64 { return x * 10 + seed }
+pub fn fbm(x: i64): i64 { return noise(x) + noise(x + 1) }
+pub const LIMIT = 7
+pub struct Field { pub n: i64 }
+pub fn show(f: Field): i64 { return f.n }

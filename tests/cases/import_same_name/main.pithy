@@ -1,0 +1,15 @@
+// A listed function can have its package's name. `noise(x)` is the
+// function, and `noise.` still names the package.
+import "same/noise" { noise, fbm }
+
+fn main() {
+  print(noise(1))                     // expect: 10
+  print(noise(1, 2))                  // expect: 12
+  print(3.noise())                    // expect: 30
+  print(noise.noise(4))               // expect: 40
+  print(noise.fbm(1) == fbm(1))       // expect: true
+  print(noise.LIMIT)                  // expect: 7
+  let f: fn(i64): i64 = noise
+  print(f(5))                         // expect: 50
+  print(noise.Field { n: 6 }.show())  // expect: 6
+}

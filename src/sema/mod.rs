@@ -548,7 +548,7 @@ impl Globals<'_> {
   }
 
   /// What a name written alone at a span means, outside any function:
-  /// the first of a global, a constant, a type, a package and functions
+  /// the first of a global, a constant, a type, functions and a package
   /// that it names. A name inside a function goes through
   /// `FnCx::meaning`, which looks at its variables first. Nothing is noted
   /// or reported here.
@@ -561,12 +561,13 @@ impl Globals<'_> {
       Meaning::Const
     } else if has(&|k| self.types.contains_key(k)) || Ty::primitive(name).is_some() {
       Meaning::Type
-    } else if self.scope(span).imports.contains_key(name) {
-      Meaning::Package
     } else {
+      // A function can have the name of a package the file imports, which
+      // is written only with a `.` after it.
       match self.callee_fns(span, name) {
-        fns if fns.is_empty() => Meaning::Unknown,
-        fns => Meaning::Fns(fns),
+        fns if !fns.is_empty() => Meaning::Fns(fns),
+        _ if self.scope(span).imports.contains_key(name) => Meaning::Package,
+        _ => Meaning::Unknown,
       }
     }
   }
@@ -1748,6 +1749,12 @@ fn check_named_imports(g: &Globals, diags: &mut Vec<Diag>) {
       let name = &n.name.name;
       let k = key(n.pkg, name);
       let fns = g.overloads.named(&k);
+      // `noise(p)` calls the function and `noise.f(p)` names the package,
+      // but `noise.x` could also be a variant or a field.
+      let only_fns = !fns.is_empty()
+        && !g.types.contains_key(&k)
+        && !g.trait_ids.contains_key(&k)
+        && !g.const_ids.contains_key(&k);
       let problem = if g.global_ids.contains_key(&k) {
         Some(format!(
           "`{name}` is a variable, and variables are not imported by name, so that a change to one shows where it is made; write `{}.{name}`",
@@ -1770,7 +1777,7 @@ fn check_named_imports(g: &Globals, diags: &mut Vec<Diag>) {
         Some("is declared in this package as well")
       } else if declares(local) || Ty::primitive(local).is_some() {
         Some("is a name in the prelude")
-      } else if scope.imports.contains_key(local) {
+      } else if scope.imports.contains_key(local) && !only_fns {
         Some("is the name of an imported package")
       } else {
         None

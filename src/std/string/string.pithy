@@ -226,6 +226,37 @@ pub fn pad_end(s: String, width: i64): String {
   return s + " ".repeat(width - chars(s))
 }
 
+// `s` with `fill` in front in place of spaces: `"7".pad_start(3, "0")` is
+// `"007"`. A `fill` of several characters is repeated, and cut off at the
+// width; an empty one adds nothing. A minus sign is a character like any
+// other, so `"-7"` becomes `"0-7"`.
+pub fn pad_start(s: String, width: i64, fill: String): String {
+  return filler(fill, width - chars(s)) + s
+}
+
+// `s` with `fill` after it in place of spaces: `"ab".pad_end(5, ".")` is
+// `"ab..."`. The `fill` is repeated and cut off as for `pad_start`.
+pub fn pad_end(s: String, width: i64, fill: String): String {
+  return s + filler(fill, width - chars(s))
+}
+
+// `fill` again and again, up to `n` characters.
+fn filler(fill: String, n: i64): String {
+  let size = chars(fill)
+  if n <= 0 || size == 0 { return "" }
+  // The bytes of the first `n % size` characters, for the last time.
+  var left = n % size
+  var end = 0
+  while end < fill.len {
+    if fill[end] & 0xC0 != 0x80 {
+      if left == 0 { break }
+      left -= 1
+    }
+    end += 1
+  }
+  return fill.repeat(n / size) + fill[..end]
+}
+
 // The number of characters in `s`, where `s.len` counts bytes: `"héllo"`
 // has 5 characters and 6 bytes. A character here is a Unicode code point.
 pub fn chars(s: String): i64 {
