@@ -1,0 +1,29 @@
+// An argument cannot change what the call has read for an earlier one.
+struct Bag { items: Vec[i64], name: String }
+struct World { bag: Bag, other: Vec[i64], n: i64 }
+
+fn add(mut w: World, x: i64): i64 {
+  w.bag.items.push(x)
+  return w.bag.items.len - 1
+}
+fn grow(mut v: Vec[i64]): i64 {
+  v.push(1)
+  return 0
+}
+fn try_add(mut w: World): Option[i64] { return Option.Some(w.add(1)) }
+fn at(v: Vec[i64], i: i64): i64 { return v[i] }
+fn at(b: Bag, i: i64): i64 { return b.items[i] }
+fn pick(i: i64, v: Vec[i64], j: i64): i64 { return v[i + j] }
+
+fn run(mut w: World): Option[i64] {
+  print(w.bag.at(w.add(7)))         // error: this argument changes `w`, which the call has already read for the value it is called on, so `at` would use the value from before the change; put this argument in a `let` before the call
+  print(at(w.bag, w.add(7)))        // error: this argument changes `w`, which the call has already read for its first argument
+  print(pick(0, w.other, w.add(7))) // error: this argument changes `w`, which the call has already read for its second argument
+  print(w.other[0..].at(grow(mut w.other))) // error: this argument changes `w`, which the call has already read for the value it is called on
+  print(w.other.at(1 + grow(mut w.other)))  // error: this argument changes `w`
+  print(w.bag.at(try w.try_add()))          // error: this argument changes `w`
+  print(w.bag.name.starts_with(w.add(1).str())) // error: this argument changes `w`
+  return Option.None
+}
+
+fn main() {}

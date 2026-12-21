@@ -56,7 +56,8 @@ fn main() {
   g = fresh()
   print(call_then_sum(g.cells, fn() { g.cells = []; g.kids = [] }))    // expect: 9
   g = fresh()
-  print(sum(g.cells, bump(mut g))) // expect: 10
+  let one = bump(mut g)
+  print(g.cells.len + one)         // expect: 1
   print(sum(fresh().cells, 0))     // expect: 9
   print(sum(fresh().kids[1], 0))   // expect: 9
   glob = fresh()
@@ -82,5 +83,6 @@ fn main() {
   g = fresh()
   print(inner(mut g))    // expect: 9
   var v = [fresh()]
-  print(sum(v[0].cells, bump(mut v[0])))    // expect: 10
+  let two = bump(mut v[0])
+  print(v[0].cells.len + two)    // expect: 1
 }

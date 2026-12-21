@@ -125,7 +125,7 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 - A `mut` argument must be marked `mut` at the call and must be a variable, field or element reachable from a `var` or a `mut` parameter.
 - Two `mut` arguments of one call may not overlap.
 - `x.f(a)` means `f(x, a)`, and both find the same `f`; see [Packages](#packages). If the first parameter of `f` is `mut`, `x` is borrowed mutably without a marker.
-- Arguments are evaluated left to right.
+- Arguments are evaluated left to right. An argument cannot change what the call has already read for an earlier one, or for the value it is called on: in `g.marks.get(g.mark(id))`, where `mark` pushes onto `g.marks`, `get` would use the list from before the push, so it is an error, and the fix is `let at = g.mark(id)` first. A number or a `bool` read earlier is just that value, so `f(p.at, p.next())` is allowed, and so is a `Shared` or another handle, whose copy reaches the same thing. The compiler cannot see a change to a global, or through a `Shared`: there the call uses the value from before.
 
 ## Operators
 

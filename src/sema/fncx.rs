@@ -384,6 +384,8 @@ pub(super) struct FnState {
   /// Places borrowed mutably by an enclosing `for mut` loop or `match mut`
   /// arm, with what to call it in a diagnostic. Any use is rejected.
   pub(super) locked: Vec<(Path, &'static str)>,
+  /// Each use so far of a place in a variable, for `check_stale`.
+  pub(super) uses: Vec<PlaceUse>,
   /// For each loop around the code being checked, whether a `break` has
   /// been seen in it. A closure starts with none: `break` cannot leave it.
   pub(super) breaks: Vec<bool>,
@@ -422,6 +424,7 @@ impl FnState {
       scopes: vec![HashMap::new()],
       frozen: Vec::new(),
       locked: Vec::new(),
+      uses: Vec::new(),
       breaks: Vec::new(),
       ret,
       map_keys: Vec::new(),

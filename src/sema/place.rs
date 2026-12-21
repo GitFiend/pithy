@@ -27,6 +27,15 @@ pub(super) const ELEMENT_LOOP: &str = "`for mut` loop over its elements";
 const CHANGE_IN_MAP: &str =
   "to change the value itself, use `m[k]`, as in `if m.has(k) { m[k].x = 1 }`";
 
+/// A use of a place in a variable: where, and whether to change it.
+pub(super) struct PlaceUse {
+  pub(super) span: Span,
+  pub(super) path: Path,
+  pub(super) ty: Ty,
+  pub(super) name: String,
+  pub(super) writes: bool,
+}
+
 /// Two paths overlap when one is a prefix of the other.
 pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
   a.root == b.root && a.steps.iter().zip(&b.steps).all(|(x, y)| x == y)
@@ -187,8 +196,7 @@ impl<'a> FnCx<'a> {
 
   /// The place to use for the length of a loop or a `match`. A place reached
   /// through a `Map` key would look the key up at every use, so it is found
-  /// once: borrowed if the loop changes it, and copied otherwise, which is
-  /// the same value because nothing can change the place meanwhile.
+  /// once: borrowed if the loop changes it, and copied otherwise.
   pub(super) fn steady(
     &mut self,
     pi: &PlaceInfo,
@@ -254,6 +262,8 @@ impl<'a> FnCx<'a> {
         span,
         format!("cannot {action} this place: `{name}` is borrowed by the enclosing `{by}`"),
       );
+    } else {
+      self.note_use(pi, span, true);
     }
   }
 
@@ -286,9 +296,26 @@ impl<'a> FnCx<'a> {
   ) -> Option<PlaceInfo> {
     let pi = self.place_steps(e, pin_indices, out)?;
     if self.check_unlocked(&pi, e.span) {
+      self.note_use(&pi, e.span, false);
       Some(pi)
     } else {
       None
+    }
+  }
+
+  /// Records a use of a place in a variable; see `check_stale`.
+  fn note_use(&mut self, pi: &PlaceInfo, span: Span, writes: bool) {
+    if let Some((kind, name)) = &pi.var
+      && kind.writable()
+      && !pi.shared
+    {
+      self.f.uses.push(PlaceUse {
+        span,
+        path: pi.path.clone(),
+        ty: pi.ty.clone(),
+        name: name.clone(),
+        writes,
+      });
     }
   }
 

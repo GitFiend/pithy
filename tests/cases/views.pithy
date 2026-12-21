@@ -74,11 +74,12 @@ fn main() {
   print(k)                             // expect: [a, b]
   print(joined(bag.items[1..]))        // expect: b,c
 
-  // A part of a variable the call also changes, or a later argument
-  // changes, is the part as it was.
+  // A part of a variable the call also changes is the part as it was.
   add(mut v, v[0..2])
   print(v)                                // expect: [1, 20, 3, 4, 5, 1, 20]
-  print(first_plus(v[0..2], bump(mut v))) // expect: 1
+  var other = v
+  print(first_plus(v[0..2], bump(mut other))) // expect: 1
+  let _ = bump(mut v)
   // So is one of a global or a `Shared` box, changed during the call.
   print(change_globals(globals[0..2])) // expect: 3
   var sb = shared(Bag { items: ["p", "q", "r"] })

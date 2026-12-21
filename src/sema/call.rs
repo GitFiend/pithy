@@ -482,6 +482,7 @@ impl<'a> FnCx<'a> {
   ) -> (Operand, Ty) {
     let g = self.g;
     let name = callee.name.as_str();
+    let used_from = self.f.uses.len();
     // A loop's body, for this call if it is the loop's, but never for a
     // call inside it.
     let for_body = self
@@ -1166,6 +1167,7 @@ impl<'a> FnCx<'a> {
       }
       ir_args.push(ir::Arg::Mut(pi.place));
     }
+    self.check_stale(name, method, &all, &sig.params, used_from);
     // A closure borrows what it captures for the length of the call. A
     // loop's body cannot use its collection, which says so.
     let receiver = held.as_ref().map(|(path, _)| path.root);
@@ -1273,6 +1275,64 @@ impl<'a> FnCx<'a> {
       (Operand::Bool(false), Ty::Unit)
     } else {
       (self.temp(out, ret.clone(), rv, span), ret)
+    }
+  }
+
+  /// Reports each argument that changes a place an argument before it has
+  /// read, as in `g.marks.get(g.mark(id))`: the call would get the place as
+  /// it was before the change, which nothing in the code says. `from` is
+  /// where the call's own uses start. A number or a `bool` is a value
+  /// noted down, as in `f(p.at, p.next())`, and a copy of a handle reaches
+  /// what the handle does, so neither counts.
+  fn check_stale(
+    &mut self,
+    name: &str,
+    method: bool,
+    all: &[(Option<bool>, &Expr)],
+    params: &[ParamSig],
+    from: usize,
+  ) {
+    let within = |inner: Span, outer: Span| {
+      inner != outer && outer.start <= inner.start && inner.end <= outer.end
+    };
+    let mut found = Vec::new();
+    for (i, (_, later)) in all.iter().enumerate().skip(1) {
+      let uses = &self.f.uses[from..];
+      // A `mut` argument itself is the whole of `later`, and changes
+      // nothing until the call, which copies what it overlaps first.
+      let changes = || {
+        uses
+          .iter()
+          .filter(|u| u.writes && within(u.span, later.span))
+      };
+      let stale = (all[..i].iter().zip(params).enumerate()).find_map(|(k, ((_, arg), param))| {
+        let mut arg = *arg;
+        while let ExprKind::Part(base, ..) = &arg.kind {
+          arg = base;
+        }
+        let read = (uses.iter()).find(|u| !param.is_mut && !u.writes && u.span == arg.span)?;
+        let parts = matches!(
+          read.ty,
+          Ty::Str | Ty::Vec(_) | Ty::Map(..) | Ty::Array(..) | Ty::Struct(..) | Ty::Enum(..)
+        );
+        (parts && changes().any(|c| overlaps(&c.path, &read.path))).then(|| (k, read.name.clone()))
+      });
+      if let Some((k, root)) = stale {
+        let read_as = if k == 0 && method {
+          "the value it is called on".to_string()
+        } else {
+          format!("its {} argument", ordinal(k + 1))
+        };
+        found.push((
+          later.span,
+          format!(
+            "this argument changes `{root}`, which the call has already read for {read_as}, so `{name}` would use the value from before the change; put this argument in a `let` before the call"
+          ),
+        ));
+      }
+    }
+    for (span, msg) in found {
+      self.err(span, msg);
     }
   }
 

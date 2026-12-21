@@ -252,6 +252,7 @@ At each call site the compiler computes a path for every borrowed argument: a ro
 - A non-escaping closure passed in the same call counts as borrowing everything it captures. The check is per variable: a `mut` argument rooted in a captured variable is rejected, even if the closure uses a different field.
 - An immutable argument that a closure in the same call captures is copied to a temporary first, like one that overlaps a `mut` argument. In `each(v, fn(x) { v.push(x) })` the callee iterates `v` as it was.
 - Arguments that are not places, such as `v.len * 2`, are evaluated to temporaries before any borrow starts. Evaluation is left to right.
+- An argument that changes a place an earlier argument has read is an error, whether the earlier one is the receiver or not (decided Dec 21, 2026). `g.marks.get(g.mark(id))` read `g.marks`, then changed it, and `get` worked on the old list: consistent with left to right, but nothing in the code said so, and the result was a trap inside `get` or silently wrong. Reading the receiver late, as a `mut` one is, would have made this one line work, but only for the first argument. Numbers and `bool`s are exempt, as `f(p.at, p.next())` means the old number, and so are handles, whose copies reach the same value. No code in pithygame or gitfiend-cli broke. Not covered: a change to a global or through a `Shared`, which the caller's code does not show, and operands outside a call's arguments, as in `[v, grow(mut v)]`, which are values put side by side.
 
 ### Scoped borrows
 

@@ -1,0 +1,38 @@
+// What an argument may change, though an earlier one read something near.
+struct World { items: Vec[i64], other: Vec[i64], n: i64, box: Shared[i64] }
+
+fn next(mut w: World): i64 {
+  w.n += 1
+  w.items.push(w.n)
+  return w.n
+}
+fn grow(mut v: Vec[i64]): i64 {
+  v.push(5)
+  return v.len
+}
+fn pair(a: i64, b: i64): String { return a.str() + " " + b.str() }
+fn total(v: Vec[i64], x: i64): i64 { return v.len * 10 + x }
+fn total(x: i64, v: Vec[i64]): i64 { return v.len * 100 + x }
+fn read(b: Shared[i64], x: i64): i64 { return b.value + x }
+fn each(v: Vec[i64], f: fn(i64)) { for x in v { f(x) } }
+
+fn main() {
+  var w = World { items: [], other: [1], n: 0, box: shared(40) }
+  // A number is the one read before.
+  print(pair(w.n, w.next()))              // expect: 0 1
+  print(pair(w.items.len, w.next()))      // expect: 1 2
+  // A `mut` receiver is changed after its arguments have run.
+  w.items.push(w.next())
+  print(w.items)                          // expect: [1, 2, 3, 3]
+  // Another field, a handle, a change that comes first, and a copy.
+  print(w.other.total(grow(mut w.items))) // expect: 15
+  print(w.box.read(w.next()))             // expect: 44
+  print(total(w.next(), w.items))         // expect: 705
+  let copy = w.items
+  print(copy.total(w.next()))             // expect: 76
+  // The whole `mut` argument, and a closure, change it during the call.
+  w.other.append(w.other)
+  print(w.other)                          // expect: [1, 1]
+  w.other.each(fn(x) { w.other.push(x + 1) })
+  print(w.other)                          // expect: [1, 1, 2, 2]
+}
