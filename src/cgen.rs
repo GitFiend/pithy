@@ -150,9 +150,9 @@ pub fn emit(
     next_loc: None,
     place_args: RefCell::new(HashMap::new()),
     copies: sources.copies,
-    par: uses(program, |rv| matches!(rv, Rvalue::ParMap(..))),
-    threads: uses(program, |rv| {
-      matches!(rv, Rvalue::ChanNew | Rvalue::ParMap(..))
+    par: uses(program, is_loop),
+    threads: uses(program, |s| {
+      is_loop(s) || matches!(s, StmtKind::Let(_, Rvalue::ChanNew))
     }) || program.funcs.iter().any(|f| {
       let of_thread = |s: &String| s.starts_with(THREAD_C);
       f.spawned || f.extern_sym.as_ref().is_some_and(of_thread)
@@ -636,12 +636,20 @@ fn c_string(text: &str) -> String {
 /// Every managed type has these two; the lists below are the rest, by type.
 /// Each list only reserves a C name per helper: the type's `*_helpers`
 /// function writes those it can.
-/// Whether any function of the program works out such a value.
-fn uses(program: &Program, is: impl Fn(&Rvalue) -> bool) -> bool {
+/// Whether the statement runs a parallel loop.
+fn is_loop(s: &StmtKind) -> bool {
+  matches!(
+    s,
+    StmtKind::Let(_, Rvalue::ParMap(..)) | StmtKind::VecParEach(..)
+  )
+}
+
+/// Whether any function of the program has such a statement.
+fn uses(program: &Program, is: impl Fn(&StmtKind) -> bool) -> bool {
   let mut found = false;
   for f in &program.funcs {
     walk(&f.body, &mut |s| {
-      found |= matches!(&s.kind, StmtKind::Let(_, rv) if is(rv));
+      found |= is(&s.kind);
     });
   }
   found
@@ -1487,18 +1495,31 @@ impl Gen<'_> {
   /// The C function that a parallel loop's workers call for the elements from
   /// one index up to another, which stores the results in place, and the
   /// struct `<name>_of` with what it works on.
-  fn par_run(&mut self, body: &Ty, out: &Ty) -> String {
+  /// With no `out`, the function changes the elements, and is given the index
+  /// of each.
+  fn par_run(&mut self, body: &Ty, out: Option<&Ty>) -> String {
     if let Some((name, _)) = self.par_runs.get(body) {
       return name.clone();
     }
     let Ty::Fn(f) = body else {
       unreachable!("a parallel loop calls a function")
     };
-    let from = self.c_type(&Ty::Vec(Rc::new(f.params[0].0.clone())));
-    let name = self.unique(format!("pithy_par_{}", self.mangle(out)));
-    let (body_c, out_c) = (self.c_type(body), self.c_type(out));
+    let vec = Ty::Vec(Rc::new(f.params.last().unwrap().0.clone()));
+    let from = self.c_type(&vec);
+    let name = self.unique(format!("pithy_par_{}", self.mangle(out.unwrap_or(&vec))));
+    let body_c = self.c_type(body);
+    let (out, each) = match out {
+      Some(out) => (
+        format!(" {} out;", self.c_type(out)),
+        "of->out->data[i] = of->body.fn(of->body.env, of->from->data[i])",
+      ),
+      None => (
+        String::new(),
+        "of->body.fn(of->body.env, (int64_t)i, &of->from->data[i])",
+      ),
+    };
     let def = format!(
-      "\nstruct {name}_of {{ {from} from; {body_c} body; {out_c} out; }};\n\nstatic void {name}(void *p, size_t i, size_t end) {{\n    struct {name}_of *of = p;\n    for (; i < end; i++) of->out->data[i] = of->body.fn(of->body.env, of->from->data[i]);\n}}\n"
+      "\nstruct {name}_of {{ {from} from; {body_c} body;{out} }};\n\nstatic void {name}(void *p, size_t i, size_t end) {{\n    struct {name}_of *of = p;\n    for (; i < end; i++) {each};\n}}\n"
     );
     self.par_runs.insert(body.clone(), (name.clone(), def));
     name
@@ -1631,7 +1652,7 @@ static inline {t} *{as_mut}({n} *h) {{
     if (PITHY_COUNT(old) > 1) {{{counted}
         {n} b = {new}(old->value);
         {retain_copy}
-        if (PITHY_COUNT(old) != PITHY_BORROWED) PITHY_LESS(old);
+        {release}(&old);
         *h = b;
     }}
     return &(*h)->value;
@@ -1835,7 +1856,9 @@ static inline {n} {alloc}(size_t cap) {{
 }}
 
 // Gives the handle, whose buffer is shared, one of its own with the first
-// `keep` elements and room for them all.
+// `keep` elements and room for them all. The old one is released, not just
+// counted down: in a parallel loop, its other owner may do the same at the
+// same time, and the last of them must free it. So in all that copy.
 static inline void {own}({n} *h, size_t keep) {{
     {n} old = *h;
     {n} v = old->len > 0 ? {alloc}(old->len) : NULL;
@@ -1846,7 +1869,7 @@ static inline void {own}({n} *h, size_t keep) {{
         }}
         v->len = keep;
     }}
-    if (PITHY_COUNT(old) != PITHY_BORROWED) PITHY_LESS(old);
+    {release}(&old);
     *h = v;
 }}
 
@@ -2125,7 +2148,7 @@ static inline void {unique}({n} *h) {{
             {retain_copy}
         }}
     }}
-    PITHY_LESS(old);
+    {release}(&old);
     *h = m;
 }}
 
@@ -2135,8 +2158,9 @@ static inline void {clear}({n} *h) {{
     {n} m = *h;
     if (!m || m->len == 0) return;
     if (PITHY_COUNT(m) > 1) {{
-        PITHY_LESS(m);
-        *h = {alloc}(m->cap);
+        size_t cap = m->cap;
+        {release}(&m);
+        *h = {alloc}(cap);
         return;
     }}{release_entries}
     memset(m->ctrl, 0, m->cap);
@@ -2339,6 +2363,7 @@ static inline {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     let h = |kind| self.helper(kind, &Ty::Str);
     let cstr = h("str_cstr");
     let from_c = h("str_from_c");
+    let release = self.helper("release", &Ty::Str);
     let (alloc, lit, append, eq, print, check) = (
       h("vec_alloc"),
       h("str_lit"),
@@ -2438,7 +2463,7 @@ static inline void {append}({n} *h, {n} tail) {{
         v = {alloc}(total);
         if (old) {{{counted}
             memcpy(v->data, old->data, len);
-            if (PITHY_COUNT(old) != PITHY_BORROWED) PITHY_LESS(old);
+            {release}(&old);
         }}
     }} else if (total > old->cap) {{
         size_t cap = pithy_double(old->cap);
@@ -2815,6 +2840,21 @@ static inline {n} {cstr}({n} s, int line) {{
           operand(f, i),
           operand(f, j),
           line
+        );
+        self.line(indent, &text);
+      }
+      StmtKind::VecParEach(place, body) => {
+        let (vec, ty) = self.place_typed(f, place, line, true);
+        let Operand::Local(id) = body else {
+          unreachable!("a function value is in a local")
+        };
+        let run = self.par_run(&f.locals[*id].ty, None);
+        // The buffer is made the `Vec`'s own first, and each element's by
+        // the worker that changes it.
+        let text = format!(
+          "{}(&{vec}); if ({vec} && {vec}->len > 0) {{ struct {run}_of of_ = {{ {vec}, {} }}; pithy_par_run({vec}->len, {run}, &of_); }}",
+          self.helper("vec_unique", &ty),
+          operand(f, body)
         );
         self.line(indent, &text);
       }
@@ -3653,7 +3693,7 @@ static inline {n} {cstr}({n} s, int line) {{
           unreachable!("a function value is in a local")
         };
         let (from, body_ty) = (op(v), f.locals[*id].ty.clone());
-        let run = self.par_run(&body_ty, ty);
+        let run = self.par_run(&body_ty, Some(ty));
         let alloc = self.helper("vec_alloc", ty).to_string();
         self.line(indent, &format!("{c_ty} {name} = NULL;"));
         self.line(

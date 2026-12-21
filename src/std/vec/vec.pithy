@@ -160,6 +160,14 @@ pub fn map[T, R](v: Vec[T], f: fn(T): R): Vec[R] {
 // waits for another thread, by `join` or `recv`.
 @builtin pub fn par_map[T: Send, R: Send](v: Vec[T], f: fn(T): R): Vec[R]
 
+// Calls `f` with the index of each element of `v` and the element, which it
+// can change, with the calls split between threads as those of `par_map` are,
+// under the same rules. `v` itself cannot be used in `f`, since other threads
+// are changing it.
+//
+//   particles.par_each(fn(i, mut p) { p.pos += p.vel * dt + wind[i] })
+@builtin pub fn par_each[T: Send](mut v: Vec[T], f: fn(i64, mut T))
+
 // The elements of `v` for which `keep` is true, in order, as a new `Vec`.
 pub fn filter[T](v: Vec[T], keep: fn(T): bool): Vec[T] {
   var out: Vec[T] = []

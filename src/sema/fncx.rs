@@ -328,7 +328,7 @@ impl VarKind {
         "`{name}` is the thread's own, and a change would not reach the variable outside; copy it into a `var` to change it here, and `return` what the other thread needs"
       ),
       VarKind::Lent => format!(
-        "several threads run a parallel loop's body at once, so it cannot change `{name}`; `return` what each element gives, and put the results together after the loop"
+        "several threads run a parallel loop's body at once, so it cannot change `{name}`; get a result for each element with `par_map`, and put them together after the loop"
       ),
       VarKind::LoopVar => format!("`{name}` is a loop variable"),
       VarKind::Const => format!("`{name}` is a constant"),

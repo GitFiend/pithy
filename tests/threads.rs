@@ -54,6 +54,7 @@ fn threads_share_no_memory() {
     "channels_busy",
     "par_map",
     "par_map_busy",
+    "par_each",
   ] {
     let Some(out) = run(case, &c_of(&format!("{case}.pithy"))) else {
       return;

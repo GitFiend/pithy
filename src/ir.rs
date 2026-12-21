@@ -205,6 +205,9 @@ pub enum StmtKind {
   /// `order` is a `Vec[i64]` holding each index once. Moving elements
   /// changes no count: `permute(mut v, order)`, which `sort_by` uses.
   VecPermute(Place, Operand),
+  /// Calls the function with the index of each element of the `Vec` and the
+  /// element, to change it, by several threads at once.
+  VecParEach(Place, Operand),
   /// Swaps the elements of the `Vec` at the place at the two indexes,
   /// trapping if either is out of bounds. Moving elements changes no
   /// count: `swap(mut v, i, j)`.
@@ -646,6 +649,7 @@ impl StmtKind {
       | StmtKind::Reserve(place, op)
       | StmtKind::Truncate(place, op)
       | StmtKind::VecPermute(place, op)
+      | StmtKind::VecParEach(place, op)
       | StmtKind::AppendText(place, op, _)
       | StmtKind::Append(place, op) => {
         place.each_local(visit);
@@ -732,6 +736,7 @@ macro_rules! each_access {
           | StmtKind::MapSet(place, ..)
           | StmtKind::VecCopy(place, ..)
           | StmtKind::VecPermute(place, _)
+          | StmtKind::VecParEach(place, _)
           | StmtKind::VecSwap(place, ..)
           | StmtKind::AppendText(place, ..)
           | StmtKind::Borrow(_, place) => visit(place, Access::Write),

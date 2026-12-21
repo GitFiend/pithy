@@ -1052,7 +1052,7 @@ impl<'a> FnCx<'a> {
               inf.hint(&param.ty)
             };
             let spawns = matches!(target, Callee::User(fid) if Some(fid) == g.spawn_fn);
-            let parallel = matches!(target, Callee::User(fid) if Some(fid) == g.par_fn);
+            let parallel = matches!(target, Callee::User(fid) if g.par_fns.contains(&fid));
             if spawns || parallel {
               // Only what is written here shows what the threads will use.
               let shown = match &arg.kind {

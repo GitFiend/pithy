@@ -1,0 +1,19 @@
+struct Cell { box: Shared[i64] }
+
+fn apply(mut v: Vec[i64], f: fn(i64, mut i64)) {
+  v.par_each(f)                                      // error: `par_each` takes a closure written here
+}
+
+fn main() {
+  var v = [1, 2, 3]
+  var sum = 0
+  v.par_each(fn(i, mut x) {
+    x += v[0]                                        // error: `v`
+  })
+  v.par_each(fn(i, mut x) { sum += x })              // error: so it cannot change `sum`
+  v.par_each(fn(i, x) { print(x) })                  // error: write `mut x`
+  let fixed = [1, 2]
+  fixed.par_each(fn(i, mut x) { x = i })             // error: `fixed` is declared with `let`
+  var cells = [Cell { box: shared(1) }]
+  cells.par_each(fn(i, mut c) { c.box = shared(i) }) // error: `Cell` does not satisfy `Send`
+}

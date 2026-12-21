@@ -678,16 +678,17 @@ A `thread.Chan[T]` is a queue that any number of threads can send to and receive
 
 ```
 let paths = units.par_map(fn(u) { return find_path(grid, u.at, u.goal) })
+particles.par_each(fn(i, mut p) { p.pos += p.vel * dt + wind[i] })
 ```
 
-`v.par_map(f)` gives what `v.map(f)` does, with the calls split between threads, one for each core. It needs no import, and returns when every element is done.
+`v.par_map(f)` gives what `v.map(f)` does, with the calls split between threads, one for each core. `v.par_each(f)` calls `f` with the index of each element and the element itself, to change it in place, split the same way. They need no import, and return when every element is done. Of both:
 
-- `f` is a closure written in the call, or the name of a function. It reads what is around it with nothing sent or copied, but cannot change it: `return` what each element gives, and put the results together after the loop.
+- `f` is a closure written in the call, or the name of a function. It reads what is around it with nothing sent or copied, but cannot change it: to add something up, get a part for each element with `par_map`, and put them together after the loop. Nor can the body of `par_each` use the `Vec` it works on, whose other elements are changing.
 - What it uses, the elements and the results must be of types that can be sent. As for a thread, no function it runs can use a mutable global.
 - The calls run in no set order. The results are in the order of the elements.
 - It cannot wait: `join`, and `recv` on a channel, trap in the body. `send` and `try_recv` do not wait, so they are allowed.
-- A `par_map` in the body of another runs on the thread that reached it.
-- Waking the threads takes some microseconds, so it pays when the calls together take much longer than that.
+- A parallel loop in the body of another runs on the thread that reached it.
+- Waking the threads costs up to about 20 microseconds a loop, so it pays when the calls together take longer than that. A simple step of 10,000 particles takes about as long either way; one of 100,000 was 4 times as fast on 16 threads.
 - Copying a `Vec`, `String` or `Map` that other threads are using too, as `let row = grid.rows[y]` can, takes them turns to count. Where the body does little else, read in place, as `grid.rows[y][x]`, which counts nothing.
 
 ## Generics
@@ -1306,7 +1307,7 @@ Inference flows from the context into an expression and never from later code:
 | `invalid UTF-8` | `b.utf8()` on bytes that are not UTF-8 |
 | `shift out of range` | `<<` or `>>` by less than 0, or by at least the number of bits in the type |
 | `this thread was joined already` | A second `join` of one thread |
-| `the body of a parallel loop cannot wait for another thread` | `join`, or `recv` on a channel, in the function given to `par_map` |
+| `the body of a parallel loop cannot wait for another thread` | `join`, or `recv` on a channel, in the function given to `par_map` or `par_each` |
 | `the system cannot start another thread` | `thread.spawn` when the system is out of threads or memory for one |
 | `borrow conflict` | Using the value of a `Shared`, or a global, while a `mut` borrow of it is in progress |
 | `stack overflow` | Calls nested too deeply for the stack, as in a recursion that does not end. Reported at the function that could not start |
@@ -1319,7 +1320,7 @@ Inference flows from the context into an expression and never from later code:
 
 ## Not implemented yet
 
-- Parallel loops that change elements in place, and values that several threads can change.
+- Values that several threads can change.
 - A `const` that is a `Map`, a `const` inside a function, and a global whose first value is computed.
 - For strings: interpolation such as `"{x}"`.
 - A part that can be kept without a copy: `let w = v[a..b]` and returning a part copy the elements.

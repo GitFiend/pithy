@@ -1,0 +1,102 @@
+// `par_each`: changes each element in place, on several threads. Elements
+// can share buffers with each other and with what the body reads.
+
+import "thread"
+
+struct Pos { x: f64, y: f64 }
+
+struct Item { name: String, tags: Vec[String], seen: Map[i64, String], tree: Option[Tree] }
+
+struct Tree { value: i64, next: Option[Tree] }
+
+struct World { items: Vec[Item], wind: Vec[f64], steps: i64 }
+
+fn bump(i: i64, mut x: i64) { x += i }
+
+fn halve(mut v: Vec[f64]) { v.par_each(fn(i, mut x) { x /= 2.0 }) }
+
+fn item(n: i64): Item {
+  let name = "n" + n.str()
+  let tree = Option.Some(Tree { value: n, next: Option.Some(Tree { value: n, next: Option.None }) })
+  return Item { name: name, tags: [name, name], seen: [n: name], tree: tree }
+}
+
+fn main() {
+  var none: Vec[i64] = []
+  none.par_each(bump)
+  print(none.len) // expect: 0
+  var v: Vec[i64] = []
+  for i in 0..10000 { v.push(1) }
+  let before = v
+  v.par_each(bump)
+  print(v[0] + v[9999]) // expect: 10001
+  print(before[9999])   // expect: 1
+
+  var world = World { items: [], wind: [], steps: 0 }
+  for i in 0..100 { world.wind.push(i as f64) }
+  var ps: Vec[Pos] = []
+  for i in 0..100 { ps.push(Pos { x: 1.0, y: 2.0 }) }
+  for _ in 0..10 {
+    ps.par_each(fn(i, mut p) {
+      p.x += world.wind[i]
+      p.y *= 2.0
+    })
+  }
+  print(ps[99].x) // expect: 991
+  print(ps[99].y) // expect: 2048
+  halve(mut world.wind)
+  print(world.wind[99]) // expect: 49.5
+
+  // Pairs of elements that are the only two owners of what they hold, so
+  // that two workers can both be the last to let go of it.
+  for round in 0..200 {
+    var items: Vec[Item] = []
+    for n in 0..8 {
+      let one = item(n)
+      items.push(one)
+      items.push(one)
+    }
+    items.par_each(fn(i, mut x) {
+      x.name += "!"
+      x.tags[1] = i.str()
+      x.tags.push("end")
+      x.seen[i] = "new"
+      if mut Option.Some(t) = x.tree {
+        t.value += i
+        if mut Option.Some(u) = t.next { u.value -= i }
+      }
+    })
+    if round == 199 {
+      print(items[14].name + items[15].name)                           // expect: n7!n7!
+      print(items[14].tags.join(",") + " " + items[15].tags.join(",")) // expect: n7,14,end n7,15,end
+      print(items[15].seen.len + items[14].tree.unwrap().value)        // expect: 23
+    }
+  }
+
+  // Cleared, replaced and cut short while shared.
+  var rows: Vec[Vec[String]] = []
+  let row = ["a" + "1", "b" + "1", "c" + "1"]
+  for _ in 0..64 { rows.push(row) }
+  let spare = ["s" + "1"]
+  rows.par_each(fn(i, mut r) {
+    if i % 4 == 0 { r.clear() }
+    if i % 4 == 1 { r = spare }
+    if i % 4 == 2 { r.truncate(1) }
+    if i % 4 == 3 { r.reverse() }
+  })
+  print(rows[60].len)                                              // expect: 0
+  print(rows[61].join("") + rows[62].join("") + rows[63].join("")) // expect: s1a1c1b1a1
+  print(row.join("") + spare.join(""))                             // expect: a1b1c1s1
+
+  // Rows of rows, and one in a thread.
+  var grid: Vec[Vec[i64]] = []
+  for y in 0..30 { grid.push([0, 0, 0]) }
+  grid.par_each(fn(y, mut r) { r.par_each(fn(x, mut c) { c = x * y }) })
+  print(grid[29][2]) // expect: 58
+  let t = thread.spawn(fn() {
+    var mine = v
+    mine.par_each(fn(i, mut x) { x -= i })
+    return mine
+  })
+  print(t.join()[9999]) // expect: 1
+}

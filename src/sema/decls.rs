@@ -60,11 +60,12 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       stmt(ir::StmtKind::MapClear(first)),
       stmt(ir::StmtKind::Return(None)),
     ]
-  } else if let "push" | "reserve" | "truncate" | "permute" = f.name.name.as_str() {
+  } else if let "push" | "reserve" | "truncate" | "permute" | "par_each" = f.name.name.as_str() {
     let kind = match f.name.name.as_str() {
       "push" => ir::StmtKind::Push(first, second),
       "reserve" => ir::StmtKind::Reserve(first, second),
       "permute" => ir::StmtKind::VecPermute(first, second),
+      "par_each" => ir::StmtKind::VecParEach(first, second),
       _ => ir::StmtKind::Truncate(first, second),
     };
     vec![stmt(kind), stmt(ir::StmtKind::Return(None))]
