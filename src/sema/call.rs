@@ -1305,6 +1305,12 @@ impl<'a> FnCx<'a> {
             let arg_ty = sig.params[0].ty.subst(&type_args);
             self.unwrap(value(0), arg_ty, span, out)
           }
+          Some(InPlace::Send) => {
+            let ty = sig.params[1].ty.subst(&type_args);
+            let sent = self.new_local(None, ty, None);
+            self.push(out, span, ir::StmtKind::Let(sent, Rvalue::Use(value(1))));
+            Rvalue::ChanSend(value(0), sent)
+          }
           Some(InPlace::ToStr) => Rvalue::ToStr(value(0), sig.params[0].ty.clone()),
         }
       }

@@ -230,6 +230,9 @@ enum InPlace {
   /// `str` on a number or a `bool`, so that `s += n.str()` can write the
   /// digits straight into `s`.
   ToStr,
+  /// `send` on a `Chan`, so that a value at its last use is moved: a
+  /// function would only borrow it.
+  Send,
 }
 
 impl InPlace {
@@ -244,6 +247,7 @@ impl InPlace {
       "utf8" => InPlace::Utf8,
       "unwrap" => InPlace::Unwrap,
       "str" => InPlace::ToStr,
+      "send" => InPlace::Send,
       _ => return None,
     })
   }

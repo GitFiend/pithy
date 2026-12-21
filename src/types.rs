@@ -103,6 +103,10 @@ pub enum Ty {
   Shared(Rc<Ty>),
   /// A handle to the box of a `Shared` that does not keep its value alive.
   Weak(Rc<Ty>),
+  /// A box of the runtime's that several threads can reach, with an atomic
+  /// count: what is behind a `thread.Chan`. Only package `thread` can name
+  /// it, as `handle`, and wraps it in a struct that says what is in it.
+  Handle,
   /// A function passed as an argument: a pointer to its code and one to
   /// the variables it uses from where it was written.
   Fn(Rc<FnTy>),
@@ -245,7 +249,7 @@ impl Ty {
       Ty::Array(_, len) => Head::Array(*len),
       Ty::Struct(id, _) => Head::Struct(*id),
       Ty::Enum(id, _) => Head::Enum(*id),
-      Ty::Unit | Ty::Fn(_) | Ty::Param(..) | Ty::Error => return None,
+      Ty::Unit | Ty::Handle | Ty::Fn(_) | Ty::Param(..) | Ty::Error => return None,
     })
   }
 
@@ -609,6 +613,7 @@ impl TypeTable {
       Ty::Weak(inner) => format!("Weak[{}]", self.name(inner)),
       Ty::Ptr(inner) => format!("ptr[{}]", self.name(inner)),
       Ty::CStr => "cstr".to_string(),
+      Ty::Handle => "handle".to_string(),
       Ty::Extern(id) => self.externs[*id].clone(),
       Ty::Map(key, value) => format!("Map[{}, {}]", self.name(key), self.name(value)),
       Ty::Str => "String".to_string(),
@@ -639,7 +644,9 @@ impl TypeTable {
   /// must retain and dropping it must release.
   pub fn managed(&self, ty: &Ty) -> bool {
     match ty {
-      Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) | Ty::Weak(_) => true,
+      Ty::Vec(_) | Ty::Str | Ty::Map(..) | Ty::Rc(_) | Ty::Shared(_) | Ty::Weak(_) | Ty::Handle => {
+        true
+      }
       Ty::Fn(f) => f.escaping,
       Ty::Array(elem, _) => self.managed(elem),
       Ty::Struct(..) | Ty::Enum(..) => self.members(ty).iter().any(|m| self.managed(m)),

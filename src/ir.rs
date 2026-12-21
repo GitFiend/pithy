@@ -503,8 +503,16 @@ pub enum Rvalue {
   /// Starts a thread that calls the function value, whose closure is
   /// `spawned`, and gives a pointer to what C knows of the thread.
   ThreadStart(Operand),
-  /// The result of the thread at the pointer, which has ended. It is owned
-  /// by whoever takes it, so it can be taken once.
+  /// A new `thread.Chan`, of the type of the result.
+  ChanNew,
+  /// Sends the local's value into the channel, which owns it from then on,
+  /// and gives whether the channel was open.
+  ChanSend(Operand, LocalId),
+  /// The pointer by which C knows the channel.
+  ChanRaw(Operand),
+  /// The result of the thread at the pointer, which has ended, or the value
+  /// of the message there. It is owned by whoever takes it, so it can be
+  /// taken once.
   ThreadTake(Operand),
   /// A new `String` holding the text of a literal.
   Str(String),
@@ -798,6 +806,7 @@ impl Rvalue {
       | Rvalue::Upgrade(op)
       | Rvalue::ThreadStart(op)
       | Rvalue::ThreadTake(op)
+      | Rvalue::ChanRaw(op)
       | Rvalue::ToCStr(op)
       | Rvalue::PtrIsNull(op)
       | Rvalue::FromCStr(op)
@@ -808,6 +817,10 @@ impl Rvalue {
       | Rvalue::Hash(op, _)
       | Rvalue::Lend(op, _)
       | Rvalue::Union(_, op) => op.each_local(visit),
+      Rvalue::ChanSend(op, value) => {
+        op.each_local(visit);
+        visit(*value);
+      }
       Rvalue::PtrOffset(a, b)
       | Rvalue::PtrToVec(a, b)
       | Rvalue::VecRepeat(a, b)
@@ -858,6 +871,7 @@ impl Rvalue {
       Rvalue::Str(_)
       | Rvalue::CLit(_)
       | Rvalue::CFn(..)
+      | Rvalue::ChanNew
       | Rvalue::PtrNull
       | Rvalue::Global(_)
       | Rvalue::VecConst(_)

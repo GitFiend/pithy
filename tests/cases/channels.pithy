@@ -1,0 +1,137 @@
+// `thread.Chan`: values sent between threads, in order, and how a receiver
+// learns that no more will come.
+
+import "thread"
+
+struct Job { id: i64, data: Vec[i64], reply: thread.Chan[Done] }
+
+struct Done { id: i64, data: Vec[i64], note: Option[String] }
+
+struct Pool { jobs: thread.Chan[Job], done: thread.Chan[Done], workers: Vec[thread.Thread[i64]] }
+
+fn work(jobs: thread.Chan[Job]): i64 {
+  var count = 0
+  while true {
+    let Option.Some(job) = jobs.recv() else { return count }
+    var data = job.data
+    for mut x in data { x *= 2 }
+    job.reply.send(Done { id: job.id, data: data, note: Option.Some("job " + job.id.str()) })
+    count += 1
+  }
+}
+
+fn new_pool(n: i64): Pool {
+  var pool = Pool { jobs: thread.chan(), done: thread.chan(), workers: [] }
+  for _ in 0..n {
+    let jobs = pool.jobs
+    pool.workers.push(thread.spawn(fn() { return work(jobs) }))
+  }
+  return pool
+}
+
+fn sum(v: Vec[i64]): i64 {
+  var total = 0
+  for x in v { total += x }
+  return total
+}
+
+fn echo[T: Send](x: T): Option[T] {
+  let c: thread.Chan[T] = thread.chan()
+  c.send(x)
+  return c.recv()
+}
+
+fn main() {
+  // On one thread it is a queue.
+  let names: thread.Chan[String] = thread.chan()
+  print(names.send("a" + "1"))             // expect: true
+  names.send("b")
+  names.send("c" + "3")
+  print(names.try_recv().unwrap())         // expect: a1
+  print(names.recv().unwrap())             // expect: b
+  print(names.done())                      // expect: false
+  names.close()
+  names.close()
+  print(names.send("late" + "!"))          // expect: false
+  print(names.done())                      // expect: false
+  print(names.recv().unwrap())             // expect: c3
+  print(names.recv() == Option.None)       // expect: true
+  print(names.done())                      // expect: true
+
+  // `None` for now, and open.
+  let empty: thread.Chan[i64] = thread.chan()
+  print(empty.try_recv() == Option.None)   // expect: true
+  print(empty.done())                      // expect: false
+  let same = empty
+  let other: thread.Chan[i64] = thread.chan()
+  print(empty == same)                     // expect: true
+  print(empty == other)                    // expect: false
+
+  // Several workers, and the results in any order.
+  let pool = new_pool(3)
+  for id in 0..50 {
+    pool.jobs.send(Job { id: id, data: [id, id], reply: pool.done })
+  }
+  pool.jobs.close()
+  var total = 0
+  var ids: Vec[i64] = []
+  for _ in 0..50 {
+    match pool.done.recv() {
+      Option.Some(d) => {
+        total += sum(d.data)
+        ids.push(d.id)
+        assert_eq(d.note, Option.Some("job " + d.id.str()))
+      }
+      Option.None => print("closed")
+    }
+  }
+  ids.sort()
+  print(total)                             // expect: 4900
+  print(ids[0] + ids[49] + ids.len)        // expect: 99
+  var counted = 0
+  for w in pool.workers { counted += w.join() }
+  print(counted)                           // expect: 50
+
+  // One sender's values arrive in the order it sent them.
+  let ordered: thread.Chan[i64] = thread.chan()
+  let sender = thread.spawn(fn() {
+    for i in 0..1000 { ordered.send(i) }
+    ordered.close()
+  })
+  var next = 0
+  while true {
+    let Option.Some(n) = ordered.recv() else { break }
+    assert_eq(n, next)
+    next += 1
+  }
+  sender.join()
+  print(next)                              // expect: 1000
+
+  // The value sent is the receiver's own.
+  var mine = [1, 2, 3]
+  let lists: thread.Chan[Vec[i64]] = thread.chan()
+  lists.send(mine)
+  mine[0] = 9
+  print(lists.recv().unwrap()[0])          // expect: 1
+  print(mine[0])                           // expect: 9
+  print(echo(["k": "v"]).unwrap()["k"])    // expect: v
+
+  // A worker that waits, or has values left, ends when its handle goes.
+  let never: thread.Chan[Vec[String]] = thread.chan()
+  {
+    let waiting = thread.spawn(fn() {
+      let Option.Some(v) = never.recv() else { return 0 }
+      return v.len
+    })
+  }
+  print("cancelled")                       // expect: cancelled
+  {
+    let lazy = thread.spawn(fn() {
+      while !thread.cancelled() {}
+      print(never.recv() == Option.None)   // expect: true
+    })
+    never.send(["left" + "!"])
+  }
+  // What is left in a channel is released with it.
+  never.send(["left" + "!", "too" + "!"])
+}

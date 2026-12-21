@@ -151,9 +151,14 @@ pub fn emit(
     place_args: RefCell::new(HashMap::new()),
     copies: sources.copies,
     threads: program.funcs.iter().any(|f| {
-      let of_thread = |s: &String| s.starts_with("pithy_thread_");
-      f.spawned || f.extern_sym.as_ref().is_some_and(of_thread)
+      let of_thread = |s: &String| s.starts_with(THREAD_C);
+      let mut chan = false;
+      walk(&f.body, &mut |s| {
+        chan |= matches!(s.kind, StmtKind::Let(_, Rvalue::ChanNew));
+      });
+      f.spawned || chan || f.extern_sym.as_ref().is_some_and(of_thread)
     }),
+    chan_drops: HashMap::new(),
     thread_runs: HashMap::new(),
     mark_lines: false,
   };
@@ -183,7 +188,8 @@ pub fn emit(
         .as_ref()
         .is_some_and(|s| s.starts_with(prefix.as_str()))
     });
-    if reached {
+    // What a thread or a channel needs is called by no `extern fn`.
+    if reached || (g.threads && prefix == THREAD_C) {
       writeln!(std_text, "{c}").unwrap();
     }
   }
@@ -399,7 +405,11 @@ pub fn emit(
   // `main` and the state come before the functions, whose every line is
   // given a Pithy line by `#line` when there are any.
   let functions = std::mem::take(&mut parts[0].1);
-  let mut runs: Vec<&(String, String)> = g.thread_runs.values().collect();
+  let mut runs: Vec<&(String, String)> = g
+    .thread_runs
+    .values()
+    .chain(g.chan_drops.values())
+    .collect();
   runs.sort();
   let runs: String = runs.iter().map(|(_, def)| def.as_str()).collect();
   parts[0].1 = format!("{main_part}{}{}{runs}{functions}", g.shared, g.out);
@@ -565,6 +575,8 @@ struct Gen<'a> {
   /// For each type of a thread's result, the C function that runs such a
   /// thread, by name, and its definition.
   thread_runs: HashMap<Ty, (String, String)>,
+  /// The same for each type of a channel's values, of what releases one.
+  chan_drops: HashMap<Ty, (String, String)>,
 }
 
 fn int_c_name(t: IntTy) -> &'static str {
@@ -614,6 +626,8 @@ fn c_string(text: &str) -> String {
 /// Every managed type has these two; the lists below are the rest, by type.
 /// Each list only reserves a C name per helper: the type's `*_helpers`
 /// function writes those it can.
+/// What the C symbols of package `thread` start with.
+const THREAD_C: &str = "pithy_thread_";
 const COUNT_HELPERS: &[&str] = &["retain", "release", "send"];
 const VEC_HELPERS: &[&str] = &[
   "vec_len",
@@ -750,6 +764,7 @@ impl Gen<'_> {
       Ty::Unit => "void".to_string(),
       Ty::Ptr(inner) => format!("{} *", self.c_type(inner)),
       Ty::CStr => "const char *".to_string(),
+      Ty::Handle => "struct pithy_handle *".to_string(),
       Ty::Extern(_) => self.type_names[ty].clone(),
       Ty::Struct(..)
       | Ty::Enum(..)
@@ -1367,6 +1382,12 @@ impl Gen<'_> {
       } else {
         String::new()
       }
+    } else if *ty == Ty::Handle {
+      // Its count is atomic, so it is sent as it is.
+      match kind {
+        "send" => String::new(),
+        _ => format!("pithy_handle_{kind}({lvalue});"),
+      }
     } else if self.p.types.managed(ty) {
       format!("{}(&{lvalue});", self.helper(kind, ty))
     } else {
@@ -1434,6 +1455,23 @@ impl Gen<'_> {
       "\nstatic void {name}(struct pithy_thread *t) {{\n    {c_ty} *result = t->result;\n    *result = (({c_ty} (*)(void *))t->fn)(t->env);\n    {send}\n}}\n"
     );
     self.thread_runs.insert(ret.clone(), (name.clone(), def));
+    name
+  }
+
+  /// The C function that releases a value left in a channel, or `NULL` when
+  /// the type holds no heap handle.
+  fn chan_drop(&mut self, elem: &Ty) -> String {
+    let release = self.count_call("release", elem, "*v");
+    if release.is_empty() {
+      return "NULL".to_string();
+    }
+    if let Some((name, _)) = self.chan_drops.get(elem) {
+      return name.clone();
+    }
+    let name = self.unique(format!("pithy_drop_{}", self.mangle(elem)));
+    let c_ty = self.c_type(elem);
+    let def = format!("\nstatic void {name}(void *p) {{\n    {c_ty} *v = p;\n    {release}\n}}\n");
+    self.chan_drops.insert(elem.clone(), (name.clone(), def));
     name
   }
 
@@ -3564,8 +3602,24 @@ static inline {n} {cstr}({n} s, int line) {{
         )
       }
       Rvalue::ThreadTake(raw) => {
-        format!("*({c_ty} *)((struct pithy_thread *){})->result", op(raw))
+        format!("*({c_ty} *)*(void **){}", op(raw))
       }
+      Rvalue::ChanNew => {
+        let Ty::Struct(_, args) = ty else {
+          unreachable!("a channel is a struct")
+        };
+        let (drop, elem) = (self.chan_drop(&args[0]), self.c_type(&args[0]));
+        format!("{{ .f_queue = pithy_chan_new(sizeof({elem}), __alignof__({elem}), {drop}) }}")
+      }
+      Rvalue::ChanSend(chan, value) => {
+        let sent = local_name(f, *value);
+        let send = self.count_call("send", &f.locals[*value].ty, &sent);
+        if !send.is_empty() {
+          self.line(indent, &send);
+        }
+        format!("pithy_chan_put({}.f_queue, &{sent})", op(chan))
+      }
+      Rvalue::ChanRaw(chan) => format!("({c_ty}){}.f_queue", op(chan)),
       Rvalue::CLit(text) => c_string(text),
       Rvalue::PtrNull => "NULL".to_string(),
       Rvalue::PtrIsNull(p) => format!("{} == NULL", op(p)),

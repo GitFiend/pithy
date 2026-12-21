@@ -420,6 +420,7 @@ fn demo_threads() {
 
 - What the closure uses is sent to the thread, moved if this was its last use and otherwise copied in full. To change it there, `var mine = numbers` first, and return it.
 - A `Shared`, a function or a `ptr` cannot be sent, and a thread cannot use a mutable global. Generic code needs `T: Send`.
+- `let c: thread.Chan[Job] = thread.chan()` is a queue between threads, which can be captured or sent. `c.send(x)` moves `x` at its last use, `c.recv()` waits and gives an `Option`, `c.try_recv()` does not wait, and `c.close()` makes `recv` give `None` once it is empty. To change what came out without a copy, `var mine = job` and change `mine`.
 - Keep the `Thread` and `join` it once. If its last handle goes without a `join`, the thread is cancelled, which it sees only by asking `thread.cancelled()`, and waited for.
 
 ## The program

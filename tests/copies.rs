@@ -294,3 +294,131 @@ fn many_places() {
     run.stderr
   );
 }
+
+#[test]
+fn a_value_taken_out_in_a_branch_is_moved() {
+  check(
+    "branch",
+    r#"
+struct Job { name: String, data: Vec[i64] }
+
+fn job(n: i64): Job {
+  var data: Vec[i64] = []
+  for i in 0..n { data.push(i) }
+  return Job { name: "job" + n.str(), data: data }
+}
+
+fn find(n: i64): Option[Job] {
+  if n < 0 { return Option.None }
+  return Option.Some(job(n))
+}
+
+fn first(n: i64): Vec[i64] {
+  if let Option.Some(j) = find(n) { return j.data }
+  return []
+}
+
+fn tried(n: i64): Result[Job, String] {
+  if n == 0 { return Result.Err("none" + "!") }
+  return Result.Ok(job(n))
+}
+
+fn main() {
+  var jobs = [job(1), job(2), job(3)]
+  if let Option.Some(j) = jobs.pop() {
+    var mine = j
+    mine.data[0] = 9
+    print(mine.data.len)
+  }
+  match jobs.pop() {
+    Option.Some(j) => {
+      var mine = j
+      mine.data[0] = 9
+      print(mine.data.len)
+    }
+    Option.None => {}
+  }
+  var kept: Vec[Job] = []
+  for n in 1..4 {
+    match find(n) {
+      Option.Some(j) if j.data.len == 2 => print(j.name)
+      Option.Some(j) => kept.push(j)
+      Option.None => {}
+    }
+  }
+  for mut j in kept { j.data[0] = 9 }
+  var f = first(4)
+  f[0] = 9
+  let text = match tried(2) {
+    Result.Ok(j) => j.name
+    Result.Err(e) => e
+  }
+  print(text + f.len.str())
+  // Used again, so it does have two owners.
+  if let Option.Some(j) = find(3) {
+    var mine = j
+    mine.data[0] = 9 // copies: 1 Vec[i64]
+    print(j.data[0] + mine.data[0])
+  }
+  // Read out of a variable, which keeps its own.
+  let found = find(2)
+  if let Option.Some(j) = found {
+    var mine = j
+    mine.data[0] = 9 // copies: 1 Vec[i64]
+  }
+  print(found.unwrap().data[0])
+}
+"#,
+  );
+}
+
+#[test]
+fn a_value_goes_through_a_channel_without_a_copy() {
+  check(
+    "channel",
+    r#"
+import "thread"
+
+struct Picture { id: i64, name: String, pixels: Vec[i64] }
+
+fn blank(id: i64): Picture {
+  var pixels: Vec[i64] = []
+  for _ in 0..100 { pixels.push(0) }
+  return Picture { id: id, name: "p" + id.str(), pixels: pixels }
+}
+
+fn main() {
+  let todo: thread.Chan[Picture] = thread.chan()
+  let done: thread.Chan[Picture] = thread.chan()
+  let painter = thread.spawn(fn() {
+    while true {
+      let Option.Some(p) = todo.recv() else { return }
+      var mine = p
+      for mut x in mine.pixels { x = mine.id }
+      mine.name += "!"
+      done.send(mine)
+    }
+  })
+  for i in 0..5 { todo.send(blank(i)) }
+  let p = blank(5)
+  todo.send(p)
+  todo.close()
+  painter.join()
+  done.close()
+  var total = 0
+  while !done.done() {
+    if let Option.Some(p) = done.try_recv() {
+      var mine = p
+      mine.pixels[0] += 1
+      total += mine.pixels[0] + mine.name.len
+    }
+  }
+  print(total)
+  let again: thread.Chan[Vec[i64]] = thread.chan()
+  let pixels = [1, 2]
+  again.send(pixels) // copies: 1 Vec[i64]
+  print(pixels.len)
+}
+"#,
+  );
+}

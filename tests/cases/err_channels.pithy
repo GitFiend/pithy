@@ -1,0 +1,19 @@
+// A channel carries only what can be sent, and its type is written with the
+// package's name.
+
+import "thread"
+
+struct Cell { box: Shared[i64] }
+
+fn relay[T](x: T) {
+  let c: thread.Chan[T] = thread.chan()              // error: `T` does not satisfy `Send`
+  c.send(x)
+}
+
+fn main() {
+  let a: thread.Chan[Shared[i64]] = thread.chan()    // error: `Shared[i64]` does not satisfy `Send`
+  let b: thread.Chan[Cell] = thread.chan()           // error: `Cell` does not satisfy `Send`
+  let c: thread.Chan[i64] = thread.chan()
+  c.send("text")                                     // error: expected `i64`, found `String`
+  var h: handle = c                                  // error: unknown type `handle`
+}

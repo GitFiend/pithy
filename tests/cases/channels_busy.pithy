@@ -1,0 +1,46 @@
+// Several senders and receivers on one channel, and threads cancelled just
+// as they start to wait or as a value arrives. `tests/threads.rs` runs it
+// under ThreadSanitizer.
+
+import "thread"
+
+fn drain(from: thread.Chan[Vec[String]]): i64 {
+  var count = 0
+  while true {
+    let Option.Some(v) = from.recv() else { return count }
+    var mine = v
+    mine.push("x")
+    count += mine.len - 1
+  }
+}
+
+fn main() {
+  let c: thread.Chan[Vec[String]] = thread.chan()
+  var receivers: Vec[thread.Thread[i64]] = []
+  var senders: Vec[thread.Thread[()]] = []
+  for _ in 0..3 { receivers.push(thread.spawn(fn() { return drain(c) })) }
+  let shared_part = "part" + "!"
+  for i in 0..3 {
+    senders.push(thread.spawn(fn() {
+      for n in 0..300 { c.send([shared_part, n.str() + "/" + i.str()]) }
+    }))
+  }
+  for s in senders { s.join() }
+  c.close()
+  var total = 0
+  for r in receivers { total += r.join() }
+  print(total) // expect: 1800
+
+  // Each worker is cancelled at some point between starting and waiting. If
+  // a wake-up were lost, this would not end.
+  let quiet: thread.Chan[Vec[String]] = thread.chan()
+  for i in 0..500 {
+    let waiting = thread.spawn(fn() { return drain(quiet) })
+    if i % 3 == 0 { quiet.send(["one"]) }
+    if i % 7 == 0 {
+      let own: thread.Chan[i64] = thread.chan()
+      let brief = thread.spawn(fn() { return own.recv() == Option.None })
+    }
+  }
+  print("ended") // expect: ended
+}

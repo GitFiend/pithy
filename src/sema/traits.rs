@@ -159,7 +159,7 @@ pub(super) fn find_fn<'g>(
     Ty::Struct(..) | Ty::Enum(..) | Ty::Vec(_) | Ty::Rc(_) => name == "eq" || name == "hash",
     // The entries of a map have no order to hash them in. A `Shared` is
     // equal only to itself, and where its box lies is not a stable hash.
-    Ty::Map(..) | Ty::Shared(_) | Ty::Ptr(_) | Ty::CFn(_) => name == "eq",
+    Ty::Map(..) | Ty::Shared(_) | Ty::Handle | Ty::Ptr(_) | Ty::CFn(_) => name == "eq",
     _ => false,
   };
   derived.then_some(Found::Derived)
@@ -218,7 +218,7 @@ pub(super) fn derivable(
   let members = match ty {
     Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => vec![(**elem).clone()],
     // Two handles are compared, not the values they reach.
-    Ty::Shared(_) | Ty::Ptr(_) | Ty::CFn(_) => Vec::new(),
+    Ty::Shared(_) | Ty::Handle | Ty::Ptr(_) | Ty::CFn(_) => Vec::new(),
     _ => g.tt.members(ty),
   };
   members
@@ -284,6 +284,8 @@ fn unsendable(
     Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) => each(vec![(**elem).clone()]),
     Ty::Map(key, value) => each(vec![(**key).clone(), (**value).clone()]),
     Ty::Struct(..) | Ty::Enum(..) => each(g.tt.members(ty)),
+    // Made to be reached by several.
+    Ty::Handle => None,
     Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => None,
   }
 }

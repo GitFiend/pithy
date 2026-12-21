@@ -6,6 +6,8 @@
 // uses it, and copied in full otherwise. So nothing one thread does can
 // change a value another is using.
 
+import "c"
+
 // A running thread, which gives a `T`. When the last handle to one that was
 // not joined goes, as at the end of the block, the thread is cancelled, and
 // then waited for. A handle cannot be sent to another thread.
@@ -41,6 +43,64 @@ pub fn spawn[T: Send](body: escaping fn(): T): Thread[T] {
   return finish(t.running.value.raw)
 }
 
+// A queue of values from any threads to any threads. Every copy of a `Chan`
+// is the same queue, and unlike a `Shared`, one can be sent to a thread, or
+// through a channel. It has no limit: a sender that is faster than the
+// receivers fills memory.
+//
+//   let jobs: thread.Chan[Job] = thread.chan()
+//   let worker = thread.spawn(fn() {
+//     while true {
+//       let Option.Some(job) = jobs.recv() else { return }
+//       run(job)
+//     }
+//   })
+//   jobs.send(first_job())
+//   jobs.close()
+//   worker.join()
+pub struct Chan[T] {
+  queue: handle
+}
+
+// A new channel, open and empty.
+@builtin pub fn chan[T: Send](): Chan[T]
+
+// Puts a value in the channel: moved when this is its last use, and copied
+// in full otherwise. It never waits. Gives `false`, and drops the value, when
+// the channel is closed.
+@builtin pub fn send[T](ch: Chan[T], x: T): bool
+
+// Takes the oldest value out, and waits for one while there is none. Gives
+// `None` once the channel is closed and empty, or this thread is cancelled,
+// even if there are values left.
+pub fn recv[T](ch: Chan[T]): Option[T] {
+  return opened(next(raw(ch), true))
+}
+
+// Takes the oldest value out, or gives `None` at once when there is none.
+// `done` says whether another can come.
+pub fn try_recv[T](ch: Chan[T]): Option[T] {
+  return opened(next(raw(ch), false))
+}
+
+// Closes the channel. What is in it can still be received, and nothing more
+// can be sent. Closing it again does nothing.
+pub fn close[T](ch: Chan[T]) {
+  close_raw(raw(ch))
+}
+
+// Whether the channel is closed and empty, which it then stays.
+pub fn done[T](ch: Chan[T]): bool {
+  return done_raw(raw(ch))
+}
+
+fn opened[T](message: ptr[Raw]): Option[T] {
+  if c.is_null(message) { return Option.None }
+  let value: T = take(message)
+  taken(message)
+  return Option.Some(value)
+}
+
 // Whether the thread that calls this was cancelled: its last handle went
 // without a `join`, so nobody will have its result. Nothing stops a thread
 // that is cancelled, so one that runs for long asks this now and then, and
@@ -65,13 +125,14 @@ fn finish[T](raw: ptr[Raw]): T {
 
 // ---- the C side ----
 
-// A thread as C sees it.
+// A thread, a channel or a message, as C sees it.
 extern type Raw
 
 // Starts a thread that calls `body`, whose captures belong to the thread.
 @builtin fn start[T](body: escaping fn(): T): ptr[Raw]
 
-// The result of a thread that has ended, which must be taken once.
+// The result of a thread that has ended, or the value of a message, which
+// must be taken once.
 @builtin fn take[T](raw: ptr[Raw]): T
 
 @builtin @caller_line fn joined_twice()
@@ -82,3 +143,14 @@ extern fn cancel(raw: ptr[Raw])
 extern fn wait(raw: ptr[Raw])
 @name("pithy_thread_free")
 extern fn free(raw: ptr[Raw])
+
+@builtin fn raw[T](ch: Chan[T]): ptr[Raw]
+
+@name("pithy_thread_next")
+extern fn next(queue: ptr[Raw], wait: bool): ptr[Raw]
+@name("pithy_thread_taken")
+extern fn taken(message: ptr[Raw])
+@name("pithy_thread_close")
+extern fn close_raw(queue: ptr[Raw])
+@name("pithy_thread_done")
+extern fn done_raw(queue: ptr[Raw]): bool

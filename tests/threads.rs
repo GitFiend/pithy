@@ -46,7 +46,13 @@ fn run(name: &str, c: &str) -> Option<Output> {
 
 #[test]
 fn threads_share_no_memory() {
-  for case in ["threads", "threads_busy", "threads_programs"] {
+  for case in [
+    "threads",
+    "threads_busy",
+    "threads_programs",
+    "channels",
+    "channels_busy",
+  ] {
     let Some(out) = run(case, &c_of(&format!("{case}.pithy"))) else {
       return;
     };

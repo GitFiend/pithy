@@ -459,7 +459,32 @@ static inline void pithy_release_kept(void) {
     for (struct pithy_kept *k = pithy_kept_list; k; k = k->next) k->release(k->value);
 }
 
+// A box that several threads can hold handles to: the start of a channel.
+// Its count is atomic, as no other is.
+struct pithy_handle {
+    size_t count;
+    // Frees the box, and releases what is in it.
+    void (*drop)(struct pithy_handle *h);
+};
+
+static inline void pithy_handle_retain(struct pithy_handle *h) {
+    __atomic_fetch_add(&h->count, 1, __ATOMIC_RELAXED);
+}
+
+static inline void pithy_handle_release(struct pithy_handle *h) {
+    if (__atomic_sub_fetch(&h->count, 1, __ATOMIC_ACQ_REL) == 0) h->drop(h);
+}
+
+// In `thread.c`. A channel of values of a size and alignment, which `release`
+// releases, unless it is NULL.
+struct pithy_handle *pithy_chan_new(size_t size, size_t align, void (*release)(void *value));
+// Moves the value into the channel. If that is closed, releases the value and
+// gives false.
+bool pithy_chan_put(struct pithy_handle *h, void *value);
+
 struct pithy_thread {
+    // First, as in a channel's message, so that both are taken alike.
+    void *result;
     pthread_t id;
     // Calls the function and stores its result, sent, in `result`.
     void (*run)(struct pithy_thread *t);
@@ -467,8 +492,10 @@ struct pithy_thread {
     // which alone counts it; the thread takes the captured values out.
     void (*fn)(void);
     void *env;
-    void *result;
     bool cancelled; // atomic
+    // The channel the thread is waiting on, or NULL, under the lock.
+    pthread_mutex_t lock;
+    struct pithy_chan *waiting;
 };
 // In `thread.c`. `result` is room for the result.
 struct pithy_thread *pithy_thread_start(void (*run)(struct pithy_thread *), void (*fn)(void), void *env, void *result);

@@ -8,7 +8,7 @@ Every type is a value, heap data is reference-counted and copy-on-write, and ref
 
 This document records what was decided and why, and what is proposed. What the language does, rule by rule, is in the guide, `docs/language.md`, which is right where the two differ. How the compiler does it, and what each optimization measured, is in `internals.md`.
 
-Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step, calling Pithy from C. The examples use the compiler's syntax. Threads are begun: `spawn` and `join` are built. For calling Pithy from C, and for the rest of threads, syntax and names are still placeholders.
+Phases 1 to 4 and 6 of the plan are built, and phase 5 apart from its last step, calling Pithy from C. The examples use the compiler's syntax. Threads are begun: `spawn`, `join` and channels are built. For calling Pithy from C, and for the rest of threads, syntax and names are still placeholders.
 
 1. **Values everywhere.** Assigning, storing or returning a value copies it. Only `Shared[T]` has identity.
 2. **Heap types are values too.** `Vec`, `String`, `Map` and the boxes of recursive types own a reference-counted buffer and copy it on write when it is shared.
@@ -359,7 +359,7 @@ A function that wants to return part of a collection returns an index or a key, 
 
 ## Threads and reference counting
 
-Proposed Dec 12, 2026, and revised Dec 22, 2026. Sending, `spawn` and `join` are built (Dec 22, 2026), and are in the guide under Threads; how they work is in `internals.md`. Of the rest, names and syntax are placeholders.
+Proposed Dec 12, 2026, and revised Dec 22, 2026. Sending, `spawn`, `join` and channels are built (Dec 22, 2026), and are in the guide under Threads; how they work is in `internals.md`. Of the rest, names and syntax are placeholders.
 
 There is one reference count and it stays non-atomic. Threads are isolated: no ordinary heap buffer has its count changed by two threads. Threads share memory in two ways only: data that a parallel loop reads or splits between its workers, and a few runtime-owned boxes whose own counts are atomic. Rust gets the same safety from `Send`, `Sync` and lifetimes. Here most of it comes from the rules the language already has, since references cannot escape and only `Shared` aliases. The proposal has four layers, built in this order, each usable on its own.
 
@@ -394,10 +394,10 @@ let result = h.join()
 
 ### Channels
 
-`Chan[T]` is a queue between threads, for `T` that can be sent.
+Built Dec 22, 2026, as `thread.Chan`. `Chan[T]` is a queue between threads, for `T` that can be sent.
 
 ```
-let jobs: Chan[Job] = thread.chan()
+let jobs: thread.Chan[Job] = thread.chan()
 let worker = thread.spawn(fn() {
   while true {
     let Option.Some(job) = jobs.recv() else { return }
@@ -414,7 +414,10 @@ worker.join()
 - **`recv` waits.** It blocks until a value arrives, and returns `None` once the channel is closed and empty, or its thread is cancelled.
 - **`try_recv` does not wait.** It returns `None` when nothing is ready, for a loop that has other work, such as one that draws frames. `done()` says whether the channel is closed and empty. That never stops being so, so asking after a `None` tells the two reasons for it apart, with no race.
 - **Closing.** `close` closes it, and so does releasing the last handle. A worker holds a handle to the channel it reads, so the last handle never goes while it waits. That is why releasing a `Thread` cancels it: without the two lines after `send` above, the worker would still end, leaving any jobs it had not started.
-- **Left open:** whether a channel has a bound, what `send` does when it is full, and what it does when the channel is closed.
+- **`send` on a closed channel gives `false`** and drops the value. A trap, as in Go, would end the program when a receiver closes the channel just as a worker sends a result, which no check beforehand can rule out.
+- **`try_recv` ignores cancelling,** since it does not wait: a loop that polls already runs, and can ask `cancelled()`.
+- **No limit.** A channel holds any number of values, so `send` never waits, and two threads that send to each other cannot lock up. A limit can be added as another way to make a channel.
+- **`send` is done where it is called,** not by a function, which would borrow the value and leave its caller a second owner. A program's own wrapper, such as `pool.submit(job)`, has that problem still, and copies. So does taking one field out of a value, `var data = job.data`, while `job` is alive. Both need the ownership pass to follow a value further than it does: into a call that uses its argument up, and field by field.
 
 Separate handles for sending and receiving, as in Rust, were considered instead of cancelling, so that the channel closes when the last sender goes. They depend on the order of release: variables are released newest first, so in `let jobs = ...` and then `let worker = ...`, the worker would be joined while `jobs` was still open, and wait forever. They also leave the queued jobs to be run first by a program that quits.
 
@@ -831,7 +834,7 @@ Each phase leaves a working, memory-safe compiler. The exclusivity check lands i
 7. **Performance pass.** Guaranteed last-use moves (done, with phase 2), hoisted uniqueness checks (done for loops over a `Vec` reached through fields), passing large borrows by address and small ones by copy (done), and `restrict`. Measured Dec 9, 2026: `restrict` on `mut` parameters changed no benchmark beyond noise, since it covers the handle and not the buffer behind it, and it was left out. What `bench/matmul` needs instead is the bounds and overflow checks out of its inner loop: with both removed by hand from the generated C it runs as fast as Rust (0.16 s against 1.19 s), with either one left it is still four times slower, and `restrict` or `-O3` add little. That means checking an index's range once before a loop when the index is the loop variable plus something the loop does not change: built the same day, see "Bounds and overflow checks in loops", and matmul now runs at 1.03 times Rust's time.
 8. **Threads.** Designed under Threads and reference counting, and built in this order:
     1. The runtime made per thread, the `Send` bound, sending, `spawn` and `join`, tested under ThreadSanitizer (done).
-    2. `Chan`, with `try_recv` and cancelling.
+    2. `Chan`, with `try_recv` and cancelling (done).
     3. `par_map`, then `par_each`, with lent captures.
     4. `Locked` and `Atomic`, and read locks, when a program needs them.
 9. **Later.** `own` parameters, `Slice`, local reference bindings, projections, and disjoint-index borrows.

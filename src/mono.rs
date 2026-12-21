@@ -360,7 +360,7 @@ fn derive(types: &TypeTable, is_hash: bool, ty: &Ty) -> Func {
       d.member(&mut body, inner, Proj::Deref);
     }
     // Two handles are equal when they are for the same box.
-    Ty::Shared(_) | Ty::Ptr(_) | Ty::CFn(_) => {
+    Ty::Shared(_) | Ty::Handle | Ty::Ptr(_) | Ty::CFn(_) => {
       let handles = [Operand::Local(0), Operand::Local(1)];
       start(&mut d, &mut body, &handles, ty);
     }

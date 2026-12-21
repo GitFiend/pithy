@@ -19,6 +19,10 @@
 //!   `borrowed`.
 //! - A temporary is dropped after the last statement that uses it, and a
 //!   variable when its block ends. Leaving early drops whatever is still owned.
+//! - A temporary whose last use is in the branches of an `if` or a `match`
+//!   is handed to them when one takes a value out of it, so that the branch
+//!   that does can drop it first. In `if let Option.Some(x) = v.pop()`, `x`
+//!   is then the only owner of the value. See `handed`.
 //! - A view of part of a buffer, `v[a..b]` lent to a call, and a string
 //!   literal, a view of static bytes, are borrowed as a parameter is: it is never dropped, and storing it copies it. It
 //!   counts as a use of the local it views, as a pointer does. The copy
@@ -139,8 +143,9 @@ struct Cx<'a> {
   /// The views declared so far, to check that storing one is its last use.
   views: HashSet<LocalId>,
   frames: Vec<Frame>,
-  /// The parameters retained on entry, and a thread's captures, which the function's own block
-  /// owns from its start.
+  /// What the next block owns from its start: for the function's own, the
+  /// parameters retained on entry and a thread's captures, and for a branch,
+  /// what is handed to it.
   entry: Vec<LocalId>,
 }
 
@@ -175,10 +180,24 @@ impl Cx<'_> {
       }
     }
 
-    let lent = self.borrowed(&stmts, &counts, &last);
+    let entry = take(&mut self.entry);
+    for &id in entry.iter().filter(|&&id| !self.is_var[id]) {
+      if !self.takes(&stmts, id) {
+        // Nothing here gains from dropping it before the end.
+        last.insert(id, usize::MAX);
+      }
+    }
+
+    let lent = self.borrowed(&stmts, &counts, &last, &entry);
+    let lenders: HashSet<LocalId> = (stmts.iter())
+      .filter_map(|s| match &s.kind {
+        StmtKind::Let(id, Rvalue::Read(place)) if lent.contains(id) => Some(place.local),
+        _ => None,
+      })
+      .collect();
 
     self.frames.push(Frame {
-      owned: take(&mut self.entry),
+      owned: entry,
       is_loop,
       pending: Vec::new(),
     });
@@ -210,7 +229,14 @@ impl Cx<'_> {
       }
 
       let is_loop = matches!(stmt.kind, StmtKind::Loop(_) | StmtKind::ForRange { .. });
+      let handed = match is_loop {
+        true => Vec::new(),
+        false => self.handed(&stmt, |id| {
+          last.get(&id) == Some(&i) && !lenders.contains(&id)
+        }),
+      };
       for body in stmt.kind.blocks_mut() {
+        self.entry = handed.clone();
         *body = self.block(take(body), is_loop);
       }
 
@@ -313,6 +339,50 @@ impl Cx<'_> {
 }
 
 impl Cx<'_> {
+  /// Takes from the current block the temporaries that the branches of the
+  /// statement are to own instead: those that `ends` says are not used after
+  /// it, when a branch stores a value read out of one. Every branch then
+  /// drops them. Left with this block, each would be a second owner of what
+  /// the branch stores, and the first change to that would copy it.
+  fn handed(&mut self, stmt: &Stmt, ends: impl Fn(LocalId) -> bool) -> Vec<LocalId> {
+    let branches = stmt.kind.blocks();
+    if branches.is_empty() {
+      return Vec::new();
+    }
+    let owned = &self.frames.last().unwrap().owned;
+    let handed: Vec<LocalId> = (owned.iter().copied())
+      .filter(|&id| {
+        !self.is_var[id]
+          && !self.kept[id]
+          && !self.guard[id]
+          // The box of a `Shared` keeps its value, whoever reads it.
+          && !matches!(self.types_of[id], Ty::Shared(_))
+          && ends(id)
+          && branches.iter().any(|b| self.takes(b, id))
+      })
+      .collect();
+    let owned = &mut self.frames.last_mut().unwrap().owned;
+    owned.retain(|id| !handed.contains(id));
+    handed
+  }
+
+  /// Whether the block, or a branch in it, reads a value out of `from` and
+  /// then stores or returns it.
+  fn takes(&self, stmts: &[Stmt], from: LocalId) -> bool {
+    stmts.iter().enumerate().any(|(i, stmt)| match &stmt.kind {
+      StmtKind::Let(id, Rvalue::Read(place)) if place.local == from && self.managed[*id] => {
+        let mut stored = false;
+        walk(&stmts[i + 1..], &mut |s| {
+          stored |= consumed(&s.kind).contains(id)
+            || matches!(&s.kind, StmtKind::Return(Some(Operand::Local(r))) if r == id);
+        });
+        stored
+      }
+      StmtKind::Loop(_) | StmtKind::ForRange { .. } => false,
+      kind => kind.blocks().into_iter().any(|b| self.takes(b, from)),
+    })
+  }
+
   /// The locals of the block that copy a value out of a place and can share
   /// the place's count instead of taking one of their own, because the
   /// place keeps the value alive, unchanged, for as long as the local is
@@ -340,9 +410,11 @@ impl Cx<'_> {
     stmts: &[Stmt],
     counts: &[HashMap<LocalId, usize>],
     last: &HashMap<LocalId, usize>,
+    entry: &[LocalId],
   ) -> HashSet<LocalId> {
     let mut borrowed = HashSet::new();
-    let mut declared = HashSet::new();
+    // What the block was handed ends in it, as what it declares does.
+    let mut declared: HashSet<LocalId> = entry.iter().copied().collect();
     for (i, stmt) in stmts.iter().enumerate() {
       if let StmtKind::Let(id, _) | StmtKind::Declare(id) = &stmt.kind {
         declared.insert(*id);
@@ -595,6 +667,7 @@ fn consumed(kind: &StmtKind) -> Vec<LocalId> {
     | StmtKind::Push(_, op) => {
       vec![op]
     }
+    StmtKind::Let(_, Rvalue::ChanSend(_, value)) => return vec![*value],
     StmtKind::MapSet(_, key, value) => vec![key, value],
     StmtKind::Let(_, Rvalue::MapNew(entries)) => entries.iter().flat_map(|(k, v)| [k, v]).collect(),
     StmtKind::Let(

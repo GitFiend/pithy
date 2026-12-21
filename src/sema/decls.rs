@@ -78,6 +78,9 @@ pub(super) fn prelude_func(g: &Globals, f: &FuncDecl, id: ir::FuncId) -> ir::Fun
       "upgrade" => Rvalue::Upgrade(Operand::Local(0)),
       "start" => Rvalue::ThreadStart(Operand::Local(0)),
       "take" => Rvalue::ThreadTake(Operand::Local(0)),
+      "chan" => Rvalue::ChanNew,
+      "send" => Rvalue::ChanSend(Operand::Local(0), 1),
+      "raw" => Rvalue::ChanRaw(Operand::Local(0)),
       "pop" => Rvalue::Pop(first),
       "null" => Rvalue::PtrNull,
       "is_null" => Rvalue::PtrIsNull(Operand::Local(0)),
@@ -390,6 +393,8 @@ pub(super) fn resolve_type(
         (0, Ty::Param(i, Rc::from(id.name.as_str())))
       } else if let Some(ty) = Ty::primitive(&id.name) {
         (0, ty)
+      } else if id.name == "handle" && g.pkg_at(id.span) == g.std_pkg("thread") {
+        (0, Ty::Handle)
       } else if id.name == "String" {
         (0, Ty::Str)
       } else if id.name == "Vec" {

@@ -639,6 +639,41 @@ let counts = t.join()                                // waits for it, and gives 
 - A trap in any thread ends the program. Lines printed by several threads come in no set order, but each `print` stays whole.
 - A thread has 8 MB of stack.
 
+### Channels
+
+```
+let jobs: thread.Chan[Job] = thread.chan()
+let done: thread.Chan[Job] = thread.chan()
+let worker = thread.spawn(fn() {
+  while true {
+    let Option.Some(job) = jobs.recv() else { return }  // waits; `None` when there are no more
+    var mine = job
+    mine.run()
+    done.send(mine)
+  }
+})
+jobs.send(first_job())
+if let Option.Some(job) = done.try_recv() { show(job) } // does not wait
+```
+
+A `thread.Chan[T]` is a queue that any number of threads can send to and receive from. Every copy of one is the same queue, `==` says whether two are, and it can be sent to a thread or through another channel. `T` must be a type that can be sent.
+
+| Function | Does |
+| --- | --- |
+| `thread.chan()` | A new channel. Its type comes from where it goes, such as `let c: thread.Chan[i64] = ...` |
+| `c.send(x)` | Adds `x`, and never waits. Gives `false`, and drops `x`, if the channel is closed |
+| `c.recv()` | Takes the oldest value out as an `Option`, and waits for one while there is none. Gives `None` once the channel is closed and empty, or the thread is cancelled, even with values left |
+| `c.try_recv()` | The same without waiting, so `None` can also mean that there is none yet. Cancelling does not change it |
+| `c.close()` | Says that no more will be sent. What is in it can still be received |
+| `c.done()` | Whether the channel is closed and empty, which it then stays |
+
+- `send` moves `x` if this is its last use, and copies it in full otherwise. What `recv` gives has one owner, so a value can go to a thread, be changed there and come back with no copy.
+- For that, change the value whole: `var mine = job`, then `mine.data[0] = 1`. After `var data = job.data`, both `job` and `data` own the buffer, so the first change copies it.
+- A function's parameter is borrowed from its caller, so a function that sends one of its parameters copies it. Call `send` where the value is made.
+- A channel has no limit, so a sender that is always faster than the receivers fills memory.
+- A `recv` that nothing will ever answer waits for ever: close a channel when its last value is sent.
+- A channel that can reach itself, through a channel in one of its own values, is never freed.
+
 ## Generics
 
 ```
@@ -1267,7 +1302,7 @@ Inference flows from the context into an expression and never from later code:
 
 ## Not implemented yet
 
-- Channels between threads, and loops that run in parallel.
+- Loops that run in parallel, and values that several threads can change.
 - A `const` that is a `Map`, a `const` inside a function, and a global whose first value is computed.
 - For strings: interpolation such as `"{x}"`.
 - A part that can be kept without a copy: `let w = v[a..b]` and returning a part copy the elements.
