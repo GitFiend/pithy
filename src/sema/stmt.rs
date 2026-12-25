@@ -380,7 +380,9 @@ impl<'a> FnCx<'a> {
       return self.temp_place(op, ty, iter.span, out);
     }
     if super::expr::literal_len(iter).is_none() {
-      return self.lower_place(iter, false, out);
+      // The body can change a variable the index uses, and the loop stays with
+      // the collection it started on.
+      return self.lower_place(iter, true, out);
     }
     self.next.fixed = true;
     let (op, ty) = self.expr(iter, None, out);
