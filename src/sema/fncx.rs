@@ -959,6 +959,15 @@ impl<'a> FnCx<'a> {
         self.name(want),
         self.name(got)
       )
+    } else if let (Ty::Fn(w), Ty::Fn(f)) = (want, got)
+      && f.ret == Ty::Unit
+      && w.ret != Ty::Unit
+    {
+      format!(
+        "expected `{}`, found `{}`, which returns no value; a function gives its value with `return`",
+        self.name(want),
+        self.name(got)
+      )
     } else if let (Ty::Array(..), Ty::Vec(_)) = (want, got) {
       // Most often a `[...]` literal that got no type from its context.
       format!(

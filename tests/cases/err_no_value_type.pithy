@@ -1,0 +1,16 @@
+// A type parameter cannot stand for the result of a function that returns
+// nothing.
+
+fn say(x: i64) { print(x) }
+
+fn call[T](f: fn(): T): T { return f() }
+
+fn keep[T](f: escaping fn(): T): fn(): T { return f }
+
+fn main() {
+  let v = [1, 2]
+  print(v.map(fn(x) { x.str() }).len) // error: returns no value; a function gives its value with `return`
+  print(v.map(say).len) // error: found `fn(i64)`, which returns no value
+  call(fn() { print(1) }) // error: expected `fn(): T`, found `fn()`, which returns no value
+  let f = keep(fn() { print(1) }) // error: found `escaping fn()`, which returns no value
+}

@@ -359,6 +359,9 @@ pub fn bind(pattern: &Ty, actual: &Ty, bindings: &mut [Option<Ty>]) -> bool {
     (Ty::Error, _) | (_, Ty::Error) => true,
     // A hint can be only partly known; such a type decides nothing.
     (Ty::Param(..), _) if actual.has_error() => true,
+    // A type parameter stands for the type of a value, and a function that
+    // returns nothing gives none.
+    (Ty::Param(..), Ty::Unit) => false,
     (Ty::Param(i, _), _) => match &bindings[*i] {
       Some(bound) => bound == actual,
       None => {
