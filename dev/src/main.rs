@@ -62,6 +62,18 @@ const JOBS: &[Job] = &[
     },
   },
   Job {
+    name: "fuzz",
+    about: "look for compiler bugs with random programs; --help lists its options",
+    takes_args: true,
+    steps: |root| {
+      Ok(vec![step(
+        root,
+        "cargo",
+        &["run", "--profile", "fuzz", "--package", "pithy-fuzz", "--"],
+      )])
+    },
+  },
+  Job {
     name: "bench",
     about: "time the benchmarks against Rust, adding to bench/results.csv",
     takes_args: true,

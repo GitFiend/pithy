@@ -212,6 +212,13 @@ name = "pithy-dev"
 version = "0.1.0"
 
 [[package]]
+name = "pithy-fuzz"
+version = "0.1.0"
+dependencies = [
+ "pithy",
+]
+
+[[package]]
 name = "pithy-lsp"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,327 @@
+//! Compiles a program, builds the C in several ways, runs each, and compares
+//! what they do with what the interpreter says.
+
+use std::fs::{self, File};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::interp::Outcome;
+
+/// The name the compiler is given for a program's file.
+const FILE: &str = "case.pithy";
+const LONGEST_RUN: Duration = Duration::from_secs(10);
+
+/// What is wrong with a program.
+#[derive(Clone)]
+pub struct Bug {
+  /// Which failure it is, the same for programs that fail alike: with no
+  /// names, numbers or addresses in it.
+  pub kind: String,
+  pub detail: String,
+}
+
+/// One way to build the C.
+pub struct Build {
+  name: &'static str,
+  compiler: &'static str,
+  flags: &'static [&'static str],
+  /// With `#line`, as a dev build has it.
+  debug: bool,
+}
+
+const BUILDS: &[Build] = &[
+  Build {
+    name: "gcc -O0 with sanitizers",
+    compiler: "gcc",
+    flags: &[
+      "-O0",
+      "-g",
+      "-fsanitize=address,undefined",
+      "-fno-sanitize-recover=undefined",
+    ],
+    debug: true,
+  },
+  Build {
+    name: "clang -O2",
+    compiler: "clang",
+    flags: &["-O2"],
+    debug: false,
+  },
+  Build {
+    name: "gcc -O2",
+    compiler: "gcc",
+    flags: &["-O2"],
+    debug: false,
+  },
+];
+
+/// The builds whose compiler is installed. GCC's `-O2` takes the most time,
+/// so it is used only without Clang.
+pub fn builds() -> Vec<&'static Build> {
+  let there = |name: &str| {
+    Command::new(name)
+      .arg("--version")
+      .output()
+      .is_ok_and(|o| o.status.success())
+  };
+  let clang = there("clang");
+  (BUILDS.iter())
+    .filter(|b| there(b.compiler) && !(clang && b.name == "gcc -O2"))
+    .collect()
+}
+
+/// The last panic's message, for each thread by its name.
+static PANICS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn thread_name() -> String {
+  std::thread::current().name().unwrap_or("").to_string()
+}
+
+/// Keeps panics in the compiler for `quietly` to report.
+pub fn catch_panics() {
+  panic::set_hook(Box::new(|info| {
+    let mut panics = PANICS.lock().unwrap_or_else(|e| e.into_inner());
+    panics.push((thread_name(), info.to_string().replace('\n', " ")));
+  }));
+}
+
+/// Runs a part of the compiler, with a panic as a bug.
+pub fn quietly<T>(f: impl FnOnce() -> T) -> Result<T, Bug> {
+  panic::catch_unwind(AssertUnwindSafe(f)).map_err(|_| {
+    let mut panics = PANICS.lock().unwrap_or_else(|e| e.into_inner());
+    let me = thread_name();
+    let at = panics.iter().position(|(name, _)| *name == me);
+    let detail = at.map_or(String::new(), |i| panics.swap_remove(i).1);
+    Bug {
+      kind: format!("the compiler panics: {}", general(&detail)),
+      detail,
+    }
+  })
+}
+
+/// A message without what differs between programs that fail alike: what is
+/// in quotes, and numbers.
+pub fn general(message: &str) -> String {
+  let mut out = String::new();
+  let mut quote = None;
+  for c in message.chars() {
+    match quote {
+      Some(end) if c == end => {
+        quote = None;
+        out.push_str("..`");
+      }
+      Some(_) => {}
+      None if c == '`' => {
+        quote = Some('`');
+        out.push('`');
+      }
+      None if c == '‘' => {
+        quote = Some('’');
+        out.push('`');
+      }
+      None if c.is_ascii_digit() => {
+        if !out.ends_with('#') {
+          out.push('#');
+        }
+      }
+      None => out.push(c),
+    }
+  }
+  out
+}
+
+pub fn package(text: &str) -> pithy::Package {
+  pithy::Package {
+    path: String::new(),
+    files: vec![pithy::Source {
+      name: FILE.to_string(),
+      text: text.to_string(),
+    }],
+    c_files: vec![],
+    links: vec![],
+  }
+}
+
+/// A directory of a worker's own, for its C files and programs.
+pub struct Bench {
+  dir: PathBuf,
+}
+
+impl Bench {
+  pub fn new(dir: PathBuf) -> std::io::Result<Bench> {
+    fs::create_dir_all(&dir)?;
+    Ok(Bench { dir })
+  }
+
+  /// The file that holds what the worker is compiling, which is still there
+  /// when the compiler takes the whole process down.
+  pub fn current(&self) -> PathBuf {
+    self.dir.join("current.pithy")
+  }
+
+  /// Builds and runs a program in each way, up to the first bug.
+  pub fn check(
+    &self,
+    text: &str,
+    expected: &Outcome,
+    trap_line: Option<usize>,
+    builds: &[&Build],
+  ) -> Option<Bug> {
+    // The disk is not what is being tested: without it, a crash is only
+    // harder to find.
+    let _ = fs::write(self.current(), text);
+    builds
+      .iter()
+      .find_map(|b| self.check_one(text, expected, trap_line, b).err())
+  }
+
+  fn check_one(
+    &self,
+    text: &str,
+    expected: &Outcome,
+    trap_line: Option<usize>,
+    build: &Build,
+  ) -> Result<(), Bug> {
+    let options = pithy::Options {
+      tests: false,
+      debug: build.debug,
+      copies: false,
+    };
+    let packages = [package(text)];
+    let c = quietly(|| pithy::compile("case", &packages, options))?.map_err(|failure| {
+      let message = failure.records.first().map_or("", |r| &r.msg);
+      Bug {
+        kind: format!("rejected: {}", general(message)),
+        detail: failure.text(),
+      }
+    })?;
+    let (c_path, exe) = (self.dir.join("case.c"), self.dir.join("case"));
+    self.write(&c_path, &c.single())?;
+    let cc = Command::new(build.compiler)
+      .args(["-std=c11", "-w"])
+      .args(build.flags)
+      .arg("-o")
+      .args([&exe, &c_path])
+      .args(["-lm", "-pthread"])
+      .output()
+      .map_err(|e| trouble(&e))?;
+    if !cc.status.success() {
+      let detail = String::from_utf8_lossy(&cc.stderr).into_owned();
+      let first = detail.lines().find_map(|l| l.split_once("error: "));
+      let first = first.map_or("no message", |(_, m)| m);
+      return Err(Bug {
+        kind: format!("{} rejects the C: {}", build.compiler, general(first)),
+        detail,
+      });
+    }
+    let ran = self.run(&exe).map_err(|e| trouble(&e))?;
+    let bug = |kind: String, detail: String| {
+      Err(Bug {
+        kind: format!("{kind} ({})", build.name),
+        detail,
+      })
+    };
+    let Some(status) = ran.status else {
+      return bug("it does not end".to_string(), String::new());
+    };
+    if let Some(report) = sanitizer(&ran.err) {
+      return bug(report, ran.err);
+    }
+    let (want_status, want_err) = match (expected.trap, trap_line) {
+      (Some((why, _)), Some(line)) => (101, format!("trap: {why} at {FILE}:{line}\n")),
+      _ => (0, String::new()),
+    };
+    if status != want_status || ran.err != want_err {
+      let end = |status: i32, err: &str| format!("status {status}, {:?}", err);
+      return bug(
+        "it ends differently".to_string(),
+        format!(
+          "expected {}\n   found {}",
+          end(want_status, &want_err),
+          end(status, &ran.err)
+        ),
+      );
+    }
+    if ran.out != expected.out {
+      let line = (expected.out.lines())
+        .zip(ran.out.lines())
+        .position(|(a, b)| a != b)
+        .unwrap_or(expected.out.lines().count().min(ran.out.lines().count()));
+      let nth = |s: &str| s.lines().nth(line).unwrap_or("nothing").to_string();
+      return bug(
+        "wrong output".to_string(),
+        format!(
+          "line {} of the output\nexpected {}\n   found {}",
+          line + 1,
+          nth(&expected.out),
+          nth(&ran.out)
+        ),
+      );
+    }
+    Ok(())
+  }
+
+  fn write(&self, path: &Path, text: &str) -> Result<(), Bug> {
+    fs::write(path, text).map_err(|e| trouble(&e))
+  }
+
+  fn run(&self, exe: &Path) -> std::io::Result<Ran> {
+    let (out, err) = (self.dir.join("out"), self.dir.join("err"));
+    // The limit on file sizes is for a wrong program that prints for ever.
+    let mut child = Command::new("sh")
+      .args(["-c", "ulimit -f 20000; exec \"$0\""])
+      .arg(exe)
+      .stdin(Stdio::null())
+      .stdout(File::create(&out)?)
+      .stderr(File::create(&err)?)
+      .spawn()?;
+    let started = Instant::now();
+    let status = loop {
+      if let Some(status) = child.try_wait()? {
+        // -1 for a signal.
+        break Some(status.code().unwrap_or(-1));
+      }
+      if started.elapsed() > LONGEST_RUN {
+        child.kill()?;
+        child.wait()?;
+        break None;
+      }
+      std::thread::sleep(Duration::from_millis(2));
+    };
+    let read = |p| Ok::<_, std::io::Error>(String::from_utf8_lossy(&fs::read(p)?).into_owned());
+    Ok(Ran {
+      status,
+      out: read(out)?,
+      err: read(err)?,
+    })
+  }
+}
+
+struct Ran {
+  /// `None` when it was stopped for running too long.
+  status: Option<i32>,
+  out: String,
+  err: String,
+}
+
+/// Something in the way of the fuzzer itself, such as a full disk.
+fn trouble(e: &std::io::Error) -> Bug {
+  Bug {
+    kind: format!("the fuzzer cannot work: {e}"),
+    detail: String::new(),
+  }
+}
+
+/// What a sanitizer says, if it says something.
+fn sanitizer(err: &str) -> Option<String> {
+  if let Some((_, what)) = err.lines().find_map(|l| l.split_once("runtime error: ")) {
+    return Some(format!("undefined behaviour: {}", general(what)));
+  }
+  let (_, what) = err.lines().find_map(|l| l.split_once("ERROR: "))?;
+  let what = what.split_once(": ").map_or(what, |(_, w)| w);
+  let what = what.split(" on ").next().unwrap_or(what);
+  Some(format!("memory error: {}", general(what)))
+}

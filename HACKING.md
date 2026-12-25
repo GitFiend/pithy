@@ -19,6 +19,7 @@ lexer → parser → sema → mono → own → cgen → cc
 - `fmt/fmt.pithy` is the formatter, a Pithy program that `fmt.rs` compiles on first use. Its tokens must match `lexer.rs`.
 - `dead.rs` is `pithy dead`, which follows the names the checker resolved from every `main` of a project. `doc.rs` is `pithy doc`, `copies.rs` and `copies.h` are `--copies`, `log.rs` the diagnostics log, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
 - `lsp/` is the language server, a crate of its own so that the compiler has no dependencies.
+- `fuzz/` looks for compiler bugs with random programs; see [Fuzzing](#fuzzing).
 - `docs/language.md` and `docs/quick.md` are embedded by `pithy doc`.
 - `bench/` holds the same programs in Pithy and Rust, and `bench/run.py` times them against each other; see `bench/README.md`. Run it before and after a change meant to make programs faster.
 - `internals.md` describes how the compiler implements the language: data layouts, the C it writes, and each optimization pass with what it measured. `design.md` keeps the decisions and their reasons.
@@ -36,7 +37,7 @@ Each source file starts with a `//!` comment saying what it does.
 cargo test --workspace
 ```
 
-`cargo test` alone tests the compiler; `--workspace` adds the language server in `lsp/`, which `lsp/tests/server.rs` runs as an editor would.
+`cargo test` alone tests the compiler; `--workspace` adds the language server in `lsp/`, which `lsp/tests/server.rs` runs as an editor would, and a few programs of the [fuzzer](#fuzzing).
 
 The test runner compiles every program in `tests/cases` and `examples`, each a `.pithy` file or a directory of them, builds the generated C with warnings as errors under AddressSanitizer and UndefinedBehaviorSanitizer, and runs it. A leak, a double free or a use of freed memory in a test program fails the run. Expectations are comments in each program:
 
@@ -55,6 +56,23 @@ A program whose `link` lines name a library that is not installed is skipped, wi
 A directory case with a `pithy.mod` is a project, and its subdirectories are its packages. A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
 The other files in `tests/` each cover one command or tool, as their names say: `doc.rs` (which also compiles the `pithy` blocks of `docs/quick.md` as one program), `fmt.rs`, `test_cmd.rs`, `check_cmd.rs`, `build_cmd.rs`, `copies.rs` (what `--copies` counts, and for which line), `threads.rs` (the programs that use threads, under ThreadSanitizer), `names.rs` (what each name refers to, for tools) and `usage.rs`.
+
+## Fuzzing
+
+```sh
+cargo dev fuzz                    # a minute of random programs
+cargo dev fuzz --seconds 600
+cargo dev fuzz --mutate           # changed copies of tests/cases, only compiled
+cargo dev fuzz --program 123      # the program of one seed, and what is wrong with it
+```
+
+`fuzz/` makes random programs that should compile, and knows what each should do: `interp.rs` runs a program's tree in the simplest way there is, copying every value whole each time it is read. The compiler shares, borrows, moves and hoists instead, and none of that may show. Each program is built with GCC at `-O0` under AddressSanitizer and UndefinedBehaviorSanitizer, and with Clang at `-O2`, and must print the same lines, or trap with the same message at the same line after the same output, with no leak.
+
+A failing program is made smaller for as long as it fails in the same way, printed, and saved as `target/fuzz-cases/<seed>.pithy` with `// expect:` and `// trap:` comments, ready to go in `tests/cases`. The failure can also be a mistake in the fuzzer, so check the program against the guide first. The exit code is 1 when something failed. If the compiler takes the whole process down, as a stack overflow does, `target/fuzz-cases/run<pid>/worker<n>/current.pithy` holds what each worker was compiling.
+
+`--mutate` changes the programs in `tests/cases` a little instead. Few of them still compile, so it looks for panics, for errors that `pithy check` misses, and for C that does not compile. It never runs them, since a changed program that writes files could do anything.
+
+The generator (`generate.rs`) covers integers, `bool`, `String`, structs, `Vec`, `Option`, `mut` parameters, loops, parts, and closures passed to `map` and `filter`. It has no `Map`, enums, `Shared`, stored closures, generics, floats, recursion, globals, packages or threads yet. To add something: a node in `ast.rs` with how it is written, what it does in `interp.rs`, and a choice in `generate.rs`. Then break the compiler on purpose where the new code goes, and see that the fuzzer finds it: a generator can look busy and never reach what matters.
 
 ## Diagnostics log
 

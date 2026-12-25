@@ -6,4 +6,10 @@ edition = "2024"
 [dependencies]
 
 [workspace]
-members = [".", "dev", "lsp"]
+members = [".", "dev", "fuzz", "lsp"]
+
+# For `cargo dev fuzz`: fast, but with the checks that find mistakes.
+[profile.fuzz]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
