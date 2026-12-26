@@ -1,0 +1,38 @@
+// A `match mut` or `if mut` that names no value holds no lock on a box or a
+// global, so its body can assign another variant.
+
+enum Mode {
+  Idle
+  Running(i64)
+}
+
+var current = Mode.Idle
+
+fn main() {
+  let mode = shared(Mode.Idle)
+  match mut mode.value {
+    Mode.Idle => { mode.value = Mode.Running(1) }
+    Mode.Running(_) => {}
+  }
+  if mut Mode.Running(_) = mode.value { mode.value = Mode.Running(2) }
+  let Mode.Running(a) = mode.value else { return }
+  print(a) // expect: 2
+
+  match mut current {
+    Mode.Idle => { current = Mode.Running(3) }
+    Mode.Running(_) => {}
+  }
+  let Mode.Running(b) = current else { return }
+  print(b) // expect: 3
+
+  // A name in any arm locks it in all of them.
+  match mut mode.value {
+    Mode.Idle => {}
+    Mode.Running(n) => { n += 1 }
+  }
+  mode.value = Mode.Idle
+  match mut mode.value {
+    Mode.Idle => { mode.value = Mode.Running(1) } // trap: borrow conflict at
+    Mode.Running(n) => { n += 1 }
+  }
+}

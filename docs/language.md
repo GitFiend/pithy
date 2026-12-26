@@ -480,7 +480,7 @@ let copy = state.value          // a `State` of its own
 - `s.value` is the value, and the only way to it. It is a place like a variable: it can be read, assigned, indexed, looped over, matched, and passed as a `mut` argument. Every use of shared state therefore has `.value` in it.
 - The value can be changed through any handle, including one declared with `let` and one that a stored closure captured. Declaring the handle with `var` only allows pointing it at a different box.
 - Reading `s.value`, or part of it, gives a copy, as reading a variable does. So `for x in s.value.items` and `match s.value.mode` work on the value as it was when they started, and their bodies can change it.
-- A `mut` borrow locks the box until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` or `if mut` for the whole statement. Any other use of that box's value while it is locked, through any handle, traps with `borrow conflict`. This is the exclusivity rule that is checked at compile time for variables. Two `mut` arguments into the same box trap as well, even for different fields.
+- A `mut` borrow locks the box until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` or `if mut` for the whole statement, if any of its patterns names a value. Any other use of that box's value while it is locked, through any handle, traps with `borrow conflict`. This is the exclusivity rule that is checked at compile time for variables. Two `mut` arguments into the same box trap as well, even for different fields.
 - `==` on two handles says whether they are for the same box. A `Shared` has no `hash`.
 - The value is freed with its last handle. Boxes that hold handles to each other in a ring are never freed, and no `drop` runs for anything in them; make one direction a `Weak`.
 
@@ -616,7 +616,7 @@ fn tick() {
 - A global is used by its name, like a local `var`, and a local of the same name hides it. A function cannot have the name of a global.
 - A closure uses a global directly and does not capture it. So a stored closure can change one, and sees later changes to it.
 - Reading a global, or part of it, gives a copy. So `for x in log` and `match settings.mode` work on the value as it was when they started, and their bodies can change it.
-- A function can reach a global without being passed it, so the exclusivity rule is checked when the program runs, as it is for a [`Shared`](#shared). A `mut` borrow locks the global until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` or `if mut` for the whole statement. Any other use of the global while it is locked traps with `borrow conflict`, and so do two `mut` arguments into the same global, even for different fields.
+- A function can reach a global without being passed it, so the exclusivity rule is checked when the program runs, as it is for a [`Shared`](#shared). A `mut` borrow locks the global until it ends: a `mut` argument for the length of the call, `for mut` for the loop, and `match mut` or `if mut` for the whole statement, if any of its patterns names a value. Any other use of the global while it is locked traps with `borrow conflict`, and so do two `mut` arguments into the same global, even for different fields.
 - Globals are released when `main` returns.
 
 ## Threads
