@@ -4,7 +4,7 @@
 //! buffer until one is changed, last uses that move, parts of a `Vec` read in
 //! place, and loops that index with their counter.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::ast::*;
 use crate::interp::{self, Stop};
@@ -67,6 +67,19 @@ struct Gen {
   box_ty: Option<Ty>,
   /// How many calls and closures the expression being made is inside.
   nested: usize,
+  /// Whether the program has generic types and functions.
+  generic: bool,
+  /// How many structs are neither generic nor have a `drop`. They come
+  /// first, and each uses only those before it.
+  plain: usize,
+  /// The enums that are not generic.
+  enums: Vec<usize>,
+  /// The structs with a `drop` that a box can hold.
+  resources: Vec<usize>,
+  /// The generic structs and enums, as they are declared.
+  makers: Vec<Ty>,
+  /// The type parameters of the function or the type being made.
+  params: Vec<usize>,
 }
 
 /// How many programs are made for each one that is used. Making one costs
@@ -94,9 +107,10 @@ pub fn program(seed: u64) -> Program {
   // A trap ends a program early, so one that uses a locked box would seldom
   // be the best.
   let conflict = focus == Focus::Shared && rng.percent(25);
+  let generic = rng.percent(45);
   let mut best: Option<(usize, Program)> = None;
   for _ in 0..TRIES {
-    if let Some((ran, program)) = one(rng.next(), focus, conflict)
+    if let Some((ran, program)) = one(rng.next(), focus, conflict, generic)
       && best.as_ref().is_none_or(|(most, _)| ran > *most)
     {
       best = Some((ran, program));
@@ -105,7 +119,7 @@ pub fn program(seed: u64) -> Program {
   best.map_or_else(|| self::program(rng.next()), |(_, p)| p)
 }
 
-fn one(seed: u64, focus: Focus, conflict: bool) -> Option<(usize, Program)> {
+fn one(seed: u64, focus: Focus, conflict: bool, generic: bool) -> Option<(usize, Program)> {
   let mut g = Gen {
     rng: Rng::new(seed),
     focus,
@@ -122,6 +136,12 @@ fn one(seed: u64, focus: Focus, conflict: bool) -> Option<(usize, Program)> {
     locked: None,
     box_ty: None,
     nested: 0,
+    generic,
+    plain: 0,
+    enums: Vec::new(),
+    resources: Vec::new(),
+    makers: Vec::new(),
+    params: Vec::new(),
   };
   g.whole();
   let program = g.repair()?;
@@ -148,47 +168,106 @@ impl Gen {
         fields.push(self.fn_ty());
       }
       self.program.structs.push(fields);
+      self.plain += 1;
     }
     // Last, so that no type is one but as what is in a box.
     if self.focus == Focus::Drop {
-      let others = self.program.structs.len();
+      let others = self.plain;
       for i in 0..1 + self.rng.below(2) {
         let mut fields: Vec<Ty> = (0..1 + self.rng.below(2))
           .map(|_| self.ty(1, others))
           .collect();
         if i > 0 && self.rng.percent(60) {
-          let inner = Ty::Shared(Box::new(Ty::Struct(others)));
+          let inner = Ty::Shared(Box::new(Ty::Struct(self.resources[0])));
           fields.push(match self.rng.below(3) {
             0 => inner,
             1 => Ty::opt(inner),
             _ => Ty::vec(inner),
           });
         }
+        // One `drop` for all the types it is used with.
+        let generic = self.generic && self.rng.percent(60);
+        if generic {
+          self.params = vec![self.param(false)];
+          let of = self.of_param(self.params[0]);
+          fields.push(of);
+        }
         self.program.structs.push(fields);
-        self.program.drops.insert(others + i);
+        let s = self.program.structs.len() - 1;
+        self.program.drops.insert(s);
+        if !generic {
+          self.resources.push(s);
+          continue;
+        }
+        let own = std::mem::take(&mut self.params);
+        let own = own.into_iter().map(Ty::Param).collect();
+        self.program.struct_args.insert(s, (s, own));
+        for _ in 0..2 {
+          let of = self.ty(1, others);
+          if let Ty::Struct(s) = self.program.struct_of(s, vec![of])
+            && !self.resources.contains(&s)
+          {
+            self.resources.push(s);
+          }
+        }
       }
       self.program.timed = true;
+    }
+    for _ in 0..if self.generic {
+      1 + self.rng.below(2)
+    } else {
+      0
+    } {
+      self.params = self.new_params(1);
+      let mut fields: Vec<Ty> = (0..self.rng.below(2))
+        .map(|_| self.ty(1, self.plain))
+        .collect();
+      for t in self.params.clone() {
+        fields.push(self.of_param(t));
+      }
+      self.program.structs.push(fields);
+      let s = self.program.structs.len() - 1;
+      let own = std::mem::take(&mut self.params);
+      let own = own.into_iter().map(Ty::Param).collect();
+      self.program.struct_args.insert(s, (s, own));
+      self.makers.push(Ty::Struct(s));
     }
     let enums = match self.focus {
       Focus::Enum => 1 + self.rng.below(2),
       _ => self.rng.below(3),
     };
-    for e in 0..enums {
+    for _ in 0..enums {
+      let e = self.program.enums.len();
       let mut variants = vec![vec![]];
       // While its variants are made, the enum is there to be contained.
       self.program.enums.push(variants.clone());
+      let generic = self.generic && self.rng.percent(60);
+      if generic {
+        self.params = self.new_params(1);
+        let own = self.params.iter().map(|t| Ty::Param(*t)).collect();
+        self.program.enum_args.insert(e, (e, own));
+        for t in self.params.clone() {
+          variants.push(vec![self.of_param(t)]);
+        }
+      } else {
+        self.enums.push(e);
+      }
       for _ in 0..1 + self.rng.below(3) {
         let holds = (0..self.rng.below(3)).map(|_| match self.rng.below(10) {
           0..4 => Ty::Enum(e),
           4 if self.focus == Focus::Shared => Ty::Shared(Box::new(Ty::Enum(e))),
           4 => Ty::vec(Ty::Enum(e)),
-          _ => self.ty(1, self.plain_structs()),
+          _ => self.ty(1, self.plain),
         });
         variants.push(holds.collect());
       }
       self.program.enums[e] = variants;
+      if generic {
+        self.params.clear();
+        self.makers.push(Ty::Enum(e));
+      }
     }
-    let least = matches!(self.focus, Focus::Shared | Focus::Fn) as usize;
+    let least = (self.generic || matches!(self.focus, Focus::Shared | Focus::Fn)) as usize;
     for _ in 0..least + self.rng.below(5 - least) {
       self.func();
     }
@@ -227,10 +306,12 @@ impl Gen {
     for local in self.scope.clone() {
       if self.rng.percent(60) {
         let e = self.read(Place::var(local.var));
-        body.push(self.stmt(StmtKind::Print(e)));
+        let s = self.print(e);
+        body.push(s);
       }
     }
     self.program.funcs.push(Func {
+      generics: vec![],
       params: vec![],
       ret: None,
       body,
@@ -282,7 +363,9 @@ impl Gen {
           Stop::Trap(_) | Stop::Invalid => return None,
         },
       };
-      defuse(&mut self.program, at);
+      if !defuse(&mut self.program, at) {
+        return None;
+      }
     }
     None
   }
@@ -304,19 +387,125 @@ impl Gen {
     self.scope.push(Local { var, access });
   }
 
+  /// Prints a value, or if its type has a parameter that nothing can be done
+  /// with, gives it to a variable.
+  fn print(&mut self, e: Expr) -> Stmt {
+    if self.shows(&e.ty) {
+      return self.stmt(StmtKind::Print(e));
+    }
+    let var = self.new_var(e.ty.clone());
+    self.stmt(StmtKind::Let {
+      var,
+      mutable: false,
+      typed: false,
+      init: e,
+    })
+  }
+
+  // ---- generics ----
+
+  fn param(&mut self, bound: bool) -> usize {
+    self.program.generics.push(Generic { value: None, bound });
+    self.program.generics.len() - 1
+  }
+
+  fn new_params(&mut self, least: usize) -> Vec<usize> {
+    let n = least + self.rng.percent(35) as usize;
+    (0..n)
+      .map(|_| {
+        let bound = self.rng.percent(50);
+        self.param(bound)
+      })
+      .collect()
+  }
+
+  /// A type for a field or a payload that has a parameter in it.
+  fn of_param(&mut self, t: usize) -> Ty {
+    let of = Ty::Param(t);
+    match self.rng.below(10) {
+      0..5 => of,
+      5 | 6 => Ty::vec(of),
+      7 => Ty::opt(of),
+      8 => Ty::Map(Box::new(Ty::Str), Box::new(of)),
+      _ => Ty::Shared(Box::new(of)),
+    }
+  }
+
+  /// A generic struct or enum with some types.
+  fn made(&mut self, depth: usize, structs: usize) -> Ty {
+    let maker = self.rng.pick(&self.makers).clone();
+    let n = match &maker {
+      Ty::Struct(s) => self.program.struct_args[s].1.len(),
+      Ty::Enum(e) => self.program.enum_args[e].1.len(),
+      _ => unreachable!("only these are generic"),
+    };
+    let args = (0..n)
+      .map(|_| self.ty(depth.saturating_sub(1), structs))
+      .collect();
+    match maker {
+      Ty::Struct(s) => self.program.struct_of(s, args),
+      Ty::Enum(e) => self.program.enum_of(e, args),
+      _ => unreachable!("only these are generic"),
+    }
+  }
+
+  /// Whether a value of a type has a text here.
+  fn shows(&self, ty: &Ty) -> bool {
+    let mut params = BTreeSet::new();
+    self.program.params_in(ty, &mut params);
+    params.iter().all(|t| self.program.generics[*t].bound)
+  }
+
+  /// Whether a type can be given for a type parameter.
+  fn suits(&self, t: usize, ty: &Ty) -> bool {
+    // A value with a `drop` is only ever in a box.
+    !matches!(ty, Ty::Struct(s) if self.program.drops.contains(s))
+      && (!self.program.generics[t].bound
+        || (self.comparable(ty) && self.shows(ty) && !ty.needs_show(&self.program)))
+  }
+
+  /// A type to give for a type parameter: mostly that of a variable, as a
+  /// `mut` argument has to be one.
+  fn arg_ty(&mut self, t: usize) -> Ty {
+    let near: Vec<Ty> = (self.scope.iter())
+      .filter(|l| l.access != Access::Nothing && !self.program.lent.contains(&l.var))
+      .map(|l| self.program.vars[l.var].clone())
+      .filter(|ty| self.suits(t, ty))
+      .collect();
+    if !near.is_empty() && self.rng.percent(60) {
+      return self.rng.pick(&near).clone();
+    }
+    for _ in 0..4 {
+      let ty = match self.focus == Focus::Drop && self.rng.percent(50) {
+        true => self.resource(),
+        false => self.any_ty(),
+      };
+      if self.suits(t, &ty) {
+        return ty;
+      }
+    }
+    I64
+  }
+
   // ---- types ----
 
   /// A type that uses only the first `structs` structs.
   fn ty(&mut self, depth: usize, structs: usize) -> Ty {
+    if !self.params.is_empty() && self.rng.percent(35) {
+      return Ty::Param(*self.rng.pick(&self.params));
+    }
+    if depth > 0 && !self.makers.is_empty() && self.rng.percent(25) {
+      return self.made(depth, structs);
+    }
     if depth > 0 && self.rng.percent(35) {
       match self.focus {
         Focus::Vec => return Ty::vec(self.ty(depth - 1, structs)),
         Focus::Map => return self.map_ty(depth, structs),
-        Focus::Enum if !self.program.enums.is_empty() => {
-          return Ty::Enum(self.rng.below(self.program.enums.len()));
+        Focus::Enum if !self.enums.is_empty() => {
+          return Ty::Enum(*self.rng.pick(&self.enums));
         }
         Focus::Shared => return Ty::Shared(Box::new(self.ty(depth - 1, structs))),
-        Focus::Drop if !self.program.drops.is_empty() => {
+        Focus::Drop if !self.resources.is_empty() => {
           let of = self.resource();
           let Ty::Shared(inner) = of.clone() else {
             return of;
@@ -341,9 +530,7 @@ impl Gen {
       _ if depth == 0 => I64,
       62..74 if structs > 0 => Ty::Struct(self.rng.below(structs)),
       74..79 => Ty::opt(self.ty(depth - 1, structs)),
-      79..84 if !self.program.enums.is_empty() => {
-        Ty::Enum(self.rng.below(self.program.enums.len()))
-      }
+      79..84 if !self.enums.is_empty() => Ty::Enum(*self.rng.pick(&self.enums)),
       84..89 => self.map_ty(depth, structs),
       89..92 => Ty::Shared(Box::new(self.ty(depth - 1, structs))),
       92..94 if !self.fn_types.is_empty() => self.fn_ty(),
@@ -351,15 +538,9 @@ impl Gen {
     }
   }
 
-  /// How many structs have no `drop`. The others come after them.
-  fn plain_structs(&self) -> usize {
-    self.program.structs.len() - self.program.drops.len()
-  }
-
   /// A box of a value with a `drop`.
   fn resource(&mut self) -> Ty {
-    let i = self.plain_structs() + self.rng.below(self.program.drops.len());
-    Ty::Shared(Box::new(Ty::Struct(i)))
+    Ty::Shared(Box::new(Ty::Struct(*self.rng.pick(&self.resources))))
   }
 
   /// Mostly a box, in a program that is about them, or about closures, whose
@@ -380,6 +561,8 @@ impl Gen {
       self.box_ty = Some(ty.clone());
       return ty;
     }
+    // The whole program's, so not with this function's parameters.
+    let params = std::mem::take(&mut self.params);
     let mut inner = match self.focus == Focus::Fn && self.rng.percent(50) {
       // Which has a function.
       true => Ty::Struct(0),
@@ -389,14 +572,24 @@ impl Gen {
       if !matches!(inner, Ty::Int(_) | Ty::Bool) {
         break;
       }
-      inner = self.ty(1, self.plain_structs());
+      inner = self.ty(1, self.plain);
     }
+    self.params = params;
     let ty = Ty::Shared(Box::new(inner));
     self.box_ty = Some(ty.clone());
     ty
   }
 
   fn fn_ty(&mut self) -> Ty {
+    if !self.params.is_empty() && self.rng.percent(60) {
+      let t = Ty::Param(*self.rng.pick(&self.params));
+      // The same few each time, so that a value of one fits another.
+      return match self.rng.below(3) {
+        0 => Ty::Fn(vec![(t.clone(), false)], Some(Box::new(t))),
+        1 => Ty::Fn(vec![(t, true)], None),
+        _ => Ty::Fn(vec![], Some(Box::new(t))),
+      };
+    }
     self.rng.pick(&self.fn_types).clone()
   }
 
@@ -407,6 +600,7 @@ impl Gen {
       match ty {
         Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Shared(_) => false,
         Ty::Fn(..) | Ty::Weak(_) => true,
+        Ty::Param(t) => !p.generics[*t].bound,
         Ty::Vec(t) | Ty::Opt(t) | Ty::Map(_, t) => holds_fn(p, t, seen),
         Ty::Struct(s) => p.structs[*s].iter().any(|t| holds_fn(p, t, seen)),
         Ty::Enum(e) => {
@@ -429,7 +623,7 @@ impl Gen {
 
   fn any_ty(&mut self) -> Ty {
     // A `Vec` is what most of the optimisations are for.
-    let ty = self.ty(2, self.plain_structs());
+    let ty = self.ty(2, self.plain);
     if matches!(self.focus, Focus::Any | Focus::Vec) && self.rng.percent(25) {
       Ty::vec(ty)
     } else {
@@ -442,6 +636,16 @@ impl Gen {
   fn func(&mut self) {
     self.scope.clear();
     let mut params = Vec::new();
+    if self.generic && self.rng.percent(75) {
+      self.params = self.new_params(1);
+      for t in self.params.clone() {
+        let var = self.new_var(Ty::Param(t));
+        self.program.generics[t].value = Some(var);
+        self.show(var, Access::Read);
+        params.push((var, false));
+      }
+    }
+    let values = params.len();
     for i in 0..self.rng.below(4) {
       let ty = match i == 0 && self.focus == Focus::Fn && self.rng.percent(60) {
         true => self.fn_ty(),
@@ -510,7 +714,8 @@ impl Gen {
         Place::var(part)
       };
       let e = self.read(part);
-      body.push(self.stmt(StmtKind::Print(e)));
+      let s = self.print(e);
+      body.push(s);
     }
     self.stmts(&mut body, 2);
     if !leaves(&body) {
@@ -525,7 +730,16 @@ impl Gen {
       body.push(self.stmt(StmtKind::Return(Some(e))));
     }
     self.scope.clear();
-    self.program.funcs.push(Func { params, ret, body });
+    // The types of a call's come from the first argument that has them.
+    if self.rng.percent(50) {
+      params.rotate_left(values);
+    }
+    self.program.funcs.push(Func {
+      generics: std::mem::take(&mut self.params),
+      params,
+      ret,
+      body,
+    });
   }
 
   // ---- places ----
@@ -670,7 +884,9 @@ impl Gen {
       Ty::Int(_) => Expr::new(ty.clone(), ExprKind::Int(self.rng.below(4) as i64)),
       Ty::Vec(t) => {
         let items = (0..self.rng.below(3)).map(|_| self.fallback(t)).collect();
-        Expr::new(ty.clone(), ExprKind::Vec(items))
+        self
+          .program
+          .with_type(Expr::new(ty.clone(), ExprKind::Vec(items)))
       }
       _ => self.program.simplest(ty),
     }
@@ -827,12 +1043,13 @@ impl Gen {
         };
         ExprKind::Weak(Box::new(of))
       }
-      Ty::Fn(..) if depth == 0 || self.nested >= DEEPEST => ExprKind::Plain,
+      Ty::Fn(..) if depth == 0 || self.nested >= DEEPEST => return self.program.plain(ty),
+      Ty::Param(_) => return self.program.simplest(ty),
       Ty::Fn(..) => return self.a_closure(ty, None, true),
       Ty::Opt(_) if self.rng.percent(30) => ExprKind::None,
       Ty::Opt(t) => ExprKind::Some(Box::new(self.sub(t, depth))),
     };
-    Expr::new(ty.clone(), kind)
+    self.program.with_type(Expr::new(ty.clone(), kind))
   }
 
   fn sub(&mut self, ty: &Ty, depth: usize) -> Expr {
@@ -880,7 +1097,8 @@ impl Gen {
       Ty::Bool => self.bool(depth),
       Ty::Str => match self.rng.below(3) {
         0 => {
-          let of = self.small_ty();
+          let of = Some(self.small_ty()).filter(|t| self.shows(t));
+          let of = of.unwrap_or(I64);
           ExprKind::ToStr(self.boxed(&of, depth))
         }
         1 => self.slice(ty, depth),
@@ -918,6 +1136,7 @@ impl Gen {
       | Ty::Enum(_)
       | Ty::Shared(_)
       | Ty::Weak(_)
+      | Ty::Param(_)
       | Ty::Fn(..) => {
         return self.literal(ty, depth);
       }
@@ -940,7 +1159,7 @@ impl Gen {
   }
 
   fn small_ty(&mut self) -> Ty {
-    self.ty(1, self.plain_structs())
+    self.ty(1, self.plain)
   }
 
   fn int(&mut self, t: IntTy, depth: usize) -> ExprKind {
@@ -1041,14 +1260,25 @@ impl Gen {
   /// `mut` parameter, and otherwise of one that has none.
   fn call(&mut self, ty: &Ty, changes: bool) -> Option<Expr> {
     let fits: Vec<usize> = (0..self.program.funcs.len())
-      .filter(|&f| self.program.funcs[f].ret.as_ref() == Some(ty))
+      .filter(|&f| self.gives(f, ty).is_some())
       .filter(|&f| self.changes(f) == changes || (changes && self.lends(f)))
       .collect();
     if fits.is_empty() {
       return None;
     }
     let f = *self.rng.pick(&fits);
-    self.call_of(f, changes)
+    self.nest(|g| g.make_call(f, changes, Some(ty)))
+  }
+
+  /// The types for a function's parameters with which it gives `ty`, as far
+  /// as that decides them.
+  fn gives(&self, f: usize, ty: &Ty) -> Option<BTreeMap<usize, Ty>> {
+    let func = &self.program.funcs[f];
+    let mut with = BTreeMap::new();
+    let ret = func.ret.as_ref()?;
+    let fits = self.program.fits(ret, ty, &func.generics, &mut with)
+      && with.iter().all(|(t, ty)| self.suits(*t, ty));
+    fits.then_some(with)
   }
 
   fn changes(&self, f: usize) -> bool {
@@ -1064,7 +1294,7 @@ impl Gen {
   /// A call of a function, which can change variables of the caller if
   /// `changes`.
   fn call_of(&mut self, f: usize, changes: bool) -> Option<Expr> {
-    self.nest(|g| g.make_call(f, changes))
+    self.nest(|g| g.make_call(f, changes, None))
   }
 
   /// Makes something that has expressions of its own, if that is not too
@@ -1079,13 +1309,21 @@ impl Gen {
     e
   }
 
-  fn make_call(&mut self, f: usize, changes: bool) -> Option<Expr> {
-    let func = &self.program.funcs[f];
-    let ty = func.ret.clone().unwrap_or(Ty::Bool);
+  fn make_call(&mut self, f: usize, changes: bool, gives: Option<&Ty>) -> Option<Expr> {
+    let mut with = match gives {
+      Some(ty) => self.gives(f, ty)?,
+      None => BTreeMap::new(),
+    };
+    for t in self.program.funcs[f].generics.clone() {
+      let given = with.remove(&t).unwrap_or_else(|| self.arg_ty(t));
+      with.insert(t, given);
+    }
+    let func = self.program.funcs[f].clone();
+    let ty = self.program.subst(&func.ret.unwrap_or(Ty::Bool), &with);
     let mut args = Vec::new();
     // Two `mut` arguments may not overlap.
     let mut borrowed = Vec::new();
-    let params = func.params.clone();
+    let params = func.params;
     // The same box for the two parameters that `func` makes for one.
     let shared = self.box_ty.clone().and_then(|ty| self.any_var(&ty));
     // Nothing else gives a value with a `drop`.
@@ -1104,6 +1342,7 @@ impl Gen {
     };
     for (param, is_mut) in params {
       let want = self.program.vars[param].clone();
+      let want = self.program.subst(&want, &with);
       if let (Some(var), Some(Ty::Shared(inner))) = (shared, &self.box_ty)
         && (needed || !borrowed.contains(&var))
         && (!is_mut || **inner == want || self.can_change(var))
@@ -1327,11 +1566,10 @@ impl Gen {
     let ty = self.program.vars[var].clone();
     let gives = matches!(ty, Ty::Fn(_, Some(_)));
     let call = self.call_place(Place::var(var), ty, true)?;
-    let kind = match gives && self.rng.percent(80) {
-      true => StmtKind::Print(call),
-      false => StmtKind::Do(call),
-    };
-    Some(self.stmt(kind))
+    Some(match gives && self.rng.percent(80) {
+      true => self.print(call),
+      false => self.stmt(StmtKind::Do(call)),
+    })
   }
 
   /// A call of a function in a variable or a field, which gives `ty` if there
@@ -1462,7 +1700,7 @@ impl Gen {
     {
       // Somewhere in the body, so that what is before it has run.
       let e = self.read(p);
-      let s = self.stmt(StmtKind::Print(e));
+      let s = self.print(e);
       let at = self.rng.below(out.len().max(1));
       out.insert(at, s);
     }
@@ -1470,7 +1708,8 @@ impl Gen {
       let var = self.scope[self.scope.len() - 1].var;
       if !leaves(&out) {
         let e = self.read(Place::var(var));
-        out.push(self.stmt(StmtKind::Print(e)));
+        let s = self.print(e);
+        out.push(s);
       }
     }
     self.scope.truncate(scope);
@@ -1548,7 +1787,7 @@ impl Gen {
           self.in_box = false;
           call.map(|c| match c.ty {
             Ty::Bool => StmtKind::Do(c),
-            _ => StmtKind::Print(c),
+            _ => self.print(c).kind,
           })
         }
         Focus::Drop => match self.rng.below(8) {
@@ -1650,7 +1889,8 @@ impl Gen {
       }
       68..72 if !self.quiet => {
         let ty = self.any_ty();
-        StmtKind::Print(self.expr(&ty, 2))
+        let e = self.expr(&ty, 2);
+        return Some(self.print(e));
       }
       72..74 => match (self.in_loop, &self.returns) {
         (Some(true), _) if self.rng.percent(40) => StmtKind::Continue,
@@ -1865,7 +2105,7 @@ impl Gen {
     let var = self.new_var(ty);
     let shown = self.read(Place::var(var));
     let mut a = self.body(depth, &[(var, Access::Read)]);
-    let first = self.stmt(StmtKind::Print(shown));
+    let first = self.print(shown);
     a.insert(0, first);
     let mut b = self.body(depth, &[]);
     let gone = Expr::new(Ty::Str, ExprKind::Str("gone".to_string()));
@@ -1877,7 +2117,7 @@ impl Gen {
   /// A `let` of a value with a `drop`, which keeps its box until the block
   /// ends, and at times takes the handle it came by away.
   fn view(&mut self) -> Option<Stmt> {
-    let boxes: Vec<Ty> = (self.program.drops.iter())
+    let boxes: Vec<Ty> = (self.resources.iter())
       .map(|s| Ty::Shared(Box::new(Ty::Struct(*s))))
       .collect();
     let (mut p, ty) = self.place(Access::Read, |t| boxes.contains(t), &[])?;
@@ -2268,7 +2508,9 @@ fn roots(e: &Expr, out: &mut Vec<Var>) {
 }
 
 /// Makes the statement with an id do nothing, but still declare what it did.
-fn defuse(program: &mut Program, id: usize) {
+/// Gives whether it could.
+fn defuse(program: &mut Program, id: usize) -> bool {
+  let mut gone = None;
   let vars = program.vars.clone();
   let shape = program.shape();
   program.each_block(&mut |block| {
@@ -2277,8 +2519,9 @@ fn defuse(program: &mut Program, id: usize) {
     };
     let kind = &mut block[i].kind;
     match kind {
-      // Nothing simpler gives one. What uses it goes with it.
-      StmtKind::Let { init, .. } if matches!(&init.ty, Ty::Struct(s) if shape.drops.contains(s)) => {
+      // Nothing simpler gives one.
+      StmtKind::Let { var, init, .. } if matches!(&init.ty, Ty::Struct(s) if shape.drops.contains(s)) => {
+        gone = Some(*var);
         block.remove(i);
       }
       StmtKind::Let { var, .. }
@@ -2299,6 +2542,10 @@ fn defuse(program: &mut Program, id: usize) {
       }
     }
   });
+  // Code that does not run can still use it.
+  let mut used = false;
+  program.each_expr(&mut |e| used |= gone.is_some_and(|v| e.vars().contains(&v)));
+  !used
 }
 
 /// The ids of a statement and those in its blocks.

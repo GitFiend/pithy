@@ -2,7 +2,7 @@
 //!
 //! Every variable has an id of its own in the whole program.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -53,6 +53,8 @@ pub enum Ty {
   Weak(Box<Ty>),
   /// The parameters, each with whether it is `mut`, and the return type.
   Fn(Vec<(Ty, bool)>, Option<Box<Ty>>),
+  /// A type parameter. Each has a number of its own in the whole program.
+  Param(usize),
 }
 
 pub const I64: Ty = Ty::Int(IntTy::I64);
@@ -66,38 +68,39 @@ impl Ty {
     Ty::Opt(Box::new(value))
   }
 
-  fn name(&self) -> String {
+  fn name(&self, p: &Program) -> String {
     match self {
       Ty::Int(t) => t.name().to_string(),
       Ty::Bool => "bool".to_string(),
       Ty::Str => "String".to_string(),
-      Ty::Struct(s) => format!("S{s}"),
-      Ty::Vec(t) => format!("Vec[{}]", t.name()),
-      Ty::Opt(t) => format!("Option[{}]", t.name()),
-      Ty::Map(k, v) => format!("Map[{}, {}]", k.name(), v.name()),
-      Ty::Enum(e) => format!("E{e}"),
-      Ty::Shared(t) => format!("Shared[{}]", t.name()),
-      Ty::Weak(t) => format!("Weak[{}]", t.name()),
+      Ty::Struct(s) => p.generic_name("S", *s, &p.struct_args),
+      Ty::Vec(t) => format!("Vec[{}]", t.name(p)),
+      Ty::Opt(t) => format!("Option[{}]", t.name(p)),
+      Ty::Map(k, v) => format!("Map[{}, {}]", k.name(p), v.name(p)),
+      Ty::Enum(e) => p.generic_name("E", *e, &p.enum_args),
+      Ty::Param(t) => format!("T{t}"),
+      Ty::Shared(t) => format!("Shared[{}]", t.name(p)),
+      Ty::Weak(t) => format!("Weak[{}]", t.name(p)),
       Ty::Fn(params, ret) => {
         let params: Vec<String> = (params.iter())
-          .map(|(t, is_mut)| format!("{}{}", if *is_mut { "mut " } else { "" }, t.of_param()))
+          .map(|(t, is_mut)| format!("{}{}", if *is_mut { "mut " } else { "" }, t.of_param(p)))
           .collect();
         let ret = ret
           .as_ref()
-          .map_or(String::new(), |t| format!(": {}", t.name()));
+          .map_or(String::new(), |t| format!(": {}", t.name(p)));
         format!("fn({}){ret}", params.join(", "))
       }
     }
   }
 
   /// As the type of a parameter that can store what it is given.
-  fn of_param(&self) -> String {
+  fn of_param(&self, p: &Program) -> String {
     let word = if matches!(self, Ty::Fn(..)) {
       "escaping "
     } else {
       ""
     };
-    word.to_string() + &self.name()
+    word.to_string() + &self.name(p)
   }
 
   /// Whether `<` works on it.
@@ -111,6 +114,7 @@ impl Ty {
       | Ty::Enum(_)
       | Ty::Shared(_)
       | Ty::Weak(_)
+      | Ty::Param(_)
       | Ty::Fn(..) => false,
     }
   }
@@ -119,41 +123,55 @@ impl Ty {
   fn declared(&self, program: &Program, into: &mut BTreeSet<Decl>) {
     match self {
       Ty::Struct(s) => {
-        if into.insert(Decl::Struct(*s)) {
-          for f in &program.structs[*s] {
+        let (of, args) = program.struct_made(*s);
+        args.iter().for_each(|t| t.declared(program, into));
+        if into.insert(Decl::Struct(of)) {
+          for f in &program.structs[of] {
             f.declared(program, into);
           }
         }
       }
       Ty::Enum(e) => {
-        if into.insert(Decl::Enum(*e)) {
-          for t in program.enums[*e].iter().flatten() {
+        let (of, args) = program.enum_made(*e);
+        args.iter().for_each(|t| t.declared(program, into));
+        if into.insert(Decl::Enum(of)) {
+          for t in program.enums[of].iter().flatten() {
             t.declared(program, into);
           }
         }
       }
-      Ty::Vec(t) | Ty::Opt(t) | Ty::Shared(t) | Ty::Weak(t) => t.declared(program, into),
-      Ty::Fn(params, ret) => {
-        for t in params.iter().map(|(t, _)| t).chain(ret.as_deref()) {
-          t.declared(program, into);
-        }
-      }
-      Ty::Map(k, v) => {
-        k.declared(program, into);
-        v.declared(program, into);
-      }
-      Ty::Int(_) | Ty::Bool | Ty::Str => {}
+      _ => self
+        .inside()
+        .into_iter()
+        .for_each(|t| t.declared(program, into)),
+    }
+  }
+
+  /// The types it is made of, but not those a struct or an enum has inside.
+  fn inside(&self) -> Vec<&Ty> {
+    match self {
+      Ty::Vec(t) | Ty::Opt(t) | Ty::Shared(t) | Ty::Weak(t) => vec![t],
+      Ty::Map(k, v) => vec![k, v],
+      Ty::Fn(params, ret) => params
+        .iter()
+        .map(|(t, _)| t)
+        .chain(ret.as_deref())
+        .collect(),
+      Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Struct(_) | Ty::Enum(_) | Ty::Param(_) => vec![],
     }
   }
 
   /// Whether its text needs a function of the program's: the `str` of a `Map`
   /// shows its order, which the language leaves open, and a `Shared`, a `Weak`
-  /// and a function have none. A struct or an enum has a `str` of its own.
-  fn needs_show(&self) -> bool {
+  /// and a function have none. A struct or an enum has a `str` of its own, but
+  /// not a generic one.
+  pub fn needs_show(&self, p: &Program) -> bool {
     match self {
       Ty::Map(..) | Ty::Shared(_) | Ty::Weak(_) | Ty::Fn(..) => true,
-      Ty::Vec(t) | Ty::Opt(t) => t.needs_show(),
-      Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Struct(_) | Ty::Enum(_) => false,
+      Ty::Vec(t) | Ty::Opt(t) => t.needs_show(p),
+      Ty::Struct(s) => p.struct_args.contains_key(s),
+      Ty::Enum(e) => p.enum_args.contains_key(e),
+      Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Param(_) => false,
     }
   }
 }
@@ -186,10 +204,31 @@ pub struct Program {
   pub drops: BTreeSet<usize>,
   /// Whether it can show when a box is freed, with a `drop` or a `Weak`.
   pub timed: bool,
+  /// The structs that are generic, with their parameters, and those that are
+  /// one of these with other types for them. Each has its fields in `structs`
+  /// like any other, so only what writes the program has to know.
+  pub struct_args: Made,
+  pub enum_args: Made,
+  /// The type parameters.
+  pub generics: Vec<Generic>,
+}
+
+/// The generic struct or enum that each is made from, and its types.
+pub type Made = BTreeMap<usize, (usize, Vec<Ty>)>;
+
+#[derive(Clone)]
+pub struct Generic {
+  /// The function's parameter that has this type. There always is one, so
+  /// that there is a value of it to use. Not for a struct's or an enum's.
+  pub value: Option<Var>,
+  /// Whether it has the bounds for `str` and `==`.
+  pub bound: bool,
 }
 
 #[derive(Clone)]
 pub struct Func {
+  /// The type parameters.
+  pub generics: Vec<usize>,
   /// Each with whether it is `mut`.
   pub params: Vec<(Var, bool)>,
   pub ret: Option<Ty>,
@@ -306,8 +345,12 @@ pub enum ExprKind {
   /// A closure. Its body is one statement on the same line, unless it is
   /// what a `Let` starts with.
   Fn(Vec<(Var, bool)>, Block),
-  /// A closure that only gives the simplest value of its return type.
-  Plain,
+  /// A closure that only gives the simplest value of its return type, and
+  /// the variables that uses, where the type has a type parameter.
+  Plain(Vec<Expr>),
+  /// The last expression, whose type only values of these type parameters
+  /// give away, as an empty `Vec` of one.
+  Of(Vec<Expr>, Box<Expr>),
   /// Calls the function in a variable or a field.
   CallFn(Place, Vec<Arg>),
 }
@@ -449,7 +492,9 @@ impl Expr {
   pub fn children(&mut self) -> Vec<&mut Expr> {
     use ExprKind::*;
     match &mut self.kind {
-      Int(_) | Bool(_) | Str(_) | None | Plain | Fn(..) => vec![],
+      Int(_) | Bool(_) | Str(_) | None | Fn(..) => vec![],
+      Plain(values) => values.iter_mut().collect(),
+      Of(values, a) => values.iter_mut().chain([&mut **a]).collect(),
       Place(p) => p.exprs().collect(),
       Not(a) | Cast(a) | Len(a) | ToStr(a) | Some(a) | Shared(a) | Weak(a) | Upgrade(a) => {
         vec![a]
@@ -493,7 +538,7 @@ impl Expr {
   }
 
   /// The variables it names itself, not in an expression inside it.
-  fn vars(&self) -> Vec<Var> {
+  pub fn vars(&self) -> Vec<Var> {
     let muts = |args: &[Arg]| -> Vec<Var> {
       (args.iter())
         .filter_map(|a| match a {
@@ -634,6 +679,7 @@ impl Program {
   /// Only to go through a body.
   fn of_body(body: Block) -> Program {
     let func = Func {
+      generics: vec![],
       params: vec![],
       ret: None,
       body,
@@ -719,9 +765,195 @@ impl Program {
       Ty::Map(..) => ExprKind::Map(vec![]),
       Ty::Enum(_) => ExprKind::Enum(0, vec![]),
       Ty::Shared(t) => ExprKind::Shared(Box::new(self.simplest(t))),
-      Ty::Fn(..) => ExprKind::Plain,
+      Ty::Fn(..) => return self.plain(ty),
+      Ty::Param(t) => {
+        let value = self.generics[*t].value;
+        ExprKind::Place(Place::var(value.expect("only a function makes values")))
+      }
     };
-    Expr::new(ty.clone(), kind)
+    self.with_type(Expr::new(ty.clone(), kind))
+  }
+
+  /// A closure of a type that gives the simplest value.
+  pub fn plain(&self, ty: &Ty) -> Expr {
+    fn uses(e: &mut Expr, out: &mut Vec<Expr>) {
+      if let ExprKind::Place(p) = &e.kind
+        && !out.iter().any(|o| o.vars() == [p.var])
+      {
+        out.push(e.clone());
+      }
+      e.children().into_iter().for_each(|c| uses(c, out));
+    }
+    let mut used = Vec::new();
+    if let Ty::Fn(_, Some(t)) = ty {
+      uses(&mut self.simplest(t), &mut used);
+    }
+    Expr::new(ty.clone(), ExprKind::Plain(used))
+  }
+
+  /// The expression with what gives its type, if it could need that: one
+  /// that is empty in a generic function, or a variant that may not hold
+  /// every type.
+  pub fn with_type(&self, e: Expr) -> Expr {
+    let bare = match &e.kind {
+      ExprKind::Vec(items) => items.is_empty(),
+      ExprKind::Map(entries) => entries.is_empty(),
+      ExprKind::None | ExprKind::Enum(..) => true,
+      _ => false,
+    };
+    let mut found = BTreeSet::new();
+    self.params_in(&e.ty, &mut found);
+    if !bare || found.is_empty() {
+      return e;
+    }
+    let values = found.iter().map(|t| self.simplest(&Ty::Param(*t)));
+    Expr::new(e.ty.clone(), ExprKind::Of(values.collect(), Box::new(e)))
+  }
+
+  // ---- generic types ----
+
+  /// The struct as it is declared, and the types it is given.
+  fn struct_made(&self, s: usize) -> (usize, Vec<Ty>) {
+    self.struct_args.get(&s).cloned().unwrap_or((s, vec![]))
+  }
+
+  fn enum_made(&self, e: usize) -> (usize, Vec<Ty>) {
+    self.enum_args.get(&e).cloned().unwrap_or((e, vec![]))
+  }
+
+  fn generic_name(&self, letter: &str, i: usize, made: &Made) -> String {
+    match made.get(&i) {
+      Some((of, args)) => {
+        let args: Vec<String> = args.iter().map(|t| t.name(self)).collect();
+        format!("{letter}{of}[{}]", args.join(", "))
+      }
+      None => format!("{letter}{i}"),
+    }
+  }
+
+  /// The type parameters a type names.
+  pub fn params_in(&self, ty: &Ty, out: &mut BTreeSet<usize>) {
+    match ty {
+      Ty::Param(t) => {
+        out.insert(*t);
+      }
+      Ty::Struct(s) => (self.struct_made(*s).1.iter()).for_each(|t| self.params_in(t, out)),
+      Ty::Enum(e) => (self.enum_made(*e).1.iter()).for_each(|t| self.params_in(t, out)),
+      _ => (ty.inside().into_iter()).for_each(|t| self.params_in(t, out)),
+    }
+  }
+
+  pub fn has_params(&self, ty: &Ty) -> bool {
+    let mut found = BTreeSet::new();
+    self.params_in(ty, &mut found);
+    !found.is_empty()
+  }
+
+  /// The type with others for type parameters. It can make a struct or an
+  /// enum that the program did not have.
+  pub fn subst(&mut self, ty: &Ty, with: &BTreeMap<usize, Ty>) -> Ty {
+    match ty {
+      Ty::Param(t) => with.get(t).unwrap_or(ty).clone(),
+      Ty::Struct(s) => match self.struct_args.get(s).cloned() {
+        Some((of, args)) => {
+          let args = args.iter().map(|t| self.subst(t, with)).collect();
+          self.struct_of(of, args)
+        }
+        None => ty.clone(),
+      },
+      Ty::Enum(e) => match self.enum_args.get(e).cloned() {
+        Some((of, args)) => {
+          let args = args.iter().map(|t| self.subst(t, with)).collect();
+          self.enum_of(of, args)
+        }
+        None => ty.clone(),
+      },
+      Ty::Int(_) | Ty::Bool | Ty::Str => ty.clone(),
+      Ty::Vec(t) => Ty::vec(self.subst(t, with)),
+      Ty::Opt(t) => Ty::opt(self.subst(t, with)),
+      Ty::Shared(t) => Ty::Shared(Box::new(self.subst(t, with))),
+      Ty::Weak(t) => Ty::Weak(Box::new(self.subst(t, with))),
+      Ty::Map(k, v) => Ty::Map(Box::new(self.subst(k, with)), Box::new(self.subst(v, with))),
+      Ty::Fn(params, ret) => {
+        let params = (params.iter())
+          .map(|(t, m)| (self.subst(t, with), *m))
+          .collect();
+        let ret = ret.as_ref().map(|t| Box::new(self.subst(t, with)));
+        Ty::Fn(params, ret)
+      }
+    }
+  }
+
+  /// What each parameter of a generic struct or enum is given.
+  fn given(made: &Made, of: usize, args: &[Ty]) -> BTreeMap<usize, Ty> {
+    let own = made[&of].1.iter().map(|t| match t {
+      Ty::Param(t) => *t,
+      _ => unreachable!("a declaration has its own parameters"),
+    });
+    own.zip(args.iter().cloned()).collect()
+  }
+
+  /// A generic struct with these types.
+  pub fn struct_of(&mut self, of: usize, args: Vec<Ty>) -> Ty {
+    let wanted = (of, args);
+    if let Some((s, _)) = self.struct_args.iter().find(|(_, made)| **made == wanted) {
+      return Ty::Struct(*s);
+    }
+    let with = Program::given(&self.struct_args, of, &wanted.1);
+    let fields = self.structs[of].clone();
+    let fields = fields.iter().map(|t| self.subst(t, &with)).collect();
+    self.structs.push(fields);
+    let s = self.structs.len() - 1;
+    self.struct_args.insert(s, wanted);
+    if self.drops.contains(&of) {
+      self.drops.insert(s);
+    }
+    Ty::Struct(s)
+  }
+
+  /// A generic enum with these types.
+  pub fn enum_of(&mut self, of: usize, args: Vec<Ty>) -> Ty {
+    let wanted = (of, args);
+    if let Some((e, _)) = self.enum_args.iter().find(|(_, made)| **made == wanted) {
+      return Ty::Enum(*e);
+    }
+    let with = Program::given(&self.enum_args, of, &wanted.1);
+    // There before its variants, which can hold it.
+    let mut variants = self.enums[of].clone();
+    self.enums.push(vec![]);
+    let e = self.enums.len() - 1;
+    self.enum_args.insert(e, wanted);
+    for t in variants.iter_mut().flatten() {
+      *t = self.subst(t, &with);
+    }
+    self.enums[e] = variants;
+    Ty::Enum(e)
+  }
+
+  /// Whether a type is `like` another with some types for the parameters
+  /// `of` it, which are added to `with`.
+  pub fn fits(&self, like: &Ty, ty: &Ty, of: &[usize], with: &mut BTreeMap<usize, Ty>) -> bool {
+    let mut all = |a: Vec<&Ty>, b: Vec<&Ty>| {
+      a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| self.fits(a, b, of, with))
+    };
+    match (like, ty) {
+      (Ty::Param(t), _) if of.contains(t) => with.entry(*t).or_insert_with(|| ty.clone()) == ty,
+      (Ty::Struct(a), Ty::Struct(b)) => {
+        let (a, b) = (self.struct_made(*a), self.struct_made(*b));
+        a.0 == b.0 && all(a.1.iter().collect(), b.1.iter().collect())
+      }
+      (Ty::Enum(a), Ty::Enum(b)) => {
+        let (a, b) = (self.enum_made(*a), self.enum_made(*b));
+        a.0 == b.0 && all(a.1.iter().collect(), b.1.iter().collect())
+      }
+      (Ty::Fn(a, x), Ty::Fn(b, y)) => {
+        let muts = |p: &[(Ty, bool)]| p.iter().map(|p| p.1).collect::<Vec<_>>();
+        muts(a) == muts(b) && x.is_some() == y.is_some() && all(like.inside(), ty.inside())
+      }
+      _ if std::mem::discriminant(like) != std::mem::discriminant(ty) => false,
+      _ if like.inside().is_empty() => like == ty,
+      _ => all(like.inside(), ty.inside()),
+    }
   }
 
   /// Only its types, to make values of them.
@@ -729,6 +961,9 @@ impl Program {
     Program {
       structs: self.structs.clone(),
       drops: self.drops.clone(),
+      struct_args: self.struct_args.clone(),
+      enum_args: self.enum_args.clone(),
+      generics: self.generics.clone(),
       ..Program::default()
     }
   }
@@ -741,10 +976,13 @@ impl Program {
         Ty::Int(_) | Ty::Bool | Ty::Str => true,
         Ty::Vec(t) | Ty::Opt(t) | Ty::Map(_, t) => plain(p, t),
         Ty::Struct(s) => p.structs[*s].iter().all(|t| plain(p, t)),
-        Ty::Enum(_) | Ty::Shared(_) | Ty::Weak(_) | Ty::Fn(..) => false,
+        Ty::Enum(_) | Ty::Shared(_) | Ty::Weak(_) | Ty::Fn(..) | Ty::Param(_) => false,
       }
     }
-    self.structs[s].iter().position(|t| plain(self, t))
+    // A generic one has one `drop` for all its types.
+    self.structs[self.struct_made(s).0]
+      .iter()
+      .position(|t| plain(self, t))
   }
 
   /// The functions `main` reaches, in order.
@@ -776,6 +1014,8 @@ impl Program {
       used: BTreeSet::new(),
       typed: Vec::new(),
       shown: Vec::new(),
+      ascribed: Vec::new(),
+      bounds: false,
     };
     for i in self.reached() {
       w.func(i);
@@ -789,6 +1029,16 @@ impl Program {
       };
       w.put(&format!("fn empty{i}(): {name} {{ return {value} }}"));
     }
+    for (i, ty) in w.ascribed.clone().iter().enumerate() {
+      let name = w.ty(ty);
+      let mut params = BTreeSet::new();
+      self.params_in(ty, &mut params);
+      let values: String = params.iter().map(|t| format!("w{t}: T{t}, ")).collect();
+      let params = w.params(params.into_iter(), false);
+      w.put(&format!(
+        "fn is{i}{params}({values}x: {name}): {name} {{ return x }}"
+      ));
+    }
     for decl in w.used.clone() {
       w.declare(decl);
     }
@@ -797,6 +1047,10 @@ impl Program {
     while let Some(ty) = w.shown.get(i).cloned() {
       w.show_fn(i, &ty);
       i += 1;
+    }
+    if w.bounds {
+      w.put("trait Shown { fn str(x: Self): String }");
+      w.put("trait Same { fn eq(a: Self, b: Self): bool }");
     }
     (w.out, w.lines)
   }
@@ -817,6 +1071,10 @@ struct Writer<'a> {
   typed: Vec<Ty>,
   /// The types whose text a function of the program's makes.
   shown: Vec<Ty>,
+  /// The types that a function gives to what it is given.
+  ascribed: Vec<Ty>,
+  /// Whether a type parameter has bounds.
+  bounds: bool,
 }
 
 impl Writer<'_> {
@@ -827,73 +1085,105 @@ impl Writer<'_> {
 
   fn ty(&mut self, ty: &Ty) -> String {
     ty.declared(self.program, &mut self.used);
-    ty.name()
+    ty.name(self.program)
+  }
+
+  /// Type parameters as they are declared.
+  fn params(&mut self, params: impl Iterator<Item = usize>, bounds: bool) -> String {
+    let mut out = Vec::new();
+    for t in params {
+      let bound = bounds && self.program.generics[t].bound;
+      self.bounds |= bound;
+      out.push(format!("T{t}{}", if bound { ": Shown + Same" } else { "" }));
+    }
+    match out.is_empty() {
+      true => String::new(),
+      false => format!("[{}]", out.join(", ")),
+    }
   }
 
   fn declare(&mut self, decl: Decl) {
+    let program = self.program;
     match decl {
       Decl::Struct(s) => {
-        let fields = &self.program.structs[s];
+        let of = Ty::Struct(s);
+        let (fields, name) = (&program.structs[s], of.name(program));
         let types: Vec<String> = (fields.iter().enumerate())
-          .map(|(i, t)| format!("f{i}: {}", t.name()))
+          .map(|(i, t)| format!("f{i}: {}", t.name(program)))
           .collect();
-        let drops = self.program.drops.contains(&s);
+        let drops = program.drops.contains(&s);
         let id = if drops { "id: i64, " } else { "" };
-        self.put(&format!("struct S{s} {{ {id}{} }}", types.join(", ")));
+        self.put(&format!("struct {name} {{ {id}{} }}", types.join(", ")));
         if drops {
-          let field = self.program.dropped_field(s);
+          let field = program.dropped_field(s);
           let text = field.map_or("\"\"".to_string(), |i| {
             self.text_of(&fields[i], &format!("x.f{i}"))
           });
+          let mut params = BTreeSet::new();
+          program.params_in(&of, &mut params);
+          let params = self.params(params.into_iter(), false);
           self.put(&format!(
-            "fn drop(mut x: S{s}) {{ print(\"{DROP}\" + x.id.str() + \" \" + {text}) }}"
+            "fn drop{params}(mut x: {name}) {{ print(\"{DROP}\" + x.id.str() + \" \" + {text}) }}"
           ));
         }
-        let text: Vec<String> = (fields.iter().enumerate())
-          .map(|(i, t)| self.text_of(t, &format!("x.f{i}")))
-          .collect();
-        self.put(&format!(
-          "fn str(x: S{s}): String {{ return \"{{\" + {} + \"}}\" }}",
-          text.join(" + \",\" + ")
-        ));
+        if !of.needs_show(program) {
+          let text = self.text_of_fields(fields);
+          self.put(&format!("fn str(x: {name}): String {{ return {text} }}"));
+        }
       }
       Decl::Enum(e) => {
-        let variants = &self.program.enums[e];
-        self.put(&format!("enum E{e} {{"));
-        for (i, types) in variants.iter().enumerate() {
-          let types: Vec<String> = types.iter().map(Ty::name).collect();
+        let of = Ty::Enum(e);
+        self.put(&format!("enum {} {{", of.name(program)));
+        for (i, types) in program.enums[e].iter().enumerate() {
+          let types: Vec<String> = types.iter().map(|t| t.name(program)).collect();
           self.put(&match types.is_empty() {
             true => format!("  V{i}"),
             false => format!("  V{i}({})", types.join(", ")),
           });
         }
         self.put("}");
-        self.put(&format!("fn str(x: E{e}): String {{"));
-        self.put("  return match x {");
-        for (i, types) in variants.iter().enumerate() {
-          if types.is_empty() {
-            self.put(&format!("    E{e}.V{i} => \"V{i}\""));
-            continue;
-          }
-          let names: Vec<String> = (0..types.len()).map(|n| format!("a{n}")).collect();
-          let text: Vec<String> = (types.iter().zip(&names))
-            .map(|(t, n)| self.text_of(t, n))
-            .collect();
-          self.put(&format!(
-            "    E{e}.V{i}({}) => \"V{i}(\" + {} + \")\"",
-            names.join(", "),
-            text.join(" + \",\" + ")
-          ));
+        if !of.needs_show(program) {
+          self.put(&format!("fn str(x: E{e}): String {{"));
+          self.show_enum(e);
+          self.put("}");
         }
-        self.put("  }");
-        self.put("}");
       }
     }
   }
 
+  fn text_of_fields(&mut self, fields: &[Ty]) -> String {
+    let text: Vec<String> = (fields.iter().enumerate())
+      .map(|(i, t)| self.text_of(t, &format!("x.f{i}")))
+      .collect();
+    format!("\"{{\" + {} + \"}}\"", text.join(" + \",\" + "))
+  }
+
+  /// The body of a function that gives the text of an enum.
+  fn show_enum(&mut self, e: usize) {
+    let program = self.program;
+    let of = program.enum_made(e).0;
+    self.put("  return match x {");
+    for (i, types) in program.enums[e].iter().enumerate() {
+      if types.is_empty() {
+        self.put(&format!("    E{of}.V{i} => \"V{i}\""));
+        continue;
+      }
+      let names: Vec<String> = (0..types.len()).map(|n| format!("a{n}")).collect();
+      let text: Vec<String> = (types.iter().zip(&names))
+        .map(|(t, n)| self.text_of(t, n))
+        .collect();
+      self.put(&format!(
+        "    E{of}.V{i}({}) => \"V{i}(\" + {} + \")\"",
+        names.join(", "),
+        text.join(" + \",\" + ")
+      ));
+    }
+    self.put("  }");
+  }
+
   /// The text of a value, given an expression that a `.` can follow.
   fn text_of(&mut self, ty: &Ty, value: &str) -> String {
-    if !ty.needs_show() {
+    if !ty.needs_show(self.program) {
       return format!("{value}.str()");
     }
     let i = match self.shown.iter().position(|t| t == ty) {
@@ -908,8 +1198,16 @@ impl Writer<'_> {
 
   /// As the type's own `str`, but with the keys of each `Map` in order.
   fn show_fn(&mut self, i: usize, ty: &Ty) {
-    self.put(&format!("fn show{i}(x: {}): String {{", ty.name()));
+    let mut params = BTreeSet::new();
+    self.program.params_in(ty, &mut params);
+    let (params, name) = (self.params(params.into_iter(), true), self.ty(ty));
+    self.put(&format!("fn show{i}{params}(x: {name}): String {{"));
     match ty {
+      Ty::Struct(s) => {
+        let text = self.text_of_fields(&self.program.structs[*s]);
+        self.put(&format!("  return {text}"));
+      }
+      Ty::Enum(e) => self.show_enum(*e),
       Ty::Opt(t) => {
         let text = self.text_of(t, "v");
         self.put("  let Option.Some(v) = x else { return \"Option.None\" }");
@@ -943,6 +1241,7 @@ impl Writer<'_> {
   }
 
   fn arms(&mut self, header: &str, e: usize, arms: &[Arm], other: &Option<Block>) {
+    let e = self.program.enum_made(e).0;
     self.put(&format!("{header} {{"));
     self.depth += 1;
     for arm in arms {
@@ -970,7 +1269,7 @@ impl Writer<'_> {
       let name = self.ty(of);
       let ty = match self.program.lent.contains(v) {
         true => name,
-        false => of.of_param(),
+        false => of.of_param(self.program),
       };
       params.push(format!("{}x{v}: {ty}", if *is_mut { "mut " } else { "" }));
     }
@@ -983,7 +1282,11 @@ impl Writer<'_> {
       // Not as a field is named, as `x.f0(a)` could then mean either.
       false => format!("fun{i}"),
     };
-    self.put(&format!("fn {name}({}){ret} {{", params.join(", ")));
+    let generics = self.params(f.generics.iter().copied(), true);
+    self.put(&format!(
+      "fn {name}{generics}({}){ret} {{",
+      params.join(", ")
+    ));
     self.block(&f.body);
     self.put("}");
   }
@@ -1057,7 +1360,8 @@ impl Writer<'_> {
         self.put(&e);
       }
       StmtKind::Print(e) => {
-        let text = if e.ty.needs_show() {
+        let generic = matches!(e.ty, Ty::Param(_));
+        let text = if generic || e.ty.needs_show(self.program) {
           let value = self.atom(e);
           self.text_of(&e.ty, &value)
         } else {
@@ -1192,12 +1496,12 @@ impl Writer<'_> {
         let word = if *is_mut { "mut " } else { "" };
         match short {
           true => format!("{word}x{v}"),
-          false => format!("{word}x{v}: {}", t.of_param()),
+          false => format!("{word}x{v}: {}", t.of_param(self.program)),
         }
       })
       .collect();
     let ret = match ret {
-      Some(t) if !short => format!(": {}", t.name()),
+      Some(t) if !short => format!(": {}", t.name(self.program)),
       _ => String::new(),
     };
     format!("fn({}){ret}", params.join(", "))
@@ -1213,10 +1517,11 @@ impl Writer<'_> {
     text.trim_end().to_string()
   }
 
-  fn args(&mut self, args: &[Arg]) -> String {
-    let args: Vec<String> = (args.iter())
-      .map(|a| match a {
-        Arg::Value(e) => self.expr(e, true),
+  /// `known` is whether each gets its type from its parameter.
+  fn args(&mut self, args: &[Arg], known: &[bool]) -> String {
+    let args: Vec<String> = (args.iter().enumerate())
+      .map(|(i, a)| match a {
+        Arg::Value(e) => self.expr(e, known.get(i) != Some(&false)),
         Arg::Mut(p) => format!("mut {}", self.place(p)),
       })
       .collect();
@@ -1272,17 +1577,23 @@ impl Writer<'_> {
         format!("{} {op} {}", self.atom(a), self.atom(b))
       }
       ExprKind::Not(a) => format!("!{}", self.atom(a)),
-      ExprKind::Cast(a) => format!("{} as {}", self.atom(a), e.ty.name()),
+      ExprKind::Cast(a) => format!("{} as {}", self.atom(a), e.ty.name(self.program)),
       ExprKind::Struct(fields) | ExprKind::Resource(_, fields) => {
-        let ty = self.ty(&e.ty);
+        self.ty(&e.ty);
+        let Ty::Struct(s) = e.ty else {
+          unreachable!("a struct has a struct's type")
+        };
+        let (s, args) = self.program.struct_made(s);
+        // Else a generic one's fields give its types.
+        let known = known || args.is_empty();
         let fields: Vec<String> = (fields.iter().enumerate())
-          .map(|(i, f)| format!("f{i}: {}", self.expr(f, true)))
+          .map(|(i, f)| format!("f{i}: {}", self.expr(f, known)))
           .collect();
         let id = match e.kind {
           ExprKind::Resource(id, _) => format!("id: {id}, "),
           _ => String::new(),
         };
-        format!("{ty} {{ {id}{} }}", fields.join(", "))
+        format!("S{s} {{ {id}{} }}", fields.join(", "))
       }
       ExprKind::Vec(items) if items.is_empty() && !known => self.empty(&e.ty),
       ExprKind::Map(entries) if entries.is_empty() && !known => self.empty(&e.ty),
@@ -1313,11 +1624,26 @@ impl Writer<'_> {
       ExprKind::Get(a, k) => format!("{}.get({})", self.atom(a), self.expr(k, true)),
       ExprKind::Has(a, k) => format!("{}.has({})", self.atom(a), self.expr(k, true)),
       ExprKind::Enum(v, items) => {
-        let ty = self.ty(&e.ty);
-        let items: Vec<String> = items.iter().map(|i| self.expr(i, true)).collect();
-        match items.is_empty() {
-          true => format!("{ty}.V{v}"),
-          false => format!("{ty}.V{v}({})", items.join(", ")),
+        self.ty(&e.ty);
+        let Ty::Enum(id) = e.ty else {
+          unreachable!("a variant has an enum's type")
+        };
+        let (of, args) = self.program.enum_made(id);
+        // What it holds gives the types of a generic one, if all are in it.
+        let mut held = BTreeSet::new();
+        for t in &self.program.enums[of][*v] {
+          self.program.params_in(t, &mut held);
+        }
+        let apart = !known && held.len() < args.len();
+        let known = known || apart || args.is_empty();
+        let items: Vec<String> = items.iter().map(|i| self.expr(i, known)).collect();
+        let text = match items.is_empty() {
+          true => format!("E{of}.V{v}"),
+          false => format!("E{of}.V{v}({})", items.join(", ")),
+        };
+        match apart {
+          true => format!("is{}({text})", self.ascribe(&e.ty)),
+          false => text,
         }
       }
       ExprKind::Contains(a, x) => format!("{}.contains({})", self.atom(a), self.expr(x, true)),
@@ -1331,8 +1657,14 @@ impl Writer<'_> {
         self.expr(a, known),
         self.expr(b, known)
       ),
-      ExprKind::Call(f, args) => format!("fun{f}({})", self.args(args)),
-      ExprKind::CallFn(p, args) => format!("{}({})", self.place(p), self.args(args)),
+      ExprKind::Call(f, args) => {
+        let program = self.program;
+        let known: Vec<bool> = (program.funcs[*f].params.iter())
+          .map(|(v, _)| !program.has_params(&program.vars[*v]))
+          .collect();
+        format!("fun{f}({})", self.args(args, &known))
+      }
+      ExprKind::CallFn(p, args) => format!("{}({})", self.place(p), self.args(args, &[])),
       ExprKind::Shared(a) => format!("shared({})", self.expr(a, known)),
       ExprKind::Weak(a) => format!("weak({})", self.expr(a, false)),
       ExprKind::Upgrade(a) => format!("upgrade({})", self.expr(a, false)),
@@ -1341,7 +1673,14 @@ impl Writer<'_> {
         let body: Vec<String> = body.iter().map(|s| self.inline(s) + " ").collect();
         format!("{header} {{ {}}}", body.join("\n"))
       }
-      ExprKind::Plain => {
+      // The program can show whether the values are used.
+      ExprKind::Of(_, a) if known && !self.program.timed => self.expr(a, true),
+      ExprKind::Of(values, a) => {
+        let i = self.ascribe(&e.ty);
+        let values: String = values.iter().map(|v| self.expr(v, false) + ", ").collect();
+        format!("is{i}({values}{})", self.expr(a, true))
+      }
+      ExprKind::Plain(_) => {
         let Ty::Fn(params, ret) = &e.ty else {
           unreachable!("a closure has a function's type")
         };
@@ -1349,7 +1688,7 @@ impl Writer<'_> {
           .map(|(i, (t, is_mut))| {
             let word = if *is_mut { "mut " } else { "" };
             self.ty(t);
-            format!("{word}p{i}: {}", t.of_param())
+            format!("{word}p{i}: {}", t.of_param(self.program))
           })
           .collect();
         let params = params.join(", ");
@@ -1363,6 +1702,15 @@ impl Writer<'_> {
         }
       }
     }
+  }
+
+  /// The function that gives a type to its argument.
+  fn ascribe(&mut self, ty: &Ty) -> usize {
+    let i = self.ascribed.iter().position(|t| t == ty);
+    i.unwrap_or_else(|| {
+      self.ascribed.push(ty.clone());
+      self.ascribed.len() - 1
+    })
   }
 
   fn empty(&mut self, ty: &Ty) -> String {

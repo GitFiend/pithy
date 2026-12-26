@@ -24,8 +24,9 @@ pub enum Value {
   Weak(usize),
   /// A closure: which one in the program, and the variables it captured.
   Fn(usize, Vec<Held>),
-  /// A closure of this type that only gives its simplest value.
-  Plain(Ty),
+  /// A closure of this type that only gives its simplest value, and the
+  /// values it has for type parameters, by their variables.
+  Plain(Ty, Vec<(Var, Value)>),
 }
 
 /// What a variable is given when a closure or a call starts.
@@ -246,7 +247,8 @@ fn size(v: &Value) -> usize {
     Value::Opt(Some(v)) => size(v),
     Value::Map(m) => m.iter().map(|(k, v)| size(k) + size(v)).sum(),
     Value::Enum(_, items) => items.iter().map(size).sum(),
-    Value::Shared(_) | Value::Weak(_) | Value::Plain(_) => 0,
+    Value::Shared(_) | Value::Weak(_) => 0,
+    Value::Plain(_, held) => held.iter().map(|(_, v)| size(v)).sum(),
     Value::Fn(_, captured) => (captured.iter())
       .map(|(_, c)| match c {
         Captured::Copy(v) => size(v),
@@ -259,12 +261,8 @@ fn size(v: &Value) -> usize {
 /// Adds the boxes that a value has handles to.
 fn handles(v: &Value, out: &mut Vec<usize>) {
   match v {
-    Value::Int(_)
-    | Value::Bool(_)
-    | Value::Str(_)
-    | Value::Opt(None)
-    | Value::Weak(_)
-    | Value::Plain(_) => {}
+    Value::Int(_) | Value::Bool(_) | Value::Str(_) | Value::Opt(None) | Value::Weak(_) => {}
+    Value::Plain(_, held) => held.iter().for_each(|(_, v)| handles(v, out)),
     Value::Struct(items) | Value::Vec(items) | Value::Enum(_, items) => {
       items.iter().for_each(|v| handles(v, out));
     }
@@ -394,7 +392,7 @@ impl<'a> Interp<'a> {
         self.text(&v, out)?;
       }
       Value::Weak(_) => out.extend(b"weak"),
-      Value::Fn(..) | Value::Plain(_) => out.extend(b"fn"),
+      Value::Fn(..) | Value::Plain(..) => out.extend(b"fn"),
     }
     Ok(())
   }
@@ -920,7 +918,20 @@ impl<'a> Interp<'a> {
         _ => return Err(Stop::Invalid),
       },
       ExprKind::Fn(..) => self.closure(e, false)?,
-      ExprKind::Plain => Value::Plain(e.ty.clone()),
+      ExprKind::Plain(values) => {
+        let mut held = Vec::new();
+        for v in values {
+          let ExprKind::Place(p) = &v.kind else {
+            return Err(Stop::Invalid);
+          };
+          held.push((p.var, self.expr(v)?));
+        }
+        Value::Plain(e.ty.clone(), held)
+      }
+      ExprKind::Of(values, a) => {
+        self.all(values)?;
+        self.expr(a)?
+      }
       ExprKind::CallFn(p, args) => {
         let found = self.find(p)?;
         match self.read(&found)? {
@@ -932,7 +943,7 @@ impl<'a> Interp<'a> {
             let ready = self.args(args, |_| false)?;
             self.enter(&names, params, ready, captured, body, ret.is_some())?
           }
-          Value::Plain(Ty::Fn(params, ret)) => {
+          Value::Plain(Ty::Fn(params, ret), held) => {
             // The arguments still have to be there.
             let ready = self.args(args, |_| false)?;
             let params: Vec<(Var, bool)> = params.iter().map(|(_, m)| (0, *m)).collect();
@@ -940,7 +951,7 @@ impl<'a> Interp<'a> {
             drop(refs);
             locked.into_iter().for_each(|b| self.unlock(Some(b)));
             match ret {
-              Some(t) => self.simplest(&t)?,
+              Some(t) => self.simplest(&t, &held)?,
               None => Value::Bool(false),
             }
           }
@@ -950,32 +961,35 @@ impl<'a> Interp<'a> {
     })
   }
 
-  /// As `Program::simplest`.
-  fn simplest(&mut self, ty: &Ty) -> Res<Value> {
+  /// As `Program::simplest`, with the values for type parameters.
+  fn simplest(&mut self, ty: &Ty, held: &[(Var, Value)]) -> Res<Value> {
     Ok(match ty {
       Ty::Int(_) => Value::Int(0),
       Ty::Bool => Value::Bool(false),
       Ty::Str => Value::Str(vec![]),
       Ty::Struct(s) => {
         let program = self.program;
-        {
-          let fields = program.structs[*s].iter().map(|t| self.simplest(t));
-          Value::Struct(fields.collect::<Res<_>>()?)
-        }
+        let fields = program.structs[*s].iter().map(|t| self.simplest(t, held));
+        Value::Struct(fields.collect::<Res<_>>()?)
       }
       Ty::Vec(_) => Value::Vec(vec![]),
       Ty::Opt(_) => Value::Opt(None),
       Ty::Map(..) => Value::Map(BTreeMap::new()),
       Ty::Enum(_) => Value::Enum(0, vec![]),
       Ty::Shared(t) => {
-        let v = self.simplest(t)?;
+        let v = self.simplest(t, held)?;
         self.new_box(v, t, 0)?
       }
-      Ty::Weak(t) => match self.simplest(&Ty::Shared(t.clone()))? {
+      Ty::Weak(t) => match self.simplest(&Ty::Shared(t.clone()), held)? {
         Value::Shared(b) => Value::Weak(b),
         _ => unreachable!("a box is a `Shared`"),
       },
-      Ty::Fn(..) => Value::Plain(ty.clone()),
+      Ty::Fn(..) => Value::Plain(ty.clone(), held.to_vec()),
+      Ty::Param(t) => {
+        let var = self.program.generics[*t].value;
+        let value = held.iter().find(|(v, _)| Some(*v) == var);
+        value.ok_or(Stop::Invalid)?.1.clone()
+      }
     })
   }
 
