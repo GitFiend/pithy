@@ -1,0 +1,16 @@
+// `m[key] += value` looks the key up before it works out the value, for a
+// `String` as for a number.
+fn text(s: String): String {
+  print("text " + s)
+  return s
+}
+
+fn main() {
+  var m: Map[i64, String] = [1: "a"]
+  var v = ["b"]
+  m[1] += text("c")                       // expect: text c
+  m[2 else "d"] += text("e")              // expect: text e
+  v[0] += text("f")                       // expect: text f
+  print(m[1] + m[2] + v[0])               // expect: acdebf
+  m[3] += text("g")                       // trap: missing key at
+}

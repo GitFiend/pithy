@@ -674,6 +674,16 @@ impl<'a> FnCx<'a> {
       Some((BinOp::Add, _))
         if pi.ty == Ty::Str && (!has_call(value) || self.cannot_change(&pi, value)) =>
       {
+        // The place comes first, so if it is not there, or in a box that is
+        // locked, that has to trap before the value does anything. Its
+        // length is enough to tell, and unlike its value leaves the buffer
+        // with one owner.
+        let can_miss = |p: &Proj| matches!(p, Proj::Index(..) | Proj::Key(_));
+        let inert = matches!(value.kind, ExprKind::Str(_) | ExprKind::Name(_));
+        if !inert && (pi.shared || pi.place.proj.iter().any(can_miss)) {
+          let usize_ty = Ty::Int(IntTy::Usize);
+          self.temp(out, usize_ty, Rvalue::Len(pi.place.clone()), span);
+        }
         let (v, vty) = self.expr(value, Some(&pi.ty), out);
         self.expect(&vty, &pi.ty, value.span);
         if vty == Ty::Str {
