@@ -428,7 +428,31 @@ pub enum ExprKind {
   Of(Vec<Expr>, Box<Expr>),
   /// Calls the function in a variable or a field.
   CallFn(Place, Vec<Arg>),
+  /// What `math` has by a name: `math.name(a, b)`, or `a.name(b)` when true.
+  /// Without arguments it can be a constant.
+  Math(&'static str, bool, Vec<Expr>),
 }
+
+/// The functions of `math` with arguments that a program calls. Others, such as `sin`, can
+/// differ in the last digit from one C library to the next.
+pub const MATH: [&str; 16] = [
+  "sqrt",
+  "floor",
+  "ceil",
+  "round",
+  "trunc",
+  "abs",
+  "min",
+  "max",
+  "is_nan",
+  "is_finite",
+  "checked_add",
+  "checked_sub",
+  "checked_mul",
+  "checked_div",
+  "checked_rem",
+  "checked_neg",
+];
 
 #[derive(Clone)]
 pub enum Arg {
@@ -593,7 +617,7 @@ impl Expr {
         .map(|e| &mut **e)
         .collect(),
       If(a, b, c) => vec![a, b, c],
-      Struct(items) | Vec(items) | Enum(_, items) | Resource(_, items) => {
+      Struct(items) | Vec(items) | Enum(_, items) | Resource(_, items) | Math(_, _, items) => {
         items.iter_mut().collect()
       }
       Call(_, args) => arg_exprs(args).collect(),
@@ -1739,6 +1763,26 @@ impl Writer<'_> {
         format!("{} {op} {}", self.atom(a), self.atom(b))
       }
       ExprKind::Not(a) => format!("!{}", self.atom(a)),
+      ExprKind::Math(name, dotted, args) => {
+        let Some((first, rest)) = args.split_first() else {
+          return match name.starts_with(char::is_uppercase) {
+            true => format!("math.{name}"),
+            false => format!("math.{name}()"),
+          };
+        };
+        // The first picks the function, and with it the type of the rest.
+        let outer = std::mem::replace(&mut self.picks, true);
+        let first = match dotted {
+          true => self.atom(first),
+          false => self.expr(first, false),
+        };
+        self.picks = outer;
+        let rest: Vec<String> = rest.iter().map(|a| self.expr(a, true)).collect();
+        match dotted {
+          true => format!("{first}.{name}({})", rest.join(", ")),
+          false => format!("math.{name}({})", [vec![first], rest].concat().join(", ")),
+        }
+      }
       ExprKind::Cast(a) => format!("{} as {}", self.atom(a), e.ty.name(self.program)),
       ExprKind::Struct(fields) | ExprKind::Resource(_, fields) => {
         self.ty(&e.ty);

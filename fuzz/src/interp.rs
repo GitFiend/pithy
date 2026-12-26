@@ -957,6 +957,11 @@ impl<'a> Interp<'a> {
         Value::Bool(if a == *and { self.bool(b)? } else { a })
       }
       ExprKind::Not(a) => Value::Bool(!self.bool(a)?),
+      ExprKind::Math(name, _, args) => {
+        let of = args.first().and_then(|a| self.int_of(&a.ty));
+        let args = self.all(args)?;
+        self.math(name, of, &args)?
+      }
       ExprKind::Cast(a) => {
         let from = self.expr(a)?;
         let to = self.int_of(&e.ty);
@@ -1215,6 +1220,73 @@ impl<'a> Interp<'a> {
       Ty::Param(t) => self.int.filter(|(of, _)| of == t).map(|(_, now)| now),
       _ => None,
     }
+  }
+
+  /// What `math` gives, for integers of the type `of`.
+  fn math(&mut self, name: &str, of: Option<IntTy>, args: &[Value]) -> Res<Value> {
+    let f64 = |x: f64| Value::Float(Float(x, FloatTy::F64));
+    Ok(match (name, args, of) {
+      ("inf", [], _) => f64(f64::INFINITY),
+      ("nan", [], _) => f64(f64::NAN),
+      ("PI", [], _) => f64(std::f64::consts::PI),
+      ("TAU", [], _) => f64(std::f64::consts::TAU),
+      ("E", [], _) => f64(std::f64::consts::E),
+      ("is_nan", [Value::Float(x)], _) => Value::Bool(x.0.is_nan()),
+      ("is_finite", [Value::Float(x)], _) => Value::Bool(x.0.is_finite()),
+      (_, &[Value::Float(Float(x, t))], _) => {
+        let exact = match name {
+          "sqrt" => x.sqrt(),
+          "floor" => x.floor(),
+          "ceil" => x.ceil(),
+          "round" => x.round(),
+          "trunc" => x.trunc(),
+          "abs" => x.abs(),
+          _ => return Err(Stop::Invalid),
+        };
+        Value::Float(Float(t.round(exact), t))
+      }
+      ("min" | "max", &[Value::Float(Float(a, t)), Value::Float(Float(b, _))], _) => {
+        // C does not say which of 0 and -0 is the lesser.
+        if a == b && a.is_sign_negative() != b.is_sign_negative() {
+          return Err(Stop::Fuel);
+        }
+        let first = a < b;
+        let x = match (a.is_nan(), b.is_nan()) {
+          (true, _) => b,
+          (_, true) => a,
+          _ if first == (name == "min") => a,
+          _ => b,
+        };
+        Value::Float(Float(x, t))
+      }
+      ("min", &[Value::Int(a), Value::Int(b)], _) => Value::Int(a.min(b)),
+      ("max", &[Value::Int(a), Value::Int(b)], _) => Value::Int(a.max(b)),
+      ("abs", &[Value::Int(a)], Some(t)) => {
+        let ty = Ty::Int(t);
+        match a < 0 {
+          true => self.binary(Op::Sub, &ty, Value::Int(0), Value::Int(a))?,
+          false => Value::Int(a),
+        }
+      }
+      (_, &[Value::Int(a), ref rest @ ..], Some(t)) => {
+        let (op, a, b) = match (name, rest) {
+          ("checked_add", &[Value::Int(b)]) => (Op::Add, a, b),
+          ("checked_sub", &[Value::Int(b)]) => (Op::Sub, a, b),
+          ("checked_mul", &[Value::Int(b)]) => (Op::Mul, a, b),
+          ("checked_div", &[Value::Int(b)]) => (Op::Div, a, b),
+          // It is `None` where the quotient does not fit.
+          ("checked_rem", &[Value::Int(b)]) if arith(Op::Div, t, a, b).is_err() => {
+            return Ok(Value::Opt(None));
+          }
+          ("checked_rem", &[Value::Int(b)]) => (Op::Rem, a, b),
+          ("checked_neg", []) => (Op::Sub, 0, a),
+          _ => return Err(Stop::Invalid),
+        };
+        let n = arith(op, t, a, b).ok();
+        Value::Opt(n.map(|n| Box::new(Value::Int(n))))
+      }
+      _ => return Err(Stop::Invalid),
+    })
   }
 
   fn binary(&mut self, op: Op, ty: &Ty, a: Value, b: Value) -> Res<Value> {

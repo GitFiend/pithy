@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ast::Program;
+use crate::ast::{MATH, Program};
 use crate::rng::Rng;
 
 /// The file of a program that is not split.
@@ -185,14 +185,35 @@ fn first_type<'a>(item: &Item<'a>, types: &BTreeSet<&str>) -> Option<&'a str> {
   types.contains(name).then_some(name)
 }
 
+/// The import of `math` that a file needs, if any: with the names of the
+/// functions that are called on their first argument.
+fn math_import(text: &str) -> Option<String> {
+  let called: Vec<&str> = (MATH.into_iter())
+    .filter(|name| {
+      let call = format!(".{name}(");
+      (text.match_indices(&call)).any(|(i, _)| !text[..i].ends_with("math"))
+    })
+    .collect();
+  match called.is_empty() {
+    false => Some(format!("import \"math\" {{ {} }}\n", called.join(", "))),
+    true => text
+      .contains("math.")
+      .then(|| "import \"math\"\n".to_string()),
+  }
+}
+
 pub fn split(program: &Program) -> Text {
   let (text, lines) = program.render();
   let layout = program.layout;
   if layout == 0 {
-    let lines = lines.into_iter().map(|(id, at)| (id, (0, at))).collect();
+    let import = math_import(&text);
+    let above = import.iter().len();
+    let lines = (lines.into_iter())
+      .map(|(id, at)| (id, (0, at + above)))
+      .collect();
     return Text {
       lines,
-      ..Text::one(text)
+      ..Text::one(import.unwrap_or_default() + &text)
     };
   }
 
@@ -331,8 +352,11 @@ pub fn split(program: &Program) -> Text {
         }
         text.push('\n');
       }
+      let lines: Vec<&str> = body.iter().map(|(_, line)| line.as_str()).collect();
+      text += &math_import(&lines.join("\n")).unwrap_or_default();
+      let above = text.lines().count();
       for (i, (at, line)) in body.into_iter().enumerate() {
-        moved.insert(at, (files.len(), imports.len() + i + 1));
+        moved.insert(at, (files.len(), above + i + 1));
         text += &line;
         text.push('\n');
       }

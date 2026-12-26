@@ -183,6 +183,9 @@ fn one(
   if g.rng.percent(50) {
     g.rare_floats();
   }
+  if g.rng.percent(30) {
+    g.rare_math();
+  }
   let program = g.repair(narrow)?;
   let outcome = interp::run(&program).ok()?;
   if interp::shows_order(&program, &outcome) {
@@ -401,6 +404,10 @@ impl Gen {
     let mut shown = self.read(Place::var(var));
     if cast {
       shown = Expr::new(ty, ExprKind::Cast(Box::new(shown)));
+    } else if edge < 0 && self.rng.percent(40) {
+      // It traps at the line of the call, not at its own.
+      let kind = ExprKind::Math("abs", self.rng.percent(50), vec![shown]);
+      shown = Expr::new(ty, kind);
     } else {
       let (op, n) = match (self.rng.percent(30), past > 0) {
         (true, _) => (Op::Mul, by),
@@ -489,6 +496,73 @@ impl Gen {
     let has = ExprKind::Contains(Box::new(list(&nan)), Box::new(nan.clone()));
     shown.push(Expr::new(Ty::Bool, has));
     self.add_shown(var, first, shown);
+  }
+
+  /// Adds what `math` does at the ends of a type: with the least and the most
+  /// of an integer, or a float between two whole numbers.
+  fn rare_math(&mut self) {
+    if self.rng.percent(40) {
+      let t = *self.rng.pick(&FloatTy::ALL);
+      let ty = Ty::Float(t);
+      let halves = [
+        0.5,
+        1.5,
+        2.5,
+        0.49999999999999994,
+        8388607.5,
+        4503599627370495.5,
+      ];
+      let x = *self.rng.pick(&halves);
+      let x = if self.rng.percent(50) { -x } else { x };
+      let var = self.new_var(ty.clone());
+      let of = self.read(Place::var(var));
+      let square = ExprKind::Bin(Op::Mul, Box::new(of.clone()), Box::new(of.clone()));
+      let square = Expr::new(ty.clone(), square);
+      let mut shown: Vec<Expr> = (["sqrt", "floor", "ceil", "round", "trunc", "abs"].iter())
+        .map(|name| Expr::new(ty.clone(), ExprKind::Math(name, false, vec![of.clone()])))
+        .collect();
+      let root = |x: Expr| ExprKind::Math("sqrt", true, vec![x]);
+      // A `NaN`, for most of them.
+      let below = ExprKind::Bin(Op::Sub, Box::new(of.clone()), Box::new(square));
+      let below = Expr::new(ty.clone(), root(Expr::new(ty.clone(), below)));
+      for name in ["min", "max"] {
+        for args in [[of.clone(), below.clone()], [below.clone(), of.clone()]] {
+          shown.push(Expr::new(
+            ty.clone(),
+            ExprKind::Math(name, false, args.to_vec()),
+          ));
+        }
+      }
+      let first = Expr::new(ty.clone(), ExprKind::Float(t.round(x)));
+      return self.add_shown(var, first, shown);
+    }
+    let t = *self.rng.pick(&IntTy::ALL);
+    let ty = Ty::Int(t);
+    let var = self.new_var(ty.clone());
+    let of = self.read(Place::var(var));
+    let least = self.rng.percent(60);
+    let mut shown = Vec::new();
+    for name in &MATH[MATH.len() - 6..] {
+      let args = match *name {
+        "checked_neg" if t.least() == 0 => continue,
+        "checked_neg" => vec![of.clone()],
+        _ => {
+          let by = *self
+            .rng
+            .pick(&[0, 1, 2, t.least().max(-1), t.least(), t.most()]);
+          let by = Expr::new(ty.clone(), ExprKind::Int(by));
+          vec![of.clone(), by]
+        }
+      };
+      let kind = ExprKind::Math(name, self.rng.percent(50), args);
+      shown.push(Expr::new(Ty::opt(ty.clone()), kind));
+    }
+    if t.least() < 0 && self.rng.percent(30) {
+      let kind = ExprKind::Math("abs", self.rng.percent(50), vec![of]);
+      shown.push(Expr::new(ty.clone(), kind));
+    }
+    let first = ExprKind::Int(if least { t.least() } else { t.most() });
+    self.add_shown(var, Expr::new(ty, first), shown);
   }
 
   /// Adds a variable and the printing of what is made of it.
@@ -1624,6 +1698,11 @@ impl Gen {
         1..4 => self.slice(ty, depth),
         _ => return self.literal(ty, depth),
       },
+      Ty::Opt(t)
+        if (matches!(**t, Ty::Int(_)) || self.program.is_int(t)) && self.rng.percent(35) =>
+      {
+        self.checked(t, depth)
+      }
       Ty::Opt(t) if **t == I64 && self.rng.percent(50) => {
         let of = self.small_comparable();
         let v = self.boxed(&Ty::vec(of.clone()), depth);
@@ -1709,7 +1788,50 @@ impl Gen {
     t.round(x)
   }
 
+  /// A call of a function in `math` whose arguments are all of the type `of`.
+  fn math(&mut self, name: &'static str, of: &Ty, count: usize, depth: usize) -> ExprKind {
+    let args = (0..count).map(|_| self.sub(of, depth)).collect();
+    ExprKind::Math(name, self.rng.percent(40), args)
+  }
+
+  fn is_signed(&self, ty: &Ty) -> bool {
+    matches!(ty, Ty::Int(t) if t.least() < 0)
+  }
+
+  /// A `checked_` function, which gives an `Option` of the integer type `of`.
+  fn checked(&mut self, of: &Ty, depth: usize) -> ExprKind {
+    if self.is_signed(of) && self.rng.percent(15) {
+      return self.math("checked_neg", of, 1, depth);
+    }
+    let names = [
+      "checked_add",
+      "checked_sub",
+      "checked_mul",
+      "checked_div",
+      "checked_rem",
+    ];
+    let name = *self.rng.pick(&names);
+    self.math(name, of, 2, depth)
+  }
+
   fn float(&mut self, ty: &Ty, depth: usize) -> ExprKind {
+    if self.rng.percent(25) {
+      return match self.rng.below(10) {
+        0..2 if *ty == Ty::Float(FloatTy::F64) => {
+          let name = *self.rng.pick(&["inf", "nan", "PI", "TAU", "E"]);
+          ExprKind::Math(name, false, vec![])
+        }
+        0..5 => {
+          let name = *self.rng.pick(&["min", "max"]);
+          self.math(name, ty, 2, depth)
+        }
+        _ => {
+          let names = ["sqrt", "floor", "ceil", "round", "trunc", "abs"];
+          let name = *self.rng.pick(&names);
+          self.math(name, ty, 1, depth)
+        }
+      };
+    }
     if self.rng.percent(25) {
       let from = match self.rng.percent(50) {
         true => Ty::Float(*self.rng.pick(&FloatTy::ALL)),
@@ -1723,6 +1845,13 @@ impl Gen {
 
   fn int(&mut self, ty: &Ty, depth: usize) -> ExprKind {
     const U8: Ty = Ty::Int(IntTy::U8);
+    if self.rng.percent(10) {
+      if self.is_signed(ty) && self.rng.percent(35) {
+        return self.math("abs", ty, 1, depth);
+      }
+      let name = *self.rng.pick(&["min", "max"]);
+      return self.math(name, ty, 2, depth);
+    }
     match self.rng.below(10) {
       0..2 if *ty == I64 => {
         let of = match self.rng.below(10) {
@@ -1770,6 +1899,11 @@ impl Gen {
   }
 
   fn bool(&mut self, depth: usize) -> ExprKind {
+    if self.rng.percent(4) {
+      let of = Ty::Float(*self.rng.pick(&FloatTy::ALL));
+      let name = *self.rng.pick(&["is_nan", "is_finite"]);
+      return self.math(name, &of, 1, depth);
+    }
     match self.rng.below(10) {
       0 => ExprKind::Not(self.boxed(&Ty::Bool, depth)),
       1..3 => {
