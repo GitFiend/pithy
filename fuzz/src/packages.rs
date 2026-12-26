@@ -407,6 +407,46 @@ fn has_word(text: &str, word: &str) -> bool {
     .any(|(i, _)| !text[..i].ends_with(is_word) && !text[i + word.len()..].starts_with(is_word))
 }
 
+/// Whether a file does not compile without an import. It does if all that the
+/// import gives is functions that a call finds without it, in the package of
+/// its first argument.
+fn is_needed(text: &Text, file: &File, import: &str) -> bool {
+  let path = import.split('"').nth(1).expect("it has a path");
+  let Some(package) = PATHS.iter().position(|p| *p == path) else {
+    return true;
+  };
+  let last = path.rsplit('/').next().expect("it has a part");
+  let qualified = (["", "z"].iter()).any(|z| {
+    let name = format!("{last}{z}.");
+    (file.text.match_indices(&name)).any(|(i, _)| !file.text[..i].ends_with(is_word))
+  });
+  let Some((_, listed)) = import.split_once("{ ") else {
+    return true;
+  };
+  let lines = || {
+    let files = text.files.iter().filter(|f| f.package == package);
+    files.flat_map(|f| f.text.lines())
+  };
+  let is_type = |name: &str| {
+    lines().any(|l| {
+      let decl = l
+        .strip_prefix("pub struct ")
+        .or(l.strip_prefix("pub enum "));
+      decl.is_some_and(|l| l.starts_with(name) && !l[name.len()..].starts_with(is_word))
+    })
+  };
+  let is_found = |name: &str| {
+    let start = format!("pub fn {name}");
+    lines()
+      .filter_map(|l| l.strip_prefix(&start))
+      .filter(|l| !l.starts_with(is_word))
+      .filter_map(|l| l.split_once('(')?.1.split_once(": "))
+      .any(|(_, ty)| is_type(&ty[..ty.find(|c| !is_word(c)).unwrap_or(ty.len())]))
+  };
+  let mut listed = listed.trim_end_matches(" }").split(", ");
+  qualified || listed.any(|name| name.contains(" as ") || !is_found(name))
+}
+
 /// Programs that each lack something that one package needs of another.
 pub fn lacking(text: &Text, rng: &mut Rng) -> Vec<(&'static str, Text)> {
   let without = |file: usize, line: usize, new: String| {
@@ -446,7 +486,7 @@ pub fn lacking(text: &Text, rng: &mut Rng) -> Vec<(&'static str, Text)> {
   let (mut imports, mut names, mut fields) = (Vec::new(), Vec::new(), Vec::new());
   for (i, f) in text.files.iter().enumerate() {
     for (at, line) in f.text.lines().enumerate() {
-      if line.starts_with("import ") {
+      if line.starts_with("import ") && is_needed(text, f, line) {
         imports.push((i, at, String::new()));
       }
       let Some((word, rest)) = (line.strip_prefix("pub ")).and_then(|l| l.split_once(' ')) else {
