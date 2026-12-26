@@ -11,7 +11,13 @@ pub fn reduce(mut program: Program, fails: impl Fn(&Program) -> bool) -> Program
   let started = Instant::now();
   loop {
     let mut changed = false;
-    for pass in [remove_stmts, unwrap_stmts, simplify_exprs, simplify_globals] {
+    for pass in [
+      remove_stmts,
+      unwrap_stmts,
+      simplify_exprs,
+      simplify_globals,
+      inline_lets,
+    ] {
       changed |= pass(&mut program, &|p: &Program| {
         started.elapsed() < LONGEST && fails(p)
       });
@@ -165,6 +171,39 @@ fn simplify_exprs(program: &mut Program, fails: Fails) -> bool {
     }
     n += 1;
   }
+}
+
+/// Puts the first value of a variable in place of its only use.
+fn inline_lets(program: &mut Program, fails: Fails) -> bool {
+  let mut changed = false;
+  for (n, len) in block_sizes(program).into_iter().enumerate() {
+    for i in (0..len).rev() {
+      changed |= attempt(program, fails, |p| {
+        let mut taken = None;
+        in_block(p, n, |b| {
+          if let Some(StmtKind::Let { var, init, .. }) = b.get(i).map(|s| &s.kind) {
+            taken = Some((*var, init.clone()));
+            b.remove(i);
+          }
+          true
+        });
+        let Some((var, init)) = taken else {
+          return false;
+        };
+        let mut uses = 0;
+        p.each_expr(&mut |e| {
+          if matches!(&e.kind, ExprKind::Place(p) if p.var == var && p.steps.is_empty()) {
+            uses += 1;
+            if uses == 1 {
+              *e = init.clone();
+            }
+          }
+        });
+        uses == 1
+      });
+    }
+  }
+  changed
 }
 
 /// Gives each global the simplest first value.

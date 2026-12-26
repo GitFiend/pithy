@@ -24,8 +24,9 @@ pub enum Value {
   /// The number of a box.
   Shared(usize),
   Weak(usize),
-  /// A closure: which one in the program, and the variables it captured.
-  Fn(usize, Vec<Held>),
+  /// A closure: which one in the program, the variables it captured, and what
+  /// a `T: Int` was where it was made.
+  Fn(usize, Vec<Held>, Option<(usize, IntTy)>),
   /// A closure of this type that only gives its simplest value, and the
   /// values it has for type parameters, by their variables.
   Plain(Ty, Vec<(Var, Value)>),
@@ -46,6 +47,8 @@ pub struct Outcome {
   pub out: String,
   /// The message, and the id of the statement that trapped.
   pub trap: Option<(&'static str, usize)>,
+  /// Whether it trapped as a number did not fit a type other than `i64`.
+  pub narrow: bool,
   /// How many of its statements ran, each counted once.
   pub ran: usize,
   pub drops: Vec<Dropped>,
@@ -191,6 +194,10 @@ struct Interp<'a> {
   /// How many values were gone through to find boxes, which is paid for with
   /// the next `spend`.
   owed: Cell<usize>,
+  /// The `T: Int` of the function that is running, and what it is now.
+  int: Option<(usize, IntTy)>,
+  /// Whether a number did not fit a type other than `i64`.
+  narrow: bool,
   /// How many calls are running.
   calls: usize,
   /// The statements that have run.
@@ -228,6 +235,8 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     out: String::new(),
     fuel: FUEL,
     owed: Cell::new(0),
+    int: None,
+    narrow: false,
     calls: 0,
     ran: HashSet::new(),
     at: 0,
@@ -260,6 +269,7 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
   Ok(Outcome {
     out: i.out,
     trap,
+    narrow: i.narrow,
     ran: i.ran.len(),
     drops,
   })
@@ -275,7 +285,7 @@ fn size(v: &Value) -> usize {
     Value::Enum(_, items) => items.iter().map(size).sum(),
     Value::Shared(_) | Value::Weak(_) => 0,
     Value::Plain(_, held) => held.iter().map(|(_, v)| size(v)).sum(),
-    Value::Fn(_, captured) => (captured.iter())
+    Value::Fn(_, captured, _) => (captured.iter())
       .map(|(_, c)| match c {
         Captured::Copy(v) => size(v),
         Captured::Itself(_) => 1,
@@ -299,7 +309,7 @@ fn handles(v: &Value, out: &mut Vec<usize>) -> usize {
       out.push(*b);
       0
     }
-    Value::Fn(_, captured) => (captured.iter())
+    Value::Fn(_, captured, _) => (captured.iter())
       .map(|(_, c)| match c {
         Captured::Copy(v) => handles(v, out),
         Captured::Itself(_) => 1,
@@ -843,9 +853,12 @@ impl<'a> Interp<'a> {
       ExprKind::Not(a) => Value::Bool(!self.bool(a)?),
       ExprKind::Cast(a) => {
         let n = self.int(a)?;
-        match e.ty {
-          Ty::Int(t) if t.wrap(n as i128) == n => Value::Int(n),
-          _ => return Err(Stop::Trap("conversion out of range")),
+        match self.int_of(&e.ty) {
+          Some(t) if t.wrap(n as i128) == n => Value::Int(n),
+          _ => {
+            self.narrow = true;
+            return Err(Stop::Trap("conversion out of range"));
+          }
         }
       }
       ExprKind::Struct(items) | ExprKind::Resource(_, items) => Value::Struct(self.all(items)?),
@@ -981,13 +994,16 @@ impl<'a> Interp<'a> {
       ExprKind::CallFn(p, args) => {
         let found = self.find(p)?;
         match self.read(&found)? {
-          Value::Fn(id, captured) => {
+          Value::Fn(id, captured, int) => {
             let (made, names) = self.closures[id].clone();
             let (ExprKind::Fn(params, body), Ty::Fn(_, ret)) = (&made.kind, &made.ty) else {
               return Err(Stop::Invalid);
             };
             let ready = self.args(args, |_| false)?;
-            self.enter(&names, params, ready, captured, body, ret.is_some())?
+            let outer = std::mem::replace(&mut self.int, int);
+            let v = self.enter(&names, params, ready, captured, body, ret.is_some())?;
+            self.int = outer;
+            v
           }
           Value::Plain(Ty::Fn(params, ret), held) => {
             // The arguments still have to be there.
@@ -1060,7 +1076,7 @@ impl<'a> Interp<'a> {
       };
       captured.push((var, held));
     }
-    let v = Value::Fn(id, captured);
+    let v = Value::Fn(id, captured, self.int);
     self.spend(size(&v))?;
     Ok(v)
   }
@@ -1069,9 +1085,22 @@ impl<'a> Interp<'a> {
     items.iter().map(|e| self.expr(e)).collect()
   }
 
+  /// The integer type that a type is now, if it is one.
+  fn int_of(&self, ty: &Ty) -> Option<IntTy> {
+    match ty {
+      Ty::Int(t) => Some(*t),
+      Ty::Param(t) => self.int.filter(|(of, _)| of == t).map(|(_, now)| now),
+      _ => None,
+    }
+  }
+
   fn binary(&mut self, op: Op, ty: &Ty, a: Value, b: Value) -> Res<Value> {
-    match (a, b, ty) {
-      (Value::Int(a), Value::Int(b), Ty::Int(t)) => Ok(Value::Int(arith(op, *t, a, b)?)),
+    match (a, b, self.int_of(ty)) {
+      (Value::Int(a), Value::Int(b), Some(t)) => {
+        let n = arith(op, t, a, b);
+        self.narrow |= t != IntTy::I64 && matches!(n, Err(Stop::Trap("integer overflow")));
+        Ok(Value::Int(n?))
+      }
       (Value::Str(mut a), Value::Str(b), _) => {
         a.extend(b);
         Ok(Value::Str(a))
@@ -1125,7 +1154,21 @@ impl<'a> Interp<'a> {
       .or_insert_with(|| Rc::new(own_names(program, &func.params, &func.body)))
       .clone();
     let returns = func.ret.is_some();
-    self.enter(&names, &func.params, ready, vec![], &func.body, returns)
+    let int = match func.generics.first() {
+      Some(&t) if program.generics[t].bound == Bound::Int => {
+        let ty = match args.first() {
+          Some(Arg::Value(e)) => self.int_of(&e.ty),
+          Some(Arg::Mut(p)) => self.int_of(program.type_of(p)),
+          None => None,
+        };
+        Some((t, ty.ok_or(Stop::Invalid)?))
+      }
+      _ => None,
+    };
+    let outer = std::mem::replace(&mut self.int, int);
+    let v = self.enter(&names, &func.params, ready, vec![], &func.body, returns)?;
+    self.int = outer;
+    Ok(v)
   }
 
   /// Runs a body with variables of its own. The same body can be running

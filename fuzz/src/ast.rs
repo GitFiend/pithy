@@ -9,6 +9,8 @@ use std::fmt::Write;
 pub enum IntTy {
   I64,
   I32,
+  I8,
+  U32,
   U8,
 }
 
@@ -17,6 +19,8 @@ impl IntTy {
     match self {
       IntTy::I64 => "i64",
       IntTy::I32 => "i32",
+      IntTy::I8 => "i8",
+      IntTy::U32 => "u32",
       IntTy::U8 => "u8",
     }
   }
@@ -24,8 +28,8 @@ impl IntTy {
   pub fn bits(self) -> i128 {
     match self {
       IntTy::I64 => 64,
-      IntTy::I32 => 32,
-      IntTy::U8 => 8,
+      IntTy::I32 | IntTy::U32 => 32,
+      IntTy::I8 | IntTy::U8 => 8,
     }
   }
 
@@ -34,7 +38,25 @@ impl IntTy {
     match self {
       IntTy::I64 => n as i64,
       IntTy::I32 => n as i32 as i64,
+      IntTy::I8 => n as i8 as i64,
+      IntTy::U32 => n as u32 as i64,
       IntTy::U8 => n as u8 as i64,
+    }
+  }
+
+  pub const ALL: [IntTy; 5] = [IntTy::I64, IntTy::I32, IntTy::I8, IntTy::U32, IntTy::U8];
+
+  pub fn least(self) -> i64 {
+    match self {
+      IntTy::U32 | IntTy::U8 => 0,
+      signed => (-1i128 << (signed.bits() - 1)) as i64,
+    }
+  }
+
+  pub fn most(self) -> i64 {
+    match self {
+      IntTy::U32 | IntTy::U8 => ((1i128 << self.bits()) - 1) as i64,
+      signed => ((1i128 << (signed.bits() - 1)) - 1) as i64,
     }
   }
 }
@@ -104,17 +126,17 @@ impl Ty {
   }
 
   /// Whether `<` works on it.
-  pub fn ordered(&self) -> bool {
+  pub fn ordered(&self, p: &Program) -> bool {
     match self {
       Ty::Int(_) | Ty::Bool | Ty::Str => true,
-      Ty::Vec(t) => t.ordered(),
+      Ty::Vec(t) => t.ordered(p),
+      Ty::Param(t) => p.generics[*t].bound == Bound::Int,
       Ty::Struct(_)
       | Ty::Opt(_)
       | Ty::Map(..)
       | Ty::Enum(_)
       | Ty::Shared(_)
       | Ty::Weak(_)
-      | Ty::Param(_)
       | Ty::Fn(..) => false,
     }
   }
@@ -224,8 +246,20 @@ pub struct Generic {
   /// The function's parameter that has this type. There always is one, so
   /// that there is a value of it to use. Not for a struct's or an enum's.
   pub value: Option<Var>,
-  /// Whether it has the bounds for `str` and `==`.
-  pub bound: bool,
+  pub bound: Bound,
+}
+
+/// What a type parameter's type can do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+  Nothing,
+  /// `str` and `==`.
+  Shown,
+  /// These, and `hash`, so that it can be the key of a `Map`.
+  Key,
+  /// All that an integer can. The compiler has a copy of the function for
+  /// each integer type, which its first argument picks.
+  Int,
 }
 
 #[derive(Clone)]
@@ -819,6 +853,15 @@ impl Program {
     Expr::new(e.ty.clone(), ExprKind::Of(values.collect(), Box::new(e)))
   }
 
+  /// Whether it is an integer type, or a parameter that is always one.
+  pub fn is_int(&self, ty: &Ty) -> bool {
+    match ty {
+      Ty::Int(_) => true,
+      Ty::Param(t) => self.generics[*t].bound == Bound::Int,
+      _ => false,
+    }
+  }
+
   // ---- generic types ----
 
   /// The struct as it is declared, and the types it is given.
@@ -1050,7 +1093,7 @@ impl Program {
       let mut params = BTreeSet::new();
       self.params_in(ty, &mut params);
       let values: String = params.iter().map(|t| format!("w{t}: T{t}, ")).collect();
-      let params = w.params(params.into_iter(), false);
+      let params = w.params(params.into_iter(), Bounds::Without);
       w.put(&format!(
         "fn is{i}{params}({values}x: {name}): {name} {{ return x }}"
       ));
@@ -1067,6 +1110,7 @@ impl Program {
     if w.bounds {
       w.put("trait Shown { fn str(x: Self): String }");
       w.put("trait Same { fn eq(a: Self, b: Self): bool }");
+      w.put("trait Hashed { fn hash(x: Self): u64 }");
     }
     (w.out, w.lines)
   }
@@ -1074,6 +1118,16 @@ impl Program {
 
 /// How the line that a `drop` prints starts, as no other does.
 pub const DROP: &str = "~drop ";
+
+/// Which bounds to write for type parameters.
+#[derive(Clone, Copy)]
+enum Bounds {
+  Without,
+  /// Those that a function which gives the text of a value needs.
+  ToShow,
+  /// All that they have.
+  Own,
+}
 
 struct Writer<'a> {
   program: &'a Program,
@@ -1109,12 +1163,17 @@ impl Writer<'_> {
   }
 
   /// Type parameters as they are declared.
-  fn params(&mut self, params: impl Iterator<Item = usize>, bounds: bool) -> String {
+  fn params(&mut self, params: impl Iterator<Item = usize>, bounds: Bounds) -> String {
     let mut out = Vec::new();
     for t in params {
-      let bound = bounds && self.program.generics[t].bound;
-      self.bounds |= bound;
-      out.push(format!("T{t}{}", if bound { ": Shown + Same" } else { "" }));
+      let bound = match (bounds, self.program.generics[t].bound) {
+        (Bounds::Without, _) | (_, Bound::Nothing) => "",
+        (Bounds::Own, Bound::Int) => ": Int",
+        (Bounds::Own, Bound::Key) => ": Shown + Same + Hashed",
+        _ => ": Shown + Same",
+      };
+      self.bounds |= !bound.is_empty();
+      out.push(format!("T{t}{bound}"));
     }
     match out.is_empty() {
       true => String::new(),
@@ -1141,7 +1200,7 @@ impl Writer<'_> {
           });
           let mut params = BTreeSet::new();
           program.params_in(&of, &mut params);
-          let params = self.params(params.into_iter(), false);
+          let params = self.params(params.into_iter(), Bounds::Without);
           self.put(&format!(
             "fn drop{params}(mut x: {name}) {{ print(\"{DROP}\" + x.id.str() + \" \" + {text}) }}"
           ));
@@ -1220,7 +1279,7 @@ impl Writer<'_> {
   fn show_fn(&mut self, i: usize, ty: &Ty) {
     let mut params = BTreeSet::new();
     self.program.params_in(ty, &mut params);
-    let (params, name) = (self.params(params.into_iter(), true), self.ty(ty));
+    let (params, name) = (self.params(params.into_iter(), Bounds::ToShow), self.ty(ty));
     self.put(&format!("fn show{i}{params}(x: {name}): String {{"));
     match ty {
       Ty::Struct(s) => {
@@ -1302,7 +1361,7 @@ impl Writer<'_> {
       // Not as a field is named, as `x.f0(a)` could then mean either.
       false => format!("fun{i}"),
     };
-    let generics = self.params(f.generics.iter().copied(), true);
+    let generics = self.params(f.generics.iter().copied(), Bounds::Own);
     self.put(&format!(
       "fn {name}{generics}({}){ret} {{",
       params.join(", ")
@@ -1584,7 +1643,8 @@ impl Writer<'_> {
   fn expr(&mut self, e: &Expr, known: bool) -> String {
     match &e.kind {
       ExprKind::Int(n) => match &e.ty {
-        Ty::Int(t) if *t != IntTy::I64 && !known => format!("{n} as {}", t.name()),
+        Ty::Int(IntTy::I64) => n.to_string(),
+        ty if !known => format!("{n} as {}", ty.name(self.program)),
         _ => n.to_string(),
       },
       ExprKind::Bool(b) => b.to_string(),

@@ -123,10 +123,12 @@ pub fn program(seed: u64) -> Program {
   // A trap ends a program early, so one that uses a locked box would seldom
   // be the best.
   let conflict = focus == Focus::Shared && rng.percent(25);
+  // Nor would one with a number too large for a small type.
+  let narrow = !conflict && rng.percent(15);
   let generic = rng.percent(45);
   let mut best: Option<(usize, Program)> = None;
   for _ in 0..TRIES {
-    if let Some((ran, program)) = one(rng.next(), focus, conflict, generic)
+    if let Some((ran, program)) = one(rng.next(), focus, (conflict, narrow), generic)
       && best.as_ref().is_none_or(|(most, _)| ran > *most)
     {
       best = Some((ran, program));
@@ -135,7 +137,12 @@ pub fn program(seed: u64) -> Program {
   best.map_or_else(|| self::program(rng.next()), |(_, p)| p)
 }
 
-fn one(seed: u64, focus: Focus, conflict: bool, generic: bool) -> Option<(usize, Program)> {
+fn one(
+  seed: u64,
+  focus: Focus,
+  (conflict, narrow): (bool, bool),
+  generic: bool,
+) -> Option<(usize, Program)> {
   let mut g = Gen {
     rng: Rng::new(seed),
     focus,
@@ -164,12 +171,16 @@ fn one(seed: u64, focus: Focus, conflict: bool, generic: bool) -> Option<(usize,
     open: usize::MAX,
   };
   g.whole();
-  let program = g.repair()?;
+  if narrow {
+    g.squeeze();
+  }
+  let program = g.repair(narrow)?;
   let outcome = interp::run(&program).ok()?;
   let wanted = conflict
     && outcome
       .trap
-      .is_some_and(|(why, _)| why == "borrow conflict");
+      .is_some_and(|(why, _)| why == "borrow conflict")
+    || narrow && outcome.narrow;
   Some((outcome.ran + if wanted { 1000 } else { 0 }, program))
 }
 
@@ -208,7 +219,7 @@ impl Gen {
         // One `drop` for all the types it is used with.
         let generic = self.generic && self.rng.percent(60);
         if generic {
-          self.params = vec![self.param(false)];
+          self.params = vec![self.param(Bound::Nothing)];
           let of = self.of_param(self.params[0]);
           fields.push(of);
         }
@@ -352,9 +363,56 @@ impl Gen {
     });
   }
 
+  /// Adds a number at the edge of a small type to a block, and a step that
+  /// may take it past that.
+  fn squeeze(&mut self) {
+    let t = *self.rng.pick(&IntTy::ALL[1..]);
+    let ty = Ty::Int(t);
+    let (edge, past) = match self.rng.percent(50) {
+      true => (t.most(), 1),
+      false => (t.least(), -1),
+    };
+    let by = self.rng.below(3) as i64;
+    let int = |ty: &Ty, n| Expr::new(ty.clone(), ExprKind::Int(n));
+    let cast = self.rng.percent(50);
+    let (of, first) = match cast {
+      true => (I64, edge + past * by),
+      false => (ty.clone(), edge),
+    };
+    let var = self.new_var(of.clone());
+    let mut added = vec![self.stmt(StmtKind::Let {
+      var,
+      mutable: true,
+      typed: true,
+      init: int(&of, first),
+    })];
+    let mut shown = self.read(Place::var(var));
+    if cast {
+      shown = Expr::new(ty, ExprKind::Cast(Box::new(shown)));
+    } else {
+      let (op, n) = match (self.rng.percent(30), past > 0) {
+        (true, _) => (Op::Mul, by),
+        (_, true) => (Op::Add, by),
+        (_, false) => (Op::Sub, by),
+      };
+      added.push(self.stmt(StmtKind::Assign(Place::var(var), Some(op), int(&of, n))));
+    }
+    added.push(self.stmt(StmtKind::Print(shown)));
+    // Mostly late, so that the rest runs first.
+    let main = self.program.funcs.len() - 1;
+    let f = match self.rng.percent(50) {
+      true => main,
+      false => self.rng.below(main + 1),
+    };
+    let len = self.program.funcs[f].body.len();
+    let at = len - self.rng.below(len / 2 + 1);
+    self.program.funcs[f].body.splice(at..at, added);
+  }
+
   /// Takes out most of the statements that trap, which would leave the rest
   /// of the program unused. `None` for a program that runs too long.
-  fn repair(mut self) -> Option<Program> {
+  /// Keeps most of the traps that are for a small type, if `narrow`.
+  fn repair(mut self, narrow: bool) -> Option<Program> {
     // Traps in loops are kept more often: a trap has to survive the passes
     // that take checks out of loops.
     let mut in_loops = HashSet::new();
@@ -381,6 +439,7 @@ impl Gen {
             let keep = match in_loops.contains(&at) {
               _ if unordered.contains(&at) => 0,
               // Rare enough as it is.
+              _ if narrow && outcome.narrow => 60,
               _ if why == "borrow conflict" => 30,
               true => 40,
               false => 3,
@@ -506,7 +565,7 @@ impl Gen {
 
   // ---- generics ----
 
-  fn param(&mut self, bound: bool) -> usize {
+  fn param(&mut self, bound: Bound) -> usize {
     self.program.generics.push(Generic { value: None, bound });
     self.program.generics.len() - 1
   }
@@ -515,7 +574,11 @@ impl Gen {
     let n = least + self.rng.percent(35) as usize;
     (0..n)
       .map(|_| {
-        let bound = self.rng.percent(50);
+        let bound = match self.rng.below(100) {
+          0..40 => Bound::Nothing,
+          40..75 => Bound::Shown,
+          _ => Bound::Key,
+        };
         self.param(bound)
       })
       .collect()
@@ -524,6 +587,10 @@ impl Gen {
   /// A type for a field or a payload that has a parameter in it.
   fn of_param(&mut self, t: usize) -> Ty {
     let of = Ty::Param(t);
+    if self.program.generics[t].bound == Bound::Key && self.rng.percent(60) {
+      let value = self.ty(0, 0);
+      return Ty::Map(Box::new(of), Box::new(value));
+    }
     match self.rng.below(10) {
       0..5 => of,
       5 | 6 => Ty::vec(of),
@@ -536,13 +603,16 @@ impl Gen {
   /// A generic struct or enum with some types.
   fn made(&mut self, depth: usize, structs: usize) -> Ty {
     let maker = self.rng.pick(&self.makers).clone();
-    let n = match &maker {
-      Ty::Struct(s) => self.program.struct_args[s].1.len(),
-      Ty::Enum(e) => self.program.enum_args[e].1.len(),
+    let own = match &maker {
+      Ty::Struct(s) => self.program.struct_args[s].1.clone(),
+      Ty::Enum(e) => self.program.enum_args[e].1.clone(),
       _ => unreachable!("only these are generic"),
     };
-    let args = (0..n)
-      .map(|_| self.ty(depth.saturating_sub(1), structs))
+    let args = (own.iter())
+      .map(|t| match t {
+        Ty::Param(t) if self.program.generics[*t].bound == Bound::Key => self.key_ty(),
+        _ => self.ty(depth.saturating_sub(1), structs),
+      })
       .collect();
     match maker {
       Ty::Struct(s) => self.program.struct_of(s, args),
@@ -551,19 +621,55 @@ impl Gen {
     }
   }
 
-  /// Whether a value of a type has a text here.
+  /// Whether a value of a type has a text here. That of a `Map` needs its
+  /// keys sorted, which nothing says that a type parameter can be.
   fn shows(&self, ty: &Ty) -> bool {
-    let mut params = BTreeSet::new();
-    self.program.params_in(ty, &mut params);
-    params.iter().all(|t| self.program.generics[*t].bound)
+    let bounds = |ty: &Ty| -> Vec<Bound> {
+      let mut params = BTreeSet::new();
+      self.program.params_in(ty, &mut params);
+      params
+        .iter()
+        .map(|t| self.program.generics[*t].bound)
+        .collect()
+    };
+    let keys = |b: &Bound| matches!(b, Bound::Key | Bound::Int);
+    match ty {
+      Ty::Map(k, v) => bounds(k).is_empty() && self.shows(v),
+      // It can have such a `Map` inside.
+      Ty::Struct(_) | Ty::Enum(_) => bounds(ty).iter().all(|b| *b == Bound::Shown),
+      Ty::Vec(t) | Ty::Opt(t) | Ty::Shared(t) => self.shows(t),
+      _ => bounds(ty).iter().all(|b| *b == Bound::Shown || keys(b)),
+    }
+  }
+
+  /// The type parameters here that are integers.
+  fn ints(&self) -> Vec<Ty> {
+    let own = self.params.iter().map(|t| Ty::Param(*t));
+    own.filter(|t| self.program.is_int(t)).collect()
+  }
+
+  /// Whether a type can be the key of a `Map`.
+  fn is_key(&self, ty: &Ty) -> bool {
+    match ty {
+      Ty::Int(_) | Ty::Bool | Ty::Str => true,
+      Ty::Vec(t) => self.is_key(t),
+      Ty::Param(t) => matches!(self.program.generics[*t].bound, Bound::Key | Bound::Int),
+      _ => false,
+    }
   }
 
   /// Whether a type can be given for a type parameter.
   fn suits(&self, t: usize, ty: &Ty) -> bool {
     // A value with a `drop` is only ever in a box.
-    !matches!(ty, Ty::Struct(s) if self.program.drops.contains(s))
-      && (!self.program.generics[t].bound
-        || (self.comparable(ty) && self.shows(ty) && !ty.needs_show(&self.program)))
+    if matches!(ty, Ty::Struct(s) if self.program.drops.contains(s)) {
+      return false;
+    }
+    match self.program.generics[t].bound {
+      Bound::Nothing => true,
+      Bound::Shown => self.comparable(ty) && self.shows(ty) && !ty.needs_show(&self.program),
+      Bound::Key => self.is_key(ty),
+      Bound::Int => self.program.is_int(ty),
+    }
   }
 
   /// A type to give for a type parameter: mostly that of a variable, as a
@@ -576,6 +682,11 @@ impl Gen {
       .collect();
     if !near.is_empty() && self.rng.percent(60) {
       return self.rng.pick(&near).clone();
+    }
+    match self.program.generics[t].bound {
+      Bound::Int => return Ty::Int(*self.rng.pick(&IntTy::ALL)),
+      Bound::Key => return self.key_ty(),
+      Bound::Nothing | Bound::Shown => {}
     }
     for _ in 0..4 {
       let ty = match self.focus == Focus::Drop && self.rng.percent(50) {
@@ -625,8 +736,7 @@ impl Gen {
     }
     match self.rng.below(100) {
       0..30 => I64,
-      30..36 => Ty::Int(IntTy::I32),
-      36..42 => Ty::Int(IntTy::U8),
+      30..42 => Ty::Int(*self.rng.pick(&IntTy::ALL)),
       42..48 => Ty::Bool,
       48..62 => Ty::Str,
       _ if depth == 0 => I64,
@@ -702,7 +812,7 @@ impl Gen {
       match ty {
         Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Shared(_) => false,
         Ty::Fn(..) | Ty::Weak(_) => true,
-        Ty::Param(t) => !p.generics[*t].bound,
+        Ty::Param(t) => p.generics[*t].bound == Bound::Nothing,
         Ty::Vec(t) | Ty::Opt(t) | Ty::Map(_, t) => holds_fn(p, t, seen),
         Ty::Struct(s) => p.structs[*s].iter().any(|t| holds_fn(p, t, seen)),
         Ty::Enum(e) => {
@@ -713,13 +823,23 @@ impl Gen {
     !holds_fn(&self.program, ty, &mut HashSet::new())
   }
 
-  fn map_ty(&mut self, depth: usize, structs: usize) -> Ty {
-    let key = match self.rng.below(10) {
+  fn key_ty(&mut self) -> Ty {
+    let own: Vec<Ty> = (self.params.iter().map(|t| Ty::Param(*t)))
+      .filter(|t| self.is_key(t))
+      .collect();
+    if !own.is_empty() && self.rng.percent(60) {
+      return self.rng.pick(&own).clone();
+    }
+    match self.rng.below(10) {
       0..5 => Ty::Str,
       5..8 => I64,
-      8 => Ty::Int(IntTy::U8),
+      8 => Ty::Int(*self.rng.pick(&IntTy::ALL)),
       _ => Ty::vec(I64),
-    };
+    }
+  }
+
+  fn map_ty(&mut self, depth: usize, structs: usize) -> Ty {
+    let key = self.key_ty();
     Ty::Map(Box::new(key), Box::new(self.ty(depth - 1, structs)))
   }
 
@@ -799,6 +919,53 @@ impl Gen {
     Some(self.stmt(StmtKind::Assign(Place::var(var), None, made)))
   }
 
+  /// Does with a type parameter what its bound is for: counts with one, or
+  /// has it as the key of a `Map`.
+  fn use_param(&mut self, t: usize, body: &mut Block) {
+    let ty = Ty::Param(t);
+    let given = self.program.simplest(&ty);
+    if self.program.is_int(&ty) {
+      let var = self.new_var(ty.clone());
+      self.show(var, Access::Change);
+      body.push(self.stmt(StmtKind::Let {
+        var,
+        mutable: true,
+        typed: false,
+        init: given.clone(),
+      }));
+      for _ in 0..1 + self.rng.below(2) {
+        let ops = [Op::Add, Op::Sub, Op::Mul, Op::WrapAdd, Op::WrapMul, Op::Xor];
+        let op = *self.rng.pick(&ops);
+        let by = match self.rng.percent(50) {
+          true => self.literal(&ty, 0),
+          false => self.expr(&ty, 2),
+        };
+        body.push(self.stmt(StmtKind::Assign(Place::var(var), Some(op), by)));
+      }
+      let e = self.read(Place::var(var));
+      let s = self.print(e);
+      body.push(s);
+    }
+    if self.is_key(&ty) && self.rng.percent(60) {
+      let value = self.small_ty();
+      let map = Ty::Map(Box::new(ty.clone()), Box::new(value.clone()));
+      body.push(self.declare(map, true));
+      let mut p = Place::var(self.scope[self.scope.len() - 1].var);
+      for _ in 0..1 + self.rng.below(2) {
+        let key = match self.rng.percent(50) {
+          true => given.clone(),
+          false => self.key(&ty, false),
+        };
+        p.steps = vec![Step::Key(key)];
+        let e = self.expr(&value, 1);
+        body.push(self.stmt(StmtKind::Assign(p.clone(), None, e)));
+      }
+      p.steps.clear();
+      let len = Expr::new(I64, ExprKind::Len(Box::new(self.read(p))));
+      body.push(self.stmt(StmtKind::Print(len)));
+    }
+  }
+
   /// Whether the code being made can call a function.
   fn can_call(&self, f: usize) -> bool {
     f < self.open || self.depth.is_some()
@@ -815,7 +982,11 @@ impl Gen {
       var
     });
     if self.generic && self.rng.percent(75) {
-      self.params = self.new_params(1);
+      // One with `T: Int` has no other, and takes a `T` first.
+      self.params = match self.rng.percent(30) {
+        true => vec![self.param(Bound::Int)],
+        false => self.new_params(1),
+      };
       for t in self.params.clone() {
         let var = self.new_var(Ty::Param(t));
         self.program.generics[t].value = Some(var);
@@ -868,10 +1039,11 @@ impl Gen {
       ret = Some(ty.clone());
     }
     // The types of a call's come from the first argument that has them.
-    if self.rng.percent(50) {
+    let first = !self.ints().is_empty() as usize;
+    if first == 0 && self.rng.percent(50) {
       params.rotate_left(values);
     }
-    let at = self.rng.below(params.len() + 1);
+    let at = first + self.rng.below(params.len() + 1 - first);
     params.splice(at..at, depth.map(|v| (v, false)));
     self.program.funcs.push(Func {
       generics: std::mem::take(&mut self.params),
@@ -905,6 +1077,11 @@ impl Gen {
       let done = Expr::new(Ty::Bool, done);
       body.push(self.stmt(StmtKind::If(done, leave, vec![])));
       self.depth = head.depth;
+    }
+    for t in self.params.clone() {
+      if self.rng.percent(75) {
+        self.use_param(t, &mut body);
+      }
     }
     if self.focus == Focus::Fn && self.rng.percent(50) {
       let ty = self.first_ty();
@@ -1142,10 +1319,15 @@ impl Gen {
     }
     let kind = match ty {
       Ty::Str => ExprKind::Str(self.rng.pick(&["a", "b", "key"]).to_string()),
-      Ty::Vec(_) => ExprKind::Vec((0..self.rng.below(3)).map(|_| Expr::int(0)).collect()),
-      _ => ExprKind::Int(self.rng.below(4) as i64),
+      Ty::Bool => ExprKind::Bool(self.rng.percent(50)),
+      Ty::Vec(t) if **t == I64 => {
+        ExprKind::Vec((0..self.rng.below(3)).map(|_| Expr::int(0)).collect())
+      }
+      Ty::Vec(t) => ExprKind::Vec((0..self.rng.below(3)).map(|_| self.key(t, false)).collect()),
+      _ if self.program.is_int(ty) => ExprKind::Int(self.rng.below(4) as i64),
+      _ => return self.program.simplest(ty),
     };
-    Expr::new(ty.clone(), kind)
+    self.program.with_type(Expr::new(ty.clone(), kind))
   }
 
   fn read(&self, p: Place) -> Expr {
@@ -1211,15 +1393,16 @@ impl Gen {
 
   fn literal(&mut self, ty: &Ty, depth: usize) -> Expr {
     let kind = match ty {
-      Ty::Int(t) => ExprKind::Int(match (self.rng.below(20), t) {
-        (0, IntTy::I64) => i64::MAX,
-        (1, IntTy::I64) => i64::MIN,
-        (0, IntTy::I32) => i32::MAX as i64,
-        (1, IntTy::I32) => i32::MIN as i64,
-        (0..4, IntTy::U8) => 255,
-        (2..5, IntTy::I64 | IntTy::I32) => -(self.rng.below(5) as i64),
+      Ty::Int(t) => ExprKind::Int(match self.rng.below(20) {
+        0 => t.most(),
+        1 => t.least(),
+        2..5 => -(self.rng.below(5) as i64).min(-t.least().max(-9)),
         _ => self.rng.below(12) as i64,
       }),
+      // It has to fit every integer type.
+      Ty::Param(_) if self.program.is_int(ty) && self.rng.percent(60) => {
+        ExprKind::Int(*self.rng.pick(&[0, 1, 2, 3, 7, 11, 100, 127]))
+      }
       Ty::Bool => ExprKind::Bool(self.rng.percent(50)),
       Ty::Str => {
         let words = [
@@ -1322,7 +1505,8 @@ impl Gen {
       return Expr::new(ty.clone(), ExprKind::UnwrapOr(from, other));
     }
     let kind = match ty {
-      Ty::Int(t) => self.int(*t, depth),
+      Ty::Int(_) => self.int(ty, depth),
+      Ty::Param(_) if self.program.is_int(ty) => self.int(ty, depth),
       Ty::Bool => self.bool(depth),
       Ty::Str => match self.rng.below(3) {
         0 => {
@@ -1375,7 +1559,10 @@ impl Gen {
 
   /// A `Map` with values of a type, and a key for it.
   fn map_of(&mut self, value: &Ty, depth: usize) -> (Box<Expr>, Box<Expr>) {
-    let key = self.rng.pick(&[Ty::Str, I64]).clone();
+    let key = match self.params.is_empty() {
+      true => self.rng.pick(&[Ty::Str, I64]).clone(),
+      false => self.key_ty(),
+    };
     let k = Box::new(self.key(&key, true));
     let of = Ty::Map(Box::new(key), Box::new(value.clone()));
     (k, self.boxed(&of, depth))
@@ -1391,10 +1578,10 @@ impl Gen {
     self.ty(1, self.plain)
   }
 
-  fn int(&mut self, t: IntTy, depth: usize) -> ExprKind {
-    let ty = Ty::Int(t);
+  fn int(&mut self, ty: &Ty, depth: usize) -> ExprKind {
+    const U8: Ty = Ty::Int(IntTy::U8);
     match self.rng.below(10) {
-      0..2 if t == IntTy::I64 => {
+      0..2 if *ty == I64 => {
         let of = match self.rng.below(10) {
           0..2 => Ty::Str,
           2..4 => Ty::Map(Box::new(Ty::Str), Box::new(self.small_ty())),
@@ -1403,27 +1590,28 @@ impl Gen {
         ExprKind::Len(self.boxed(&of, depth))
       }
       2 => {
-        let of = if t == IntTy::U8 { Ty::Str } else { Ty::vec(ty) };
+        let whole = if *ty == U8 {
+          Ty::Str
+        } else {
+          Ty::vec(ty.clone())
+        };
         // A place with an index is a `Place`; this indexes any value.
-        let (of, i) = (self.slice(&of, depth), self.small());
-        let of = Expr::new(
-          if t == IntTy::U8 {
-            Ty::Str
-          } else {
-            Ty::vec(Ty::Int(t))
-          },
-          of,
-        );
+        let (of, i) = (self.slice(&whole, depth), self.small());
+        let of = Expr::new(whole, of);
         ExprKind::Index(Box::new(of), Box::new(i))
       }
       3 => {
-        let from = *self.rng.pick(&[IntTy::I64, IntTy::I32, IntTy::U8]);
-        ExprKind::Cast(self.boxed(&Ty::Int(from), depth))
+        let ints = self.ints();
+        let from = match !ints.is_empty() && self.rng.percent(50) {
+          true => self.rng.pick(&ints).clone(),
+          false => Ty::Int(*self.rng.pick(&IntTy::ALL)),
+        };
+        ExprKind::Cast(self.boxed(&from, depth))
       }
       4 => {
         let op = *self.rng.pick(&[Op::Shl, Op::Shr]);
         let by = Expr::new(ty.clone(), ExprKind::Int(self.rng.below(8) as i64));
-        ExprKind::Bin(op, self.boxed(&ty, depth), Box::new(by))
+        ExprKind::Bin(op, self.boxed(ty, depth), Box::new(by))
       }
       n => {
         let ops: &[Op] = match n {
@@ -1432,7 +1620,7 @@ impl Gen {
           _ => &[Op::Div, Op::Rem, Op::And, Op::Or, Op::Xor],
         };
         let op = *self.rng.pick(ops);
-        ExprKind::Bin(op, self.boxed(&ty, depth), self.boxed(&ty, depth))
+        ExprKind::Bin(op, self.boxed(ty, depth), self.boxed(ty, depth))
       }
     }
   }
@@ -1458,7 +1646,7 @@ impl Gen {
       _ => {
         let of = Some(self.any_ty()).filter(|t| self.comparable(t));
         let of = of.unwrap_or(I64);
-        let ops: &[Cmp] = match of.ordered() {
+        let ops: &[Cmp] = match of.ordered(&self.program) {
           true => &[Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le],
           false => &[Cmp::Eq, Cmp::Ne],
         };
@@ -2171,7 +2359,8 @@ impl Gen {
   /// A statement that uses the element at a loop's counter, which is what
   /// the passes that take checks out of loops look for.
   fn element(&mut self, counter: Var) -> Option<Stmt> {
-    let numbers = |t: &Ty| matches!(t, Ty::Vec(t) if matches!(**t, Ty::Int(_)));
+    let ints = self.ints();
+    let numbers = |t: &Ty| matches!(t, Ty::Vec(t) if matches!(**t, Ty::Int(_)) || ints.contains(t));
     let n = self.read(Place::var(counter));
     let at = match self.rng.below(5) {
       0 => {
@@ -2240,7 +2429,7 @@ impl Gen {
     }
     let e = self.expr(&ty, 2);
     let op = match ty {
-      Ty::Int(_) if self.rng.percent(60) => {
+      _ if self.program.is_int(&ty) && self.rng.percent(60) => {
         let ops = [Op::Add, Op::Sub, Op::Mul, Op::WrapAdd, Op::Xor];
         Some(*self.rng.pick(&ops))
       }
@@ -2277,7 +2466,7 @@ impl Gen {
         (VecOp::Swap, vec![i, self.index(p.clone())])
       }
       17 => (VecOp::Reverse, vec![]),
-      18 if elem.ordered() => (VecOp::Sort, vec![]),
+      18 if elem.ordered(&self.program) => (VecOp::Sort, vec![]),
       _ => (VecOp::Clear, vec![]),
     };
     Some(self.stmt(StmtKind::Vec(op, p, args)))
@@ -2501,7 +2690,8 @@ impl Gen {
   /// A loop that adds many keys to a `Map`, or takes them out: enough for
   /// its table to grow, and for keys to be moved out of each other's way.
   fn fill(&mut self) -> Option<StmtKind> {
-    let is_map = |t: &Ty| matches!(t, Ty::Map(k, _) if !matches!(**k, Ty::Vec(_)));
+    let ints = self.ints();
+    let is_map = |t: &Ty| matches!(t, Ty::Map(k, _) if matches!(**k, Ty::Str | Ty::Int(_)) || ints.contains(k));
     let (mut p, ty) = self.place(Access::Change, is_map, &[])?;
     let Ty::Map(key, value) = ty else { return None };
     let counter = self.new_var(I64);
@@ -2551,7 +2741,7 @@ impl Gen {
     let Ty::Map(key, value) = &ty else {
       return None;
     };
-    if self.rng.percent(20) {
+    if key.ordered(&self.program) && self.rng.percent(20) {
       let var = self.new_var(Ty::Vec(key.clone()));
       let e = self.read(p);
       self.show(var, Access::Change);
