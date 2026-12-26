@@ -541,7 +541,7 @@ impl Expr {
   }
 
   /// The variables it names itself, not in an expression inside it.
-  pub fn vars(&self) -> Vec<Var> {
+  fn vars(&self) -> Vec<Var> {
     let muts = |args: &[Arg]| -> Vec<Var> {
       (args.iter())
         .filter_map(|a| match a {

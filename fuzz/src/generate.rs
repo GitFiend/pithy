@@ -2793,9 +2793,8 @@ fn defuse(program: &mut Program, id: usize) -> bool {
     }
   });
   // Code that does not run can still use it.
-  let mut used = false;
-  program.each_expr(&mut |e| used |= gone.is_some_and(|v| e.vars().contains(&v)));
-  !used
+  let uses = |f: &Func, var| names(&f.params, &f.body).outer.contains(&var);
+  !gone.is_some_and(|var| program.funcs.iter().any(|f| uses(f, var)))
 }
 
 /// The ids of a statement and those in its blocks.
