@@ -8,7 +8,8 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::interp::Outcome;
+use crate::ast::DROP;
+use crate::interp::{Dropped, Outcome};
 
 /// The name the compiler is given for a program's file.
 const FILE: &str = "case.pithy";
@@ -255,11 +256,15 @@ impl Bench {
         ),
       );
     }
-    if ran.out != expected.out {
+    let (out, drops) = split(&ran.out);
+    if let Some((kind, detail)) = wrong_drop(&drops, expected) {
+      return bug(kind.to_string(), detail);
+    }
+    if out != expected.out {
       let line = (expected.out.lines())
-        .zip(ran.out.lines())
+        .zip(out.lines())
         .position(|(a, b)| a != b)
-        .unwrap_or(expected.out.lines().count().min(ran.out.lines().count()));
+        .unwrap_or(expected.out.lines().count().min(out.lines().count()));
       let nth = |s: &str| s.lines().nth(line).unwrap_or("nothing").to_string();
       return bug(
         "wrong output".to_string(),
@@ -267,7 +272,7 @@ impl Bench {
           "line {} of the output\nexpected {}\n   found {}",
           line + 1,
           nth(&expected.out),
-          nth(&ran.out)
+          nth(&out)
         ),
       );
     }
@@ -308,6 +313,50 @@ impl Bench {
       err: read(err)?,
     })
   }
+}
+
+/// What a program printed, apart from its `drop`s, and what these printed,
+/// each with how many lines were before it.
+fn split(printed: &str) -> (String, Vec<(usize, &str)>) {
+  let (mut out, mut drops, mut lines) = (String::new(), Vec::new(), 0);
+  for line in printed.lines() {
+    if line.starts_with(DROP) {
+      drops.push((lines, line));
+    } else {
+      out += line;
+      out.push('\n');
+      lines += 1;
+    }
+  }
+  (out, drops)
+}
+
+/// Finds a window for each `drop` that ran, of those that print the same.
+fn wrong_drop(drops: &[(usize, &str)], expected: &Outcome) -> Option<(&'static str, String)> {
+  let mut left: Vec<&Dropped> = expected.drops.iter().collect();
+  // Of the windows that are open, the first to close.
+  left.sort_by_key(|d| d.to.unwrap_or(usize::MAX));
+  let within = |d: &Dropped, at| d.from <= at && d.to.is_none_or(|to| at <= to);
+  for (at, text) in drops {
+    if let Some(i) = left.iter().position(|d| d.text == *text && within(d, *at)) {
+      left.remove(i);
+      continue;
+    }
+    let detail = format!("`{text}` after line {at}");
+    return Some(match left.iter().find(|d| d.text == *text) {
+      Some(d) if d.from > *at => (
+        "a drop runs too early",
+        format!("{detail}, but it is used after line {}", d.from),
+      ),
+      Some(d) => (
+        "a drop runs too late",
+        format!("{detail}, but nothing keeps it after line {:?}", d.to),
+      ),
+      None => ("a drop runs that should not", detail),
+    });
+  }
+  let missing = left.iter().find(|d| d.to.is_some())?;
+  Some(("a drop does not run", missing.text.clone()))
 }
 
 struct Ran {

@@ -72,7 +72,11 @@ A failing program is made smaller for as long as it fails in the same way, print
 
 `--mutate` changes the programs in `tests/cases` a little instead. Few of them still compile, so it looks for panics, for errors that `pithy check` misses, and for C that does not compile. It never runs them, since a changed program that writes files could do anything.
 
-The generator (`generate.rs`) covers integers, `bool`, `String`, structs, enums, `Vec`, `Map`, `Option`, `mut` parameters, loops, parts, `Shared`, and closures, both stored and lent. It has no `Weak`, `drop`, generics, floats, recursion, globals, packages or threads yet. A `Map`'s order is left open, so no program shows it: `ast.rs` prints a `Map` by its sorted keys, and the body of a loop over one does only what comes to the same in any order. A program that would make a ring of boxes is changed until it does not, as a ring is never freed and would look like a leak. To add something: a node in `ast.rs` with how it is written, what it does in `interp.rs`, and a choice in `generate.rs`. Then break the compiler on purpose where the new code goes, and see that the fuzzer finds it: a generator can look busy and never reach what matters.
+The generator (`generate.rs`) covers integers, `bool`, `String`, structs, enums, `Vec`, `Map`, `Option`, `mut` parameters, loops, parts, `Shared`, `Weak`, `drop`, and closures, both stored and lent. It has no generics, floats, recursion, globals, packages or threads yet. A `Map`'s order is left open, so no program shows it: `ast.rs` prints a `Map` by its sorted keys, and the body of a loop over one does only what comes to the same in any order. A program that would make a ring of boxes is changed until it does not, as a ring is never freed and would look like a leak.
+
+When a `drop` runs is partly open, since the last use of a variable can move its value: `let b = a` in an inner block can free the box there. So a `drop` prints a line of its own, and `interp.rs` gives a window for it: not before the last use of what keeps the box, nor after the end of everything that could, and once. An `upgrade` that depends on it, as when only a variable that is not used again keeps the box, is taken out of the program.
+
+To add something: a node in `ast.rs` with how it is written, what it does in `interp.rs`, and a choice in `generate.rs`. Then break the compiler on purpose where the new code goes, and see that the fuzzer finds it: a generator can look busy and never reach what matters.
 
 ## Diagnostics log
 

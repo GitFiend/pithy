@@ -115,10 +115,7 @@ fn simplify_exprs(program: &mut Program, fails: Fails) -> bool {
   let mut n = 0;
   loop {
     let mut options = None;
-    let shape = Program {
-      structs: program.structs.clone(),
-      ..Program::default()
-    };
+    let shape = program.shape();
     in_expr(program, n, |e| {
       let mut simpler = Vec::new();
       let simplest = shape.simplest(&e.ty);

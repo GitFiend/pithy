@@ -35,6 +35,8 @@ enum Focus {
   Enum,
   Shared,
   Fn,
+  /// When boxes are freed.
+  Drop,
 }
 
 struct Gen {
@@ -87,6 +89,7 @@ pub fn program(seed: u64) -> Program {
     Focus::Enum,
     Focus::Shared,
     Focus::Fn,
+    Focus::Drop,
   ]);
   // A trap ends a program early, so one that uses a locked box would seldom
   // be the best.
@@ -146,6 +149,26 @@ impl Gen {
       }
       self.program.structs.push(fields);
     }
+    // Last, so that no type is one but as what is in a box.
+    if self.focus == Focus::Drop {
+      let others = self.program.structs.len();
+      for i in 0..1 + self.rng.below(2) {
+        let mut fields: Vec<Ty> = (0..1 + self.rng.below(2))
+          .map(|_| self.ty(1, others))
+          .collect();
+        if i > 0 && self.rng.percent(60) {
+          let inner = Ty::Shared(Box::new(Ty::Struct(others)));
+          fields.push(match self.rng.below(3) {
+            0 => inner,
+            1 => Ty::opt(inner),
+            _ => Ty::vec(inner),
+          });
+        }
+        self.program.structs.push(fields);
+        self.program.drops.insert(others + i);
+      }
+      self.program.timed = true;
+    }
     let enums = match self.focus {
       Focus::Enum => 1 + self.rng.below(2),
       _ => self.rng.below(3),
@@ -159,7 +182,7 @@ impl Gen {
           0..4 => Ty::Enum(e),
           4 if self.focus == Focus::Shared => Ty::Shared(Box::new(Ty::Enum(e))),
           4 => Ty::vec(Ty::Enum(e)),
-          _ => self.ty(1, self.program.structs.len()),
+          _ => self.ty(1, self.plain_structs()),
         });
         variants.push(holds.collect());
       }
@@ -180,8 +203,23 @@ impl Gen {
       let s = self.declare(ty, true);
       body.push(s);
       let first = self.scope[0].var;
-      if i == 0 && self.focus == Focus::Shared && self.rng.percent(70) {
+      if i == 0 && matches!(self.focus, Focus::Shared | Focus::Drop) && self.rng.percent(70) {
         body.push(self.copy_of(Place::var(first)));
+      }
+      if i == 0
+        && self.focus == Focus::Drop
+        && let Ty::Shared(inner) = self.program.vars[first].clone()
+      {
+        let of = self.read(Place::var(first));
+        let var = self.new_var(Ty::Weak(inner));
+        self.show(var, Access::Change);
+        let init = Expr::new(self.program.vars[var].clone(), ExprKind::Weak(Box::new(of)));
+        body.push(self.stmt(StmtKind::Let {
+          var,
+          mutable: true,
+          typed: false,
+          init,
+        }));
       }
     }
     self.stmts(&mut body, 3);
@@ -278,8 +316,20 @@ impl Gen {
           return Ty::Enum(self.rng.below(self.program.enums.len()));
         }
         Focus::Shared => return Ty::Shared(Box::new(self.ty(depth - 1, structs))),
+        Focus::Drop if !self.program.drops.is_empty() => {
+          let of = self.resource();
+          let Ty::Shared(inner) = of.clone() else {
+            return of;
+          };
+          return match self.rng.below(10) {
+            0..5 => of,
+            5..7 => Ty::Weak(inner),
+            7 => Ty::opt(of),
+            _ => Ty::vec(of),
+          };
+        }
         Focus::Fn if !self.fn_types.is_empty() => return self.fn_ty(),
-        Focus::Enum | Focus::Fn | Focus::Any => {}
+        Focus::Enum | Focus::Fn | Focus::Drop | Focus::Any => {}
       }
     }
     match self.rng.below(100) {
@@ -301,10 +351,21 @@ impl Gen {
     }
   }
 
+  /// How many structs have no `drop`. The others come after them.
+  fn plain_structs(&self) -> usize {
+    self.program.structs.len() - self.program.drops.len()
+  }
+
+  /// A box of a value with a `drop`.
+  fn resource(&mut self) -> Ty {
+    let i = self.plain_structs() + self.rng.below(self.program.drops.len());
+    Ty::Shared(Box::new(Ty::Struct(i)))
+  }
+
   /// Mostly a box, in a program that is about them, or about closures, whose
   /// state is in one.
   fn first_ty(&mut self) -> Ty {
-    if matches!(self.focus, Focus::Shared | Focus::Fn) && self.rng.percent(70) {
+    if matches!(self.focus, Focus::Shared | Focus::Fn | Focus::Drop) && self.rng.percent(70) {
       return self.box_type();
     }
     self.any_ty()
@@ -313,6 +374,11 @@ impl Gen {
   fn box_type(&mut self) -> Ty {
     if let Some(ty) = &self.box_ty {
       return ty.clone();
+    }
+    if self.focus == Focus::Drop {
+      let ty = self.resource();
+      self.box_ty = Some(ty.clone());
+      return ty;
     }
     let mut inner = match self.focus == Focus::Fn && self.rng.percent(50) {
       // Which has a function.
@@ -323,7 +389,7 @@ impl Gen {
       if !matches!(inner, Ty::Int(_) | Ty::Bool) {
         break;
       }
-      inner = self.ty(1, self.program.structs.len());
+      inner = self.ty(1, self.plain_structs());
     }
     let ty = Ty::Shared(Box::new(inner));
     self.box_ty = Some(ty.clone());
@@ -334,13 +400,13 @@ impl Gen {
     self.rng.pick(&self.fn_types).clone()
   }
 
-  /// Whether `==` works on it: not where it holds a function, which a handle
-  /// to one does not.
+  /// Whether `==` works on it: not where it holds a function or a `Weak`,
+  /// which a handle to one does not.
   fn comparable(&self, ty: &Ty) -> bool {
     fn holds_fn(p: &Program, ty: &Ty, seen: &mut HashSet<usize>) -> bool {
       match ty {
         Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Shared(_) => false,
-        Ty::Fn(..) => true,
+        Ty::Fn(..) | Ty::Weak(_) => true,
         Ty::Vec(t) | Ty::Opt(t) | Ty::Map(_, t) => holds_fn(p, t, seen),
         Ty::Struct(s) => p.structs[*s].iter().any(|t| holds_fn(p, t, seen)),
         Ty::Enum(e) => {
@@ -363,7 +429,7 @@ impl Gen {
 
   fn any_ty(&mut self) -> Ty {
     // A `Vec` is what most of the optimisations are for.
-    let ty = self.ty(2, self.program.structs.len());
+    let ty = self.ty(2, self.plain_structs());
     if matches!(self.focus, Focus::Any | Focus::Vec) && self.rng.percent(25) {
       Ty::vec(ty)
     } else {
@@ -391,18 +457,22 @@ impl Gen {
       params.push((var, is_mut));
     }
     // A box and what is in it, which a call can give the same of.
-    let about = matches!(self.focus, Focus::Shared | Focus::Fn);
+    let about = matches!(self.focus, Focus::Shared | Focus::Fn | Focus::Drop);
     let both = (about && self.rng.percent(60)).then(|| {
       let ty = self.box_type();
       let Ty::Shared(inner) = ty.clone() else {
         unreachable!("it is a box")
       };
       let (whole, part) = (self.new_var(ty), self.new_var(*inner));
-      let is_mut = self.rng.percent(40);
-      let access = if is_mut { Access::Change } else { Access::Read };
-      self.show(whole, Access::Read);
-      self.show(part, access);
-      params.push((whole, false));
+      // The value in the box can change, or with a `drop` the box itself.
+      let (box_mut, is_mut) = match self.focus {
+        Focus::Drop => (self.rng.percent(60), false),
+        _ => (false, self.rng.percent(40)),
+      };
+      let access = |is_mut| if is_mut { Access::Change } else { Access::Read };
+      self.show(whole, access(box_mut));
+      self.show(part, access(is_mut));
+      params.push((whole, box_mut));
       params.push((part, is_mut));
       (whole, part)
     });
@@ -425,8 +495,21 @@ impl Gen {
     if let Some((whole, part)) = both
       && self.rng.percent(60)
     {
-      body.extend(self.change_at(value_of(whole)));
-      let e = self.read(Place::var(part));
+      let part = if self.focus == Focus::Drop {
+        if params.contains(&(whole, true)) {
+          let ty = self.box_type();
+          let other = self.literal(&ty, 1);
+          body.push(self.stmt(StmtKind::Assign(Place::var(whole), None, other)));
+        }
+        Place {
+          var: part,
+          steps: vec![Step::Field(0)],
+        }
+      } else {
+        body.extend(self.change_at(value_of(whole)));
+        Place::var(part)
+      };
+      let e = self.read(part);
       body.push(self.stmt(StmtKind::Print(e)));
     }
     self.stmts(&mut body, 2);
@@ -506,7 +589,9 @@ impl Gen {
       let ty = &self.program.vars[local.var];
       wanted.clear();
       self.parts(ty, 4, &mut wanted);
-      for want in wanted.iter().filter(|t| ok(t)) {
+      // One with a `drop` cannot be copied out of its box or replaced.
+      let drops = |t: &Ty| matches!(t, Ty::Struct(s) if self.program.drops.contains(s));
+      for want in wanted.iter().filter(|t| ok(t) && !drops(t)) {
         let mut out = Vec::new();
         self.ways(ty, want, 4, &mut Vec::new(), &mut out);
         for mut p in out {
@@ -525,7 +610,8 @@ impl Gen {
       }
     }
     // Boxes matter most where two parts of the program use one.
-    let lean = matches!(self.focus, Focus::Shared | Focus::Fn) && self.rng.percent(40);
+    let lean =
+      matches!(self.focus, Focus::Shared | Focus::Fn | Focus::Drop) && self.rng.percent(40);
     if in_box || (lean && found.iter().any(|(p, _)| p.boxed())) {
       found.retain(|(p, _)| p.boxed());
     }
@@ -704,7 +790,13 @@ impl Gen {
       }
       Ty::Struct(s) => {
         let fields = self.program.structs[*s].clone();
-        ExprKind::Struct(fields.iter().map(|f| self.sub(f, depth)).collect())
+        let fields = fields.iter().map(|f| self.sub(f, depth)).collect();
+        if self.program.drops.contains(s) {
+          self.next_id += 1;
+          ExprKind::Resource(self.next_id, fields)
+        } else {
+          ExprKind::Struct(fields)
+        }
       }
       Ty::Vec(t) => ExprKind::Vec((0..self.rng.below(5)).map(|_| self.sub(t, depth)).collect()),
       Ty::Map(k, v) => {
@@ -722,7 +814,19 @@ impl Gen {
         let holds = variants[variant].iter().map(|t| self.sub(t, depth));
         ExprKind::Enum(variant, holds.collect())
       }
+      Ty::Shared(t) if matches!(**t, Ty::Struct(_)) => {
+        // One with a `drop` can only be written out here.
+        ExprKind::Shared(Box::new(self.literal(t, depth)))
+      }
       Ty::Shared(t) => ExprKind::Shared(self.boxed(t, depth)),
+      Ty::Weak(t) => {
+        let of = Ty::Shared(t.clone());
+        let of = match self.place(Access::Read, |t| *t == of, &[]) {
+          Some((p, _)) => self.read(p),
+          None => self.literal(&of, 0),
+        };
+        ExprKind::Weak(Box::new(of))
+      }
       Ty::Fn(..) if depth == 0 || self.nested >= DEEPEST => ExprKind::Plain,
       Ty::Fn(..) => return self.a_closure(ty, None, true),
       Ty::Opt(_) if self.rng.percent(30) => ExprKind::None,
@@ -795,11 +899,26 @@ impl Gen {
         let v = self.boxed(&Ty::vec(of.clone()), depth);
         ExprKind::Find(v, self.boxed(&of, depth))
       }
+      Ty::Opt(t) if matches!(**t, Ty::Shared(_)) && self.program.timed => {
+        let Ty::Shared(inner) = (**t).clone() else {
+          unreachable!("it is a box")
+        };
+        match self.place(Access::Read, |t| *t == Ty::Weak(inner.clone()), &[]) {
+          Some((p, _)) => ExprKind::Upgrade(Box::new(self.read(p))),
+          None => return self.literal(ty, depth),
+        }
+      }
       Ty::Opt(t) if self.rng.percent(50) => {
         let (k, of) = self.map_of(t, depth);
         ExprKind::Get(of, k)
       }
-      Ty::Struct(_) | Ty::Opt(_) | Ty::Map(..) | Ty::Enum(_) | Ty::Shared(_) | Ty::Fn(..) => {
+      Ty::Struct(_)
+      | Ty::Opt(_)
+      | Ty::Map(..)
+      | Ty::Enum(_)
+      | Ty::Shared(_)
+      | Ty::Weak(_)
+      | Ty::Fn(..) => {
         return self.literal(ty, depth);
       }
     };
@@ -821,7 +940,7 @@ impl Gen {
   }
 
   fn small_ty(&mut self) -> Ty {
-    self.ty(1, self.program.structs.len())
+    self.ty(1, self.plain_structs())
   }
 
   fn int(&mut self, t: IntTy, depth: usize) -> ExprKind {
@@ -969,14 +1088,37 @@ impl Gen {
     let params = func.params.clone();
     // The same box for the two parameters that `func` makes for one.
     let shared = self.box_ty.clone().and_then(|ty| self.any_var(&ty));
-    let shared = shared.filter(|_| self.rng.percent(75));
+    // Nothing else gives a value with a `drop`.
+    let drops = |t: &Ty| matches!(t, Ty::Struct(s) if self.program.drops.contains(s));
+    let needed = params.iter().any(|(v, _)| drops(&self.program.vars[*v]));
+    let changed = params
+      .iter()
+      .any(|(v, m)| *m && Some(&self.program.vars[*v]) == self.box_ty.as_ref());
+    let shared = match (needed, changed) {
+      (true, true) => {
+        let ty = self.box_ty.clone()?;
+        Some(self.var_with(&ty, Access::Change)?)
+      }
+      (true, false) => Some(shared?),
+      _ => shared.filter(|_| self.rng.percent(75)),
+    };
     for (param, is_mut) in params {
       let want = self.program.vars[param].clone();
       if let (Some(var), Some(Ty::Shared(inner))) = (shared, &self.box_ty)
-        && !borrowed.contains(&var)
+        && (needed || !borrowed.contains(&var))
+        && (!is_mut || **inner == want || self.can_change(var))
       {
-        if !is_mut && self.box_ty.as_ref() == Some(&want) {
-          args.push(Arg::Value(self.read(Place::var(var))));
+        if is_mut && self.box_ty.as_ref() == Some(&want) {
+          if borrowed.contains(&var) {
+            return None;
+          }
+          borrowed.push(var);
+        }
+        if self.box_ty.as_ref() == Some(&want) {
+          args.push(match is_mut {
+            true => Arg::Mut(Place::var(var)),
+            false => Arg::Value(self.read(Place::var(var))),
+          });
           continue;
         }
         if **inner == want {
@@ -1048,7 +1190,11 @@ impl Gen {
     for l in &mut self.scope {
       let hidden = match lent {
         Some((_, borrowed)) => borrowed.contains(&l.var),
-        None => self.program.lent.contains(&l.var),
+        // A value with a `drop` cannot be stored either.
+        None => {
+          self.program.lent.contains(&l.var)
+            || matches!(&self.program.vars[l.var], Ty::Struct(s) if self.program.drops.contains(s))
+        }
       };
       if hidden {
         l.access = Access::Nothing;
@@ -1095,7 +1241,7 @@ impl Gen {
 
   /// Changes something in a box.
   fn boxed_change(&mut self) -> Option<Stmt> {
-    if self.focus == Focus::Shared
+    if matches!(self.focus, Focus::Shared | Focus::Drop)
       && self.rng.percent(40)
       && let Some(var) = self.box_ty.clone().and_then(|ty| self.any_var(&ty))
     {
@@ -1110,10 +1256,20 @@ impl Gen {
     s
   }
 
+  fn can_change(&self, var: Var) -> bool {
+    let change = |l: &Local| l.var == var && l.access == Access::Change;
+    self.scope.iter().any(change)
+  }
+
   /// A variable of a type that can be read.
   fn any_var(&mut self, ty: &Ty) -> Option<Var> {
+    self.var_with(ty, Access::Read)
+  }
+
+  fn var_with(&mut self, ty: &Ty, access: Access) -> Option<Var> {
     let vars: Vec<Var> = (self.scope.iter())
-      .filter(|l| l.access != Access::Nothing && self.program.vars[l.var] == *ty)
+      .filter(|l| l.access == access || (access == Access::Read && l.access == Access::Change))
+      .filter(|l| self.program.vars[l.var] == *ty)
       .map(|l| l.var)
       .collect();
     (!vars.is_empty()).then(|| *self.rng.pick(&vars))
@@ -1140,6 +1296,12 @@ impl Gen {
     let root = self.program.vars[p.var].clone();
     if matches!(root, Ty::Shared(_)) && self.rng.percent(50) {
       p.var = self.any_var(&root).unwrap_or(p.var);
+    }
+    if let Ty::Struct(s) = self.type_of(&p)
+      && self.program.drops.contains(&s)
+    {
+      p.steps
+        .push(Step::Field(self.rng.below(self.program.structs[s].len())));
     }
     let ty = self.type_of(&p);
     let kind = match &ty {
@@ -1389,6 +1551,32 @@ impl Gen {
             _ => StmtKind::Print(c),
           })
         }
+        Focus::Drop => match self.rng.below(8) {
+          7 => return self.view(),
+          0 | 1 => self.if_upgrade(depth - 1, None),
+          2 => {
+            let s = self.replace_box();
+            self.then = self.mark();
+            return s;
+          }
+          5 | 6 => {
+            let s = self.lost(depth - 1)?;
+            return Some(s);
+          }
+          3 => {
+            // Variables that end with the block, when others can go on.
+            let ty = self.box_type();
+            let first = self.rng.percent(60).then(|| self.any_var(&ty)).flatten();
+            let scope = self.scope.len();
+            let copy = first.map(|v| self.copy_of(Place::var(v)));
+            let mut body = self.body(depth - 1, &[]);
+            self.scope.truncate(scope);
+            body.splice(0..0, copy);
+            self.then = self.mark();
+            Some(StmtKind::Block(body))
+          }
+          _ => return self.boxed_change(),
+        },
         Focus::Any | Focus::Vec => None,
       };
       if let Some(kind) = kind {
@@ -1662,6 +1850,108 @@ impl Gen {
     let a = self.body(depth, &[(var, Access::Read)]);
     let b = self.body(depth, &[]);
     Some(StmtKind::IfLet(var, e, a, b))
+  }
+
+  /// Uses what a `Weak` reaches, if it is still there.
+  fn if_upgrade(&mut self, depth: usize, of: Option<Var>) -> Option<StmtKind> {
+    let (p, ty) = match of {
+      Some(var) => (Place::var(var), self.program.vars[var].clone()),
+      None => self.place(Access::Read, |t| matches!(t, Ty::Weak(_)), &[])?,
+    };
+    let Ty::Weak(inner) = ty else { return None };
+    let ty = Ty::Shared(inner);
+    let e = ExprKind::Upgrade(Box::new(self.read(p)));
+    let e = Expr::new(Ty::opt(ty.clone()), e);
+    let var = self.new_var(ty);
+    let shown = self.read(Place::var(var));
+    let mut a = self.body(depth, &[(var, Access::Read)]);
+    let first = self.stmt(StmtKind::Print(shown));
+    a.insert(0, first);
+    let mut b = self.body(depth, &[]);
+    let gone = Expr::new(Ty::Str, ExprKind::Str("gone".to_string()));
+    let gone = self.stmt(StmtKind::Print(gone));
+    b.insert(0, gone);
+    Some(StmtKind::IfLet(var, e, a, b))
+  }
+
+  /// A `let` of a value with a `drop`, which keeps its box until the block
+  /// ends, and at times takes the handle it came by away.
+  fn view(&mut self) -> Option<Stmt> {
+    let boxes: Vec<Ty> = (self.program.drops.iter())
+      .map(|s| Ty::Shared(Box::new(Ty::Struct(*s))))
+      .collect();
+    let (mut p, ty) = self.place(Access::Read, |t| boxes.contains(t), &[])?;
+    let change = self.can_change(p.var) && p.steps.is_empty() && self.rng.percent(50);
+    if change {
+      let other = self.literal(&ty, 1);
+      self.then = Some(self.stmt(StmtKind::Assign(p.clone(), None, other)));
+    }
+    p.steps.push(Step::Value);
+    let init = self.read(p);
+    let var = self.new_var(init.ty.clone());
+    self.show(var, Access::Read);
+    let typed = self.rng.percent(30);
+    Some(self.stmt(StmtKind::Let {
+      var,
+      mutable: false,
+      typed,
+      init,
+    }))
+  }
+
+  /// Prints something, which shows when a `drop` near it ran.
+  fn mark(&mut self) -> Option<Stmt> {
+    if self.quiet {
+      return None;
+    }
+    let n = Expr::int(self.next_id as i64);
+    Some(self.stmt(StmtKind::Print(n)))
+  }
+
+  /// A block with a box that only a `Weak` outside it may still reach after
+  /// it, and then a look at whether it does.
+  fn lost(&mut self, depth: usize) -> Option<Stmt> {
+    let ty = self.box_type();
+    let Ty::Shared(inner) = ty.clone() else {
+      return None;
+    };
+    let weak = self.var_with(&Ty::Weak(inner), Access::Change)?;
+    let scope = self.scope.len();
+    let first = self.declare(ty, true);
+    let var = self.scope[self.scope.len() - 1].var;
+    let of = self.read(Place::var(var));
+    let to = Expr::new(
+      self.program.vars[weak].clone(),
+      ExprKind::Weak(Box::new(of)),
+    );
+    let mut body = vec![first];
+    body.push(self.stmt(StmtKind::Assign(Place::var(weak), None, to)));
+    body.extend(self.body(depth, &[]));
+    self.scope.truncate(scope);
+    let after = self.if_upgrade(0, Some(weak))?;
+    let block = self.stmt(StmtKind::Block(body));
+    self.then = Some(self.stmt(after));
+    Some(block)
+  }
+
+  /// Gives a variable or a part of one another box, or empties what holds
+  /// some.
+  fn replace_box(&mut self) -> Option<Stmt> {
+    let holds = |t: &Ty| match t {
+      Ty::Shared(_) => true,
+      Ty::Vec(t) | Ty::Opt(t) => matches!(**t, Ty::Shared(_)),
+      _ => false,
+    };
+    let (mut p, ty) = self.place(Access::Change, holds, &[])?;
+    if let Some(Step::KeyOr(k, _)) = p.steps.last().cloned() {
+      p.steps.pop();
+      p.steps.push(Step::Key(k));
+    }
+    let e = match self.rng.percent(60) {
+      true => self.literal(&ty, 1),
+      false => self.expr(&ty, 1),
+    };
+    Some(self.stmt(StmtKind::Assign(p, None, e)))
   }
 
   /// A `match` on an enum, not in the variables `not`, which can be a
@@ -1979,22 +2269,23 @@ fn roots(e: &Expr, out: &mut Vec<Var>) {
 
 /// Makes the statement with an id do nothing, but still declare what it did.
 fn defuse(program: &mut Program, id: usize) {
-  let shape = Program {
-    vars: program.vars.clone(),
-    structs: program.structs.clone(),
-    ..Program::default()
-  };
+  let vars = program.vars.clone();
+  let shape = program.shape();
   program.each_block(&mut |block| {
     let Some(i) = block.iter().position(|s| s.id == id) else {
       return;
     };
     let kind = &mut block[i].kind;
     match kind {
+      // Nothing simpler gives one. What uses it goes with it.
+      StmtKind::Let { init, .. } if matches!(&init.ty, Ty::Struct(s) if shape.drops.contains(s)) => {
+        block.remove(i);
+      }
       StmtKind::Let { var, .. }
       | StmtKind::Take { var, .. }
       | StmtKind::Closure { var, .. }
       | StmtKind::Keys(var, _) => {
-        let init = shape.simplest(&shape.vars[*var]);
+        let init = shape.simplest(&vars[*var]);
         *kind = StmtKind::Let {
           var: *var,
           mutable: true,

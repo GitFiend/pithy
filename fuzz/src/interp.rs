@@ -21,6 +21,7 @@ pub enum Value {
   Enum(usize, Vec<Value>),
   /// The number of a box.
   Shared(usize),
+  Weak(usize),
   /// A closure: which one in the program, and the variables it captured.
   Fn(usize, Vec<Held>),
   /// A closure of this type that only gives its simplest value.
@@ -44,6 +45,37 @@ pub struct Outcome {
   pub trap: Option<(&'static str, usize)>,
   /// How many of its statements ran, each counted once.
   pub ran: usize,
+  pub drops: Vec<Dropped>,
+}
+
+/// A value with a `drop`. The compiler may let go of a variable at its last
+/// use or at the end of its block, so what is known is a window for the
+/// `drop`, counted in the lines printed before it by the rest.
+pub struct Dropped {
+  /// What it prints.
+  pub text: String,
+  /// Since the last use of anything that keeps it.
+  pub from: usize,
+  /// Until everything that could keep it is gone. `None` when it never is,
+  /// as the program trapped.
+  pub to: Option<usize>,
+}
+
+/// A box with a value that has a `drop`.
+struct Resource {
+  in_box: usize,
+  id: usize,
+  of: usize,
+  from: usize,
+  to: Option<usize>,
+}
+
+/// An `upgrade` that gave a handle because variables kept the box. One of
+/// them must be used again: if none is, the compiler can have let go of it.
+struct Upgraded {
+  at: usize,
+  in_box: usize,
+  keepers: Vec<usize>,
 }
 
 pub enum Stop {
@@ -129,6 +161,19 @@ struct Interp<'a> {
   boxes: Vec<Value>,
   /// How many `mut` borrows each box has.
   locks: Vec<usize>,
+  /// What the statements that are running have worked out, as far as it has
+  /// handles: it can last until they end.
+  temps: Vec<Value>,
+  resources: Vec<Resource>,
+  upgraded: Vec<Upgraded>,
+  /// The boxes whose values are lent to the calls that are running. Such a
+  /// value is not dropped before its call ends.
+  viewed: Vec<usize>,
+  /// The boxes whose values have a `let` in the blocks that are running. Each
+  /// is kept until its block ends.
+  held: Vec<usize>,
+  /// How many lines are printed.
+  lines: usize,
   /// The boxes the statement may have changed.
   changed: Vec<usize>,
   /// The closures that have been made, and the names in them.
@@ -145,6 +190,9 @@ struct Interp<'a> {
 
 const FUEL: usize = 300_000;
 const LONGEST_OUTPUT: usize = 100_000;
+/// More values with a `drop` than this take long to follow, and show nothing
+/// that these do not.
+const MOST_RESOURCES: usize = 60;
 
 pub fn run(program: &Program) -> Result<Outcome, Failed> {
   let mut i = Interp {
@@ -153,6 +201,12 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     refs: vec![None; program.vars.len()],
     boxes: Vec::new(),
     locks: Vec::new(),
+    temps: Vec::new(),
+    resources: Vec::new(),
+    upgraded: Vec::new(),
+    viewed: Vec::new(),
+    held: Vec::new(),
+    lines: 0,
     changed: Vec::new(),
     closures: Vec::new(),
     closure_ids: HashMap::new(),
@@ -163,19 +217,25 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     at: 0,
   };
   let main = &program.funcs[program.funcs.len() - 1];
-  match i.block(&main.body) {
-    Ok(_) => Ok(Outcome {
-      out: i.out,
-      trap: None,
-      ran: i.ran.len(),
-    }),
-    Err(Stop::Trap(why)) => Ok(Outcome {
-      out: i.out,
-      trap: Some((why, i.at)),
-      ran: i.ran.len(),
-    }),
-    Err(stop) => Err(Failed { stop, at: i.at }),
+  let trap = match i.block(&main.body) {
+    Ok(_) => None,
+    Err(Stop::Trap(why)) => Some((why, i.at)),
+    Err(stop) => return Err(Failed { stop, at: i.at }),
+  };
+  if let Some(unsure) = i.upgraded.first() {
+    return Err(Failed {
+      stop: Stop::Fuel,
+      at: unsure.at,
+    });
   }
+  let end = trap.is_none().then_some(i.lines);
+  let drops = i.dropped(end).map_err(|stop| Failed { stop, at: i.at })?;
+  Ok(Outcome {
+    out: i.out,
+    trap,
+    ran: i.ran.len(),
+    drops,
+  })
 }
 
 fn size(v: &Value) -> usize {
@@ -186,7 +246,7 @@ fn size(v: &Value) -> usize {
     Value::Opt(Some(v)) => size(v),
     Value::Map(m) => m.iter().map(|(k, v)| size(k) + size(v)).sum(),
     Value::Enum(_, items) => items.iter().map(size).sum(),
-    Value::Shared(_) | Value::Plain(_) => 0,
+    Value::Shared(_) | Value::Weak(_) | Value::Plain(_) => 0,
     Value::Fn(_, captured) => (captured.iter())
       .map(|(_, c)| match c {
         Captured::Copy(v) => size(v),
@@ -199,7 +259,12 @@ fn size(v: &Value) -> usize {
 /// Adds the boxes that a value has handles to.
 fn handles(v: &Value, out: &mut Vec<usize>) {
   match v {
-    Value::Int(_) | Value::Bool(_) | Value::Str(_) | Value::Opt(None) | Value::Plain(_) => {}
+    Value::Int(_)
+    | Value::Bool(_)
+    | Value::Str(_)
+    | Value::Opt(None)
+    | Value::Weak(_)
+    | Value::Plain(_) => {}
     Value::Struct(items) | Value::Vec(items) | Value::Enum(_, items) => {
       items.iter().for_each(|v| handles(v, out));
     }
@@ -267,9 +332,11 @@ impl<'a> Interp<'a> {
       path,
     }) = &self.refs[var]
       && path.is_empty()
-      && self.slots[*slot].0 == var
+      && self.slots.get(*slot).is_some_and(|s| s.0 == var)
     {
       self.slots[*slot].1 = value;
+      let slot = *slot;
+      self.forget(|s| s == slot);
       return;
     }
     self.refs[var] = Some(Ref {
@@ -326,6 +393,7 @@ impl<'a> Interp<'a> {
         let v = self.boxes[*b].clone();
         self.text(&v, out)?;
       }
+      Value::Weak(_) => out.extend(b"weak"),
       Value::Fn(..) | Value::Plain(_) => out.extend(b"fn"),
     }
     Ok(())
@@ -341,8 +409,165 @@ impl<'a> Interp<'a> {
     Ok(())
   }
 
+  // ---- when boxes are freed ----
+
+  /// The boxes that values have handles to, and those that these have.
+  fn kept_by<'v>(&self, values: impl Iterator<Item = &'v Value>) -> HashSet<usize> {
+    let mut todo = Vec::new();
+    values.for_each(|v| handles(v, &mut todo));
+    let mut found: HashSet<usize> = HashSet::new();
+    while let Some(b) = todo.pop() {
+      if found.insert(b) {
+        handles(&self.boxes[b], &mut todo);
+      }
+    }
+    found
+  }
+
+  /// The boxes that what is running could keep, though no variable does. One
+  /// that is locked is kept for the borrow.
+  fn passing(&self) -> HashSet<usize> {
+    let mut found = self.kept_by(self.temps.iter());
+    for (b, _) in self.locks.iter().enumerate().filter(|(_, n)| **n > 0) {
+      found.insert(b);
+      found.extend(self.kept_by(std::iter::once(&self.boxes[b])));
+    }
+    found
+  }
+
+  /// A variable is used, so what it keeps is not freed yet.
+  fn touch(&mut self, var: Var) {
+    let Some(root) = self.refs[var].as_ref().map(|r| r.root) else {
+      return;
+    };
+    if self.resources.is_empty() && self.upgraded.is_empty() {
+      return;
+    }
+    let kept = match root {
+      Root::Slot(i) => match self.slots.get(i) {
+        Some((_, v)) => self.kept_by(std::iter::once(v)),
+        None => return,
+      },
+      Root::Box(b) => self.kept_by(std::iter::once(&Value::Shared(b))),
+    };
+    for r in &mut self.resources {
+      if r.to.is_none() && kept.contains(&r.in_box) {
+        r.from = self.lines;
+      }
+    }
+    if let Root::Slot(i) = root {
+      (self.upgraded).retain(|u| !(u.keepers.contains(&i) && kept.contains(&u.in_box)));
+    }
+  }
+
+  /// The values in these boxes were there until now.
+  fn used(&mut self, boxes: &[usize]) {
+    for r in (self.resources.iter_mut()).filter(|r| boxes.contains(&r.in_box)) {
+      r.from = self.lines;
+    }
+  }
+
+  /// The boxes that a `let` of a value in one keeps.
+  fn by_let(&self) -> HashSet<usize> {
+    let boxes: Vec<Value> = self.held.iter().map(|b| Value::Shared(*b)).collect();
+    self.kept_by(boxes.iter())
+  }
+
+  /// These variables have ended or have another value.
+  fn forget(&mut self, gone: impl Fn(usize) -> bool) {
+    for u in &mut self.upgraded {
+      u.keepers.retain(|s| !gone(*s));
+    }
+  }
+
+  /// Ends the variables made since there were `slots`.
+  fn end_slots(&mut self, slots: usize) {
+    self.slots.truncate(slots);
+    self.forget(|s| s >= slots);
+  }
+
+  /// Finds the values with a `drop` that nothing can keep any more. `giving`
+  /// is on its way out of a block.
+  fn sweep(&mut self, giving: Option<&Value>) -> Res<()> {
+    if self.resources.iter().all(|r| r.to.is_some()) {
+      return Ok(());
+    }
+    self.spend(1 + (self.slots.len() + self.resources.len()) / 2)?;
+    let mut kept = self.kept_by(self.slots.iter().map(|(_, v)| v).chain(giving));
+    kept.extend(self.passing());
+    kept.extend(self.by_let());
+    for r in &mut self.resources {
+      if r.to.is_none() && !kept.contains(&r.in_box) {
+        r.to = Some(self.lines);
+      }
+    }
+    Ok(())
+  }
+
+  fn upgrade(&mut self, b: usize) -> Res<Value> {
+    if self.by_let().contains(&b) {
+      return Ok(Value::Opt(Some(Box::new(Value::Shared(b)))));
+    }
+    let keepers: Vec<usize> = (0..self.slots.len())
+      .filter(|&i| self.kept_by(std::iter::once(&self.slots[i].1)).contains(&b))
+      .collect();
+    if !keepers.is_empty() {
+      self.upgraded.push(Upgraded {
+        at: self.at,
+        in_box: b,
+        keepers,
+      });
+      return Ok(Value::Opt(Some(Box::new(Value::Shared(b)))));
+    }
+    match self.passing().contains(&b) {
+      // The guide does not say when in a statement it goes.
+      true => Err(Stop::Fuel),
+      false => Ok(Value::Opt(None)),
+    }
+  }
+
+  fn dropped(&mut self, end: Option<usize>) -> Res<Vec<Dropped>> {
+    let mut found = Vec::new();
+    for r in std::mem::take(&mut self.resources) {
+      let mut text = format!("{DROP}{} ", r.id).into_bytes();
+      let fields = self.boxes[r.in_box].clone();
+      if let (Some(i), Value::Struct(fields)) = (self.program.dropped_field(r.of), fields) {
+        self.text(&fields[i], &mut text)?;
+      }
+      found.push(Dropped {
+        text: String::from_utf8(text).map_err(|_| Stop::Invalid)?,
+        from: r.from,
+        to: r.to.or(end),
+      });
+    }
+    Ok(found)
+  }
+
+  /// A new box, for a value of a type.
+  fn new_box(&mut self, v: Value, ty: &Ty, id: usize) -> Res<Value> {
+    self.boxes.push(v);
+    self.locks.push(0);
+    let b = self.boxes.len() - 1;
+    if let Ty::Struct(of) = ty
+      && self.program.drops.contains(of)
+    {
+      self.resources.push(Resource {
+        in_box: b,
+        id,
+        of: *of,
+        from: self.lines,
+        to: None,
+      });
+    }
+    if self.resources.len() > MOST_RESOURCES {
+      return Err(Stop::Fuel);
+    }
+    Ok(Value::Shared(b))
+  }
+
   /// Works out where a place is, up to the last box on the way.
   fn find(&mut self, p: &'a Place) -> Res<Found<'a>> {
+    self.touch(p.var);
     let mut found = Found {
       inside: None,
       var: p.var,
@@ -521,6 +746,23 @@ impl<'a> Interp<'a> {
   }
 
   fn expr(&mut self, e: &'a Expr) -> Res<Value> {
+    let v = self.eval(e)?;
+    self.keep(&v);
+    Ok(v)
+  }
+
+  /// Notes a value that the statement can keep until it ends.
+  fn keep(&mut self, v: &Value) {
+    if self.program.timed {
+      let mut found = Vec::new();
+      handles(v, &mut found);
+      if !found.is_empty() {
+        self.temps.push(v.clone());
+      }
+    }
+  }
+
+  fn eval(&mut self, e: &'a Expr) -> Res<Value> {
     self.spend(1)?;
     Ok(match &e.kind {
       ExprKind::Int(n) => Value::Int(*n),
@@ -528,6 +770,12 @@ impl<'a> Interp<'a> {
       ExprKind::Str(s) => Value::Str(s.clone().into_bytes()),
       ExprKind::Place(p) => {
         let found = self.find(p)?;
+        if let (Ty::Struct(s), Some(b)) = (&e.ty, found.inside)
+          && self.program.drops.contains(s)
+        {
+          self.temps.push(Value::Shared(b));
+          self.viewed.push(b);
+        }
         self.read(&found)?
       }
       ExprKind::Bin(op, a, b) => {
@@ -556,7 +804,7 @@ impl<'a> Interp<'a> {
           _ => return Err(Stop::Trap("conversion out of range")),
         }
       }
-      ExprKind::Struct(items) => Value::Struct(self.all(items)?),
+      ExprKind::Struct(items) | ExprKind::Resource(_, items) => Value::Struct(self.all(items)?),
       ExprKind::Vec(items) => Value::Vec(self.all(items)?),
       ExprKind::Repeat(x, n) => {
         let (x, n) = (self.expr(x)?, self.int(n)?);
@@ -648,13 +896,29 @@ impl<'a> Interp<'a> {
         let c = self.bool(c)?;
         self.expr(if c { a } else { b })?
       }
-      ExprKind::Call(f, args) => self.call(*f, args)?,
+      ExprKind::Call(f, args) => {
+        let viewed = self.viewed.len();
+        let v = self.call(*f, args)?;
+        let viewed = self.viewed.split_off(viewed);
+        self.used(&viewed);
+        v
+      }
       ExprKind::Shared(a) => {
         let v = self.expr(a)?;
-        self.boxes.push(v);
-        self.locks.push(0);
-        Value::Shared(self.boxes.len() - 1)
+        let id = match a.kind {
+          ExprKind::Resource(id, _) => id,
+          _ => 0,
+        };
+        self.new_box(v, &a.ty, id)?
       }
+      ExprKind::Weak(a) => match self.expr(a)? {
+        Value::Shared(b) => Value::Weak(b),
+        _ => return Err(Stop::Invalid),
+      },
+      ExprKind::Upgrade(a) => match self.expr(a)? {
+        Value::Weak(b) => self.upgrade(b)?,
+        _ => return Err(Stop::Invalid),
+      },
       ExprKind::Fn(..) => self.closure(e, false)?,
       ExprKind::Plain => Value::Plain(e.ty.clone()),
       ExprKind::CallFn(p, args) => {
@@ -675,7 +939,10 @@ impl<'a> Interp<'a> {
             let (refs, locked) = self.lend(&params, ready)?;
             drop(refs);
             locked.into_iter().for_each(|b| self.unlock(Some(b)));
-            ret.map_or(Value::Bool(false), |t| self.simplest(&t))
+            match ret {
+              Some(t) => self.simplest(&t)?,
+              None => Value::Bool(false),
+            }
           }
           _ => return Err(Stop::Invalid),
         }
@@ -684,32 +951,32 @@ impl<'a> Interp<'a> {
   }
 
   /// As `Program::simplest`.
-  fn simplest(&mut self, ty: &Ty) -> Value {
-    match ty {
+  fn simplest(&mut self, ty: &Ty) -> Res<Value> {
+    Ok(match ty {
       Ty::Int(_) => Value::Int(0),
       Ty::Bool => Value::Bool(false),
       Ty::Str => Value::Str(vec![]),
       Ty::Struct(s) => {
         let program = self.program;
-        Value::Struct(
-          program.structs[*s]
-            .iter()
-            .map(|t| self.simplest(t))
-            .collect(),
-        )
+        {
+          let fields = program.structs[*s].iter().map(|t| self.simplest(t));
+          Value::Struct(fields.collect::<Res<_>>()?)
+        }
       }
       Ty::Vec(_) => Value::Vec(vec![]),
       Ty::Opt(_) => Value::Opt(None),
       Ty::Map(..) => Value::Map(BTreeMap::new()),
       Ty::Enum(_) => Value::Enum(0, vec![]),
       Ty::Shared(t) => {
-        let v = self.simplest(t);
-        self.boxes.push(v);
-        self.locks.push(0);
-        Value::Shared(self.boxes.len() - 1)
+        let v = self.simplest(t)?;
+        self.new_box(v, t, 0)?
       }
+      Ty::Weak(t) => match self.simplest(&Ty::Shared(t.clone()))? {
+        Value::Shared(b) => Value::Weak(b),
+        _ => unreachable!("a box is a `Shared`"),
+      },
       Ty::Fn(..) => Value::Plain(ty.clone()),
-    }
+    })
   }
 
   /// The value of a closure, which is `lent` where it is written as the
@@ -725,6 +992,7 @@ impl<'a> Interp<'a> {
     });
     let mut captured = Vec::new();
     for &var in &self.closures[id].1.clone().outer {
+      self.touch(var);
       let r = self.refs[var].clone().ok_or(Stop::Invalid)?;
       let held = match lent {
         true => Captured::Itself(r),
@@ -821,7 +1089,7 @@ impl<'a> Interp<'a> {
     }
     let flow = self.block(body)?;
     self.at = at;
-    self.slots.truncate(slots);
+    self.end_slots(slots);
     for (var, r) in vars.into_iter().zip(before) {
       self.refs[var] = r;
     }
@@ -834,17 +1102,30 @@ impl<'a> Interp<'a> {
   }
 
   fn block(&mut self, block: &'a [Stmt]) -> Res<Flow> {
+    let held = self.held.len();
+    let mut flow = Flow::Next;
     for s in block {
-      match self.stmt(s)? {
-        Flow::Next => {}
-        flow => return Ok(flow),
+      flow = self.stmt(s)?;
+      if !matches!(flow, Flow::Next) {
+        break;
       }
     }
-    Ok(Flow::Next)
+    let ended = self.held.split_off(held);
+    self.used(&ended);
+    Ok(flow)
   }
 
   fn stmt(&mut self, s: &'a Stmt) -> Res<Flow> {
+    let (slots, temps) = (self.slots.len(), self.temps.len());
     let flow = self.run_stmt(s)?;
+    self.temps.truncate(temps);
+    if !s.declares() {
+      self.end_slots(slots);
+    }
+    self.sweep(match &flow {
+      Flow::Return(v) => v.as_ref(),
+      _ => None,
+    })?;
     // Before the program can go round it.
     for b in std::mem::take(&mut self.changed) {
       if self.in_ring(b) {
@@ -862,6 +1143,10 @@ impl<'a> Interp<'a> {
     match &s.kind {
       StmtKind::Let { var, init, .. } => {
         let v = self.expr(init)?;
+        if matches!(&init.ty, Ty::Struct(s) if self.program.drops.contains(s)) {
+          let b = self.viewed.pop().ok_or(Stop::Invalid)?;
+          self.held.push(b);
+        }
         self.set(*var, v);
       }
       StmtKind::Take { var, place, at } => {
@@ -889,12 +1174,15 @@ impl<'a> Interp<'a> {
           let Flow::Return(Some(v)) = self.block(body)? else {
             return Err(Stop::Invalid);
           };
+          self.keep(&v);
           match (filter, v) {
             (false, v) => made.push(v),
             (true, Value::Bool(true)) => made.push(item),
             (true, _) => {}
           }
         }
+        // Its last item is not kept.
+        self.set(*param, Value::Bool(false));
         self.set(*var, Value::Vec(made));
       }
       StmtKind::Do(e) => {
@@ -906,6 +1194,7 @@ impl<'a> Interp<'a> {
         self.text(&v, &mut line)?;
         self.out += &String::from_utf8(line).map_err(|_| Stop::Invalid)?;
         self.out.push('\n');
+        self.lines += 1;
         if self.out.len() > LONGEST_OUTPUT {
           return Err(Stop::Fuel);
         }
@@ -913,6 +1202,11 @@ impl<'a> Interp<'a> {
       StmtKind::Assign(p, None, e) => {
         let mut found = self.find(p)?;
         let v = self.expr(e)?;
+        if p.steps.is_empty()
+          && let Some(Root::Slot(slot)) = self.refs[p.var].as_ref().map(|r| r.root)
+        {
+          self.forget(|s| s == slot);
+        }
         // `m[key] = v` adds the key.
         if let Some(Step::Key(_)) = p.steps.last() {
           let Some(Bracket::Key(k)) = found.brackets.pop() else {

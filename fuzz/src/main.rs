@@ -105,6 +105,20 @@ fn as_case(program: &Program, outcome: &Outcome) -> String {
   for line in outcome.out.lines() {
     out += &format!("// expect: {line}\n");
   }
+  const SHOWN: usize = 12;
+  if outcome.drops.len() > SHOWN {
+    out += &format!(
+      "// {} drops, of which the first are:\n",
+      outcome.drops.len()
+    );
+  }
+  for d in outcome.drops.iter().take(SHOWN) {
+    let by = d
+      .to
+      .map_or("the trap".to_string(), |to| format!("line {to}"));
+    let from = d.from;
+    out += &format!("// `{}` between line {from} of the rest and {by}\n", d.text);
+  }
   out
 }
 
@@ -326,10 +340,10 @@ mod tests {
       .collect();
     assert_eq!(small.len(), 4);
     for text in small {
-      // `main` with its `print`, and what the value it prints needs: a type,
-      // and a function that makes its text.
+      // `main` with its `print`. After it comes what the value needs.
       let main = text.lines().take_while(|l| *l != "}").count();
-      assert!(main == 2 && text.lines().count() <= 12, "{text}");
+      assert_eq!(main, 2, "{text}");
+      assert!(!text.contains("fn fun"), "{text}");
     }
   }
 }

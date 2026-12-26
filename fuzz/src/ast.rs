@@ -50,6 +50,7 @@ pub enum Ty {
   Map(Box<Ty>, Box<Ty>),
   Enum(usize),
   Shared(Box<Ty>),
+  Weak(Box<Ty>),
   /// The parameters, each with whether it is `mut`, and the return type.
   Fn(Vec<(Ty, bool)>, Option<Box<Ty>>),
 }
@@ -76,6 +77,7 @@ impl Ty {
       Ty::Map(k, v) => format!("Map[{}, {}]", k.name(), v.name()),
       Ty::Enum(e) => format!("E{e}"),
       Ty::Shared(t) => format!("Shared[{}]", t.name()),
+      Ty::Weak(t) => format!("Weak[{}]", t.name()),
       Ty::Fn(params, ret) => {
         let params: Vec<String> = (params.iter())
           .map(|(t, is_mut)| format!("{}{}", if *is_mut { "mut " } else { "" }, t.of_param()))
@@ -103,7 +105,13 @@ impl Ty {
     match self {
       Ty::Int(_) | Ty::Bool | Ty::Str => true,
       Ty::Vec(t) => t.ordered(),
-      Ty::Struct(_) | Ty::Opt(_) | Ty::Map(..) | Ty::Enum(_) | Ty::Shared(_) | Ty::Fn(..) => false,
+      Ty::Struct(_)
+      | Ty::Opt(_)
+      | Ty::Map(..)
+      | Ty::Enum(_)
+      | Ty::Shared(_)
+      | Ty::Weak(_)
+      | Ty::Fn(..) => false,
     }
   }
 
@@ -124,7 +132,7 @@ impl Ty {
           }
         }
       }
-      Ty::Vec(t) | Ty::Opt(t) | Ty::Shared(t) => t.declared(program, into),
+      Ty::Vec(t) | Ty::Opt(t) | Ty::Shared(t) | Ty::Weak(t) => t.declared(program, into),
       Ty::Fn(params, ret) => {
         for t in params.iter().map(|(t, _)| t).chain(ret.as_deref()) {
           t.declared(program, into);
@@ -139,11 +147,11 @@ impl Ty {
   }
 
   /// Whether its text needs a function of the program's: the `str` of a `Map`
-  /// shows its order, which the language leaves open, and a `Shared` and a
-  /// function have none. A struct or an enum has a `str` of its own.
+  /// shows its order, which the language leaves open, and a `Shared`, a `Weak`
+  /// and a function have none. A struct or an enum has a `str` of its own.
   fn needs_show(&self) -> bool {
     match self {
-      Ty::Map(..) | Ty::Shared(_) | Ty::Fn(..) => true,
+      Ty::Map(..) | Ty::Shared(_) | Ty::Weak(_) | Ty::Fn(..) => true,
       Ty::Vec(t) | Ty::Opt(t) => t.needs_show(),
       Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Struct(_) | Ty::Enum(_) => false,
     }
@@ -173,6 +181,11 @@ pub struct Program {
   /// The parameters whose type is a plain `fn(...)`: what they are given is
   /// lent, and a closure written there uses the variables around it directly.
   pub lent: BTreeSet<Var>,
+  /// The structs with a `drop`, which prints. A value of one is only ever in
+  /// a `Shared`.
+  pub drops: BTreeSet<usize>,
+  /// Whether it can show when a box is freed, with a `drop` or a `Weak`.
+  pub timed: bool,
 }
 
 #[derive(Clone)]
@@ -286,6 +299,10 @@ pub enum ExprKind {
   Has(Box<Expr>, Box<Expr>),
   Enum(usize, Vec<Expr>),
   Shared(Box<Expr>),
+  /// A struct with a `drop`, and a number that the `drop` prints.
+  Resource(usize, Vec<Expr>),
+  Weak(Box<Expr>),
+  Upgrade(Box<Expr>),
   /// A closure. Its body is one statement on the same line, unless it is
   /// what a `Let` starts with.
   Fn(Vec<(Var, bool)>, Block),
@@ -434,7 +451,9 @@ impl Expr {
     match &mut self.kind {
       Int(_) | Bool(_) | Str(_) | None | Plain | Fn(..) => vec![],
       Place(p) => p.exprs().collect(),
-      Not(a) | Cast(a) | Len(a) | ToStr(a) | Some(a) | Shared(a) => vec![a],
+      Not(a) | Cast(a) | Len(a) | ToStr(a) | Some(a) | Shared(a) | Weak(a) | Upgrade(a) => {
+        vec![a]
+      }
       Bin(_, a, b)
       | Cmp(_, a, b)
       | Logic(_, a, b)
@@ -452,7 +471,9 @@ impl Expr {
         .map(|e| &mut **e)
         .collect(),
       If(a, b, c) => vec![a, b, c],
-      Struct(items) | Vec(items) | Enum(_, items) => items.iter_mut().collect(),
+      Struct(items) | Vec(items) | Enum(_, items) | Resource(_, items) => {
+        items.iter_mut().collect()
+      }
       Call(_, args) => arg_exprs(args).collect(),
       CallFn(p, args) => p.exprs().chain(arg_exprs(args)).collect(),
     }
@@ -541,6 +562,15 @@ impl Stmt {
 }
 
 impl Stmt {
+  /// Whether it declares a variable for the statements after it.
+  pub fn declares(&self) -> bool {
+    use StmtKind::*;
+    matches!(
+      self.kind,
+      Let { .. } | Take { .. } | Closure { .. } | Keys(..)
+    )
+  }
+
   /// The variables it declares, and those that places of its own name.
   fn vars(&self) -> (Vec<Var>, Vec<Var>) {
     use StmtKind::*;
@@ -674,7 +704,15 @@ impl Program {
       Ty::Bool => ExprKind::Bool(false),
       Ty::Str => ExprKind::Str(String::new()),
       Ty::Struct(s) => {
-        ExprKind::Struct(self.structs[*s].iter().map(|f| self.simplest(f)).collect())
+        let fields = self.structs[*s].iter().map(|f| self.simplest(f)).collect();
+        match self.drops.contains(s) {
+          true => ExprKind::Resource(0, fields),
+          false => ExprKind::Struct(fields),
+        }
+      }
+      Ty::Weak(t) => {
+        let of = self.simplest(&Ty::Shared(t.clone()));
+        ExprKind::Weak(Box::new(of))
       }
       Ty::Vec(_) => ExprKind::Vec(vec![]),
       Ty::Opt(_) => ExprKind::None,
@@ -684,6 +722,29 @@ impl Program {
       Ty::Fn(..) => ExprKind::Plain,
     };
     Expr::new(ty.clone(), kind)
+  }
+
+  /// Only its types, to make values of them.
+  pub fn shape(&self) -> Program {
+    Program {
+      structs: self.structs.clone(),
+      drops: self.drops.clone(),
+      ..Program::default()
+    }
+  }
+
+  /// The field that the `drop` of a struct prints: the first that no handle
+  /// can change.
+  pub fn dropped_field(&self, s: usize) -> Option<usize> {
+    fn plain(p: &Program, ty: &Ty) -> bool {
+      match ty {
+        Ty::Int(_) | Ty::Bool | Ty::Str => true,
+        Ty::Vec(t) | Ty::Opt(t) | Ty::Map(_, t) => plain(p, t),
+        Ty::Struct(s) => p.structs[*s].iter().all(|t| plain(p, t)),
+        Ty::Enum(_) | Ty::Shared(_) | Ty::Weak(_) | Ty::Fn(..) => false,
+      }
+    }
+    self.structs[s].iter().position(|t| plain(self, t))
   }
 
   /// The functions `main` reaches, in order.
@@ -741,6 +802,9 @@ impl Program {
   }
 }
 
+/// How the line that a `drop` prints starts, as no other does.
+pub const DROP: &str = "~drop ";
+
 struct Writer<'a> {
   program: &'a Program,
   out: String,
@@ -773,7 +837,18 @@ impl Writer<'_> {
         let types: Vec<String> = (fields.iter().enumerate())
           .map(|(i, t)| format!("f{i}: {}", t.name()))
           .collect();
-        self.put(&format!("struct S{s} {{ {} }}", types.join(", ")));
+        let drops = self.program.drops.contains(&s);
+        let id = if drops { "id: i64, " } else { "" };
+        self.put(&format!("struct S{s} {{ {id}{} }}", types.join(", ")));
+        if drops {
+          let field = self.program.dropped_field(s);
+          let text = field.map_or("\"\"".to_string(), |i| {
+            self.text_of(&fields[i], &format!("x.f{i}"))
+          });
+          self.put(&format!(
+            "fn drop(mut x: S{s}) {{ print(\"{DROP}\" + x.id.str() + \" \" + {text}) }}"
+          ));
+        }
         let text: Vec<String> = (fields.iter().enumerate())
           .map(|(i, t)| self.text_of(t, &format!("x.f{i}")))
           .collect();
@@ -861,6 +936,7 @@ impl Writer<'_> {
         self.put(&format!("  return {text}"));
       }
       Ty::Fn(..) => self.put("  return \"fn\""),
+      Ty::Weak(_) => self.put("  return \"weak\""),
       _ => unreachable!("only these need one"),
     }
     self.put("}");
@@ -1197,12 +1273,16 @@ impl Writer<'_> {
       }
       ExprKind::Not(a) => format!("!{}", self.atom(a)),
       ExprKind::Cast(a) => format!("{} as {}", self.atom(a), e.ty.name()),
-      ExprKind::Struct(fields) => {
+      ExprKind::Struct(fields) | ExprKind::Resource(_, fields) => {
         let ty = self.ty(&e.ty);
         let fields: Vec<String> = (fields.iter().enumerate())
           .map(|(i, f)| format!("f{i}: {}", self.expr(f, true)))
           .collect();
-        format!("{ty} {{ {} }}", fields.join(", "))
+        let id = match e.kind {
+          ExprKind::Resource(id, _) => format!("id: {id}, "),
+          _ => String::new(),
+        };
+        format!("{ty} {{ {id}{} }}", fields.join(", "))
       }
       ExprKind::Vec(items) if items.is_empty() && !known => self.empty(&e.ty),
       ExprKind::Map(entries) if entries.is_empty() && !known => self.empty(&e.ty),
@@ -1254,6 +1334,8 @@ impl Writer<'_> {
       ExprKind::Call(f, args) => format!("fun{f}({})", self.args(args)),
       ExprKind::CallFn(p, args) => format!("{}({})", self.place(p), self.args(args)),
       ExprKind::Shared(a) => format!("shared({})", self.expr(a, known)),
+      ExprKind::Weak(a) => format!("weak({})", self.expr(a, false)),
+      ExprKind::Upgrade(a) => format!("upgrade({})", self.expr(a, false)),
       ExprKind::Fn(params, body) => {
         let header = self.fn_header(&e.ty, params, known);
         let body: Vec<String> = body.iter().map(|s| self.inline(s) + " ").collect();
