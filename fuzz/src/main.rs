@@ -319,16 +319,17 @@ mod tests {
 
   #[test]
   fn a_program_is_reduced_to_what_fails() {
-    let program = generate::program(1);
-    let prints =
-      |p: &Program| interp::run(p).is_ok_and(|o| o.trap.is_none() && o.out.lines().count() == 1);
-    let one = (1..200)
-      .map(generate::program)
-      .find(|p| prints(p))
-      .unwrap_or(program);
-    let small = reduce::reduce(one, prints);
-    let text = small.render().0;
-    // `main` with its `print`, and a struct if it prints one.
-    assert!(text.lines().count() <= 5, "{text}");
+    let prints = |p: &Program| interp::run(p).is_ok_and(|o| o.trap.is_none() && !o.out.is_empty());
+    let programs = (1..100).map(generate::program).filter(prints).take(4);
+    let small: Vec<String> = programs
+      .map(|p| reduce::reduce(p, prints).render().0)
+      .collect();
+    assert_eq!(small.len(), 4);
+    for text in small {
+      // `main` with its `print`, and what the value it prints needs: a type,
+      // and a function that makes its text.
+      let main = text.lines().take_while(|l| *l != "}").count();
+      assert!(main == 2 && text.lines().count() <= 12, "{text}");
+    }
   }
 }

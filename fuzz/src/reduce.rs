@@ -125,6 +125,7 @@ fn simplify_exprs(program: &mut Program, fails: Fails) -> bool {
       let variable = matches!(e.kind, ExprKind::Place(_)) && weight(&simplest) == 1;
       if variable
         || weight(&simplest) < weight(e)
+        || matches!(e.kind, ExprKind::Fn(..))
         || matches!(e.kind, ExprKind::Int(n) if !(0..=1).contains(&n))
       {
         simpler.push(simplest);

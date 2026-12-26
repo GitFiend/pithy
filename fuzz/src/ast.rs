@@ -1,12 +1,11 @@
 //! The programs the fuzzer makes, and how they are written as Pithy.
 //!
-//! Every variable has an id of its own in the whole program, and no function
-//! calls itself, so an id names one value at a time.
+//! Every variable has an id of its own in the whole program.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum IntTy {
   I64,
   I32,
@@ -40,7 +39,7 @@ impl IntTy {
   }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
   Int(IntTy),
   Bool,
@@ -50,6 +49,9 @@ pub enum Ty {
   Opt(Box<Ty>),
   Map(Box<Ty>, Box<Ty>),
   Enum(usize),
+  Shared(Box<Ty>),
+  /// The parameters, each with whether it is `mut`, and the return type.
+  Fn(Vec<(Ty, bool)>, Option<Box<Ty>>),
 }
 
 pub const I64: Ty = Ty::Int(IntTy::I64);
@@ -73,7 +75,27 @@ impl Ty {
       Ty::Opt(t) => format!("Option[{}]", t.name()),
       Ty::Map(k, v) => format!("Map[{}, {}]", k.name(), v.name()),
       Ty::Enum(e) => format!("E{e}"),
+      Ty::Shared(t) => format!("Shared[{}]", t.name()),
+      Ty::Fn(params, ret) => {
+        let params: Vec<String> = (params.iter())
+          .map(|(t, is_mut)| format!("{}{}", if *is_mut { "mut " } else { "" }, t.of_param()))
+          .collect();
+        let ret = ret
+          .as_ref()
+          .map_or(String::new(), |t| format!(": {}", t.name()));
+        format!("fn({}){ret}", params.join(", "))
+      }
     }
+  }
+
+  /// As the type of a parameter that can store what it is given.
+  fn of_param(&self) -> String {
+    let word = if matches!(self, Ty::Fn(..)) {
+      "escaping "
+    } else {
+      ""
+    };
+    word.to_string() + &self.name()
   }
 
   /// Whether `<` works on it.
@@ -81,7 +103,7 @@ impl Ty {
     match self {
       Ty::Int(_) | Ty::Bool | Ty::Str => true,
       Ty::Vec(t) => t.ordered(),
-      Ty::Struct(_) | Ty::Opt(_) | Ty::Map(..) | Ty::Enum(_) => false,
+      Ty::Struct(_) | Ty::Opt(_) | Ty::Map(..) | Ty::Enum(_) | Ty::Shared(_) | Ty::Fn(..) => false,
     }
   }
 
@@ -102,7 +124,12 @@ impl Ty {
           }
         }
       }
-      Ty::Vec(t) | Ty::Opt(t) => t.declared(program, into),
+      Ty::Vec(t) | Ty::Opt(t) | Ty::Shared(t) => t.declared(program, into),
+      Ty::Fn(params, ret) => {
+        for t in params.iter().map(|(t, _)| t).chain(ret.as_deref()) {
+          t.declared(program, into);
+        }
+      }
       Ty::Map(k, v) => {
         k.declared(program, into);
         v.declared(program, into);
@@ -111,12 +138,13 @@ impl Ty {
     }
   }
 
-  /// Whether its `str` would show the order of a `Map`, which the language
-  /// leaves open. A struct or an enum has a `str` of its own that does not.
-  fn shows_order(&self) -> bool {
+  /// Whether its text needs a function of the program's: the `str` of a `Map`
+  /// shows its order, which the language leaves open, and a `Shared` and a
+  /// function have none. A struct or an enum has a `str` of its own.
+  fn needs_show(&self) -> bool {
     match self {
-      Ty::Map(..) => true,
-      Ty::Vec(t) | Ty::Opt(t) => t.shows_order(),
+      Ty::Map(..) | Ty::Shared(_) | Ty::Fn(..) => true,
+      Ty::Vec(t) | Ty::Opt(t) => t.needs_show(),
       Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Struct(_) | Ty::Enum(_) => false,
     }
   }
@@ -142,6 +170,9 @@ pub struct Program {
   pub vars: Vec<Ty>,
   /// Each calls only those before it. The last is `main`.
   pub funcs: Vec<Func>,
+  /// The parameters whose type is a plain `fn(...)`: what they are given is
+  /// lent, and a closure written there uses the variables around it directly.
+  pub lent: BTreeSet<Var>,
 }
 
 #[derive(Clone)]
@@ -167,6 +198,8 @@ pub enum Step {
   Key(Expr),
   /// `m[key else fallback]`
   KeyOr(Expr, Expr),
+  /// The value of a `Shared`.
+  Value,
 }
 
 #[derive(Clone)]
@@ -252,6 +285,14 @@ pub enum ExprKind {
   Get(Box<Expr>, Box<Expr>),
   Has(Box<Expr>, Box<Expr>),
   Enum(usize, Vec<Expr>),
+  Shared(Box<Expr>),
+  /// A closure. Its body is one statement on the same line, unless it is
+  /// what a `Let` starts with.
+  Fn(Vec<(Var, bool)>, Block),
+  /// A closure that only gives the simplest value of its return type.
+  Plain,
+  /// Calls the function in a variable or a field.
+  CallFn(Place, Vec<Arg>),
 }
 
 #[derive(Clone)]
@@ -361,9 +402,21 @@ impl Place {
     self.steps.iter_mut().flat_map(|s| match s {
       Step::Index(e) | Step::Key(e) => vec![e],
       Step::KeyOr(k, e) => vec![k, e],
-      Step::Field(_) => vec![],
+      Step::Field(_) | Step::Value => vec![],
     })
   }
+
+  /// Whether it is inside a `Shared` box.
+  pub fn boxed(&self) -> bool {
+    self.steps.iter().any(|s| matches!(s, Step::Value))
+  }
+}
+
+fn arg_exprs(args: &mut [Arg]) -> impl Iterator<Item = &mut Expr> {
+  args.iter_mut().flat_map(|arg| match arg {
+    Arg::Value(e) => vec![e],
+    Arg::Mut(p) => p.exprs().collect(),
+  })
 }
 
 impl Expr {
@@ -375,12 +428,13 @@ impl Expr {
     Expr::new(I64, ExprKind::Int(n))
   }
 
+  /// The expressions right inside it, without those in a closure's body.
   pub fn children(&mut self) -> Vec<&mut Expr> {
     use ExprKind::*;
     match &mut self.kind {
-      Int(_) | Bool(_) | Str(_) | None => vec![],
+      Int(_) | Bool(_) | Str(_) | None | Plain | Fn(..) => vec![],
       Place(p) => p.exprs().collect(),
-      Not(a) | Cast(a) | Len(a) | ToStr(a) | Some(a) => vec![a],
+      Not(a) | Cast(a) | Len(a) | ToStr(a) | Some(a) | Shared(a) => vec![a],
       Bin(_, a, b)
       | Cmp(_, a, b)
       | Logic(_, a, b)
@@ -399,16 +453,39 @@ impl Expr {
         .collect(),
       If(a, b, c) => vec![a, b, c],
       Struct(items) | Vec(items) | Enum(_, items) => items.iter_mut().collect(),
-      Call(_, args) => {
-        let mut all = vec![];
-        for arg in args {
-          match arg {
-            Arg::Value(e) => all.push(e),
-            Arg::Mut(p) => all.extend(p.exprs()),
-          }
-        }
-        all
+      Call(_, args) => arg_exprs(args).collect(),
+      CallFn(p, args) => p.exprs().chain(arg_exprs(args)).collect(),
+    }
+  }
+
+  /// The bodies of the closures in it, but not those inside them.
+  fn bodies<'a>(&'a mut self, out: &mut Vec<&'a mut Block>) {
+    if matches!(self.kind, ExprKind::Fn(..)) {
+      if let ExprKind::Fn(_, body) = &mut self.kind {
+        out.push(body);
       }
+    } else {
+      for e in self.children() {
+        e.bodies(out);
+      }
+    }
+  }
+
+  /// The variables it names itself, not in an expression inside it.
+  fn vars(&self) -> Vec<Var> {
+    let muts = |args: &[Arg]| -> Vec<Var> {
+      (args.iter())
+        .filter_map(|a| match a {
+          Arg::Mut(p) => Some(p.var),
+          Arg::Value(_) => None,
+        })
+        .collect()
+    };
+    match &self.kind {
+      ExprKind::Place(p) => vec![p.var],
+      ExprKind::Call(_, args) => muts(args),
+      ExprKind::CallFn(p, args) => [vec![p.var], muts(args)].concat(),
+      _ => vec![],
     }
   }
 }
@@ -463,13 +540,96 @@ impl Stmt {
   }
 }
 
+impl Stmt {
+  /// The variables it declares, and those that places of its own name.
+  fn vars(&self) -> (Vec<Var>, Vec<Var>) {
+    use StmtKind::*;
+    let some = |v: &Option<Var>| v.iter().copied().collect::<std::vec::Vec<_>>();
+    let named = |arms: &[Arm]| {
+      arms
+        .iter()
+        .flat_map(|a| a.vars.iter().flatten())
+        .copied()
+        .collect()
+    };
+    match &self.kind {
+      Let { var, .. } | IfLet(var, ..) | Range(var, ..) | Keys(var, _) => (vec![*var], vec![]),
+      Take { var, place, .. } | IfMut(var, place, ..) => (vec![*var], vec![place.var]),
+      Closure { var, param, .. } => (vec![*var, *param], vec![]),
+      Assign(p, ..) | Vec(_, p, _) => (vec![], vec![p.var]),
+      Each(i, var, ..) => ([some(i), vec![*var]].concat(), vec![]),
+      EachMut(i, var, p, _) => ([some(i), vec![*var]].concat(), vec![p.var]),
+      While { var, .. } => (vec![], vec![*var]),
+      EachMap(k, v, ..) => (vec![*k, *v], vec![]),
+      EachMapMut(k, v, p, _) => (vec![*k, *v], vec![p.var]),
+      Match(_, arms, _) => (named(arms), vec![]),
+      MatchMut(p, arms, _) => (named(arms), vec![p.var]),
+      Do(_) | Print(_) | If(..) | Block(_) | Break | Continue | Return(_) | Yield(_) => {
+        (vec![], vec![])
+      }
+    }
+  }
+}
+
+/// The variables of a function or a closure.
+pub struct Names {
+  /// Declared in it, or in a closure inside it.
+  pub own: BTreeSet<Var>,
+  /// Those around it that it uses.
+  pub outer: BTreeSet<Var>,
+}
+
+pub fn names(params: &[(Var, bool)], body: &Block) -> Names {
+  let mut own: BTreeSet<Var> = params.iter().map(|(v, _)| *v).collect();
+  let mut used = BTreeSet::new();
+  let mut one = Program::of_body(body.clone());
+  one.each_block(&mut |block| {
+    for s in block {
+      let (declares, uses) = s.vars();
+      own.extend(declares);
+      used.extend(uses);
+    }
+  });
+  one.each_expr(&mut |e| {
+    if let ExprKind::Fn(params, _) = &e.kind {
+      own.extend(params.iter().map(|(v, _)| *v));
+    }
+    used.extend(e.vars());
+  });
+  let outer = used.difference(&own).copied().collect();
+  Names { own, outer }
+}
+
 impl Program {
-  /// Calls `f` with each block, those inside others included.
+  /// Only to go through a body.
+  fn of_body(body: Block) -> Program {
+    let func = Func {
+      params: vec![],
+      ret: None,
+      body,
+    };
+    Program {
+      funcs: vec![func],
+      ..Program::default()
+    }
+  }
+
+  /// Calls `f` with each block, those inside others and the bodies of
+  /// closures included.
   pub fn each_block(&mut self, f: &mut impl FnMut(&mut Block)) {
     fn walk(block: &mut Block, f: &mut impl FnMut(&mut Block)) {
       f(block);
-      for b in block.iter_mut().flat_map(Stmt::blocks) {
-        walk(b, f);
+      for s in block {
+        let mut bodies = Vec::new();
+        for e in s.exprs() {
+          e.bodies(&mut bodies);
+        }
+        for b in bodies {
+          walk(b, f);
+        }
+        for b in s.blocks() {
+          walk(b, f);
+        }
       }
     }
     for func in &mut self.funcs {
@@ -500,6 +660,7 @@ impl Program {
         (Step::Field(i), Ty::Struct(s)) => &self.structs[*s][*i],
         (Step::Index(_), Ty::Vec(t)) => t,
         (Step::Key(_) | Step::KeyOr(..), Ty::Map(_, v)) => v,
+        (Step::Value, Ty::Shared(t)) => t,
         _ => unreachable!("the place has the steps of its type"),
       };
     }
@@ -519,6 +680,8 @@ impl Program {
       Ty::Opt(_) => ExprKind::None,
       Ty::Map(..) => ExprKind::Map(vec![]),
       Ty::Enum(_) => ExprKind::Enum(0, vec![]),
+      Ty::Shared(t) => ExprKind::Shared(Box::new(self.simplest(t))),
+      Ty::Fn(..) => ExprKind::Plain,
     };
     Expr::new(ty.clone(), kind)
   }
@@ -528,10 +691,7 @@ impl Program {
     let main = self.funcs.len() - 1;
     let (mut found, mut todo) = (BTreeSet::from([main]), vec![main]);
     while let Some(i) = todo.pop() {
-      let mut one = Program {
-        funcs: vec![self.funcs[i].clone()],
-        ..Program::default()
-      };
+      let mut one = Program::of_body(self.funcs[i].body.clone());
       one.each_expr(&mut |e| {
         if let ExprKind::Call(f, _) = e.kind
           && found.insert(f)
@@ -591,7 +751,7 @@ struct Writer<'a> {
   used: BTreeSet<Decl>,
   /// The types whose empty value needs a function that gives its type.
   typed: Vec<Ty>,
-  /// The types whose text is made by a function that sorts `Map`s.
+  /// The types whose text a function of the program's makes.
   shown: Vec<Ty>,
 }
 
@@ -658,7 +818,7 @@ impl Writer<'_> {
 
   /// The text of a value, given an expression that a `.` can follow.
   fn text_of(&mut self, ty: &Ty, value: &str) -> String {
-    if !ty.shows_order() {
+    if !ty.needs_show() {
       return format!("{value}.str()");
     }
     let i = match self.shown.iter().position(|t| t == ty) {
@@ -696,7 +856,12 @@ impl Writer<'_> {
         ));
         self.put("  return \"[\" + parts.join(\", \") + \"]\"");
       }
-      _ => unreachable!("only these show an order"),
+      Ty::Shared(t) => {
+        let text = self.text_of(t, "x.value");
+        self.put(&format!("  return {text}"));
+      }
+      Ty::Fn(..) => self.put("  return \"fn\""),
+      _ => unreachable!("only these need one"),
     }
     self.put("}");
   }
@@ -725,7 +890,12 @@ impl Writer<'_> {
     let f = &self.program.funcs[i];
     let mut params = Vec::new();
     for (v, is_mut) in &f.params {
-      let ty = self.ty(&self.program.vars[*v]);
+      let of = &self.program.vars[*v];
+      let name = self.ty(of);
+      let ty = match self.program.lent.contains(v) {
+        true => name,
+        false => of.of_param(),
+      };
       params.push(format!("{}x{v}: {ty}", if *is_mut { "mut " } else { "" }));
     }
     let ret = match &f.ret {
@@ -734,7 +904,8 @@ impl Writer<'_> {
     };
     let name = match i + 1 == self.program.funcs.len() {
       true => "main".to_string(),
-      false => format!("f{i}"),
+      // Not as a field is named, as `x.f0(a)` could then mean either.
+      false => format!("fun{i}"),
     };
     self.put(&format!("fn {name}({}){ret} {{", params.join(", ")));
     self.block(&f.body);
@@ -770,11 +941,18 @@ impl Writer<'_> {
         init,
       } => {
         let word = if *mutable { "var" } else { "let" };
-        let init = self.expr(init, *typed);
         let ty = match typed {
           true => format!(": {}", self.ty(&self.program.vars[*var])),
           false => String::new(),
         };
+        if let ExprKind::Fn(params, body) = &init.kind {
+          let header = self.fn_header(&init.ty, params, *typed);
+          self.put(&format!("{word} x{var}{ty} = {header} {{"));
+          self.block(body);
+          self.put("}");
+          return;
+        }
+        let init = self.expr(init, *typed);
         self.put(&format!("{word} x{var}{ty} = {init}"));
       }
       StmtKind::Take { var, place, at } => {
@@ -803,7 +981,7 @@ impl Writer<'_> {
         self.put(&e);
       }
       StmtKind::Print(e) => {
-        let text = if e.ty.shows_order() {
+        let text = if e.ty.needs_show() {
           let value = self.atom(e);
           self.text_of(&e.ty, &value)
         } else {
@@ -914,6 +1092,7 @@ impl Writer<'_> {
     for s in &p.steps {
       match s {
         Step::Field(i) => text += &format!(".f{i}"),
+        Step::Value => text += ".value",
         Step::Index(e) => text += &format!("[{}]", self.expr(e, false)),
         Step::Key(k) => text += &format!("[{}]", self.expr(k, true)),
         Step::KeyOr(k, e) => {
@@ -922,6 +1101,50 @@ impl Writer<'_> {
       }
     }
     text
+  }
+
+  /// The start of a closure, up to its `{`. Where the context gives its type,
+  /// half of them leave it out.
+  fn fn_header(&mut self, ty: &Ty, params: &[(Var, bool)], known: bool) -> String {
+    let Ty::Fn(types, ret) = ty else {
+      unreachable!("a closure has a function's type")
+    };
+    self.ty(ty);
+    let short = known && params.first().is_none_or(|(v, _)| v % 2 == 0);
+    let params: Vec<String> = (params.iter().zip(types))
+      .map(|((v, is_mut), (t, _))| {
+        let word = if *is_mut { "mut " } else { "" };
+        match short {
+          true => format!("{word}x{v}"),
+          false => format!("{word}x{v}: {}", t.of_param()),
+        }
+      })
+      .collect();
+    let ret = match ret {
+      Some(t) if !short => format!(": {}", t.name()),
+      _ => String::new(),
+    };
+    format!("fn({}){ret}", params.join(", "))
+  }
+
+  /// A statement that takes no line of its own.
+  fn inline(&mut self, s: &Stmt) -> String {
+    let out = std::mem::take(&mut self.out);
+    let (line, depth) = (self.line, std::mem::take(&mut self.depth));
+    self.stmt(s);
+    (self.line, self.depth) = (line, depth);
+    let text = std::mem::replace(&mut self.out, out);
+    text.trim_end().to_string()
+  }
+
+  fn args(&mut self, args: &[Arg]) -> String {
+    let args: Vec<String> = (args.iter())
+      .map(|a| match a {
+        Arg::Value(e) => self.expr(e, true),
+        Arg::Mut(p) => format!("mut {}", self.place(p)),
+      })
+      .collect();
+    args.join(", ")
   }
 
   /// An expression that something can follow, with parentheses if needed.
@@ -1028,14 +1251,34 @@ impl Writer<'_> {
         self.expr(a, known),
         self.expr(b, known)
       ),
-      ExprKind::Call(f, args) => {
-        let args: Vec<String> = (args.iter())
-          .map(|a| match a {
-            Arg::Value(e) => self.expr(e, true),
-            Arg::Mut(p) => format!("mut {}", self.place(p)),
+      ExprKind::Call(f, args) => format!("fun{f}({})", self.args(args)),
+      ExprKind::CallFn(p, args) => format!("{}({})", self.place(p), self.args(args)),
+      ExprKind::Shared(a) => format!("shared({})", self.expr(a, known)),
+      ExprKind::Fn(params, body) => {
+        let header = self.fn_header(&e.ty, params, known);
+        let body: Vec<String> = body.iter().map(|s| self.inline(s) + " ").collect();
+        format!("{header} {{ {}}}", body.join("\n"))
+      }
+      ExprKind::Plain => {
+        let Ty::Fn(params, ret) = &e.ty else {
+          unreachable!("a closure has a function's type")
+        };
+        let params: Vec<String> = (params.iter().enumerate())
+          .map(|(i, (t, is_mut))| {
+            let word = if *is_mut { "mut " } else { "" };
+            self.ty(t);
+            format!("{word}p{i}: {}", t.of_param())
           })
           .collect();
-        format!("f{f}({})", args.join(", "))
+        let params = params.join(", ");
+        match ret {
+          Some(t) => {
+            let value = self.program.simplest(t);
+            let value = self.expr(&value, true);
+            format!("fn({params}): {} {{ return {value} }}", self.ty(t))
+          }
+          None => format!("fn({params}) {{ }}"),
+        }
       }
     }
   }
