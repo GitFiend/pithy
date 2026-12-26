@@ -61,8 +61,34 @@ impl IntTy {
   }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FloatTy {
+  F32,
+  F64,
+}
+
+impl FloatTy {
+  pub const ALL: [FloatTy; 2] = [FloatTy::F32, FloatTy::F64];
+
+  fn name(self) -> &'static str {
+    match self {
+      FloatTy::F32 => "f32",
+      FloatTy::F64 => "f64",
+    }
+  }
+
+  /// The nearest value of the type.
+  pub fn round(self, x: f64) -> f64 {
+    match self {
+      FloatTy::F32 => x as f32 as f64,
+      FloatTy::F64 => x,
+    }
+  }
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
+  Float(FloatTy),
   Int(IntTy),
   Bool,
   Str,
@@ -93,6 +119,7 @@ impl Ty {
   fn name(&self, p: &Program) -> String {
     match self {
       Ty::Int(t) => t.name().to_string(),
+      Ty::Float(t) => t.name().to_string(),
       Ty::Bool => "bool".to_string(),
       Ty::Str => "String".to_string(),
       Ty::Struct(s) => p.generic_name("S", *s, &p.struct_args),
@@ -125,13 +152,14 @@ impl Ty {
     word.to_string() + &self.name(p)
   }
 
-  /// Whether `<` works on it.
+  /// Whether `<` and `sort` work on it. Of these a float has only `<`.
   pub fn ordered(&self, p: &Program) -> bool {
     match self {
       Ty::Int(_) | Ty::Bool | Ty::Str => true,
       Ty::Vec(t) => t.ordered(p),
       Ty::Param(t) => p.generics[*t].bound == Bound::Int,
-      Ty::Struct(_)
+      Ty::Float(_)
+      | Ty::Struct(_)
       | Ty::Opt(_)
       | Ty::Map(..)
       | Ty::Enum(_)
@@ -179,7 +207,13 @@ impl Ty {
         .map(|(t, _)| t)
         .chain(ret.as_deref())
         .collect(),
-      Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Struct(_) | Ty::Enum(_) | Ty::Param(_) => vec![],
+      Ty::Int(_)
+      | Ty::Float(_)
+      | Ty::Bool
+      | Ty::Str
+      | Ty::Struct(_)
+      | Ty::Enum(_)
+      | Ty::Param(_) => vec![],
     }
   }
 
@@ -193,7 +227,7 @@ impl Ty {
       Ty::Vec(t) | Ty::Opt(t) => t.needs_show(p),
       Ty::Struct(s) => p.struct_args.contains_key(s),
       Ty::Enum(e) => p.enum_args.contains_key(e),
-      Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Param(_) => false,
+      Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Param(_) => false,
     }
   }
 }
@@ -345,6 +379,8 @@ pub enum Cmp {
 #[derive(Clone)]
 pub enum ExprKind {
   Int(i64),
+  /// A finite one, which its type has.
+  Float(f64),
   Bool(bool),
   Str(String),
   Place(Place),
@@ -529,7 +565,7 @@ impl Expr {
   pub fn children(&mut self) -> Vec<&mut Expr> {
     use ExprKind::*;
     match &mut self.kind {
-      Int(_) | Bool(_) | Str(_) | None | Fn(..) => vec![],
+      Int(_) | Float(_) | Bool(_) | Str(_) | None | Fn(..) => vec![],
       Plain(values) => values.iter_mut().collect(),
       Of(values, a) => values.iter_mut().chain([&mut **a]).collect(),
       Place(p) => p.exprs().collect(),
@@ -790,6 +826,7 @@ impl Program {
   pub fn simplest(&self, ty: &Ty) -> Expr {
     let kind = match ty {
       Ty::Int(_) => ExprKind::Int(0),
+      Ty::Float(_) => ExprKind::Float(0.0),
       Ty::Bool => ExprKind::Bool(false),
       Ty::Str => ExprKind::Str(String::new()),
       Ty::Struct(s) => {
@@ -920,7 +957,7 @@ impl Program {
         }
         None => ty.clone(),
       },
-      Ty::Int(_) | Ty::Bool | Ty::Str => ty.clone(),
+      Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str => ty.clone(),
       Ty::Vec(t) => Ty::vec(self.subst(t, with)),
       Ty::Opt(t) => Ty::opt(self.subst(t, with)),
       Ty::Shared(t) => Ty::Shared(Box::new(self.subst(t, with))),
@@ -1025,7 +1062,7 @@ impl Program {
   pub fn dropped_field(&self, s: usize) -> Option<usize> {
     fn plain(p: &Program, ty: &Ty) -> bool {
       match ty {
-        Ty::Int(_) | Ty::Bool | Ty::Str => true,
+        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str => true,
         Ty::Vec(t) | Ty::Opt(t) | Ty::Map(_, t) => plain(p, t),
         Ty::Struct(s) => p.structs[*s].iter().all(|t| plain(p, t)),
         Ty::Enum(_) | Ty::Shared(_) | Ty::Weak(_) | Ty::Fn(..) | Ty::Param(_) => false,
@@ -1626,7 +1663,7 @@ impl Writer<'_> {
   fn atom_in(&mut self, e: &Expr, known: bool) -> String {
     let text = self.expr(e, known);
     let whole = match &e.kind {
-      ExprKind::Int(n) => *n >= 0 && !text.contains(' '),
+      ExprKind::Int(_) | ExprKind::Float(_) => !text.starts_with('-') && !text.contains(' '),
       ExprKind::Bin(..)
       | ExprKind::Cmp(..)
       | ExprKind::Logic(..)
@@ -1646,6 +1683,11 @@ impl Writer<'_> {
         Ty::Int(IntTy::I64) => n.to_string(),
         ty if !known => format!("{n} as {}", ty.name(self.program)),
         _ => n.to_string(),
+      },
+      ExprKind::Float(n) => match e.ty {
+        Ty::Float(FloatTy::F32) if known => format!("{:?}", *n as f32),
+        Ty::Float(FloatTy::F32) => format!("{:?} as f32", *n as f32),
+        _ => format!("{n:?}"),
       },
       ExprKind::Bool(b) => b.to_string(),
       ExprKind::Str(s) => format!("\"{s}\""),

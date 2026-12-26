@@ -174,6 +174,9 @@ fn one(
   if narrow {
     g.squeeze();
   }
+  if g.rng.percent(50) {
+    g.rare_floats();
+  }
   let program = g.repair(narrow)?;
   let outcome = interp::run(&program).ok()?;
   let wanted = conflict
@@ -398,15 +401,96 @@ impl Gen {
       added.push(self.stmt(StmtKind::Assign(Place::var(var), Some(op), int(&of, n))));
     }
     added.push(self.stmt(StmtKind::Print(shown)));
-    // Mostly late, so that the rest runs first.
+    self.add_late(added);
+  }
+
+  /// Adds statements to a function, mostly late, so that the rest runs first.
+  fn add_late(&mut self, added: Block) {
     let main = self.program.funcs.len() - 1;
-    let f = match self.rng.percent(50) {
+    // Some functions are never called.
+    let f = match self.rng.percent(80) {
       true => main,
       false => self.rng.below(main + 1),
     };
     let len = self.program.funcs[f].body.len();
     let at = len - self.rng.below(len / 2 + 1);
     self.program.funcs[f].body.splice(at..at, added);
+  }
+
+  /// Adds what few floats show: a comparison with a `NaN`, a fraction at the
+  /// end of an integer type, or an integer that an `f32` has to round.
+  fn rare_floats(&mut self) {
+    let t = *self.rng.pick(&FloatTy::ALL);
+    let ty = Ty::Float(t);
+    let float = |x: f64| Expr::new(ty.clone(), ExprKind::Float(t.round(x)));
+    let (of, first) = match self.rng.below(3) {
+      0 => (ty.clone(), float(0.0)),
+      1 => {
+        let to = *self.rng.pick(&IntTy::ALL);
+        // Half past the end still fits, as the fraction is dropped.
+        let past = *self.rng.pick(&[0.0, 0.5, 0.5, 0.5, 1.0]);
+        let x = match self.rng.percent(50) {
+          true => to.most() as f64 + past,
+          false => to.least() as f64 - past,
+        };
+        let var = self.new_var(ty.clone());
+        let x = float(x);
+        let shown = ExprKind::Cast(Box::new(self.read(Place::var(var))));
+        let shown = Expr::new(Ty::Int(to), shown);
+        return self.add_shown(var, x, vec![shown]);
+      }
+      _ => {
+        // Next to the middle of two `f32`s, by less than an `f64` can tell.
+        let near = (1 << 23) + self.rng.below(1 << 23) as i64;
+        let middle = (near << 38) + (1 << 37);
+        let n = middle + self.rng.below(3) as i64 - 1;
+        (I64, Expr::new(I64, ExprKind::Int(n)))
+      }
+    };
+    let var = self.new_var(of.clone());
+    let x = self.read(Place::var(var));
+    if of == I64 {
+      let cast = Expr::new(ty, ExprKind::Cast(Box::new(x)));
+      return self.add_shown(var, first, vec![cast]);
+    }
+    let nan = ExprKind::Bin(Op::Div, Box::new(x.clone()), Box::new(x.clone()));
+    let nan = Expr::new(ty.clone(), nan);
+    let other = match self.rng.percent(70) {
+      true => x,
+      false => nan.clone(),
+    };
+    let list = |e: &Expr| Expr::new(Ty::vec(ty.clone()), ExprKind::Vec(vec![e.clone()]));
+    let mut shown = Vec::new();
+    for op in [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le] {
+      let (a, b) = match self.rng.percent(50) {
+        true => (nan.clone(), other.clone()),
+        false => (other.clone(), nan.clone()),
+      };
+      let cmp = Expr::new(Ty::Bool, ExprKind::Cmp(op, Box::new(a), Box::new(b)));
+      shown.push(match self.rng.percent(30) {
+        true => Expr::new(Ty::Bool, ExprKind::Not(Box::new(cmp))),
+        false => cmp,
+      });
+    }
+    let same = ExprKind::Cmp(Cmp::Eq, Box::new(list(&nan)), Box::new(list(&nan)));
+    shown.push(Expr::new(Ty::Bool, same));
+    let has = ExprKind::Contains(Box::new(list(&nan)), Box::new(nan.clone()));
+    shown.push(Expr::new(Ty::Bool, has));
+    self.add_shown(var, first, shown);
+  }
+
+  /// Adds a variable and the printing of what is made of it.
+  fn add_shown(&mut self, var: Var, init: Expr, shown: Vec<Expr>) {
+    let mut added = vec![self.stmt(StmtKind::Let {
+      var,
+      mutable: true,
+      typed: true,
+      init,
+    })];
+    for e in shown {
+      added.push(self.stmt(StmtKind::Print(e)));
+    }
+    self.add_late(added);
   }
 
   /// Takes out most of the statements that trap, which would leave the rest
@@ -533,7 +617,7 @@ impl Gen {
       types.iter().map(|t| g.constant(t)).collect()
     };
     let kind = match ty {
-      Ty::Int(_) | Ty::Bool | Ty::Str => return Some(self.literal(ty, 0)),
+      Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str => return Some(self.literal(ty, 0)),
       Ty::Struct(s) => ExprKind::Struct(all(self, &self.program.structs[*s].clone())?),
       Ty::Vec(t) => {
         let types = vec![(**t).clone(); self.rng.below(4)];
@@ -550,7 +634,7 @@ impl Gen {
           .enumerate()
           .skip(1);
         // Not one that contains the enum, which would have to end.
-        let own = |t: &Ty| matches!(t, Ty::Int(_) | Ty::Bool | Ty::Str);
+        let own = |t: &Ty| matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str);
         let found = first.rfind(|(_, types)| types.iter().all(own));
         match found {
           Some((variant, types)) => ExprKind::Enum(variant, all(self, &types)?),
@@ -735,7 +819,8 @@ impl Gen {
       }
     }
     match self.rng.below(100) {
-      0..30 => I64,
+      0..20 => I64,
+      20..30 => Ty::Float(*self.rng.pick(&FloatTy::ALL)),
       30..42 => Ty::Int(*self.rng.pick(&IntTy::ALL)),
       42..48 => Ty::Bool,
       48..62 => Ty::Str,
@@ -781,7 +866,7 @@ impl Gen {
       false => I64,
     };
     for _ in 0..4 {
-      if !matches!(inner, Ty::Int(_) | Ty::Bool) {
+      if !matches!(inner, Ty::Int(_) | Ty::Float(_) | Ty::Bool) {
         break;
       }
       inner = self.ty(1, self.plain);
@@ -810,7 +895,7 @@ impl Gen {
   fn comparable(&self, ty: &Ty) -> bool {
     fn holds_fn(p: &Program, ty: &Ty, seen: &mut HashSet<usize>) -> bool {
       match ty {
-        Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Shared(_) => false,
+        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Shared(_) => false,
         Ty::Fn(..) | Ty::Weak(_) => true,
         Ty::Param(t) => p.generics[*t].bound == Bound::Nothing,
         Ty::Vec(t) | Ty::Opt(t) | Ty::Map(_, t) => holds_fn(p, t, seen),
@@ -1403,6 +1488,7 @@ impl Gen {
       Ty::Param(_) if self.program.is_int(ty) && self.rng.percent(60) => {
         ExprKind::Int(*self.rng.pick(&[0, 1, 2, 3, 7, 11, 100, 127]))
       }
+      Ty::Float(t) => ExprKind::Float(self.float_literal(*t)),
       Ty::Bool => ExprKind::Bool(self.rng.percent(50)),
       Ty::Str => {
         let words = [
@@ -1507,6 +1593,7 @@ impl Gen {
     let kind = match ty {
       Ty::Int(_) => self.int(ty, depth),
       Ty::Param(_) if self.program.is_int(ty) => self.int(ty, depth),
+      Ty::Float(_) => self.float(ty, depth),
       Ty::Bool => self.bool(depth),
       Ty::Str => match self.rng.below(3) {
         0 => {
@@ -1578,6 +1665,50 @@ impl Gen {
     self.ty(1, self.plain)
   }
 
+  fn float_literal(&mut self, t: FloatTy) -> f64 {
+    let x = match self.rng.below(10) {
+      // Of these an `f32` rounds some.
+      0..4 => self.rng.below(2000) as f64 / 10.0,
+      4..6 => self.rng.below(20) as f64,
+      6 => {
+        let near = [0.0001, 0.00001, 1e16, 1e17, 16777217.0, 123456789.0, 0.3];
+        *self.rng.pick(&near)
+      }
+      // At the ends of integer types.
+      7 => {
+        let ends = [128.0, 255.5, 256.0, 2147483648.0, 4294967296.0];
+        let most = 9223372036854775808.0;
+        match self.rng.percent(30) {
+          true => most,
+          false => *self.rng.pick(&ends),
+        }
+      }
+      8 => match t {
+        FloatTy::F32 => *self
+          .rng
+          .pick(&[f32::MAX, f32::MIN_POSITIVE, f32::EPSILON, 1e-45]) as f64,
+        FloatTy::F64 => *self
+          .rng
+          .pick(&[f64::MAX, f64::MIN_POSITIVE, f64::EPSILON, 5e-324]),
+      },
+      _ => 0.0,
+    };
+    let x = if self.rng.percent(25) { -x } else { x };
+    t.round(x)
+  }
+
+  fn float(&mut self, ty: &Ty, depth: usize) -> ExprKind {
+    if self.rng.percent(25) {
+      let from = match self.rng.percent(50) {
+        true => Ty::Float(*self.rng.pick(&FloatTy::ALL)),
+        false => Ty::Int(*self.rng.pick(&IntTy::ALL)),
+      };
+      return ExprKind::Cast(self.boxed(&from, depth));
+    }
+    let op = *self.rng.pick(&[Op::Add, Op::Sub, Op::Mul, Op::Div]);
+    ExprKind::Bin(op, self.boxed(ty, depth), self.boxed(ty, depth))
+  }
+
   fn int(&mut self, ty: &Ty, depth: usize) -> ExprKind {
     const U8: Ty = Ty::Int(IntTy::U8);
     match self.rng.below(10) {
@@ -1604,6 +1735,7 @@ impl Gen {
         let ints = self.ints();
         let from = match !ints.is_empty() && self.rng.percent(50) {
           true => self.rng.pick(&ints).clone(),
+          false if self.rng.percent(35) => Ty::Float(*self.rng.pick(&FloatTy::ALL)),
           false => Ty::Int(*self.rng.pick(&IntTy::ALL)),
         };
         ExprKind::Cast(self.boxed(&from, depth))
@@ -1646,7 +1778,7 @@ impl Gen {
       _ => {
         let of = Some(self.any_ty()).filter(|t| self.comparable(t));
         let of = of.unwrap_or(I64);
-        let ops: &[Cmp] = match of.ordered(&self.program) {
+        let ops: &[Cmp] = match of.ordered(&self.program) || matches!(of, Ty::Float(_)) {
           true => &[Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le],
           false => &[Cmp::Eq, Cmp::Ne],
         };
@@ -2168,6 +2300,13 @@ impl Gen {
   }
 
   fn stmts(&mut self, out: &mut Block, depth: usize) {
+    // What is to follow the statement around these is not for one of them.
+    let outer = self.then.take();
+    self.some_stmts(out, depth);
+    self.then = outer;
+  }
+
+  fn some_stmts(&mut self, out: &mut Block, depth: usize) {
     let most = if depth >= 3 {
       self.left
     } else {
@@ -2270,7 +2409,11 @@ impl Gen {
       }
       18..30 => {
         // Often a whole variable, whose copy then shares its buffer.
-        let (p, ty) = self.place(Access::Read, |t| !matches!(t, Ty::Int(_) | Ty::Bool), &[])?;
+        let (p, ty) = self.place(
+          Access::Read,
+          |t| !matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool),
+          &[],
+        )?;
         let from = p.var;
         if self.program.boxed(&p) {
           let s = self.copy_of(p.clone());
@@ -2432,6 +2575,9 @@ impl Gen {
       _ if self.program.is_int(&ty) && self.rng.percent(60) => {
         let ops = [Op::Add, Op::Sub, Op::Mul, Op::WrapAdd, Op::Xor];
         Some(*self.rng.pick(&ops))
+      }
+      Ty::Float(_) if self.rng.percent(60) => {
+        Some(*self.rng.pick(&[Op::Add, Op::Sub, Op::Mul, Op::Div]))
       }
       Ty::Str if self.rng.percent(60) => Some(Op::Add),
       _ => None,

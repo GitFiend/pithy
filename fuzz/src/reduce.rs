@@ -130,6 +130,7 @@ fn simplify_exprs(program: &mut Program, fails: Fails) -> bool {
         || weight(&simplest) < weight(e)
         || matches!(e.kind, ExprKind::Fn(..))
         || matches!(e.kind, ExprKind::Int(n) if !(0..=1).contains(&n))
+        || matches!(e.kind, ExprKind::Float(n) if n != 0.0)
       {
         simpler.push(simplest);
       }

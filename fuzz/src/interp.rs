@@ -10,9 +10,18 @@ use std::rc::Rc;
 
 use crate::ast::*;
 
+/// A float and its type. `==` is that of floats, so a `NaN` is not equal to
+/// itself, nor is a value that has one inside.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Float(f64, FloatTy);
+
+// Only for the types around it: nothing sorts floats, or has one as a key.
+impl Eq for Float {}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Value {
   Int(i64),
+  Float(Float),
   Bool(bool),
   Str(Vec<u8>),
   Struct(Vec<Value>),
@@ -277,7 +286,7 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
 
 fn size(v: &Value) -> usize {
   1 + match v {
-    Value::Int(_) | Value::Bool(_) | Value::Opt(None) => 0,
+    Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Opt(None) => 0,
     Value::Str(s) => s.len() / 8,
     Value::Struct(items) | Value::Vec(items) => items.iter().map(size).sum(),
     Value::Opt(Some(v)) => size(v),
@@ -298,7 +307,12 @@ fn size(v: &Value) -> usize {
 /// went through.
 fn handles(v: &Value, out: &mut Vec<usize>) -> usize {
   1 + match v {
-    Value::Int(_) | Value::Bool(_) | Value::Str(_) | Value::Opt(None) | Value::Weak(_) => 0,
+    Value::Int(_)
+    | Value::Float(_)
+    | Value::Bool(_)
+    | Value::Str(_)
+    | Value::Opt(None)
+    | Value::Weak(_) => 0,
     Value::Plain(_, held) => held.iter().map(|(_, v)| handles(v, out)).sum(),
     Value::Struct(items) | Value::Vec(items) | Value::Enum(_, items) => {
       items.iter().map(|v| handles(v, out)).sum()
@@ -319,6 +333,59 @@ fn handles(v: &Value, out: &mut Vec<usize>) -> usize {
 }
 
 const OVERFLOW: Stop = Stop::Trap("integer overflow");
+impl PartialOrd for Float {
+  fn partial_cmp(&self, other: &Float) -> Option<std::cmp::Ordering> {
+    Some(self.cmp(other))
+  }
+}
+
+impl Ord for Float {
+  fn cmp(&self, other: &Float) -> std::cmp::Ordering {
+    self.0.total_cmp(&other.0)
+  }
+}
+
+/// The shortest text that reads back as the same float of its type. One that
+/// is not whole has an exponent if it is below 0.0001, and one that is whole
+/// has it from 1e17.
+fn float_text(x: f64, t: FloatTy) -> String {
+  if x.is_nan() {
+    return "nan".to_string();
+  }
+  if x.is_infinite() {
+    return if x > 0.0 { "inf" } else { "-inf" }.to_string();
+  }
+  let same = |s: &String| match t {
+    FloatTy::F32 => s.parse() == Ok(x.abs() as f32),
+    FloatTy::F64 => s.parse() == Ok(x.abs()),
+  };
+  let text = (0..17).map(|p| format!("{:.p$e}", x.abs())).find(same);
+  let text = text.expect("17 digits are enough for any float");
+  let (digits, exponent) = text.split_once('e').expect("it has an exponent");
+  let digits = digits.replace('.', "");
+  let digits = match digits.trim_end_matches('0') {
+    "" => "0",
+    some => some,
+  };
+  let e: i32 = exponent.parse().expect("it is a number");
+  let n = digits.len() as i32;
+  let sign = if x.is_sign_negative() { "-" } else { "" };
+  let text = if !(-4..17).contains(&e) {
+    let (first, rest) = digits.split_at(1);
+    let dot = if rest.is_empty() { "" } else { "." };
+    let sign = if e < 0 { '-' } else { '+' };
+    format!("{first}{dot}{rest}e{sign}{:02}", e.abs())
+  } else if e < 0 {
+    format!("0.{}{digits}", "0".repeat((-e - 1) as usize))
+  } else if n <= e + 1 {
+    digits.to_string() + &"0".repeat((e + 1 - n) as usize)
+  } else {
+    let (whole, rest) = digits.split_at(e as usize + 1);
+    format!("{whole}.{rest}")
+  };
+  sign.to_string() + &text
+}
+
 const MISSING: Stop = Stop::Trap("missing key");
 const BOUNDS: Stop = Stop::Trap("index out of bounds");
 const CONFLICT: Stop = Stop::Trap("borrow conflict");
@@ -390,6 +457,7 @@ impl<'a> Interp<'a> {
     self.spend(1)?;
     match v {
       Value::Int(n) => out.extend(n.to_string().bytes()),
+      Value::Float(Float(x, t)) => out.extend(float_text(*x, *t).bytes()),
       Value::Bool(b) => out.extend(b.to_string().bytes()),
       Value::Str(s) => out.extend(s),
       Value::Struct(fields) => {
@@ -820,6 +888,10 @@ impl<'a> Interp<'a> {
     self.spend(1)?;
     Ok(match &e.kind {
       ExprKind::Int(n) => Value::Int(*n),
+      ExprKind::Float(n) => match e.ty {
+        Ty::Float(t) => Value::Float(Float(*n, t)),
+        _ => return Err(Stop::Invalid),
+      },
       ExprKind::Bool(b) => Value::Bool(*b),
       ExprKind::Str(s) => Value::Str(s.clone().into_bytes()),
       ExprKind::Place(p) => {
@@ -839,11 +911,14 @@ impl<'a> Interp<'a> {
       }
       ExprKind::Cmp(op, a, b) => {
         let (a, b) = (self.expr(a)?, self.expr(b)?);
-        Value::Bool(match op {
-          Cmp::Eq => a == b,
-          Cmp::Ne => a != b,
-          Cmp::Lt => a < b,
-          Cmp::Le => a <= b,
+        Value::Bool(match (op, &a, &b) {
+          (Cmp::Eq, ..) => a == b,
+          (Cmp::Ne, ..) => a != b,
+          // The order of `Value`s has a place for a `NaN`.
+          (Cmp::Lt, Value::Float(a), Value::Float(b)) => a.0 < b.0,
+          (Cmp::Le, Value::Float(a), Value::Float(b)) => a.0 <= b.0,
+          (Cmp::Lt, ..) => a < b,
+          (Cmp::Le, ..) => a <= b,
         })
       }
       ExprKind::Logic(and, a, b) => {
@@ -852,11 +927,27 @@ impl<'a> Interp<'a> {
       }
       ExprKind::Not(a) => Value::Bool(!self.bool(a)?),
       ExprKind::Cast(a) => {
-        let n = self.int(a)?;
-        match self.int_of(&e.ty) {
-          Some(t) if t.wrap(n as i128) == n => Value::Int(n),
+        let from = self.expr(a)?;
+        let to = self.int_of(&e.ty);
+        let whole = match (from, &e.ty) {
+          (Value::Int(n), Ty::Float(t)) => {
+            // Rounded once: an `f64` cannot hold every `i64`.
+            let x = match t {
+              FloatTy::F32 => n as f32 as f64,
+              FloatTy::F64 => n as f64,
+            };
+            return Ok(Value::Float(Float(x, *t)));
+          }
+          (Value::Float(x), Ty::Float(t)) => return Ok(Value::Float(Float(t.round(x.0), *t))),
+          (Value::Int(n), _) => Some(n as i128),
+          // One out of the range of an `i128` becomes its nearest.
+          (Value::Float(x), _) => (!x.0.is_nan()).then_some(x.0 as i128),
+          _ => return Err(Stop::Invalid),
+        };
+        match (whole, to) {
+          (Some(n), Some(t)) if t.wrap(n) as i128 == n => Value::Int(n as i64),
           _ => {
-            self.narrow = true;
+            self.narrow |= to != Some(IntTy::I64);
             return Err(Stop::Trap("conversion out of range"));
           }
         }
@@ -1027,6 +1118,7 @@ impl<'a> Interp<'a> {
   fn simplest(&mut self, ty: &Ty, held: &[(Var, Value)]) -> Res<Value> {
     Ok(match ty {
       Ty::Int(_) => Value::Int(0),
+      Ty::Float(t) => Value::Float(Float(0.0, *t)),
       Ty::Bool => Value::Bool(false),
       Ty::Str => Value::Str(vec![]),
       Ty::Struct(s) => {
@@ -1100,6 +1192,18 @@ impl<'a> Interp<'a> {
         let n = arith(op, t, a, b);
         self.narrow |= t != IntTy::I64 && matches!(n, Err(Stop::Trap("integer overflow")));
         Ok(Value::Int(n?))
+      }
+      (Value::Float(Float(a, t)), Value::Float(Float(b, _)), _) => {
+        // For an `f32`, rounding the `f64` result once more gives the same
+        // as rounding the exact one.
+        let exact = match op {
+          Op::Add => a + b,
+          Op::Sub => a - b,
+          Op::Mul => a * b,
+          Op::Div => a / b,
+          _ => return Err(Stop::Invalid),
+        };
+        Ok(Value::Float(Float(t.round(exact), t)))
       }
       (Value::Str(mut a), Value::Str(b), _) => {
         a.extend(b);
