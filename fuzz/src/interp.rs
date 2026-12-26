@@ -1664,6 +1664,7 @@ impl<'a> Interp<'a> {
         let v = e.as_ref().map(|e| self.expr(e)).transpose()?;
         return Ok(Flow::Return(v));
       }
+      StmtKind::Wrong(_) => return Err(Stop::Invalid),
       StmtKind::Yield(e) => return Ok(Flow::Return(Some(self.expr(e)?))),
     }
     Ok(Flow::Next)

@@ -515,6 +515,8 @@ pub enum StmtKind {
   Return(Option<Expr>),
   /// The `return` of a closure.
   Yield(Expr),
+  /// A line that does not compile: see `breaks.rs`.
+  Wrong(String),
 }
 
 #[derive(Clone)]
@@ -656,7 +658,7 @@ impl Stmt {
       | StmtKind::MatchMut(p, ..) => p.exprs().collect(),
       StmtKind::Range(_, a, b, _) => vec![a, b],
       StmtKind::Return(e) => e.iter_mut().collect(),
-      StmtKind::Block(_) | StmtKind::Break | StmtKind::Continue => vec![],
+      StmtKind::Block(_) | StmtKind::Wrong(_) | StmtKind::Break | StmtKind::Continue => vec![],
     }
   }
 
@@ -714,7 +716,7 @@ impl Stmt {
       EachMapMut(k, v, p, _) => (vec![*k, *v], vec![p.var]),
       Match(_, arms, _) => (named(arms), vec![]),
       MatchMut(p, arms, _) => (named(arms), vec![p.var]),
-      Do(_) | Print(_) | If(..) | Block(_) | Break | Continue | Return(_) | Yield(_) => {
+      Do(_) | Print(_) | If(..) | Block(_) | Break | Continue | Return(_) | Yield(_) | Wrong(_) => {
         (vec![], vec![])
       }
     }
@@ -1608,6 +1610,7 @@ impl Writer<'_> {
         let e = self.expr(e, true);
         self.put(&format!("return {e}"));
       }
+      StmtKind::Wrong(line) => self.put(line),
       StmtKind::Yield(e) => {
         let e = self.expr(e, false);
         self.put(&format!("return {e}"));

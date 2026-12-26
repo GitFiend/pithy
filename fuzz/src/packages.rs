@@ -375,3 +375,88 @@ fn public_fields(line: &str) -> String {
     after.starts_with(": ").then(|| format!("pub {word}"))
   })
 }
+
+/// Whether a text has a word with something else around it.
+fn has_word(text: &str, word: &str) -> bool {
+  text
+    .match_indices(word)
+    .any(|(i, _)| !text[..i].ends_with(is_word) && !text[i + word.len()..].starts_with(is_word))
+}
+
+/// Programs that each lack something that one package needs of another.
+pub fn lacking(text: &Text, rng: &mut Rng) -> Vec<(&'static str, Text)> {
+  let without = |file: usize, line: usize, new: String| {
+    let mut files: Vec<File> = (text.files.iter())
+      .map(|f| File {
+        package: f.package,
+        name: f.name.clone(),
+        text: f.text.clone(),
+      })
+      .collect();
+    let mut lines: Vec<&str> = text.files[file].text.lines().collect();
+    let marked = format!("{new} // was: {}", lines[line]);
+    lines[line] = marked.trim_start();
+    files[file].text = lines.join("\n") + "\n";
+    Text {
+      files,
+      lines: HashMap::new(),
+    }
+  };
+  // How a file writes a name from a package, if it does.
+  let written = |f: &File, package: usize, name: &str| -> Option<String> {
+    let path = PATHS[package];
+    let last = path.rsplit('/').next().expect("it has a part");
+    let import = (f.text.lines()).find(|l| l.starts_with(&format!("import \"{path}\"")))?;
+    if let Some((_, listed)) = import.split_once("{ ") {
+      for item in listed.trim_end_matches(" }").split(", ") {
+        let (of, new) = item.split_once(" as ").unwrap_or((item, item));
+        if of == name {
+          return Some(new.to_string());
+        }
+      }
+    }
+    (["", "z"].iter())
+      .map(|z| format!("{last}{z}.{name}"))
+      .find(|word| has_word(&f.text, word))
+  };
+  let (mut imports, mut names, mut fields) = (Vec::new(), Vec::new(), Vec::new());
+  for (i, f) in text.files.iter().enumerate() {
+    for (at, line) in f.text.lines().enumerate() {
+      if line.starts_with("import ") {
+        imports.push((i, at, String::new()));
+      }
+      let Some((word, rest)) = (line.strip_prefix("pub ")).and_then(|l| l.split_once(' ')) else {
+        continue;
+      };
+      let name = &rest[..rest.find(|c| !is_word(c)).unwrap_or(rest.len())];
+      let uses: Vec<(&File, String)> = (text.files.iter())
+        .filter(|other| other.package != f.package)
+        .filter_map(|other| Some((other, written(other, f.package, name)?)))
+        .collect();
+      if uses.is_empty() {
+        continue;
+      }
+      names.push((i, at, line["pub ".len()..].to_string()));
+      let built = |(f, name): &(&File, String)| {
+        ["f0", "id"]
+          .iter()
+          .any(|field| f.text.contains(&format!("{name} {{ {field}: ")))
+      };
+      if word == "struct" && uses.iter().any(built) {
+        fields.push((i, at, line.replacen("{ pub ", "{ ", 1)));
+      }
+    }
+  }
+  [
+    ("an import is missing", imports),
+    ("a name is not `pub`", names),
+    ("a field is not `pub`", fields),
+  ]
+  .into_iter()
+  .filter(|(_, places)| !places.is_empty())
+  .map(|(rule, places)| {
+    let (file, line, new) = rng.pick(&places).clone();
+    (rule, without(file, line, new))
+  })
+  .collect()
+}

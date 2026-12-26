@@ -2,6 +2,7 @@
 //! See HACKING.md.
 
 mod ast;
+mod breaks;
 mod check;
 mod generate;
 mod interp;
@@ -193,7 +194,15 @@ impl Search<'_> {
       true => &self.builds[..],
       false => &self.builds[..1],
     };
-    let Some((_, Some(bug))) = verdict(&program, bench, builds) else {
+    let Some((_, bug)) = verdict(&program, bench, builds) else {
+      return;
+    };
+    let Some(bug) = bug else {
+      if let Some((text, bug)) = breaks::check(&program, seed)
+        && self.is_new(&bug)
+      {
+        self.report(seed, &bug, &text);
+      }
       return;
     };
     if !self.is_new(&bug) {
@@ -260,8 +269,13 @@ fn run_in(args: &Args, root: &Path, dir: &Path, work: &Path) -> Result<bool, Str
     print!("{}", as_case(&program, &outcome).whole());
     if let Some(bug) = &bug {
       println!("BUG {}\n{}", bug.kind, bug.detail);
+      return Ok(false);
     }
-    return Ok(bug.is_none());
+    if let Some((text, bug)) = breaks::check(&program, seed) {
+      println!("BUG {}\n{}\n{}", bug.kind, bug.detail, text.whole());
+      return Ok(false);
+    }
+    return Ok(true);
   }
 
   let search = Search {
