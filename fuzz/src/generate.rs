@@ -134,7 +134,13 @@ pub fn program(seed: u64) -> Program {
       best = Some((ran, program));
     }
   }
-  best.map_or_else(|| self::program(rng.next()), |(_, p)| p)
+  let Some((_, mut program)) = best else {
+    return self::program(rng.next());
+  };
+  if rng.percent(35) {
+    program.layout = rng.next() | 1;
+  }
+  program
 }
 
 fn one(
@@ -410,10 +416,13 @@ impl Gen {
   /// Adds statements to a function, mostly late, so that the rest runs first.
   fn add_late(&mut self, added: Block) {
     let main = self.program.funcs.len() - 1;
-    // Some functions are never called.
-    let f = match self.rng.percent(80) {
+    // Not in a function that is never called.
+    let others: Vec<usize> = (self.program.reached().into_iter())
+      .filter(|f| *f != main)
+      .collect();
+    let f = match others.is_empty() || self.rng.percent(50) {
       true => main,
-      false => self.rng.below(main + 1),
+      false => *self.rng.pick(&others),
     };
     let len = self.program.funcs[f].body.len();
     let at = len - self.rng.below(len / 2 + 1);

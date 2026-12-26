@@ -270,6 +270,8 @@ pub struct Program {
   pub generics: Vec<Generic>,
   /// The variables outside any function, with their first values.
   pub globals: BTreeMap<Var, Expr>,
+  /// How it is split over packages, or 0 for a program in one file.
+  pub layout: u64,
 }
 
 /// The generic struct or enum that each is made from, and its types.
@@ -1075,7 +1077,7 @@ impl Program {
   }
 
   /// The functions `main` reaches, in order.
-  fn reached(&self) -> BTreeSet<usize> {
+  pub fn reached(&self) -> BTreeSet<usize> {
     let main = self.funcs.len() - 1;
     let (mut found, mut todo) = (BTreeSet::from([main]), vec![main]);
     while let Some(i) = todo.pop() {
@@ -1103,6 +1105,7 @@ impl Program {
       used: BTreeSet::new(),
       typed: Vec::new(),
       shown: Vec::new(),
+      texts: BTreeSet::new(),
       ascribed: Vec::new(),
       bounds: false,
       globals: BTreeSet::new(),
@@ -1145,6 +1148,12 @@ impl Program {
       w.show_fn(i, &ty);
       i += 1;
     }
+    for decl in w.texts.clone() {
+      w.put(&match decl {
+        Decl::Struct(s) => format!("fn texts{s}(x: S{s}): String {{ return x.str() }}"),
+        Decl::Enum(e) => format!("fn texte{e}(x: E{e}): String {{ return x.str() }}"),
+      });
+    }
     if w.bounds {
       w.put("trait Shown { fn str(x: Self): String }");
       w.put("trait Same { fn eq(a: Self, b: Self): bool }");
@@ -1179,6 +1188,8 @@ struct Writer<'a> {
   typed: Vec<Ty>,
   /// The types whose text a function of the program's makes.
   shown: Vec<Ty>,
+  /// The structs and enums with a function for their text beside `str`.
+  texts: BTreeSet<Decl>,
   /// The types that a function gives to what it is given.
   ascribed: Vec<Ty>,
   /// Whether a type parameter has bounds.
@@ -1304,7 +1315,18 @@ impl Writer<'_> {
   /// The text of a value, given an expression that a `.` can follow.
   fn text_of(&mut self, ty: &Ty, value: &str) -> String {
     if !ty.needs_show(self.program) {
-      return format!("{value}.str()");
+      // With packages, by a function that is found through the type.
+      let (decl, name, method) = match ty {
+        Ty::Struct(s) if self.program.layout != 0 => (Decl::Struct(*s), "texts", s % 2 == 0),
+        Ty::Enum(e) if self.program.layout != 0 => (Decl::Enum(*e), "texte", e % 2 == 0),
+        _ => return format!("{value}.str()"),
+      };
+      let (Decl::Struct(i) | Decl::Enum(i)) = decl;
+      self.texts.insert(decl);
+      return match method {
+        true => format!("{value}.{name}{i}()"),
+        false => format!("{name}{i}({value})"),
+      };
     }
     let i = match self.shown.iter().position(|t| t == ty) {
       Some(i) => i,

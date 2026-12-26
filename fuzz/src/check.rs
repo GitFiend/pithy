@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use crate::ast::DROP;
 use crate::interp::{Dropped, Outcome};
+use crate::packages::Text;
 
 /// The name the compiler is given for a program's file.
-const FILE: &str = "case.pithy";
 const LONGEST_RUN: Duration = Duration::from_secs(10);
 
 /// What is wrong with a program.
@@ -144,18 +144,6 @@ pub fn general(message: &str) -> String {
   out
 }
 
-pub fn package(text: &str) -> pithy::Package {
-  pithy::Package {
-    path: String::new(),
-    files: vec![pithy::Source {
-      name: FILE.to_string(),
-      text: text.to_string(),
-    }],
-    c_files: vec![],
-    links: vec![],
-  }
-}
-
 /// A directory of a worker's own, for its C files and programs.
 pub struct Bench {
   dir: PathBuf,
@@ -174,34 +162,22 @@ impl Bench {
   }
 
   /// Builds and runs a program in each way, up to the first bug.
-  pub fn check(
-    &self,
-    text: &str,
-    expected: &Outcome,
-    trap_line: Option<usize>,
-    builds: &[&Build],
-  ) -> Option<Bug> {
+  pub fn check(&self, text: &Text, expected: &Outcome, builds: &[&Build]) -> Option<Bug> {
     // The disk is not what is being tested: without it, a crash is only
     // harder to find.
-    let _ = fs::write(self.current(), text);
+    let _ = fs::write(self.current(), text.whole());
     builds
       .iter()
-      .find_map(|b| self.check_one(text, expected, trap_line, b).err())
+      .find_map(|b| self.check_one(text, expected, b).err())
   }
 
-  fn check_one(
-    &self,
-    text: &str,
-    expected: &Outcome,
-    trap_line: Option<usize>,
-    build: &Build,
-  ) -> Result<(), Bug> {
+  fn check_one(&self, text: &Text, expected: &Outcome, build: &Build) -> Result<(), Bug> {
     let options = pithy::Options {
       tests: false,
       debug: build.debug,
       copies: false,
     };
-    let packages = [package(text)];
+    let packages = text.packages();
     let c = quietly(|| pithy::compile("case", &packages, options))?.map_err(|failure| {
       let message = failure.records.first().map_or("", |r| &r.msg);
       Bug {
@@ -241,9 +217,13 @@ impl Bench {
     if let Some(report) = sanitizer(&ran.err) {
       return bug(report, ran.err);
     }
-    let (want_status, want_err) = match (expected.trap, trap_line) {
-      (Some((why, _)), Some(line)) => (101, format!("trap: {why} at {FILE}:{line}\n")),
-      _ => (0, String::new()),
+    let trap = (expected.trap).and_then(|(why, id)| Some((why, *text.lines.get(&id)?)));
+    let (want_status, want_err) = match trap {
+      Some((why, (file, line))) => {
+        let file = &text.files[file].name;
+        (101, format!("trap: {why} at {file}:{line}\n"))
+      }
+      None => (0, String::new()),
     };
     if status != want_status || ran.err != want_err {
       let end = |status: i32, err: &str| format!("status {status}, {:?}", err);

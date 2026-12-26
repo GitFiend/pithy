@@ -12,6 +12,7 @@ pub fn reduce(mut program: Program, fails: impl Fn(&Program) -> bool) -> Program
   loop {
     let mut changed = false;
     for pass in [
+      in_one_file,
       remove_stmts,
       unwrap_stmts,
       simplify_exprs,
@@ -52,6 +53,10 @@ fn in_block(program: &mut Program, n: usize, f: impl FnOnce(&mut Block) -> bool)
     i += 1;
   });
   done
+}
+
+fn in_one_file(program: &mut Program, fails: Fails) -> bool {
+  attempt(program, fails, |p| std::mem::take(&mut p.layout) != 0)
 }
 
 fn block_sizes(program: &mut Program) -> Vec<usize> {

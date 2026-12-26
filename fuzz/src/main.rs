@@ -6,11 +6,12 @@ mod check;
 mod generate;
 mod interp;
 mod mutate;
+mod packages;
 mod reduce;
 mod rng;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ast::Program;
 use check::{Bench, Bug, Build};
 use interp::Outcome;
+use packages::Text;
 
 const USAGE: &str = "\
 usage: cargo dev fuzz [options]
@@ -81,27 +83,28 @@ fn args() -> Result<Args, String> {
 /// which only a reduction causes.
 fn verdict(program: &Program, bench: &Bench, builds: &[&Build]) -> Option<(Outcome, Option<Bug>)> {
   let outcome = interp::run(program).ok()?;
-  let (text, lines) = program.render();
-  let trap_line = outcome.trap.and_then(|(_, id)| lines.get(&id).copied());
-  let bug = bench.check(&text, &outcome, trap_line, builds);
+  let bug = bench.check(&packages::split(program), &outcome, builds);
   Some((outcome, bug))
 }
 
 /// The program with what it should do in comments, as a case in
 /// `tests/cases` has it.
-fn as_case(program: &Program, outcome: &Outcome) -> String {
-  let (text, lines) = program.render();
-  let trap = (outcome.trap).and_then(|(why, id)| Some((why, *lines.get(&id)?)));
-  let mut out = String::new();
-  for (i, line) in text.lines().enumerate() {
-    out += line;
-    if let Some((why, at)) = trap
-      && at == i + 1
-    {
-      out += &format!(" // trap: {why} at");
-    }
-    out.push('\n');
+fn as_case(program: &Program, outcome: &Outcome) -> Text {
+  let mut text = packages::split(program);
+  if let Some((why, id)) = outcome.trap
+    && let Some(&(file, at)) = text.lines.get(&id)
+  {
+    let file = &mut text.files[file].text;
+    let mut lines: Vec<String> = file.lines().map(str::to_string).collect();
+    lines[at - 1] += &format!(" // trap: {why} at");
+    *file = lines.join("\n") + "\n";
   }
+  text.files[0].text += &expected(outcome);
+  text
+}
+
+fn expected(outcome: &Outcome) -> String {
+  let mut out = String::new();
   for line in outcome.out.lines() {
     out += &format!("// expect: {line}\n");
   }
@@ -147,17 +150,38 @@ impl Search<'_> {
     *n <= EACH_KIND
   }
 
-  fn report(&self, seed: u64, bug: &Bug, text: &str) {
-    let path = self.dir.join(format!("{seed}.pithy"));
-    let saved = match std::fs::write(&path, text) {
-      Ok(()) => path.display().to_string(),
+  /// Saves a program as a file, or as a directory if it has packages.
+  fn save(&self, seed: u64, text: &Text) -> std::io::Result<PathBuf> {
+    if !text.is_split() {
+      let path = self.dir.join(format!("{seed}.pithy"));
+      std::fs::write(&path, text.whole())?;
+      return Ok(path);
+    }
+    let path = self.dir.join(seed.to_string());
+    if path.exists() {
+      // Of an earlier run with the seed, whose files can have other names.
+      std::fs::remove_dir_all(&path)?;
+    }
+    for f in &text.files {
+      let to = path.join(&f.name);
+      std::fs::create_dir_all(to.parent().unwrap_or(&path))?;
+      std::fs::write(to, &f.text)?;
+    }
+    std::fs::write(path.join("pithy.mod"), "module app\n")?;
+    Ok(path)
+  }
+
+  fn report(&self, seed: u64, bug: &Bug, text: &Text) {
+    let saved = match self.save(seed, text) {
+      Ok(path) => path.display().to_string(),
       Err(e) => format!("not saved: {e}"),
     };
     // One call, so that two workers' reports do not mix.
     println!(
-      "BUG {}\nseed {seed}, {saved}\n{}\n{text}",
+      "BUG {}\nseed {seed}, {saved}\n{}\n{}",
       bug.kind,
-      bug.detail.lines().take(12).collect::<Vec<_>>().join("\n")
+      bug.detail.lines().take(12).collect::<Vec<_>>().join("\n"),
+      text.whole()
     );
   }
 
@@ -181,7 +205,7 @@ impl Search<'_> {
     let small = reduce::reduce(program, same);
     let text = match interp::run(&small) {
       Ok(outcome) => as_case(&small, &outcome),
-      Err(_) => small.render().0,
+      Err(_) => packages::split(&small),
     };
     let bug = match verdict(&small, bench, builds) {
       Some((_, Some(bug))) => bug,
@@ -197,7 +221,7 @@ impl Search<'_> {
         if let Some((text, bug)) = mutate::check(cases, seed, &bench.current())
           && self.is_new(&bug)
         {
-          self.report(seed, &bug, &text);
+          self.report(seed, &bug, &Text::one(text));
         }
       } else {
         self.generated(seed, bench);
@@ -233,7 +257,7 @@ fn run_in(args: &Args, root: &Path, dir: &Path, work: &Path) -> Result<bool, Str
     let program = generate::program(seed);
     let (outcome, bug) =
       verdict(&program, &bench("one".to_string())?, &builds).ok_or("the program does not run")?;
-    print!("{}", as_case(&program, &outcome));
+    print!("{}", as_case(&program, &outcome).whole());
     if let Some(bug) = &bug {
       println!("BUG {}\n{}", bug.kind, bug.detail);
     }
@@ -316,7 +340,7 @@ mod tests {
             let program = generate::program(seed);
             let (outcome, bug) = verdict(&program, &bench, &builds[..1]).unwrap();
             if let Some(bug) = bug {
-              let text = as_case(&program, &outcome);
+              let text = as_case(&program, &outcome).whole();
               panic!("seed {seed}: {}\n{}\n{text}", bug.kind, bug.detail);
             }
           }
@@ -327,7 +351,7 @@ mod tests {
 
   #[test]
   fn a_seed_gives_one_program() {
-    let text = |seed| generate::program(seed).render().0;
+    let text = |seed| packages::split(&generate::program(seed)).whole();
     assert_eq!(text(3), text(3));
     assert_ne!(text(3), text(4));
   }
