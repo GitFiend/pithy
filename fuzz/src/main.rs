@@ -299,6 +299,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::ast::StmtKind;
 
   /// The generator and the interpreter agree with the compiler, on a few
   /// programs: a change to the language can need a change to them.
@@ -333,7 +334,12 @@ mod tests {
 
   #[test]
   fn a_program_is_reduced_to_what_fails() {
-    let prints = |p: &Program| interp::run(p).is_ok_and(|o| o.trap.is_none() && !o.out.is_empty());
+    let prints = |p: &Program| {
+      let main = &p.funcs[p.funcs.len() - 1].body;
+      // Not only a function that it calls.
+      main.iter().any(|s| matches!(s.kind, StmtKind::Print(_)))
+        && interp::run(p).is_ok_and(|o| o.trap.is_none())
+    };
     let programs = (1..100).map(generate::program).filter(prints).take(4);
     let small: Vec<String> = programs
       .map(|p| reduce::reduce(p, prints).render().0)

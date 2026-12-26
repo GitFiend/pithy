@@ -194,7 +194,8 @@ pub struct Program {
   pub enums: Vec<Vec<Vec<Ty>>>,
   /// The type of each variable.
   pub vars: Vec<Ty>,
-  /// Each calls only those before it. The last is `main`.
+  /// Each calls those before it, and in a recursion itself and the next. The
+  /// last is `main`.
   pub funcs: Vec<Func>,
   /// The parameters whose type is a plain `fn(...)`: what they are given is
   /// lent, and a closure written there uses the variables around it directly.
@@ -211,6 +212,8 @@ pub struct Program {
   pub enum_args: Made,
   /// The type parameters.
   pub generics: Vec<Generic>,
+  /// The variables outside any function, with their first values.
+  pub globals: BTreeMap<Var, Expr>,
 }
 
 /// The generic struct or enum that each is made from, and its types.
@@ -343,7 +346,7 @@ pub enum ExprKind {
   Weak(Box<Expr>),
   Upgrade(Box<Expr>),
   /// A closure. Its body is one statement on the same line, unless it is
-  /// what a `Let` starts with.
+  /// all that a `Let` or an `Assign` stores.
   Fn(Vec<(Var, bool)>, Block),
   /// A closure that only gives the simplest value of its return type, and
   /// the variables that uses, where the type has a type parameter.
@@ -467,7 +470,7 @@ impl Place {
   }
 
   /// Whether it is inside a `Shared` box.
-  pub fn boxed(&self) -> bool {
+  fn boxed(&self) -> bool {
     self.steps.iter().any(|s| matches!(s, Step::Value))
   }
 }
@@ -726,6 +729,12 @@ impl Program {
         walk(e, f);
       }
     });
+  }
+
+  /// Whether a place can change without a variable of the function doing so,
+  /// and is locked by a `mut` borrow: what is in a `Shared` box, or a global.
+  pub fn boxed(&self, p: &Place) -> bool {
+    p.boxed() || self.globals.contains_key(&p.var)
   }
 
   /// The type of a place.
@@ -1016,9 +1025,16 @@ impl Program {
       shown: Vec::new(),
       ascribed: Vec::new(),
       bounds: false,
+      globals: BTreeSet::new(),
+      on_line: false,
     };
     for i in self.reached() {
       w.func(i);
+    }
+    for var in w.globals.clone() {
+      let name = w.ty(&self.vars[var]);
+      let first = w.expr(&self.globals[&var], true);
+      w.put(&format!("var x{var}: {name} = {first}"));
     }
     // An empty `[]` or `Option.None` where nothing gives its type.
     for (i, ty) in w.typed.clone().iter().enumerate() {
@@ -1075,6 +1091,10 @@ struct Writer<'a> {
   ascribed: Vec<Ty>,
   /// Whether a type parameter has bounds.
   bounds: bool,
+  /// The globals the program uses.
+  globals: BTreeSet<Var>,
+  /// In a statement that is inside an expression, all on one line.
+  on_line: bool,
 }
 
 impl Writer<'_> {
@@ -1326,9 +1346,7 @@ impl Writer<'_> {
         };
         if let ExprKind::Fn(params, body) = &init.kind {
           let header = self.fn_header(&init.ty, params, *typed);
-          self.put(&format!("{word} x{var}{ty} = {header} {{"));
-          self.block(body);
-          self.put("}");
+          self.branches(&format!("{word} x{var}{ty} = {header}"), body, &[]);
           return;
         }
         let init = self.expr(init, *typed);
@@ -1371,6 +1389,14 @@ impl Writer<'_> {
       }
       StmtKind::Assign(p, op, e) => {
         let place = self.place(p);
+        // Unlike one inside an expression, it can have several statements.
+        if let ExprKind::Fn(params, body) = &e.kind
+          && !self.on_line
+        {
+          let header = self.fn_header(&e.ty, params, true);
+          self.branches(&format!("{place} = {header}"), body, &[]);
+          return;
+        }
         let e = self.expr(e, true);
         let op = op.map_or("", Op::text);
         self.put(&format!("{place} {op}= {e}"));
@@ -1468,6 +1494,9 @@ impl Writer<'_> {
   }
 
   fn place(&mut self, p: &Place) -> String {
+    if self.program.globals.contains_key(&p.var) {
+      self.globals.insert(p.var);
+    }
     let mut text = format!("x{}", p.var);
     for s in &p.steps {
       match s {
@@ -1511,7 +1540,9 @@ impl Writer<'_> {
   fn inline(&mut self, s: &Stmt) -> String {
     let out = std::mem::take(&mut self.out);
     let (line, depth) = (self.line, std::mem::take(&mut self.depth));
+    let outer = std::mem::replace(&mut self.on_line, true);
     self.stmt(s);
+    self.on_line = outer;
     (self.line, self.depth) = (line, depth);
     let text = std::mem::replace(&mut self.out, out);
     text.trim_end().to_string()

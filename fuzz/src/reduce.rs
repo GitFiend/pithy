@@ -11,7 +11,7 @@ pub fn reduce(mut program: Program, fails: impl Fn(&Program) -> bool) -> Program
   let started = Instant::now();
   loop {
     let mut changed = false;
-    for pass in [remove_stmts, unwrap_stmts, simplify_exprs] {
+    for pass in [remove_stmts, unwrap_stmts, simplify_exprs, simplify_globals] {
       changed |= pass(&mut program, &|p: &Program| {
         started.elapsed() < LONGEST && fails(p)
       });
@@ -165,6 +165,22 @@ fn simplify_exprs(program: &mut Program, fails: Fails) -> bool {
     }
     n += 1;
   }
+}
+
+/// Gives each global the simplest first value.
+fn simplify_globals(program: &mut Program, fails: Fails) -> bool {
+  let mut changed = false;
+  let shape = program.shape();
+  for (var, first) in program.globals.clone() {
+    let simplest = shape.simplest(&first.ty);
+    if weight(&simplest) < weight(&first) {
+      changed |= attempt(program, fails, |p| {
+        p.globals.insert(var, simplest);
+        true
+      });
+    }
+  }
+  changed
 }
 
 fn in_expr(program: &mut Program, n: usize, f: impl FnOnce(&mut Expr)) {

@@ -60,6 +60,8 @@ struct Gen {
   fn_types: Vec<Ty>,
   /// The next place has to be in a box.
   in_box: bool,
+  /// The next place has to be in a global.
+  in_global: bool,
   /// A place in a box that is locked, for the next body to use.
   locked: Option<Place>,
   /// The type of box that a program about them has the most of, so that two
@@ -80,6 +82,20 @@ struct Gen {
   makers: Vec<Ty>,
   /// The type parameters of the function or the type being made.
   params: Vec<usize>,
+  /// The parameters that say how deep a recursion can still go.
+  depths: HashSet<Var>,
+  /// The one of the function being made. It can call the functions from
+  /// `open` on, which are being made as well, with less.
+  depth: Option<Var>,
+  open: usize,
+}
+
+/// What a function starts with, before it has a body.
+struct Head {
+  scope: Vec<Local>,
+  /// A box and what is in it.
+  both: Option<(Var, Var)>,
+  depth: Option<Var>,
 }
 
 /// How many programs are made for each one that is used. Making one costs
@@ -133,6 +149,7 @@ fn one(seed: u64, focus: Focus, conflict: bool, generic: bool) -> Option<(usize,
     then: None,
     fn_types: Vec::new(),
     in_box: false,
+    in_global: false,
     locked: None,
     box_ty: None,
     nested: 0,
@@ -142,6 +159,9 @@ fn one(seed: u64, focus: Focus, conflict: bool, generic: bool) -> Option<(usize,
     resources: Vec::new(),
     makers: Vec::new(),
     params: Vec::new(),
+    depths: HashSet::new(),
+    depth: None,
+    open: usize::MAX,
   };
   g.whole();
   let program = g.repair()?;
@@ -267,6 +287,9 @@ impl Gen {
         self.makers.push(Ty::Enum(e));
       }
     }
+    if self.rng.percent(45) {
+      self.globals();
+    }
     let least = (self.generic || matches!(self.focus, Focus::Shared | Focus::Fn)) as usize;
     for _ in 0..least + self.rng.below(5 - least) {
       self.func();
@@ -274,6 +297,17 @@ impl Gen {
     self.left = 45;
     self.returns = None;
     let mut body = Vec::new();
+    self.scope.clear();
+    self.show_globals(100);
+    let globals = self.scope.clone();
+    for local in &globals {
+      // Its first value holds no box.
+      if self.rng.percent(40) {
+        let ty = self.program.vars[local.var].clone();
+        let e = self.literal(&ty, 2);
+        body.push(self.stmt(StmtKind::Assign(Place::var(local.var), None, e)));
+      }
+    }
     for i in 0..3 {
       let ty = match i {
         0 => self.first_ty(),
@@ -281,7 +315,7 @@ impl Gen {
       };
       let s = self.declare(ty, true);
       body.push(s);
-      let first = self.scope[0].var;
+      let first = self.scope[globals.len()].var;
       if i == 0 && matches!(self.focus, Focus::Shared | Focus::Drop) && self.rng.percent(70) {
         body.push(self.copy_of(Place::var(first)));
       }
@@ -400,6 +434,74 @@ impl Gen {
       typed: false,
       init: e,
     })
+  }
+
+  // ---- globals ----
+
+  fn globals(&mut self) {
+    for _ in 0..1 + self.rng.below(3) {
+      for _ in 0..6 {
+        let ty = match (self.focus, self.rng.percent(60)) {
+          // One starts as a constant, so it holds a box only later.
+          (Focus::Shared | Focus::Drop, true) => match self.box_type() {
+            of if self.rng.percent(50) => Ty::opt(of),
+            of => Ty::vec(of),
+          },
+          (Focus::Fn, true) => self.fn_ty(),
+          _ => self.any_ty(),
+        };
+        if let Some(first) = self.constant(&ty) {
+          let var = self.new_var(ty);
+          self.program.globals.insert(var, first);
+          break;
+        }
+      }
+    }
+  }
+
+  /// Puts each global in scope, or some of them.
+  fn show_globals(&mut self, percent: usize) {
+    for var in self.program.globals.keys().copied().collect::<Vec<_>>() {
+      if self.rng.percent(percent) {
+        self.show(var, Access::Change);
+      }
+    }
+  }
+
+  /// A value that a global can start with, if the type has one.
+  fn constant(&mut self, ty: &Ty) -> Option<Expr> {
+    let all = |g: &mut Gen, types: &[Ty]| -> Option<Vec<Expr>> {
+      types.iter().map(|t| g.constant(t)).collect()
+    };
+    let kind = match ty {
+      Ty::Int(_) | Ty::Bool | Ty::Str => return Some(self.literal(ty, 0)),
+      Ty::Struct(s) => ExprKind::Struct(all(self, &self.program.structs[*s].clone())?),
+      Ty::Vec(t) => {
+        let types = vec![(**t).clone(); self.rng.below(4)];
+        ExprKind::Vec(all(self, &types).unwrap_or_default())
+      }
+      Ty::Opt(t) => match self.constant(t) {
+        Some(e) if self.rng.percent(70) => ExprKind::Some(Box::new(e)),
+        _ => ExprKind::None,
+      },
+      Ty::Enum(e) => {
+        let mut first = self.program.enums[*e]
+          .clone()
+          .into_iter()
+          .enumerate()
+          .skip(1);
+        // Not one that contains the enum, which would have to end.
+        let own = |t: &Ty| matches!(t, Ty::Int(_) | Ty::Bool | Ty::Str);
+        let found = first.rfind(|(_, types)| types.iter().all(own));
+        match found {
+          Some((variant, types)) => ExprKind::Enum(variant, all(self, &types)?),
+          None => ExprKind::Enum(0, vec![]),
+        }
+      }
+      Ty::Map(..) | Ty::Fn(..) => return Some(self.program.simplest(ty)),
+      Ty::Shared(_) | Ty::Weak(_) | Ty::Param(_) => return None,
+    };
+    Some(Expr::new(ty.clone(), kind))
   }
 
   // ---- generics ----
@@ -633,9 +735,85 @@ impl Gen {
 
   // ---- functions ----
 
+  /// A function, or some that call themselves and each other.
   fn func(&mut self) {
+    let deep = self.rng.percent(35);
+    let n = 1 + (deep && self.rng.percent(35)) as usize;
+    self.open = self.program.funcs.len();
+    let heads: Vec<Head> = (0..n).map(|_| self.head(deep)).collect();
+    for (i, head) in heads.into_iter().enumerate() {
+      self.finish(self.open + i, head);
+    }
+    self.open = usize::MAX;
+  }
+
+  /// A statement that holds a global while its body can use it, or one that
+  /// changes it.
+  fn about_global(&mut self, depth: usize) -> Option<Stmt> {
+    self.in_global = true;
+    let made = match self.rng.below(8) {
+      0 => self.if_some(depth),
+      1 => self.a_match(depth, &[], false),
+      2 => self.each_mut(depth),
+      3 | 4 => self.each(depth),
+      5 if !self.quiet => {
+        self.in_global = false;
+        return self.replace_running();
+      }
+      _ => {
+        let s = match self.rng.percent(50) {
+          true => self.assign(&[], false),
+          false => self.vec_stmt(&[]),
+        };
+        self.in_global = false;
+        return s;
+      }
+    };
+    self.in_global = false;
+    made.map(|kind| self.stmt(kind))
+  }
+
+  /// Gives a global a function that gives it another one, and goes on to use
+  /// what it captured. Then calls it.
+  fn replace_running(&mut self) -> Option<Stmt> {
+    let globals: Vec<Var> = (self.scope.iter())
+      .filter(|l| l.access == Access::Change && self.program.globals.contains_key(&l.var))
+      .filter(|l| matches!(self.program.vars[l.var], Ty::Fn(..)))
+      .map(|l| l.var)
+      .collect();
+    if globals.is_empty() {
+      return None;
+    }
+    let var = *self.rng.pick(&globals);
+    let ty = self.program.vars[var].clone();
+    let on_heap = |t: &Ty| matches!(t, Ty::Str | Ty::Vec(_) | Ty::Map(..) | Ty::Shared(_));
+    let captured = self.place(Access::Read, on_heap, &globals)?.0;
+    let mut made = self.a_closure(&ty, None, false);
+    if let ExprKind::Fn(_, body) = &mut made.kind {
+      let other = self.program.plain(&ty);
+      let replace = self.stmt(StmtKind::Assign(Place::var(var), None, other));
+      let e = self.read(captured);
+      body.splice(0..0, [replace, self.print(e)]);
+    }
+    self.then = self.use_fn(var);
+    Some(self.stmt(StmtKind::Assign(Place::var(var), None, made)))
+  }
+
+  /// Whether the code being made can call a function.
+  fn can_call(&self, f: usize) -> bool {
+    f < self.open || self.depth.is_some()
+  }
+
+  fn head(&mut self, deep: bool) -> Head {
     self.scope.clear();
+    self.show_globals(85);
     let mut params = Vec::new();
+    let depth = deep.then(|| {
+      let var = self.new_var(I64);
+      self.depths.insert(var);
+      self.show(var, Access::Read);
+      var
+    });
     if self.generic && self.rng.percent(75) {
       self.params = self.new_params(1);
       for t in self.params.clone() {
@@ -689,9 +867,45 @@ impl Gen {
     {
       ret = Some(ty.clone());
     }
+    // The types of a call's come from the first argument that has them.
+    if self.rng.percent(50) {
+      params.rotate_left(values);
+    }
+    let at = self.rng.below(params.len() + 1);
+    params.splice(at..at, depth.map(|v| (v, false)));
+    self.program.funcs.push(Func {
+      generics: std::mem::take(&mut self.params),
+      params,
+      ret,
+      body: vec![],
+    });
+    Head {
+      scope: std::mem::take(&mut self.scope),
+      both,
+      depth,
+    }
+  }
+
+  /// Makes the body of a function.
+  fn finish(&mut self, f: usize, head: Head) {
+    let func = self.program.funcs[f].clone();
+    let (params, ret, both) = (func.params, func.ret, head.both);
+    self.scope = head.scope;
+    self.params = func.generics;
     self.returns = Some(ret.clone());
     self.left = 8;
     let mut body = Vec::new();
+    let outer = self.scope.len();
+    if let Some(var) = head.depth {
+      // With nothing left it goes no deeper.
+      let n = Box::new(self.read(Place::var(var)));
+      let done = ExprKind::Cmp(Cmp::Le, n, Box::new(Expr::int(0)));
+      let e = ret.as_ref().map(|t| self.expr(t, 1));
+      let leave = vec![self.stmt(StmtKind::Return(e))];
+      let done = Expr::new(Ty::Bool, done);
+      body.push(self.stmt(StmtKind::If(done, leave, vec![])));
+      self.depth = head.depth;
+    }
     if self.focus == Focus::Fn && self.rng.percent(50) {
       let ty = self.first_ty();
       body.push(self.declare(ty, true));
@@ -725,21 +939,32 @@ impl Gen {
         }
       }
     }
+    if head.depth.is_some() && !leaves(&body) && self.rng.percent(80) {
+      let next = self.open + self.rng.below(self.program.funcs.len() - self.open);
+      if let Some(call) = self.call_of(next, true) {
+        let s = match self.program.funcs[next].ret.is_some() {
+          true => self.print(call),
+          false => self.stmt(StmtKind::Do(call)),
+        };
+        body.push(s);
+        // The calls inside it have variables of their own.
+        let own: Vec<Var> = self.scope[outer..].iter().map(|l| l.var).collect();
+        if !own.is_empty() {
+          let var = *self.rng.pick(&own);
+          let e = self.read(Place::var(var));
+          let s = self.print(e);
+          body.push(s);
+        }
+      }
+    }
     if let Some(ty) = &ret {
       let e = self.expr(ty, 2);
       body.push(self.stmt(StmtKind::Return(Some(e))));
     }
     self.scope.clear();
-    // The types of a call's come from the first argument that has them.
-    if self.rng.percent(50) {
-      params.rotate_left(values);
-    }
-    self.program.funcs.push(Func {
-      generics: std::mem::take(&mut self.params),
-      params,
-      ret,
-      body,
-    });
+    self.params.clear();
+    self.depth = None;
+    self.program.funcs[f].body = body;
   }
 
   // ---- places ----
@@ -791,6 +1016,7 @@ impl Gen {
     not: &[Var],
   ) -> Option<(Place, Ty)> {
     let in_box = std::mem::take(&mut self.in_box);
+    let in_global = std::mem::take(&mut self.in_global);
     let mut wanted: Vec<Ty> = Vec::new();
     let mut found: Vec<(Place, Ty)> = Vec::new();
     for local in &self.scope {
@@ -812,7 +1038,7 @@ impl Gen {
           p.var = local.var;
           // What is in a box can change through any handle, which would
           // show the order of a loop over a `Map`.
-          let can_change = match p.boxed() {
+          let can_change = match self.program.boxed(&p) {
             true => !self.quiet,
             false => local.access == Access::Change,
           };
@@ -823,11 +1049,14 @@ impl Gen {
         }
       }
     }
+    if in_global {
+      found.retain(|(p, _)| self.program.globals.contains_key(&p.var));
+    }
     // Boxes matter most where two parts of the program use one.
     let lean =
       matches!(self.focus, Focus::Shared | Focus::Fn | Focus::Drop) && self.rng.percent(40);
-    if in_box || (lean && found.iter().any(|(p, _)| p.boxed())) {
-      found.retain(|(p, _)| p.boxed());
+    if in_box || (lean && found.iter().any(|(p, _)| self.program.boxed(p))) {
+      found.retain(|(p, _)| self.program.boxed(p));
     }
     if found.is_empty() {
       return None;
@@ -1260,7 +1489,7 @@ impl Gen {
   /// `mut` parameter, and otherwise of one that has none.
   fn call(&mut self, ty: &Ty, changes: bool) -> Option<Expr> {
     let fits: Vec<usize> = (0..self.program.funcs.len())
-      .filter(|&f| self.gives(f, ty).is_some())
+      .filter(|&f| self.can_call(f) && self.gives(f, ty).is_some())
       .filter(|&f| self.changes(f) == changes || (changes && self.lends(f)))
       .collect();
     if fits.is_empty() {
@@ -1316,6 +1545,10 @@ impl Gen {
     };
     for t in self.program.funcs[f].generics.clone() {
       let given = with.remove(&t).unwrap_or_else(|| self.arg_ty(t));
+      // Ever larger types in a recursion would have no end.
+      if f >= self.open && !matches!(given, Ty::Param(_)) && self.program.has_params(&given) {
+        return None;
+      }
       with.insert(t, given);
     }
     let func = self.program.funcs[f].clone();
@@ -1341,6 +1574,16 @@ impl Gen {
       _ => shared.filter(|_| self.rng.percent(75)),
     };
     for (param, is_mut) in params {
+      if self.depths.contains(&param) {
+        args.push(Arg::Value(match self.depth {
+          Some(var) if f >= self.open => {
+            let n = self.read(Place::var(var));
+            self.bin(Op::Sub, n, Expr::int(1))
+          }
+          _ => Expr::int(1 + self.rng.below(4) as i64),
+        }));
+        continue;
+      }
       let want = self.program.vars[param].clone();
       let want = self.program.subst(&want, &with);
       if let (Some(var), Some(Ty::Shared(inner))) = (shared, &self.box_ty)
@@ -1633,7 +1876,7 @@ impl Gen {
   fn call_with(&mut self, of: &Ty, ty: &Ty) -> Option<Expr> {
     let takes = |f: &Func| f.params.iter().any(|(v, _)| self.program.vars[*v] == *of);
     let fits: Vec<usize> = (0..self.program.funcs.len())
-      .filter(|&f| matches!(of, Ty::Shared(_)) && takes(&self.program.funcs[f]))
+      .filter(|&f| self.can_call(f) && matches!(of, Ty::Shared(_)) && takes(&self.program.funcs[f]))
       .filter(|&f| self.program.funcs[f].ret.as_ref() == Some(ty) && !self.changes(f))
       .collect();
     if fits.is_empty() {
@@ -1647,7 +1890,7 @@ impl Gen {
   /// is in a box is checked when the program runs instead, so it is left in
   /// reach at times.
   fn kept(&mut self, p: &Place) -> Vec<Var> {
-    if p.boxed() && self.rng.percent(50) {
+    if self.program.boxed(p) && self.rng.percent(50) {
       self.locked = self.rng.percent(40).then(|| p.clone());
       return vec![];
     }
@@ -1758,6 +2001,9 @@ impl Gen {
   }
 
   fn one(&mut self, depth: usize) -> Option<Stmt> {
+    if depth > 0 && !self.program.globals.is_empty() && self.rng.percent(15) {
+      return self.about_global(depth - 1);
+    }
     if depth > 0 && self.rng.percent(20) {
       let kind = match self.focus {
         Focus::Enum => self.a_match(depth - 1, &[], false),
@@ -1838,7 +2084,7 @@ impl Gen {
         // Often a whole variable, whose copy then shares its buffer.
         let (p, ty) = self.place(Access::Read, |t| !matches!(t, Ty::Int(_) | Ty::Bool), &[])?;
         let from = p.var;
-        if p.boxed() {
+        if self.program.boxed(&p) {
           let s = self.copy_of(p.clone());
           self.then = self.change_at(p);
           return Some(s);
@@ -1878,7 +2124,7 @@ impl Gen {
       }
       62..68 => {
         let calls: Vec<usize> = (0..self.program.funcs.len())
-          .filter(|&f| self.changes(f) || self.lends(f))
+          .filter(|&f| self.can_call(f) && (self.changes(f) || self.lends(f)))
           .collect();
         if calls.is_empty() || self.rng.percent(30) {
           StmtKind::Do(self.call_value(None, true)?)
@@ -2359,7 +2605,6 @@ impl Gen {
   }
 
   fn a_loop(&mut self, depth: usize) -> Option<StmtKind> {
-    let is_vec = |t: &Ty| matches!(t, Ty::Vec(_));
     match self.rng.below(10) {
       0..4 => {
         let from = match self.rng.percent(70) {
@@ -2380,29 +2625,13 @@ impl Gen {
         body.splice(0..0, first);
         Some(StmtKind::Range(var, from, to, body))
       }
-      4..6 => {
-        let (p, ty) = self.place(Access::Read, is_vec, &[])?;
-        let (e, inside) = self.over(p, &ty);
-        let Ty::Vec(elem) = ty else { return None };
-        let var = self.new_var(*elem);
-        let mut vars = vec![(var, Access::Read)];
-        let index = self.rng.percent(40).then(|| self.new_var(I64));
-        vars.extend(index.map(|i| (i, Access::Read)));
-        let mut lent = Vec::new();
-        roots(&e, &mut lent);
-        let body = self.limit(&lent, Access::Read, |g| {
-          let first = inside.filter(|_| g.rng.percent(60));
-          let first = first.and_then(|p| g.change_at(p));
-          let mut body = g.loop_body(depth, &vars, true);
-          body.splice(0..0, first);
-          body
-        });
-        Some(StmtKind::Each(index, var, e, body))
-      }
+      4..6 => self.each(depth),
       6..8 => self.each_mut(depth),
       _ => {
         let vars: Vec<Var> = (self.scope.iter())
           .filter(|l| l.access == Access::Change && self.program.vars[l.var] == I64)
+          // Its step is on a line of its own, where a locked one would trap.
+          .filter(|l| !self.program.globals.contains_key(&l.var))
           .map(|l| l.var)
           .collect();
         if vars.is_empty() {
@@ -2432,10 +2661,31 @@ impl Gen {
     }
   }
 
+  fn each(&mut self, depth: usize) -> Option<StmtKind> {
+    let is_vec = |t: &Ty| matches!(t, Ty::Vec(_));
+    let (p, ty) = self.place(Access::Read, is_vec, &[])?;
+    let (e, inside) = self.over(p, &ty);
+    let Ty::Vec(elem) = ty else { return None };
+    let var = self.new_var(*elem);
+    let mut vars = vec![(var, Access::Read)];
+    let index = self.rng.percent(40).then(|| self.new_var(I64));
+    vars.extend(index.map(|i| (i, Access::Read)));
+    let mut lent = Vec::new();
+    roots(&self.program, &e, &mut lent);
+    let body = self.limit(&lent, Access::Read, |g| {
+      let first = inside.filter(|_| g.rng.percent(60));
+      let first = first.and_then(|p| g.change_at(p));
+      let mut body = g.loop_body(depth, &vars, true);
+      body.splice(0..0, first);
+      body
+    });
+    Some(StmtKind::Each(index, var, e, body))
+  }
+
   /// What a loop goes over: mostly a place or a part of it, and which one if
   /// it is in a box, where the loop can change it.
   fn over(&mut self, p: Place, ty: &Ty) -> (Expr, Option<Place>) {
-    let inside = p.boxed().then(|| p.clone());
+    let inside = self.program.boxed(&p).then(|| p.clone());
     match self.rng.below(100) {
       0..60 => (self.read(p), inside),
       60..80 if inside.is_some() => {
@@ -2494,14 +2744,14 @@ fn leaves(block: &Block) -> bool {
 }
 
 /// The variables that a `for` over `e` reads in place.
-fn roots(e: &Expr, out: &mut Vec<Var>) {
+fn roots(program: &Program, e: &Expr, out: &mut Vec<Var>) {
   match &e.kind {
     // One in a box is copied, so the body can change it.
-    ExprKind::Place(p) if !p.boxed() => out.push(p.var),
-    ExprKind::Slice(a, ..) => roots(a, out),
+    ExprKind::Place(p) if !program.boxed(p) => out.push(p.var),
+    ExprKind::Slice(a, ..) => roots(program, a, out),
     ExprKind::If(_, a, b) => {
-      roots(a, out);
-      roots(b, out);
+      roots(program, a, out);
+      roots(program, b, out);
     }
     _ => {}
   }

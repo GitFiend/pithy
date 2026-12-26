@@ -1,8 +1,10 @@
 //! What a program should do, worked out as simply as possible: every value
 //! is copied whole each time it is read. The compiler shares, borrows, moves
 //! and hoists instead, and none of that may show. Only the box of a `Shared`
-//! is one for all who have its handle.
+//! is one for all who have its handle. A global is in a box too, as the same
+//! rules hold for it: a `mut` borrow locks it, and no closure copies it.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -173,6 +175,8 @@ struct Interp<'a> {
   /// The boxes whose values have a `let` in the blocks that are running. Each
   /// is kept until its block ends.
   held: Vec<usize>,
+  /// The boxes of the globals, which last until `main` returns.
+  globals: Vec<usize>,
   /// How many lines are printed.
   lines: usize,
   /// The boxes the statement may have changed.
@@ -184,12 +188,20 @@ struct Interp<'a> {
   names: HashMap<usize, Rc<Names>>,
   out: String,
   fuel: usize,
+  /// How many values were gone through to find boxes, which is paid for with
+  /// the next `spend`.
+  owed: Cell<usize>,
+  /// How many calls are running.
+  calls: usize,
   /// The statements that have run.
   ran: HashSet<usize>,
   at: usize,
 }
 
 const FUEL: usize = 300_000;
+/// Far more than the generator means to nest. Without an end, a closure in a
+/// global that calls itself would use up the fuzzer's own stack.
+const DEEPEST: usize = 30;
 const LONGEST_OUTPUT: usize = 100_000;
 /// More values with a `drop` than this take long to follow, and show nothing
 /// that these do not.
@@ -207,6 +219,7 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     upgraded: Vec::new(),
     viewed: Vec::new(),
     held: Vec::new(),
+    globals: Vec::new(),
     lines: 0,
     changed: Vec::new(),
     closures: Vec::new(),
@@ -214,9 +227,22 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     names: HashMap::new(),
     out: String::new(),
     fuel: FUEL,
+    owed: Cell::new(0),
+    calls: 0,
     ran: HashSet::new(),
     at: 0,
   };
+  for (var, first) in &program.globals {
+    let v = i.expr(first).map_err(|stop| Failed { stop, at: 0 })?;
+    i.boxes.push(v);
+    i.locks.push(0);
+    i.refs[*var] = Some(Ref {
+      root: Root::Box(i.boxes.len() - 1),
+      path: Vec::new(),
+    });
+    i.globals.push(i.boxes.len() - 1);
+  }
+  i.temps.clear();
   let main = &program.funcs[program.funcs.len() - 1];
   let trap = match i.block(&main.body) {
     Ok(_) => None,
@@ -258,24 +284,27 @@ fn size(v: &Value) -> usize {
   }
 }
 
-/// Adds the boxes that a value has handles to.
-fn handles(v: &Value, out: &mut Vec<usize>) {
-  match v {
-    Value::Int(_) | Value::Bool(_) | Value::Str(_) | Value::Opt(None) | Value::Weak(_) => {}
-    Value::Plain(_, held) => held.iter().for_each(|(_, v)| handles(v, out)),
+/// Adds the boxes that a value has handles to, and gives how many values it
+/// went through.
+fn handles(v: &Value, out: &mut Vec<usize>) -> usize {
+  1 + match v {
+    Value::Int(_) | Value::Bool(_) | Value::Str(_) | Value::Opt(None) | Value::Weak(_) => 0,
+    Value::Plain(_, held) => held.iter().map(|(_, v)| handles(v, out)).sum(),
     Value::Struct(items) | Value::Vec(items) | Value::Enum(_, items) => {
-      items.iter().for_each(|v| handles(v, out));
+      items.iter().map(|v| handles(v, out)).sum()
     }
     Value::Opt(Some(v)) => handles(v, out),
-    Value::Map(m) => m.values().for_each(|v| handles(v, out)),
-    Value::Shared(b) => out.push(*b),
-    Value::Fn(_, captured) => {
-      for (_, c) in captured {
-        if let Captured::Copy(v) = c {
-          handles(v, out);
-        }
-      }
+    Value::Map(m) => m.values().map(|v| handles(v, out)).sum(),
+    Value::Shared(b) => {
+      out.push(*b);
+      0
     }
+    Value::Fn(_, captured) => (captured.iter())
+      .map(|(_, c)| match c {
+        Captured::Copy(v) => handles(v, out),
+        Captured::Itself(_) => 1,
+      })
+      .sum(),
   }
 }
 
@@ -319,7 +348,10 @@ fn arith(op: Op, t: IntTy, a: i64, b: i64) -> Res<i64> {
 
 impl<'a> Interp<'a> {
   fn spend(&mut self, n: usize) -> Res<()> {
-    self.fuel = self.fuel.checked_sub(n).ok_or(Stop::Fuel)?;
+    // It costs far less than running a statement.
+    let owed = self.owed.take();
+    self.owed.set(owed % 8);
+    self.fuel = self.fuel.checked_sub(n + owed / 8).ok_or(Stop::Fuel)?;
     Ok(())
   }
 
@@ -412,13 +444,14 @@ impl<'a> Interp<'a> {
   /// The boxes that values have handles to, and those that these have.
   fn kept_by<'v>(&self, values: impl Iterator<Item = &'v Value>) -> HashSet<usize> {
     let mut todo = Vec::new();
-    values.for_each(|v| handles(v, &mut todo));
+    let mut seen: usize = values.map(|v| handles(v, &mut todo)).sum();
     let mut found: HashSet<usize> = HashSet::new();
     while let Some(b) = todo.pop() {
       if found.insert(b) {
-        handles(&self.boxes[b], &mut todo);
+        seen += handles(&self.boxes[b], &mut todo);
       }
     }
+    self.owed.set(self.owed.get() + seen);
     found
   }
 
@@ -465,9 +498,11 @@ impl<'a> Interp<'a> {
     }
   }
 
-  /// The boxes that a `let` of a value in one keeps.
-  fn by_let(&self) -> HashSet<usize> {
-    let boxes: Vec<Value> = self.held.iter().map(|b| Value::Shared(*b)).collect();
+  /// The boxes that are kept for certain now: by a `let` of a value in one,
+  /// or by a global.
+  fn surely_kept(&self) -> HashSet<usize> {
+    let boxes = self.held.iter().chain(&self.globals);
+    let boxes: Vec<Value> = boxes.map(|b| Value::Shared(*b)).collect();
     self.kept_by(boxes.iter())
   }
 
@@ -493,9 +528,11 @@ impl<'a> Interp<'a> {
     self.spend(1 + (self.slots.len() + self.resources.len()) / 2)?;
     let mut kept = self.kept_by(self.slots.iter().map(|(_, v)| v).chain(giving));
     kept.extend(self.passing());
-    kept.extend(self.by_let());
+    let surely = self.surely_kept();
     for r in &mut self.resources {
-      if r.to.is_none() && !kept.contains(&r.in_box) {
+      if surely.contains(&r.in_box) {
+        r.from = self.lines;
+      } else if r.to.is_none() && !kept.contains(&r.in_box) {
         r.to = Some(self.lines);
       }
     }
@@ -503,7 +540,7 @@ impl<'a> Interp<'a> {
   }
 
   fn upgrade(&mut self, b: usize) -> Res<Value> {
-    if self.by_let().contains(&b) {
+    if self.surely_kept().contains(&b) {
       return Ok(Value::Opt(Some(Box::new(Value::Shared(b)))));
     }
     let keepers: Vec<usize> = (0..self.slots.len())
@@ -566,8 +603,12 @@ impl<'a> Interp<'a> {
   /// Works out where a place is, up to the last box on the way.
   fn find(&mut self, p: &'a Place) -> Res<Found<'a>> {
     self.touch(p.var);
+    let global = self.program.globals.contains_key(&p.var);
     let mut found = Found {
-      inside: None,
+      inside: match self.refs[p.var].as_ref().map(|r| r.root) {
+        Some(Root::Box(b)) if global => Some(b),
+        _ => None,
+      },
       var: p.var,
       steps: &[],
       brackets: Vec::new(),
@@ -695,10 +736,15 @@ impl<'a> Interp<'a> {
 
   /// Whether a box has a way back to itself.
   fn in_ring(&self, start: usize) -> bool {
+    // Nothing has a handle to a global.
+    if self.globals.contains(&start) {
+      return false;
+    }
     let (mut seen, mut todo) = (HashSet::new(), vec![start]);
     while let Some(b) = todo.pop() {
       let mut next = Vec::new();
-      handles(&self.boxes[b], &mut next);
+      let went = handles(&self.boxes[b], &mut next);
+      self.owed.set(self.owed.get() + went);
       if next.contains(&start) {
         return true;
       }
@@ -999,9 +1045,9 @@ impl<'a> Interp<'a> {
     let ExprKind::Fn(params, body) = &e.kind else {
       return Err(Stop::Invalid);
     };
-    let closures = &mut self.closures;
+    let (closures, program) = (&mut self.closures, self.program);
     let id = *self.closure_ids.entry(e).or_insert_with(|| {
-      closures.push((e, Rc::new(names(params, body))));
+      closures.push((e, Rc::new(own_names(program, params, body))));
       closures.len() - 1
     });
     let mut captured = Vec::new();
@@ -1075,7 +1121,9 @@ impl<'a> Interp<'a> {
     let func = &program.funcs[f];
     let ready = self.args(args, |i| program.lent.contains(&func.params[i].0))?;
     let names = self.names.entry(f);
-    let names = names.or_insert_with(|| Rc::new(names_of(func))).clone();
+    let names = names
+      .or_insert_with(|| Rc::new(own_names(program, &func.params, &func.body)))
+      .clone();
     let returns = func.ret.is_some();
     self.enter(&names, &func.params, ready, vec![], &func.body, returns)
   }
@@ -1091,6 +1139,10 @@ impl<'a> Interp<'a> {
     body: &'a Block,
     returns: bool,
   ) -> Res<Value> {
+    self.calls += 1;
+    if self.calls > DEEPEST {
+      return Err(Stop::Fuel);
+    }
     let (given, locked) = self.lend(params, ready)?;
     let vars: Vec<Var> = names.own.iter().chain(&names.outer).copied().collect();
     let before: Vec<Option<Ref>> = vars.iter().map(|v| self.refs[*v].take()).collect();
@@ -1102,6 +1154,7 @@ impl<'a> Interp<'a> {
       }
     }
     let flow = self.block(body)?;
+    self.calls -= 1;
     self.at = at;
     self.end_slots(slots);
     for (var, r) in vars.into_iter().zip(before) {
@@ -1443,8 +1496,12 @@ impl<'a> Interp<'a> {
   }
 }
 
-fn names_of(func: &Func) -> Names {
-  names(&func.params, &func.body)
+/// The names in a function or a closure, without those of globals, which mean
+/// the same everywhere.
+fn own_names(program: &Program, params: &[(Var, bool)], body: &Block) -> Names {
+  let mut names = names(params, body);
+  names.outer.retain(|v| !program.globals.contains_key(v));
+  names
 }
 
 fn vec_op(op: VecOp, items: &mut Vec<Value>, args: Vec<Value>) -> Res<()> {
