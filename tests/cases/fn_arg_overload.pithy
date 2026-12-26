@@ -1,0 +1,30 @@
+// A function passed to a call that other arguments choose the function for:
+// a stored one is lent, and a lent one is passed on, as in any other call.
+fn each[T: Int](x: T, f: fn(i64)) {
+  f(x as i64)
+}
+
+fn pick(x: i64, f: fn(String)) {
+  f("a function")
+}
+fn pick(x: i64, text: String) {
+  print(text)
+}
+
+fn pass_on(f: fn(i64), g: fn(String)) {
+  each(3, f)
+  pick(1, g)
+}
+
+fn main() {
+  let label = "got " + 1.str()
+  let show = fn(n: i64) { print(n) }
+  let say = fn(s: String) { print(label + " " + s) }
+  each(1, show)                           // expect: 1
+  2.each(show)                            // expect: 2
+  pick(1, say)                            // expect: got 1 a function
+  pick(1, "text")                         // expect: text
+  pass_on(show, say)
+  // expect: 3
+  // expect: got 1 a function
+}

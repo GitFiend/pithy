@@ -20,18 +20,24 @@ impl<'a> FnCx<'a> {
     {
       return self.array_as_vec(op, elem, *n, view, e.span, out);
     }
-    // A function lent for a call points at variables of the function
-    // that made it, so it must not outlive the call.
+    let ty = self.kept(ty, e.span);
+    (op, ty)
+  }
+
+  /// The type of a value that may be kept, which is an error for a lent
+  /// function: it points at variables of the function that made it, so it
+  /// must not outlive the call.
+  pub(super) fn kept(&mut self, ty: Ty, span: Span) -> Ty {
     if let Ty::Fn(f) = &ty
       && !f.escaping
     {
       self.err(
-                e.span,
-                "this function is lent for the call and can only be called or passed on; declare the parameter `escaping fn(...)` to store or return it",
-            );
-      return bad();
+        span,
+        "this function is lent for the call and can only be called or passed on; declare the parameter `escaping fn(...)` to store or return it",
+      );
+      return Ty::Error;
     }
-    (op, ty)
+    ty
   }
 
   /// Reads the value of a variable, a field or an element.

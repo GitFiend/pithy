@@ -154,7 +154,8 @@ impl<'a> FnCx<'a> {
           Some(e) => e.ty.clone(),
           None => {
             let mut code = Vec::new();
-            let (op, ty) = self.expr(arg, None, &mut code);
+            // Whether a lent function may go here is told as it is passed.
+            let (op, ty) = self.expr_inner(arg, None, &mut code);
             early.push(EarlyArg {
               index: i,
               op,
@@ -417,7 +418,7 @@ impl<'a> FnCx<'a> {
   ) -> Option<(EarlyArg, bool)> {
     let (index, e) = others.find(|(_, e)| self.self_typed(e))?;
     let mut code = Vec::new();
-    let (op, ty) = self.expr(e, None, &mut code);
+    let (op, ty) = self.expr_inner(e, None, &mut code);
     let fits = match &ty {
       Ty::Float(_) => true,
       Ty::Int(_) => literal == Untyped::Int,
@@ -1043,38 +1044,45 @@ impl<'a> FnCx<'a> {
           );
           self.err(arg.span, msg);
         }
+        let mut spawns = false;
+        let mut parallel = false;
+        if matches!(param.ty, Ty::Fn(_)) {
+          spawns = matches!(target, Callee::User(fid) if Some(fid) == g.spawn_fn);
+          parallel = matches!(target, Callee::User(fid) if g.par_fns.contains(&fid));
+          if spawns || parallel {
+            // Only what is written here shows what the threads will use.
+            let shown = match &arg.kind {
+              ExprKind::Closure { .. } => true,
+              ExprKind::Name(n) => matches!(self.meaning(n, arg.span), Meaning::Fns(_)),
+              _ => false,
+            };
+            if !shown {
+              let instead = match spawns {
+                true => "; write `fn() { return f() }` with what `f` needs",
+                false => "",
+              };
+              self.err(
+                  arg.span,
+                  format!("`{name}` takes a closure written here, or the name of a function, so that what its threads use can be checked{instead}"),
+                );
+              inf.tainted = true;
+              continue;
+            }
+          }
+        }
         let (op, ty) = match lowered {
-          Some(pi) => self.read(pi, arg.span, out),
+          Some(pi) => {
+            let (op, ty) = self.read(pi, arg.span, out);
+            (op, self.passed_fn(ty, &param.ty, arg.span))
+          }
           None if matches!(param.ty, Ty::Fn(_)) => {
             let want = if concrete {
               param.ty.clone()
             } else {
               inf.hint(&param.ty)
             };
-            let spawns = matches!(target, Callee::User(fid) if Some(fid) == g.spawn_fn);
-            let parallel = matches!(target, Callee::User(fid) if g.par_fns.contains(&fid));
-            if spawns || parallel {
-              // Only what is written here shows what the threads will use.
-              let shown = match &arg.kind {
-                ExprKind::Closure { .. } => true,
-                ExprKind::Name(n) => matches!(self.meaning(n, arg.span), Meaning::Fns(_)),
-                _ => false,
-              };
-              if !shown {
-                let instead = match spawns {
-                  true => "; write `fn() { return f() }` with what `f` needs",
-                  false => "",
-                };
-                self.err(
-                  arg.span,
-                  format!("`{name}` takes a closure written here, or the name of a function, so that what its threads use can be checked{instead}"),
-                );
-                inf.tainted = true;
-                continue;
-              }
-              self.spawning = spawns;
-              self.parallel = parallel;
-            }
+            self.spawning = spawns;
+            self.parallel = parallel;
             let (op, ty) = self.fn_arg(arg, &want, &mut captured, out);
             self.spawning = false;
             self.parallel = false;
@@ -1448,16 +1456,19 @@ impl<'a> FnCx<'a> {
       ..(**want_fn).clone()
     }));
     let (op, ty) = self.expr_inner(arg, Some(&stored), out);
-    match ty {
-      // A stored function is lent like any other argument.
-      Ty::Fn(f) if f.escaping => (
-        op,
-        Ty::Fn(Rc::new(FnTy {
-          escaping: false,
-          ..(*f).clone()
-        })),
-      ),
-      ty => (op, ty),
+    (op, self.passed_fn(ty, want, arg.span))
+  }
+
+  /// The type an argument of type `ty` has as it is passed for a parameter
+  /// of type `param`. A stored function is lent like any other argument, and
+  /// one that is lent already can only be lent on.
+  fn passed_fn(&mut self, ty: Ty, param: &Ty, span: Span) -> Ty {
+    match (ty, param) {
+      (Ty::Fn(f), Ty::Fn(p)) if !p.escaping => Ty::Fn(Rc::new(FnTy {
+        escaping: false,
+        ..(*f).clone()
+      })),
+      (ty, _) => self.kept(ty, span),
     }
   }
 }
