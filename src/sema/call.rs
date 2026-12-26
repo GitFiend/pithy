@@ -975,6 +975,7 @@ impl<'a> FnCx<'a> {
     for used in closure_names {
       mut_roots.extend(self.lookup(&used));
     }
+    let aliased = |this: &Self, op: &Operand| matches!(op, Operand::Local(id) if mut_roots.contains(&this.source(*id)));
     // The variables that closures in this call capture, and its `mut` arguments.
     let mut captured: Vec<LocalId> = Vec::new();
     let mut mut_args: Vec<(LocalId, Span)> = Vec::new();
@@ -1091,6 +1092,15 @@ impl<'a> FnCx<'a> {
             } else {
               self.unify(&mut inf, &param.ty, &ty, arg.span);
             }
+            // As below: one that this call can also replace is copied
+            // first. Only a stored function can be replaced, and the copy
+            // is one too, though it is lent.
+            let needed = later_calls || aliased(self, &op);
+            let stored = match ty {
+              Ty::Fn(f) => stored_fn(&f),
+              ty => ty,
+            };
+            let op = self.pin(op, &stored, needed, arg.span, out);
             ir_args.push(ir::Arg::Value(op));
             continue;
           }
@@ -1176,8 +1186,8 @@ impl<'a> FnCx<'a> {
         // A variable that this call also borrows mutably, or a view of
         // one, is copied first, so `push(mut v, v)` passes the value `v`
         // had before.
-        let aliased = matches!(op, Operand::Local(id) if mut_roots.contains(&self.source(id)));
-        let mut op = self.pin(op, &ty, later_calls || aliased, arg.span, out);
+        let needed = later_calls || aliased(self, &op);
+        let mut op = self.pin(op, &ty, needed, arg.span, out);
         if lends {
           op = self.lend_operand(op, &ty, &param.ty, arg.span, out);
         }
@@ -1384,7 +1394,13 @@ impl<'a> FnCx<'a> {
         let read = (uses.iter()).find(|u| !param.is_mut && !u.writes && u.span == arg.span)?;
         let parts = matches!(
           read.ty,
-          Ty::Str | Ty::Vec(_) | Ty::Map(..) | Ty::Array(..) | Ty::Struct(..) | Ty::Enum(..)
+          Ty::Str
+            | Ty::Vec(_)
+            | Ty::Map(..)
+            | Ty::Array(..)
+            | Ty::Struct(..)
+            | Ty::Enum(..)
+            | Ty::Fn(_)
         );
         (parts && changes().any(|c| overlaps(&c.path, &read.path))).then(|| (k, read.name.clone()))
       });
@@ -1451,10 +1467,7 @@ impl<'a> FnCx<'a> {
     if want_fn.escaping {
       return self.expr(arg, Some(want), out);
     }
-    let stored = Ty::Fn(Rc::new(FnTy {
-      escaping: true,
-      ..(**want_fn).clone()
-    }));
+    let stored = stored_fn(want_fn);
     let (op, ty) = self.expr_inner(arg, Some(&stored), out);
     (op, self.passed_fn(ty, want, arg.span))
   }
@@ -1471,6 +1484,15 @@ impl<'a> FnCx<'a> {
       (ty, _) => self.kept(ty, span),
     }
   }
+}
+
+/// The type of a function that can be stored, with the parameters and the
+/// return type of `f`.
+fn stored_fn(f: &FnTy) -> Ty {
+  Ty::Fn(Rc::new(FnTy {
+    escaping: true,
+    ..f.clone()
+  }))
 }
 
 /// "second" for 2, as in "its second argument".

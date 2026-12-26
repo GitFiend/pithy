@@ -1,0 +1,22 @@
+// A stored function passed twice, where the call replaces it through a `mut`
+// parameter: the other parameter keeps the function from before.
+fn other(): i64 { return 5 }
+
+fn stored(mut a: escaping fn(): i64, b: escaping fn(): i64): i64 {
+  a = other
+  return b()
+}
+fn lent(mut a: escaping fn(): i64, b: fn(): i64): i64 {
+  a = other
+  return b()
+}
+
+fn main() {
+  let n = "abc".len
+  var f = fn(): i64 { return n }
+  print(stored(mut f, f))                 // expect: 3
+  print(f())                              // expect: 5
+  f = fn(): i64 { return n + 1 }
+  print(lent(mut f, f))                   // expect: 4
+  print(f())                              // expect: 5
+}

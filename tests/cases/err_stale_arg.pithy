@@ -26,4 +26,14 @@ fn run(mut w: World): Option[i64] {
   return Option.None
 }
 
+fn call(f: fn(): i64, i: i64): i64 { return f() + i }
+fn replace(mut f: escaping fn(): i64): i64 {
+  f = fn(): i64 { return 1 }
+  return 0
+}
+fn functions(f: escaping fn(): i64) {
+  var g = f
+  print(call(g, replace(mut g)))    // error: this argument changes `g`, which the call has already read for its first argument
+}
+
 fn main() {}
