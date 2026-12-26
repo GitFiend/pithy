@@ -1107,6 +1107,7 @@ impl Program {
       bounds: false,
       globals: BTreeSet::new(),
       on_line: false,
+      picks: false,
     };
     for i in self.reached() {
       w.func(i);
@@ -1186,6 +1187,9 @@ struct Writer<'a> {
   globals: BTreeSet<Var>,
   /// In a statement that is inside an expression, all on one line.
   on_line: bool,
+  /// In the argument that picks the integer type of a `T: Int`. A number
+  /// there would take the type of a later argument.
+  picks: bool,
 }
 
 impl Writer<'_> {
@@ -1680,7 +1684,7 @@ impl Writer<'_> {
   fn expr(&mut self, e: &Expr, known: bool) -> String {
     match &e.kind {
       ExprKind::Int(n) => match &e.ty {
-        Ty::Int(IntTy::I64) => n.to_string(),
+        Ty::Int(IntTy::I64) if known || !self.picks => n.to_string(),
         ty if !known => format!("{n} as {}", ty.name(self.program)),
         _ => n.to_string(),
       },
@@ -1795,7 +1799,16 @@ impl Writer<'_> {
         let known: Vec<bool> = (program.funcs[*f].params.iter())
           .map(|(v, _)| !program.has_params(&program.vars[*v]))
           .collect();
-        format!("fun{f}({})", self.args(args, &known))
+        let first = program.funcs[*f].generics.first();
+        if !first.is_some_and(|t| program.generics[*t].bound == Bound::Int) {
+          return format!("fun{f}({})", self.args(args, &known));
+        }
+        let outer = std::mem::replace(&mut self.picks, true);
+        let first = self.args(&args[..1], &known);
+        self.picks = outer;
+        let rest = self.args(&args[1..], &known[1..]);
+        let comma = if rest.is_empty() { "" } else { ", " };
+        format!("fun{f}({first}{comma}{rest})")
       }
       ExprKind::CallFn(p, args) => format!("{}({})", self.place(p), self.args(args, &[])),
       ExprKind::Shared(a) => format!("shared({})", self.expr(a, known)),

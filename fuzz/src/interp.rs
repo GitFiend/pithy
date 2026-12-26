@@ -58,6 +58,8 @@ pub struct Outcome {
   pub trap: Option<(&'static str, usize)>,
   /// Whether it trapped as a number did not fit a type other than `i64`.
   pub narrow: bool,
+  /// Whether it looped over a `Map` that has an order.
+  pub ordered: bool,
   /// How many of its statements ran, each counted once.
   pub ran: usize,
   pub drops: Vec<Dropped>,
@@ -66,6 +68,7 @@ pub struct Outcome {
 /// A value with a `drop`. The compiler may let go of a variable at its last
 /// use or at the end of its block, so what is known is a window for the
 /// `drop`, counted in the lines printed before it by the rest.
+#[derive(PartialEq)]
 pub struct Dropped {
   /// What it prints.
   pub text: String,
@@ -166,6 +169,9 @@ struct Found<'a> {
 
 struct Interp<'a> {
   program: &'a Program,
+  /// Takes the keys of each `Map` from the last to the first.
+  backwards: bool,
+  ordered: bool,
   /// The values of the variables of all the calls that are running, each
   /// with whose it is.
   slots: Vec<(Var, Value)>,
@@ -224,8 +230,23 @@ const LONGEST_OUTPUT: usize = 100_000;
 const MOST_RESOURCES: usize = 60;
 
 pub fn run(program: &Program) -> Result<Outcome, Failed> {
+  run_in(program, false)
+}
+
+/// Whether what a program does depends on the order of a `Map`, which is not
+/// specified. `outcome` is that of `run`, which takes the keys in order.
+pub fn shows_order(program: &Program, outcome: &Outcome) -> bool {
+  outcome.ordered
+    && !run_in(program, true).is_ok_and(|other| {
+      other.out == outcome.out && other.trap == outcome.trap && other.drops == outcome.drops
+    })
+}
+
+fn run_in(program: &Program, backwards: bool) -> Result<Outcome, Failed> {
   let mut i = Interp {
     program,
+    backwards,
+    ordered: false,
     slots: Vec::new(),
     refs: vec![None; program.vars.len()],
     boxes: Vec::new(),
@@ -279,6 +300,7 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     out: i.out,
     trap,
     narrow: i.narrow,
+    ordered: i.ordered,
     ran: i.ran.len(),
     drops,
   })
@@ -850,6 +872,15 @@ impl<'a> Interp<'a> {
       Value::Int(n) => Ok(n),
       _ => Err(Stop::Invalid),
     }
+  }
+
+  /// What a loop over a `Map` goes through, in the order of this run.
+  fn in_order<T>(&mut self, mut items: Vec<T>) -> Vec<T> {
+    self.ordered |= items.len() > 1;
+    if self.backwards {
+      items.reverse();
+    }
+    items
   }
 
   fn bool(&mut self, e: &'a Expr) -> Res<bool> {
@@ -1562,7 +1593,8 @@ impl<'a> Interp<'a> {
         self.set(*var, Value::Vec(keys));
       }
       StmtKind::EachMap(key, value, e, body) => {
-        for (k, v) in self.map(e)? {
+        let entries = self.map(e)?.into_iter().collect();
+        for (k, v) in self.in_order(entries) {
           self.set(*key, k);
           self.set(*value, v);
           // The body does not leave the loop, which would show its order.
@@ -1575,7 +1607,8 @@ impl<'a> Interp<'a> {
         let Value::Map(m) = self.at(&r)? else {
           return Err(Stop::Invalid);
         };
-        for k in m.keys().cloned().collect::<Vec<_>>() {
+        let keys = m.keys().cloned().collect();
+        for k in self.in_order(keys) {
           let mut item = r.clone();
           item.path.push(Part::Key(k.clone()));
           self.refs[*value] = Some(item);

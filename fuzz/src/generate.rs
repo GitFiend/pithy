@@ -179,6 +179,9 @@ fn one(
   }
   let program = g.repair(narrow)?;
   let outcome = interp::run(&program).ok()?;
+  if interp::shows_order(&program, &outcome) {
+    return None;
+  }
   let wanted = conflict
     && outcome
       .trap
