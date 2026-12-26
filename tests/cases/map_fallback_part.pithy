@@ -1,0 +1,24 @@
+// A part of a fallback, `m[k else v][a..b]`, lasts as long as it is used,
+// though the `Map` never holds the fallback.
+
+fn total(v: Vec[i64]): i64 {
+  var sum = 0
+  for x in v { sum += x }
+  return sum
+}
+
+fn main() {
+  let m: Map[i64, Vec[i64]] = [2: [5, 6]]
+  print(total(m[1 else [7, 8, 9]][1..])) // expect: 17
+  print(total(m[2 else [7, 8, 9]][1..])) // expect: 6
+  for x in m[1 else [7, 8]][0..] { print(x) }
+  // expect: 7
+  // expect: 8
+  print(m[1 else [7, 8]][1..].map(fn(x) { return x + 1 })) // expect: [9]
+  let names: Map[i64, String] = []
+  let n = 5
+  print(names[1 else n.str() + " abc "][1..].trim()) // expect: abc
+  // With the fallback used again afterwards.
+  let other = [n, n]
+  print(total(m[1 else other][1..]) + other.len) // expect: 7
+}

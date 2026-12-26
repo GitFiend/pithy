@@ -746,8 +746,14 @@ fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
           src, view: true, ..
         },
       ) => {
-        let mut reached = vec![src.local];
-        reached.extend(out.get(&src.local).into_iter().flatten());
+        // It can be of a fallback, when the `Map` lacks the key.
+        let mut viewed = vec![src.local];
+        viewed.extend(src.proj.iter().filter_map(|p| match p {
+          Proj::KeyOr(_, Operand::Local(fallback)) => Some(*fallback),
+          _ => None,
+        }));
+        let behind = viewed.iter().filter_map(|l| out.get(l)).flatten();
+        let reached = behind.chain(&viewed).copied().collect();
         out.insert(*id, reached);
       }
       StmtKind::Let(id, Rvalue::Struct(ops) | Rvalue::Array(ops) | Rvalue::VecNew(ops)) => {
