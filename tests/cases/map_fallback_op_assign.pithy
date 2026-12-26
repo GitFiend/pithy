@@ -1,0 +1,34 @@
+// `m[k else v] op= e` works `e` out before `v` is stored, whether or not `e`
+// makes a call.
+
+fn id(n: i64): i64 { return n }
+
+struct Counts { by_id: Map[i64, i64] }
+
+fn main() {
+  var a: Map[i64, i64] = []
+  a[1 else 0] += a[1 else 3]
+  print(a[1]) // expect: 3
+  a[1 else 0] += a[1 else 9]
+  print(a[1]) // expect: 6
+
+  var b: Map[i64, i64] = []
+  b[1 else 0] += id(b[1 else 3])
+  print(b[1]) // expect: 3
+
+  var c: Map[i64, i64] = []
+  c[1 else 5] += c.len
+  print(c[1]) // expect: 5
+
+  var d: Map[i64, String] = []
+  d[1 else "x"] += d[1 else "y"]
+  print(d[1]) // expect: xy
+
+  // In a field, and with more of the place after the key.
+  var e = Counts { by_id: [] }
+  e.by_id[1 else 2] *= e.by_id[1 else 4]
+  print(e.by_id[1]) // expect: 8
+  var f: Map[i64, Vec[i64]] = []
+  f[1 else [10, 20]][0] += f[1 else [1, 2]][1]
+  print(f[1]) // expect: [12, 20]
+}

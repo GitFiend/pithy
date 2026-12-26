@@ -691,7 +691,11 @@ impl<'a> FnCx<'a> {
           .any(|p| matches!(p, Proj::Key(_) | Proj::KeyOr(..)));
         // In a `Shared`, an `==` or a key in the value can run code
         // that changes the map, so there too it is looked up again.
-        let place = if keyed && !has_call(value) && !pi.shared {
+        // And finding a place to write stores a missing key's fallback,
+        // which a value that reads the map must not see.
+        let stores = pi.place.proj.iter().any(|p| matches!(p, Proj::KeyOr(..)));
+        let unseen = !stores || self.cannot_change(&pi, value);
+        let place = if keyed && unseen && !has_call(value) && !pi.shared {
           self.borrow(pi.place, pi.ty.clone(), span, out)
         } else {
           pi.place
