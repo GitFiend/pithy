@@ -612,7 +612,7 @@ pub(super) fn check_plain_fields(
         }
       }
       Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().for_each(|t| visit(g, t, span, diags)),
-      Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Shared(elem) | Ty::Weak(elem) => {
+      Ty::Array(elem, _) | Ty::Vec(elem) | Ty::Rc(elem) | Ty::Shared(elem) | Ty::Weak(elem) => {
         visit(g, elem, span, diags)
       }
       Ty::Map(key, value) => {

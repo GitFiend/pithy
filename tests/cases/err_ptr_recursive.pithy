@@ -1,0 +1,11 @@
+// A struct that contains itself is not plain data, wherever a field asks.
+struct Pair { a: i32, b: Pair }
+
+struct Holder { pair: ptr[Pair] }  // error: a `ptr` points at plain data or an `extern type`, not a `Pair`
+
+@union
+struct Bits { n: i32, pair: Pair }  // error: so each must be plain data, which `pair` is not
+
+struct Call { f: extern fn(Pair) }  // error: an `extern fn` type takes and returns plain data
+
+fn main() { }

@@ -1031,7 +1031,6 @@ fn check_with<'a>(
   }
 
   g.resolving_fields = false;
-  check_plain_fields(&g, module, &declared, &mut diags);
 
   // A type stored inline inside itself would have infinite size, so a
   // field or payload through which a type reaches itself is kept in a box
@@ -1073,6 +1072,8 @@ fn check_with<'a>(
       }
     }
   }
+  // Once no type holds itself inline, as each then has a layout to look at.
+  check_plain_fields(&g, module, &declared, &mut diags);
 
   // A type that holds itself with larger type arguments, such as
   // `Grow[T]` holding a `Vec[Grow[[T; 2]]]`, needs an endless series of
