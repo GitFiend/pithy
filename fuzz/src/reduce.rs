@@ -88,7 +88,7 @@ fn unwrap_stmts(program: &mut Program, fails: Fails) -> bool {
   let mut n = 0;
   while let Some(&len) = block_sizes(program).get(n) {
     for i in (0..len).rev() {
-      for part in 0..2 {
+      for part in 0..4 {
         changed |= attempt(program, fails, |p| {
           in_block(p, n, |b| {
             let Some(s) = b.get_mut(i) else { return false };
@@ -122,7 +122,9 @@ fn simplify_exprs(program: &mut Program, fails: Fails) -> bool {
     in_expr(program, n, |e| {
       let mut simpler = Vec::new();
       let simplest = shape.simplest(&e.ty);
-      if weight(&simplest) < weight(e)
+      let variable = matches!(e.kind, ExprKind::Place(_)) && weight(&simplest) == 1;
+      if variable
+        || weight(&simplest) < weight(e)
         || matches!(e.kind, ExprKind::Int(n) if !(0..=1).contains(&n))
       {
         simpler.push(simplest);
@@ -135,6 +137,13 @@ fn simplify_exprs(program: &mut Program, fails: Fails) -> bool {
         }
       }
       let ty = e.ty.clone();
+      if let ExprKind::Map(entries) = &e.kind {
+        for i in 0..entries.len() {
+          let mut fewer = entries.clone();
+          fewer.remove(i);
+          simpler.push(Expr::new(e.ty.clone(), ExprKind::Map(fewer)));
+        }
+      }
       simpler.extend(
         e.children()
           .into_iter()

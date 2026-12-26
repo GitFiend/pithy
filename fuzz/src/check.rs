@@ -32,23 +32,27 @@ pub struct Build {
   debug: bool,
 }
 
+const SANITIZERS: &[&str] = &[
+  "-O0",
+  "-g",
+  "-fsanitize=address,undefined",
+  "-fno-sanitize-recover=undefined",
+];
+
+/// In the order to use them. Clang is the quicker at both, and the other is
+/// left the optimised build, so that the C has to suit the two.
 const BUILDS: &[Build] = &[
   Build {
-    name: "gcc -O0 with sanitizers",
-    compiler: "gcc",
-    flags: &[
-      "-O0",
-      "-g",
-      "-fsanitize=address,undefined",
-      "-fno-sanitize-recover=undefined",
-    ],
+    name: "clang -O0 with sanitizers",
+    compiler: "clang",
+    flags: SANITIZERS,
     debug: true,
   },
   Build {
-    name: "clang -O2",
-    compiler: "clang",
-    flags: &["-O2"],
-    debug: false,
+    name: "gcc -O0 with sanitizers",
+    compiler: "gcc",
+    flags: SANITIZERS,
+    debug: true,
   },
   Build {
     name: "gcc -O2",
@@ -56,20 +60,26 @@ const BUILDS: &[Build] = &[
     flags: &["-O2"],
     debug: false,
   },
+  Build {
+    name: "clang -O2",
+    compiler: "clang",
+    flags: &["-O2"],
+    debug: false,
+  },
 ];
 
-/// The builds whose compiler is installed. GCC's `-O2` takes the most time,
-/// so it is used only without Clang.
+/// The first build with sanitizers whose compiler is installed, and the
+/// first with optimisation.
 pub fn builds() -> Vec<&'static Build> {
-  let there = |name: &str| {
-    Command::new(name)
+  let there = |b: &&Build| {
+    Command::new(b.compiler)
       .arg("--version")
       .output()
       .is_ok_and(|o| o.status.success())
   };
-  let clang = there("clang");
-  (BUILDS.iter())
-    .filter(|b| there(b.compiler) && !(clang && b.name == "gcc -O2"))
+  [true, false]
+    .iter()
+    .filter_map(|debug| (BUILDS.iter()).filter(|b| b.debug == *debug).find(there))
     .collect()
 }
 

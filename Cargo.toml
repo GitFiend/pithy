@@ -13,3 +13,7 @@ members = [".", "dev", "fuzz", "lsp"]
 inherits = "release"
 debug-assertions = true
 overflow-checks = true
+
+# Its tests make many programs for each they check.
+[profile.dev.package.pithy-fuzz]
+opt-level = 2

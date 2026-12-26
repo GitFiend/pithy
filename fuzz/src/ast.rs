@@ -48,6 +48,8 @@ pub enum Ty {
   Struct(usize),
   Vec(Box<Ty>),
   Opt(Box<Ty>),
+  Map(Box<Ty>, Box<Ty>),
+  Enum(usize),
 }
 
 pub const I64: Ty = Ty::Int(IntTy::I64);
@@ -69,6 +71,8 @@ impl Ty {
       Ty::Struct(s) => format!("S{s}"),
       Ty::Vec(t) => format!("Vec[{}]", t.name()),
       Ty::Opt(t) => format!("Option[{}]", t.name()),
+      Ty::Map(k, v) => format!("Map[{}, {}]", k.name(), v.name()),
+      Ty::Enum(e) => format!("E{e}"),
     }
   }
 
@@ -77,23 +81,51 @@ impl Ty {
     match self {
       Ty::Int(_) | Ty::Bool | Ty::Str => true,
       Ty::Vec(t) => t.ordered(),
-      Ty::Struct(_) | Ty::Opt(_) => false,
+      Ty::Struct(_) | Ty::Opt(_) | Ty::Map(..) | Ty::Enum(_) => false,
     }
   }
 
-  fn structs(&self, program: &Program, into: &mut BTreeSet<usize>) {
+  /// Adds the structs and enums the type names, and those they name.
+  fn declared(&self, program: &Program, into: &mut BTreeSet<Decl>) {
     match self {
       Ty::Struct(s) => {
-        if into.insert(*s) {
+        if into.insert(Decl::Struct(*s)) {
           for f in &program.structs[*s] {
-            f.structs(program, into);
+            f.declared(program, into);
           }
         }
       }
-      Ty::Vec(t) | Ty::Opt(t) => t.structs(program, into),
+      Ty::Enum(e) => {
+        if into.insert(Decl::Enum(*e)) {
+          for t in program.enums[*e].iter().flatten() {
+            t.declared(program, into);
+          }
+        }
+      }
+      Ty::Vec(t) | Ty::Opt(t) => t.declared(program, into),
+      Ty::Map(k, v) => {
+        k.declared(program, into);
+        v.declared(program, into);
+      }
       Ty::Int(_) | Ty::Bool | Ty::Str => {}
     }
   }
+
+  /// Whether its `str` would show the order of a `Map`, which the language
+  /// leaves open. A struct or an enum has a `str` of its own that does not.
+  fn shows_order(&self) -> bool {
+    match self {
+      Ty::Map(..) => true,
+      Ty::Vec(t) | Ty::Opt(t) => t.shows_order(),
+      Ty::Int(_) | Ty::Bool | Ty::Str | Ty::Struct(_) | Ty::Enum(_) => false,
+    }
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Decl {
+  Struct(usize),
+  Enum(usize),
 }
 
 pub type Var = usize;
@@ -103,6 +135,9 @@ pub type Block = Vec<Stmt>;
 pub struct Program {
   /// The types of each struct's fields.
   pub structs: Vec<Vec<Ty>>,
+  /// The types each variant of each enum holds. The first holds nothing, so
+  /// that an enum can contain itself in the others.
+  pub enums: Vec<Vec<Vec<Ty>>>,
   /// The type of each variable.
   pub vars: Vec<Ty>,
   /// Each calls only those before it. The last is `main`.
@@ -128,6 +163,10 @@ pub struct Place {
 pub enum Step {
   Field(usize),
   Index(Expr),
+  /// `m[key]`
+  Key(Expr),
+  /// `m[key else fallback]`
+  KeyOr(Expr, Expr),
 }
 
 #[derive(Clone)]
@@ -209,6 +248,10 @@ pub enum ExprKind {
   Some(Box<Expr>),
   If(Box<Expr>, Box<Expr>, Box<Expr>),
   Call(usize, Vec<Arg>),
+  Map(Vec<(Expr, Expr)>),
+  Get(Box<Expr>, Box<Expr>),
+  Has(Box<Expr>, Box<Expr>),
+  Enum(usize, Vec<Expr>),
 }
 
 #[derive(Clone)]
@@ -245,7 +288,7 @@ pub enum StmtKind {
     typed: bool,
     init: Expr,
   },
-  /// `let var = place.remove(at)`, or `.pop()`.
+  /// `let var = place.remove(at)`, from a `Vec` or a `Map`, or `.pop()`.
   Take {
     var: Var,
     place: Place,
@@ -280,12 +323,30 @@ pub enum StmtKind {
     step: i64,
     body: Block,
   },
+  /// The keys of a `Map`, sorted, since their order is not specified.
+  Keys(Var, Expr),
+  /// `for key, value in map`, whose body does the same in any order.
+  EachMap(Var, Var, Expr, Block),
+  /// `for key, mut value in map`, likewise.
+  EachMapMut(Var, Var, Place, Block),
+  /// The block is for the variants with no arm, if there are any.
+  Match(Expr, Vec<Arm>, Option<Block>),
+  /// `match mut`
+  MatchMut(Place, Vec<Arm>, Option<Block>),
   Block(Block),
   Break,
   Continue,
   Return(Option<Expr>),
   /// The `return` of a closure.
   Yield(Expr),
+}
+
+#[derive(Clone)]
+pub struct Arm {
+  pub variant: usize,
+  /// The names for what the variant holds, with `_` for `None`.
+  pub vars: Vec<Option<Var>>,
+  pub body: Block,
 }
 
 impl Place {
@@ -297,9 +358,10 @@ impl Place {
   }
 
   fn exprs(&mut self) -> impl Iterator<Item = &mut Expr> {
-    self.steps.iter_mut().filter_map(|s| match s {
-      Step::Index(e) => Some(e),
-      Step::Field(_) => None,
+    self.steps.iter_mut().flat_map(|s| match s {
+      Step::Index(e) | Step::Key(e) => vec![e],
+      Step::KeyOr(k, e) => vec![k, e],
+      Step::Field(_) => vec![],
     })
   }
 }
@@ -326,14 +388,17 @@ impl Expr {
       | Index(a, b)
       | Contains(a, b)
       | Find(a, b)
-      | UnwrapOr(a, b) => vec![a, b],
+      | UnwrapOr(a, b)
+      | Get(a, b)
+      | Has(a, b) => vec![a, b],
+      Map(entries) => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
       Slice(a, from, to) => std::iter::once(a)
         .chain(from)
         .chain(to)
         .map(|e| &mut **e)
         .collect(),
       If(a, b, c) => vec![a, b, c],
-      Struct(items) | Vec(items) => items.iter_mut().collect(),
+      Struct(items) | Vec(items) | Enum(_, items) => items.iter_mut().collect(),
       Call(_, args) => {
         let mut all = vec![];
         for arg in args {
@@ -360,11 +425,17 @@ impl Stmt {
       | StmtKind::IfLet(_, e, ..)
       | StmtKind::Each(_, _, e, _)
       | StmtKind::While { end: e, .. }
+      | StmtKind::Keys(_, e)
+      | StmtKind::EachMap(_, _, e, _)
+      | StmtKind::Match(e, ..)
       | StmtKind::Yield(e) => vec![e],
       StmtKind::Take { place, at, .. } => place.exprs().chain(at).collect(),
       StmtKind::Assign(p, _, e) => p.exprs().chain([e]).collect(),
       StmtKind::Vec(_, p, args) => p.exprs().chain(args).collect(),
-      StmtKind::IfMut(_, p, ..) | StmtKind::EachMut(_, _, p, _) => p.exprs().collect(),
+      StmtKind::IfMut(_, p, ..)
+      | StmtKind::EachMut(_, _, p, _)
+      | StmtKind::EachMapMut(_, _, p, _)
+      | StmtKind::MatchMut(p, ..) => p.exprs().collect(),
       StmtKind::Range(_, a, b, _) => vec![a, b],
       StmtKind::Return(e) => e.iter_mut().collect(),
       StmtKind::Block(_) | StmtKind::Break | StmtKind::Continue => vec![],
@@ -377,10 +448,15 @@ impl Stmt {
       | StmtKind::Range(.., body)
       | StmtKind::Each(.., body)
       | StmtKind::EachMut(.., body)
+      | StmtKind::EachMap(.., body)
+      | StmtKind::EachMapMut(.., body)
       | StmtKind::While { body, .. }
       | StmtKind::Block(body) => vec![body],
       StmtKind::If(_, a, b) | StmtKind::IfLet(_, _, a, b) | StmtKind::IfMut(_, _, a, b) => {
         vec![a, b]
+      }
+      StmtKind::Match(_, arms, other) | StmtKind::MatchMut(_, arms, other) => {
+        arms.iter_mut().map(|a| &mut a.body).chain(other).collect()
       }
       _ => vec![],
     }
@@ -416,6 +492,20 @@ impl Program {
     });
   }
 
+  /// The type of a place.
+  pub fn type_of(&self, p: &Place) -> &Ty {
+    let mut ty = &self.vars[p.var];
+    for s in &p.steps {
+      ty = match (s, ty) {
+        (Step::Field(i), Ty::Struct(s)) => &self.structs[*s][*i],
+        (Step::Index(_), Ty::Vec(t)) => t,
+        (Step::Key(_) | Step::KeyOr(..), Ty::Map(_, v)) => v,
+        _ => unreachable!("the place has the steps of its type"),
+      };
+    }
+    ty
+  }
+
   /// The simplest value of a type.
   pub fn simplest(&self, ty: &Ty) -> Expr {
     let kind = match ty {
@@ -427,6 +517,8 @@ impl Program {
       }
       Ty::Vec(_) => ExprKind::Vec(vec![]),
       Ty::Opt(_) => ExprKind::None,
+      Ty::Map(..) => ExprKind::Map(vec![]),
+      Ty::Enum(_) => ExprKind::Enum(0, vec![]),
     };
     Expr::new(ty.clone(), kind)
   }
@@ -462,33 +554,28 @@ impl Program {
       lines: HashMap::new(),
       used: BTreeSet::new(),
       typed: Vec::new(),
+      shown: Vec::new(),
     };
     for i in self.reached() {
       w.func(i);
     }
     // An empty `[]` or `Option.None` where nothing gives its type.
     for (i, ty) in w.typed.clone().iter().enumerate() {
-      w.ty(ty);
+      let name = w.ty(ty);
       let value = match ty {
-        Ty::Vec(_) => "[]",
+        Ty::Vec(_) | Ty::Map(..) => "[]",
         _ => "Option.None",
       };
-      w.put(&format!(
-        "fn empty{i}(): {} {{ return {value} }}",
-        ty.name()
-      ));
+      w.put(&format!("fn empty{i}(): {name} {{ return {value} }}"));
     }
-    for s in w.used.clone() {
-      let fields = &self.structs[s];
-      let decl: Vec<String> = (fields.iter().enumerate())
-        .map(|(i, t)| format!("f{i}: {}", t.name()))
-        .collect();
-      w.put(&format!("struct S{s} {{ {} }}", decl.join(", ")));
-      let text: Vec<String> = (0..fields.len()).map(|i| format!("x.f{i}.str()")).collect();
-      let text = text.join(" + \",\" + ");
-      w.put(&format!(
-        "fn str(x: S{s}): String {{ return \"{{\" + {text} + \"}}\" }}"
-      ));
+    for decl in w.used.clone() {
+      w.declare(decl);
+    }
+    // Each can need others, which go on the end.
+    let mut i = 0;
+    while let Some(ty) = w.shown.get(i).cloned() {
+      w.show_fn(i, &ty);
+      i += 1;
     }
     (w.out, w.lines)
   }
@@ -500,10 +587,12 @@ struct Writer<'a> {
   line: usize,
   depth: usize,
   lines: HashMap<usize, usize>,
-  /// The structs the program names.
-  used: BTreeSet<usize>,
+  /// The structs and enums the program names.
+  used: BTreeSet<Decl>,
   /// The types whose empty value needs a function that gives its type.
   typed: Vec<Ty>,
+  /// The types whose text is made by a function that sorts `Map`s.
+  shown: Vec<Ty>,
 }
 
 impl Writer<'_> {
@@ -513,8 +602,123 @@ impl Writer<'_> {
   }
 
   fn ty(&mut self, ty: &Ty) -> String {
-    ty.structs(self.program, &mut self.used);
+    ty.declared(self.program, &mut self.used);
     ty.name()
+  }
+
+  fn declare(&mut self, decl: Decl) {
+    match decl {
+      Decl::Struct(s) => {
+        let fields = &self.program.structs[s];
+        let types: Vec<String> = (fields.iter().enumerate())
+          .map(|(i, t)| format!("f{i}: {}", t.name()))
+          .collect();
+        self.put(&format!("struct S{s} {{ {} }}", types.join(", ")));
+        let text: Vec<String> = (fields.iter().enumerate())
+          .map(|(i, t)| self.text_of(t, &format!("x.f{i}")))
+          .collect();
+        self.put(&format!(
+          "fn str(x: S{s}): String {{ return \"{{\" + {} + \"}}\" }}",
+          text.join(" + \",\" + ")
+        ));
+      }
+      Decl::Enum(e) => {
+        let variants = &self.program.enums[e];
+        self.put(&format!("enum E{e} {{"));
+        for (i, types) in variants.iter().enumerate() {
+          let types: Vec<String> = types.iter().map(Ty::name).collect();
+          self.put(&match types.is_empty() {
+            true => format!("  V{i}"),
+            false => format!("  V{i}({})", types.join(", ")),
+          });
+        }
+        self.put("}");
+        self.put(&format!("fn str(x: E{e}): String {{"));
+        self.put("  return match x {");
+        for (i, types) in variants.iter().enumerate() {
+          if types.is_empty() {
+            self.put(&format!("    E{e}.V{i} => \"V{i}\""));
+            continue;
+          }
+          let names: Vec<String> = (0..types.len()).map(|n| format!("a{n}")).collect();
+          let text: Vec<String> = (types.iter().zip(&names))
+            .map(|(t, n)| self.text_of(t, n))
+            .collect();
+          self.put(&format!(
+            "    E{e}.V{i}({}) => \"V{i}(\" + {} + \")\"",
+            names.join(", "),
+            text.join(" + \",\" + ")
+          ));
+        }
+        self.put("  }");
+        self.put("}");
+      }
+    }
+  }
+
+  /// The text of a value, given an expression that a `.` can follow.
+  fn text_of(&mut self, ty: &Ty, value: &str) -> String {
+    if !ty.shows_order() {
+      return format!("{value}.str()");
+    }
+    let i = match self.shown.iter().position(|t| t == ty) {
+      Some(i) => i,
+      None => {
+        self.shown.push(ty.clone());
+        self.shown.len() - 1
+      }
+    };
+    format!("show{i}({value})")
+  }
+
+  /// As the type's own `str`, but with the keys of each `Map` in order.
+  fn show_fn(&mut self, i: usize, ty: &Ty) {
+    self.put(&format!("fn show{i}(x: {}): String {{", ty.name()));
+    match ty {
+      Ty::Opt(t) => {
+        let text = self.text_of(t, "v");
+        self.put("  let Option.Some(v) = x else { return \"Option.None\" }");
+        self.put(&format!("  return \"Option.Some(\" + {text} + \")\""));
+      }
+      Ty::Vec(t) => {
+        let text = self.text_of(t, "v");
+        self.put("  var parts: Vec[String] = []");
+        self.put(&format!("  for v in x {{ parts.push({text}) }}"));
+        self.put("  return \"[\" + parts.join(\", \") + \"]\"");
+      }
+      Ty::Map(k, v) => {
+        let (key, value) = (self.text_of(k, "k"), self.text_of(v, "x[k]"));
+        self.put("  var keys = x.keys()");
+        self.put("  keys.sort()");
+        self.put("  var parts: Vec[String] = []");
+        self.put(&format!(
+          "  for k in keys {{ parts.push({key} + \": \" + {value}) }}"
+        ));
+        self.put("  return \"[\" + parts.join(\", \") + \"]\"");
+      }
+      _ => unreachable!("only these show an order"),
+    }
+    self.put("}");
+  }
+
+  fn arms(&mut self, header: &str, e: usize, arms: &[Arm], other: &Option<Block>) {
+    self.put(&format!("{header} {{"));
+    self.depth += 1;
+    for arm in arms {
+      let names: Vec<String> = (arm.vars.iter())
+        .map(|v| v.map_or("_".to_string(), |v| format!("x{v}")))
+        .collect();
+      let names = match names.is_empty() {
+        true => String::new(),
+        false => format!("({})", names.join(", ")),
+      };
+      self.branches(&format!("E{e}.V{}{names} =>", arm.variant), &arm.body, &[]);
+    }
+    if let Some(other) = other {
+      self.branches("_ =>", other, &[]);
+    }
+    self.depth -= 1;
+    self.put("}");
   }
 
   fn func(&mut self, i: usize) {
@@ -599,8 +803,13 @@ impl Writer<'_> {
         self.put(&e);
       }
       StmtKind::Print(e) => {
-        let e = self.expr(e, false);
-        self.put(&format!("print({e})"));
+        let text = if e.ty.shows_order() {
+          let value = self.atom(e);
+          self.text_of(&e.ty, &value)
+        } else {
+          self.expr(e, false)
+        };
+        self.put(&format!("print({text})"));
       }
       StmtKind::Assign(p, op, e) => {
         let place = self.place(p);
@@ -654,6 +863,33 @@ impl Writer<'_> {
         self.put(&format!("  x{var} += {step}"));
         self.put("}");
       }
+      StmtKind::Keys(v, e) => {
+        let e = self.atom(e);
+        self.put(&format!("var x{v} = {e}.keys()"));
+        self.put(&format!("x{v}.sort()"));
+      }
+      StmtKind::EachMap(k, v, e, body) => {
+        let e = self.atom(e);
+        self.branches(&format!("for x{k}, x{v} in {e}"), body, &[]);
+      }
+      StmtKind::EachMapMut(k, v, p, body) => {
+        let p = self.place(p);
+        self.branches(&format!("for x{k}, mut x{v} in {p}"), body, &[]);
+      }
+      StmtKind::Match(e, arms, other) => {
+        let Ty::Enum(id) = e.ty else {
+          unreachable!("only an enum is matched")
+        };
+        let e = self.atom(e);
+        self.arms(&format!("match {e}"), id, arms, other);
+      }
+      StmtKind::MatchMut(p, arms, other) => {
+        let Ty::Enum(id) = *self.program.type_of(p) else {
+          unreachable!("only an enum is matched")
+        };
+        let p = self.place(p);
+        self.arms(&format!("match mut {p}"), id, arms, other);
+      }
       StmtKind::Block(body) => {
         self.put("{");
         self.block(body);
@@ -679,6 +915,10 @@ impl Writer<'_> {
       match s {
         Step::Field(i) => text += &format!(".f{i}"),
         Step::Index(e) => text += &format!("[{}]", self.expr(e, false)),
+        Step::Key(k) => text += &format!("[{}]", self.expr(k, true)),
+        Step::KeyOr(k, e) => {
+          text += &format!("[{} else {}]", self.expr(k, true), self.expr(e, true));
+        }
       }
     }
     text
@@ -742,6 +982,7 @@ impl Writer<'_> {
         format!("{ty} {{ {} }}", fields.join(", "))
       }
       ExprKind::Vec(items) if items.is_empty() && !known => self.empty(&e.ty),
+      ExprKind::Map(entries) if entries.is_empty() && !known => self.empty(&e.ty),
       ExprKind::None if !known => self.empty(&e.ty),
       ExprKind::Vec(items) => {
         let items: Vec<String> = items.iter().map(|i| self.expr(i, known)).collect();
@@ -756,7 +997,26 @@ impl Writer<'_> {
       }
       ExprKind::Index(a, i) => format!("{}[{}]", self.atom(a), self.expr(i, false)),
       ExprKind::Len(a) => format!("{}.len", self.atom(a)),
-      ExprKind::ToStr(a) => format!("{}.str()", self.atom(a)),
+      ExprKind::ToStr(a) => {
+        let value = self.atom(a);
+        self.text_of(&a.ty, &value)
+      }
+      ExprKind::Map(entries) => {
+        let entries: Vec<String> = (entries.iter())
+          .map(|(k, v)| format!("{}: {}", self.expr(k, known), self.expr(v, known)))
+          .collect();
+        format!("[{}]", entries.join(", "))
+      }
+      ExprKind::Get(a, k) => format!("{}.get({})", self.atom(a), self.expr(k, true)),
+      ExprKind::Has(a, k) => format!("{}.has({})", self.atom(a), self.expr(k, true)),
+      ExprKind::Enum(v, items) => {
+        let ty = self.ty(&e.ty);
+        let items: Vec<String> = items.iter().map(|i| self.expr(i, true)).collect();
+        match items.is_empty() {
+          true => format!("{ty}.V{v}"),
+          false => format!("{ty}.V{v}({})", items.join(", ")),
+        }
+      }
       ExprKind::Contains(a, x) => format!("{}.contains({})", self.atom(a), self.expr(x, true)),
       ExprKind::Find(a, x) => format!("{}.find({})", self.atom(a), self.expr(x, true)),
       ExprKind::UnwrapOr(a, x) => format!("{}.unwrap_or({})", self.atom(a), self.expr(x, true)),

@@ -33,6 +33,9 @@ usage: cargo dev fuzz [options]
 /// bugs. The rest are counted.
 const EACH_KIND: usize = 2;
 
+/// One program in this many is built with optimisation as well.
+const OPTIMISED_EVERY: u64 = 4;
+
 struct Args {
   seconds: u64,
   seed: u64,
@@ -146,21 +149,27 @@ impl Search<'_> {
 
   fn generated(&self, seed: u64, bench: &Bench) {
     let program = generate::program(seed);
-    let Some((_, Some(bug))) = verdict(&program, bench, &self.builds) else {
+    // The optimised build is for what is wrong in the C, which is rarer than
+    // what the first shows, and takes longer.
+    let builds = match seed.is_multiple_of(OPTIMISED_EVERY) {
+      true => &self.builds[..],
+      false => &self.builds[..1],
+    };
+    let Some((_, Some(bug))) = verdict(&program, bench, builds) else {
       return;
     };
     if !self.is_new(&bug) {
       return;
     }
     let same = |p: &Program| {
-      verdict(p, bench, &self.builds).is_some_and(|(_, b)| b.is_some_and(|b| b.kind == bug.kind))
+      verdict(p, bench, builds).is_some_and(|(_, b)| b.is_some_and(|b| b.kind == bug.kind))
     };
     let small = reduce::reduce(program, same);
     let text = match interp::run(&small) {
       Ok(outcome) => as_case(&small, &outcome),
       Err(_) => small.render().0,
     };
-    let bug = match verdict(&small, bench, &self.builds) {
+    let bug = match verdict(&small, bench, builds) {
       Some((_, Some(bug))) => bug,
       _ => bug,
     };

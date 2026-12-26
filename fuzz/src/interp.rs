@@ -2,6 +2,8 @@
 //! is copied whole each time it is read. The compiler shares, borrows, moves
 //! and hoists instead, and none of that may show.
 
+use std::collections::{BTreeMap, HashSet};
+
 use crate::ast::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -12,6 +14,9 @@ pub enum Value {
   Struct(Vec<Value>),
   Vec(Vec<Value>),
   Opt(Option<Box<Value>>),
+  Map(BTreeMap<Value, Value>),
+  /// The variant, and what it holds.
+  Enum(usize, Vec<Value>),
 }
 
 /// How a program ends, after what it printed.
@@ -19,6 +24,8 @@ pub struct Outcome {
   pub out: String,
   /// The message, and the id of the statement that trapped.
   pub trap: Option<(&'static str, usize)>,
+  /// How many of its statements ran, each counted once.
+  pub ran: usize,
 }
 
 pub enum Stop {
@@ -49,7 +56,21 @@ enum Flow {
 #[derive(Clone)]
 struct Ref {
   slot: Var,
-  path: Vec<usize>,
+  path: Vec<Part>,
+}
+
+#[derive(Clone)]
+enum Part {
+  /// A field, an element, or what an enum or an `Option` holds.
+  At(usize),
+  Key(Value),
+}
+
+/// What the brackets of a place hold, worked out.
+enum Bracket {
+  Index(i64),
+  Key(Value),
+  KeyOr(Value, Value),
 }
 
 struct Interp<'a> {
@@ -61,6 +82,8 @@ struct Interp<'a> {
   refs: Vec<Option<Ref>>,
   out: String,
   fuel: usize,
+  /// The statements that have run.
+  ran: HashSet<usize>,
   at: usize,
 }
 
@@ -74,6 +97,7 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     refs: vec![None; program.vars.len()],
     out: String::new(),
     fuel: FUEL,
+    ran: HashSet::new(),
     at: 0,
   };
   let main = &program.funcs[program.funcs.len() - 1];
@@ -81,10 +105,12 @@ pub fn run(program: &Program) -> Result<Outcome, Failed> {
     Ok(_) => Ok(Outcome {
       out: i.out,
       trap: None,
+      ran: i.ran.len(),
     }),
     Err(Stop::Trap(why)) => Ok(Outcome {
       out: i.out,
       trap: Some((why, i.at)),
+      ran: i.ran.len(),
     }),
     Err(stop) => Err(Failed { stop, at: i.at }),
   }
@@ -96,6 +122,8 @@ fn size(v: &Value) -> usize {
     Value::Str(s) => s.len() / 8,
     Value::Struct(items) | Value::Vec(items) => items.iter().map(size).sum(),
     Value::Opt(Some(v)) => size(v),
+    Value::Map(m) => m.iter().map(|(k, v)| size(k) + size(v)).sum(),
+    Value::Enum(_, items) => items.iter().map(size).sum(),
   }
 }
 
@@ -122,6 +150,26 @@ fn text(v: &Value, out: &mut Vec<u8>) {
       list(items, out, b", ");
       out.push(b']');
     }
+    Value::Map(entries) => {
+      out.push(b'[');
+      for (i, (k, v)) in entries.iter().enumerate() {
+        if i > 0 {
+          out.extend(b", ");
+        }
+        text(k, out);
+        out.extend(b": ");
+        text(v, out);
+      }
+      out.push(b']');
+    }
+    Value::Enum(variant, items) => {
+      out.extend(format!("V{variant}").bytes());
+      if !items.is_empty() {
+        out.push(b'(');
+        list(items, out, b",");
+        out.push(b')');
+      }
+    }
     Value::Opt(None) => out.extend(b"Option.None"),
     Value::Opt(Some(v)) => {
       out.extend(b"Option.Some(");
@@ -132,7 +180,13 @@ fn text(v: &Value, out: &mut Vec<u8>) {
 }
 
 const OVERFLOW: Stop = Stop::Trap("integer overflow");
+const MISSING: Stop = Stop::Trap("missing key");
 const BOUNDS: Stop = Stop::Trap("index out of bounds");
+
+fn element(i: i64, items: &[Value]) -> Res<usize> {
+  let i = usize::try_from(i).map_err(|_| BOUNDS)?;
+  if i < items.len() { Ok(i) } else { Err(BOUNDS) }
+}
 
 fn arith(op: Op, t: IntTy, a: i64, b: i64) -> Res<i64> {
   let (x, y) = (a as i128, b as i128);
@@ -176,54 +230,93 @@ impl Interp<'_> {
     });
   }
 
-  /// The indexes in a place, worked out before anything that follows it.
-  fn indexes(&mut self, p: &Place) -> Res<Vec<i64>> {
+  /// What a place has in brackets, worked out before anything that follows
+  /// it.
+  fn brackets(&mut self, p: &Place) -> Res<Vec<Bracket>> {
     let mut found = Vec::new();
     for s in &p.steps {
-      if let Step::Index(e) = s {
-        found.push(self.int(e)?);
+      match s {
+        Step::Field(_) => {}
+        Step::Index(e) => found.push(Bracket::Index(self.int(e)?)),
+        Step::Key(k) => found.push(Bracket::Key(self.expr(k)?)),
+        Step::KeyOr(k, e) => found.push(Bracket::KeyOr(self.expr(k)?, self.expr(e)?)),
       }
     }
     Ok(found)
   }
 
-  /// Finds a place, checking its indexes.
-  fn locate(&mut self, p: &Place, indexes: Vec<i64>) -> Res<Ref> {
+  /// Finds a place that is about to change, checking its indexes, and adding
+  /// the fallback of a missing key.
+  fn locate(&mut self, p: &Place, brackets: Vec<Bracket>) -> Res<Ref> {
     let mut r = self.refs[p.var].clone().ok_or(Stop::Invalid)?;
-    let mut indexes = indexes.into_iter();
+    let mut brackets = brackets.into_iter();
     for s in &p.steps {
-      match s {
-        Step::Field(i) => r.path.push(*i),
-        Step::Index(_) => {
-          let i = indexes.next().ok_or(Stop::Invalid)?;
-          let Value::Vec(items) = self.at(&r)? else {
-            return Err(Stop::Invalid);
-          };
-          if i < 0 || i as usize >= items.len() {
-            return Err(BOUNDS);
-          }
-          r.path.push(i as usize);
-        }
+      if let Step::Field(i) = s {
+        r.path.push(Part::At(*i));
+        continue;
       }
+      let part = match (brackets.next(), self.at(&r)?) {
+        (Some(Bracket::Index(i)), Value::Vec(items)) => Part::At(element(i, items)?),
+        (Some(Bracket::Key(k)), Value::Map(m)) if m.contains_key(&k) => Part::Key(k),
+        (Some(Bracket::Key(_)), Value::Map(_)) => return Err(MISSING),
+        (Some(Bracket::KeyOr(k, fallback)), Value::Map(m)) => {
+          m.entry(k.clone()).or_insert(fallback);
+          Part::Key(k)
+        }
+        _ => return Err(Stop::Invalid),
+      };
+      r.path.push(part);
     }
     Ok(r)
   }
 
   fn place(&mut self, p: &Place) -> Res<Ref> {
-    let indexes = self.indexes(p)?;
-    self.locate(p, indexes)
+    let brackets = self.brackets(p)?;
+    self.locate(p, brackets)
+  }
+
+  /// A copy of what is at a place, which changes nothing.
+  fn read(&mut self, p: &Place, brackets: &[Bracket]) -> Res<Value> {
+    let r = self.refs[p.var].clone().ok_or(Stop::Invalid)?;
+    let mut v: &Value = self.at(&r)?;
+    let mut brackets = brackets.iter();
+    for s in &p.steps {
+      if let (Step::Field(i), Value::Struct(fields)) = (s, v) {
+        v = fields.get(*i).ok_or(Stop::Invalid)?;
+        continue;
+      }
+      v = match (brackets.next(), v) {
+        (Some(Bracket::Index(i)), Value::Vec(items)) => &items[element(*i, items)?],
+        (Some(Bracket::Key(k)), Value::Map(m)) => m.get(k).ok_or(MISSING)?,
+        (Some(Bracket::KeyOr(k, fallback)), Value::Map(m)) => m.get(k).unwrap_or(fallback),
+        _ => return Err(Stop::Invalid),
+      };
+    }
+    let v = v.clone();
+    self.spend(size(&v))?;
+    Ok(v)
   }
 
   fn at(&mut self, r: &Ref) -> Res<&mut Value> {
     let mut v = self.slots[r.slot].as_mut().ok_or(Stop::Invalid)?;
-    for &i in &r.path {
-      v = match v {
-        Value::Struct(items) | Value::Vec(items) => items.get_mut(i).ok_or(Stop::Invalid)?,
-        Value::Opt(Some(v)) => v,
+    for part in &r.path {
+      v = match (part, v) {
+        (Part::At(i), Value::Struct(items) | Value::Vec(items) | Value::Enum(_, items)) => {
+          items.get_mut(*i).ok_or(Stop::Invalid)?
+        }
+        (Part::At(_), Value::Opt(Some(v))) => v,
+        (Part::Key(k), Value::Map(m)) => m.get_mut(k).ok_or(Stop::Invalid)?,
         _ => return Err(Stop::Invalid),
       };
     }
     Ok(v)
+  }
+
+  fn map(&mut self, e: &Expr) -> Res<BTreeMap<Value, Value>> {
+    match self.expr(e)? {
+      Value::Map(m) => Ok(m),
+      _ => Err(Stop::Invalid),
+    }
   }
 
   fn items(&mut self, r: &Ref) -> Res<&mut Vec<Value>> {
@@ -262,10 +355,8 @@ impl Interp<'_> {
       ExprKind::Bool(b) => Value::Bool(*b),
       ExprKind::Str(s) => Value::Str(s.clone().into_bytes()),
       ExprKind::Place(p) => {
-        let r = self.place(p)?;
-        let v = self.at(&r)?.clone();
-        self.spend(size(&v))?;
-        v
+        let brackets = self.brackets(p)?;
+        self.read(p, &brackets)?
       }
       ExprKind::Bin(op, a, b) => {
         let (a, b) = (self.expr(a)?, self.expr(b)?);
@@ -333,7 +424,29 @@ impl Interp<'_> {
         let i = usize::try_from(i).map_err(|_| BOUNDS)?;
         items.get(i).cloned().ok_or(BOUNDS)?
       }
-      ExprKind::Len(a) => Value::Int(self.list(a)?.len() as i64),
+      ExprKind::Len(a) => Value::Int(match self.expr(a)? {
+        Value::Vec(items) => items.len(),
+        Value::Str(s) => s.len(),
+        Value::Map(m) => m.len(),
+        _ => return Err(Stop::Invalid),
+      } as i64),
+      ExprKind::Map(entries) => {
+        let mut m = BTreeMap::new();
+        for (k, v) in entries {
+          let k = self.expr(k)?;
+          m.insert(k, self.expr(v)?);
+        }
+        Value::Map(m)
+      }
+      ExprKind::Get(a, k) => {
+        let (mut m, k) = (self.map(a)?, self.expr(k)?);
+        Value::Opt(m.remove(&k).map(Box::new))
+      }
+      ExprKind::Has(a, k) => {
+        let (m, k) = (self.map(a)?, self.expr(k)?);
+        Value::Bool(m.contains_key(&k))
+      }
+      ExprKind::Enum(variant, items) => Value::Enum(*variant, self.all(items)?),
       ExprKind::ToStr(a) => {
         let v = self.expr(a)?;
         let mut s = Vec::new();
@@ -385,13 +498,13 @@ impl Interp<'_> {
   fn call(&mut self, f: usize, args: &[Arg]) -> Res<Option<Value>> {
     enum Ready {
       Value(Value),
-      Mut(Vec<i64>),
+      Mut(Vec<Bracket>),
     }
     let mut ready = Vec::new();
     for a in args {
       ready.push(match a {
         Arg::Value(e) => Ready::Value(self.expr(e)?),
-        Arg::Mut(p) => Ready::Mut(self.indexes(p)?),
+        Arg::Mut(p) => Ready::Mut(self.brackets(p)?),
       });
     }
     let func = &self.program.funcs[f];
@@ -399,7 +512,7 @@ impl Interp<'_> {
     let mut refs = Vec::new();
     for ((arg, ready), (param, _)) in args.iter().zip(ready).zip(&func.params) {
       match (arg, ready) {
-        (Arg::Mut(p), Ready::Mut(indexes)) => refs.push((*param, self.locate(p, indexes)?)),
+        (Arg::Mut(p), Ready::Mut(brackets)) => refs.push((*param, self.locate(p, brackets)?)),
         (_, Ready::Value(v)) => self.set(*param, v),
         _ => return Err(Stop::Invalid),
       }
@@ -429,6 +542,7 @@ impl Interp<'_> {
 
   fn stmt(&mut self, s: &Stmt) -> Res<Flow> {
     self.at = s.id;
+    self.ran.insert(s.id);
     self.spend(1)?;
     match &s.kind {
       StmtKind::Let { var, init, .. } => {
@@ -436,14 +550,14 @@ impl Interp<'_> {
         self.set(*var, v);
       }
       StmtKind::Take { var, place, at } => {
-        let indexes = self.indexes(place)?;
-        let at = at.as_ref().map(|e| self.int(e)).transpose()?;
-        let r = self.locate(place, indexes)?;
-        let items = self.items(&r)?;
-        let v = match at {
-          None => Value::Opt(items.pop().map(Box::new)),
-          Some(i) if i < 0 || i as usize >= items.len() => return Err(BOUNDS),
-          Some(i) => items.remove(i as usize),
+        let brackets = self.brackets(place)?;
+        let at = at.as_ref().map(|e| self.expr(e)).transpose()?;
+        let r = self.locate(place, brackets)?;
+        let v = match (self.at(&r)?, at) {
+          (Value::Map(m), Some(k)) => Value::Opt(m.remove(&k).map(Box::new)),
+          (Value::Vec(items), None) => Value::Opt(items.pop().map(Box::new)),
+          (Value::Vec(items), Some(Value::Int(i))) => items.remove(element(i, items)?),
+          _ => return Err(Stop::Invalid),
         };
         self.set(*var, v);
       }
@@ -482,25 +596,43 @@ impl Interp<'_> {
         }
       }
       StmtKind::Assign(p, None, e) => {
-        let indexes = self.indexes(p)?;
+        let mut brackets = self.brackets(p)?;
         let v = self.expr(e)?;
-        let r = self.locate(p, indexes)?;
-        *self.at(&r)? = v;
+        // `m[key] = v` adds the key.
+        if let Some(Step::Key(_)) = p.steps.last() {
+          let Some(Bracket::Key(k)) = brackets.pop() else {
+            return Err(Stop::Invalid);
+          };
+          let mut of = p.clone();
+          of.steps.pop();
+          let r = self.locate(&of, brackets)?;
+          let Value::Map(m) = self.at(&r)? else {
+            return Err(Stop::Invalid);
+          };
+          m.insert(k, v);
+        } else {
+          let r = self.locate(p, brackets)?;
+          *self.at(&r)? = v;
+        }
       }
       StmtKind::Assign(p, Some(op), e) => {
-        let r = self.place(p)?;
-        let old = self.at(&r)?.clone();
+        // `p = p op e`: a missing key gets its fallback only at the end.
+        let brackets = self.brackets(p)?;
+        let old = self.read(p, &brackets)?;
         let v = self.expr(e)?;
-        self.spend(size(&old))?;
         let new = self.binary(*op, &e.ty, old, v)?;
+        let r = self.locate(p, brackets)?;
         *self.at(&r)? = new;
       }
       StmtKind::Vec(op, p, args) => {
-        let indexes = self.indexes(p)?;
+        let brackets = self.brackets(p)?;
         let args = self.all(args)?;
         self.spend(args.iter().map(size).sum())?;
-        let r = self.locate(p, indexes)?;
-        vec_op(*op, self.items(&r)?, args)?;
+        let r = self.locate(p, brackets)?;
+        match (op, self.at(&r)?) {
+          (VecOp::Clear, Value::Map(m)) => m.clear(),
+          _ => vec_op(*op, self.items(&r)?, args)?,
+        }
       }
       StmtKind::If(c, a, b) => {
         let c = self.bool(c)?;
@@ -520,7 +652,7 @@ impl Interp<'_> {
         if let Value::Opt(None) = self.at(&r)? {
           return self.block(b);
         }
-        r.path.push(0);
+        r.path.push(Part::At(0));
         self.refs[*var] = Some(r);
         return self.block(a);
       }
@@ -552,7 +684,7 @@ impl Interp<'_> {
         let r = self.place(p)?;
         for i in 0..self.items(&r)?.len() {
           let mut item = r.clone();
-          item.path.push(i);
+          item.path.push(Part::At(i));
           self.refs[*var] = Some(item);
           if let Some(index) = index {
             self.set(*index, Value::Int(i as i64));
@@ -592,6 +724,62 @@ impl Interp<'_> {
         };
         *n = n.checked_add(*step).ok_or(Stop::Fuel)?;
       },
+      StmtKind::Keys(var, e) => {
+        let keys = self.map(e)?.into_keys().collect();
+        self.set(*var, Value::Vec(keys));
+      }
+      StmtKind::EachMap(key, value, e, body) => {
+        for (k, v) in self.map(e)? {
+          self.set(*key, k);
+          self.set(*value, v);
+          // The body does not leave the loop, which would show its order.
+          self.pass(body)?;
+        }
+      }
+      StmtKind::EachMapMut(key, value, p, body) => {
+        let r = self.place(p)?;
+        let Value::Map(m) = self.at(&r)? else {
+          return Err(Stop::Invalid);
+        };
+        for k in m.keys().cloned().collect::<Vec<_>>() {
+          let mut item = r.clone();
+          item.path.push(Part::Key(k.clone()));
+          self.refs[*value] = Some(item);
+          self.set(*key, k);
+          self.pass(body)?;
+        }
+      }
+      StmtKind::Match(e, arms, other) => {
+        let Value::Enum(variant, items) = self.expr(e)? else {
+          return Err(Stop::Invalid);
+        };
+        let Some(arm) = arms.iter().find(|a| a.variant == variant) else {
+          return self.block(other.as_ref().ok_or(Stop::Invalid)?);
+        };
+        for (var, v) in arm.vars.iter().zip(items) {
+          if let Some(var) = var {
+            self.set(*var, v);
+          }
+        }
+        return self.block(&arm.body);
+      }
+      StmtKind::MatchMut(p, arms, other) => {
+        let r = self.place(p)?;
+        let Value::Enum(variant, _) = *self.at(&r)? else {
+          return Err(Stop::Invalid);
+        };
+        let Some(arm) = arms.iter().find(|a| a.variant == variant) else {
+          return self.block(other.as_ref().ok_or(Stop::Invalid)?);
+        };
+        for (i, var) in arm.vars.iter().enumerate() {
+          if let Some(var) = var {
+            let mut item = r.clone();
+            item.path.push(Part::At(i));
+            self.refs[*var] = Some(item);
+          }
+        }
+        return self.block(&arm.body);
+      }
       StmtKind::Block(body) => return self.block(body),
       StmtKind::Break => return Ok(Flow::Break),
       StmtKind::Continue => return Ok(Flow::Continue),
