@@ -218,3 +218,31 @@ fn main() {
   }
   assert!(!c.contains("p_unused"), "{c}");
 }
+
+#[test]
+fn the_librarys_c_is_called_by_its_own_name() {
+  let c = whole_c(
+    "std-names",
+    r#"
+import "math"
+import "os"
+
+extern fn labs(x: i64): i64
+
+fn main() {
+  print(math.floor(2.5))
+  print(math.floor(2.5 as f32))
+  print(labs(-3))
+  print(os.exists("/"))
+}
+"#,
+  );
+  // Clang on macOS does not inline a function called through a label.
+  assert!(!c.contains("PITHY_SYM(\"pithy_math_"), "{c}");
+  assert!(c.contains("= pithy_math_floor("), "{c}");
+  assert!(c.contains("= pithy_math_floorf("), "{c}");
+  // Pointers may have other types in the definition, and a program's own
+  // `extern fn` may clash with a header.
+  assert!(c.contains("PITHY_SYM(\"pithy_os_exists\")"), "{c}");
+  assert!(c.contains("PITHY_SYM(\"labs\")"), "{c}");
+}

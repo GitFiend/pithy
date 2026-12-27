@@ -181,7 +181,7 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | Escaping closure | The same pair, with the pointer into a reference-counted box that holds a copy of each captured value and a function to free it; `NULL` when nothing is captured |
 | `ptr[T]` | `T *` |
 | `extern type T` | An incomplete `struct`, used only behind a pointer |
-| `extern fn` | A prototype bound to the C symbol with an `asm` label |
+| `extern fn` | A prototype bound to the C symbol with an `asm` label; one of the standard library's own C that passes only numbers, a prototype with its real name |
 | Lend to a `ptr[T]` parameter | `&place`, or `Vec_T_data(v)` after `make_unique` for `mut`; a static zero-length area for an empty `Vec` |
 | `extern fn(A): R` | A C function pointer to a generated wrapper with the C calling convention |
 | `@export fn` | An unmangled C function; `mut` parameters as `T *` |
@@ -199,6 +199,10 @@ Vec_Entity_make_unique(&world.entities);
 bounds_check(i, world.entities->len, __FILE__, __LINE__);
 world.entities->data[i].pos.x += 1;
 ```
+
+### The standard library's C is inlined
+
+The C side of `math` is in the same file as the program in a release build, so that `math.floor` is one instruction. An `asm` label hid it on macOS (fixed Dec 27, 2026): Clang took the labelled prototype for another function than the one defined, and each `floor`, `min` or `sqrt` was a call. A function that takes and gives only numbers is now declared and called by its real name. Making a tile of pithygame's ground, which is mostly noise, took about 5% less time. A signature with a pointer keeps the label, as its C type can differ from the definition's (`const char *`, for one).
 
 ### C hazards
 
