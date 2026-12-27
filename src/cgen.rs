@@ -116,6 +116,12 @@ pub struct Sources<'a> {
   pub copies: bool,
 }
 
+/// Whether a function takes and gives only numbers and `bool`s, by value.
+fn passes_numbers(f: &Func) -> bool {
+  let number = |ty: &Ty| matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool);
+  number(&f.ret) && (f.locals[..f.params].iter()).all(|l| number(&l.ty) && !l.is_pointer())
+}
+
 /// `program` names the program in traps with no line. `std_c` is the C
 /// side of each package of the standard library that has one, with the
 /// prefix of its symbols: it is included when the program reaches an
@@ -233,6 +239,18 @@ pub fn emit(
   }
 
   for f in &program.funcs {
+    // A function of the standard library's own C goes by its real name: Clang
+    // on macOS takes the name an `asm` label gives for another function's, so
+    // it would not inline the body. Only one that takes and gives numbers
+    // does, as a pointer's C type can differ from the definition's.
+    if let Some(sym) = &f.extern_sym
+      && std_c.iter().any(|(prefix, _)| sym.starts_with(prefix))
+      && passes_numbers(f)
+      && g.used.insert(sym.clone())
+    {
+      g.fn_names.push(sym.clone());
+      continue;
+    }
     // A derived `eq` or `hash` is named after its type, which may be `()`.
     let mut name = format!("p_{}", f.name.replace(UNIT, "unit"));
     if f.overloaded {
@@ -2550,6 +2568,7 @@ static inline {n} {cstr}({n} s, int line) {{
     let ret = self.c_type(&f.ret);
     let name = &self.fn_names[id];
     match &f.extern_sym {
+      Some(sym) if sym == name => format!("extern {ret} {name}({params})"),
       Some(sym) => format!("extern {ret} {name}({params}) PITHY_SYM(\"{sym}\")"),
       // Not `static`: another of the program's C files may call it.
       None => format!("{ret} {name}({params})"),
