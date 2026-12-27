@@ -1593,7 +1593,9 @@ impl Gen<'_> {
       }
       Ty::Array(elem, len) => {
         let call = self.count_call(kind, elem, "v->data[i]");
-        writeln!(text, "    for (size_t i = 0; i < {len}; i++) {call}").unwrap();
+        if !call.is_empty() {
+          writeln!(text, "    for (size_t i = 0; i < {len}; i++) {call}").unwrap();
+        }
       }
       _ => unreachable!(),
     }

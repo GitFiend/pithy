@@ -1,0 +1,22 @@
+// Fixed arrays of what is sent as it is, in a program with threads: nothing
+// has to be done to a function or a channel for another thread to have it.
+import "thread"
+
+fn main() {
+  let one: thread.Chan[i64] = thread.chan()
+  let two: thread.Chan[i64] = thread.chan()
+  var chans: Vec[thread.Chan[i64]] = []
+  chans.append([one, two])
+  let t = thread.spawn(fn() {
+    for i, c in chans { c.send(i * 10) }
+  })
+  t.join()
+  print(one.recv())                 // expect: Option.Some(0)
+  print(two.recv())                 // expect: Option.Some(10)
+
+  var steps: Vec[fn(i64): i64] = []
+  steps.append([fn(x: i64): i64 { return x + 1 }, fn(x: i64): i64 { return x * 5 }])
+  var n = 1
+  for step in steps { n = step(n) }
+  print(n)                          // expect: 10
+}
