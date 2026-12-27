@@ -36,7 +36,7 @@ struct Copy {
 impl Counts {
   /// Makes the file, with every count 0.
   pub fn new() -> Result<Counts, String> {
-    let path = env::temp_dir().join(format!("pithy-copies-{}", std::process::id()));
+    let path = env::temp_dir().join(crate::cc::unique("copies"));
     fs::File::create(&path)
       .and_then(|f| f.set_len((SLOTS * SLOT) as u64))
       .map_err(|e| format!("cannot write {}: {e}", path.display()))?;

@@ -86,6 +86,95 @@ fn one_file() {
   );
 }
 
+/// A new project with these files, for one test, and what `pithy` with
+/// `args` gives there: its exit code, standard output and standard error.
+fn in_project(name: &str, files: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
+  let root = std::env::temp_dir().join(format!("pithy-test-{name}-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&root);
+  for (path, text) in files {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+  }
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .args(args)
+    .current_dir(&root)
+    .output()
+    .unwrap();
+  let _ = std::fs::remove_dir_all(&root);
+  (
+    out.status.code().unwrap_or(-1),
+    String::from_utf8(out.stdout).unwrap(),
+    String::from_utf8(out.stderr).unwrap(),
+  )
+}
+
+/// One test file is tested as part of its package: it sees the package's
+/// private names and what the other test files declare, but only its own
+/// tests run.
+#[test]
+fn one_file_of_a_package() {
+  let files = [
+    ("pithy.mod", "module shop\n"),
+    (
+      "geom/geom.pithy",
+      "fn twice(n: i64): i64 { return n * 2 }\n",
+    ),
+    (
+      "geom/a_test.pithy",
+      "import \"shop/geom/deep\"\n@test fn a() { assert_eq(helper(), 4 + deep.ZERO) }\n",
+    ),
+    (
+      "geom/b_test.pithy",
+      "fn helper(): i64 { return twice(2) }\n@test fn b() { assert(false) }\n",
+    ),
+    ("geom/deep/deep.pithy", "pub const ZERO: i64 = 0\n"),
+    (
+      "geom/deep/deep_test.pithy",
+      "@test fn c() { assert(false) }\n",
+    ),
+  ];
+  let passed = (
+    0,
+    "ok    a\n1 passed, 0 failed\n".to_string(),
+    String::new(),
+  );
+  let args = ["test", "geom/a_test.pithy"];
+  assert_eq!(in_project("one-file", &files, &args), passed);
+  let args = ["check", "geom/a_test.pithy"];
+  let checked = (0, String::new(), String::new());
+  assert_eq!(in_project("one-file-check", &files, &args), checked);
+}
+
+#[test]
+fn a_test_file_that_is_not_there() {
+  let (code, _, stderr) = pithy(&["test", "calc/nothing_test.pithy"]);
+  assert_eq!(code, 1);
+  assert!(
+    stderr.contains("cannot read calc/nothing_test.pithy"),
+    "{stderr}"
+  );
+}
+
+/// Packages are tested in parallel and shown in order, whichever finishes
+/// first, and one that does not build does not stop the others.
+#[test]
+fn packages_are_shown_in_order() {
+  let slow = "import \"time\"\n@test fn slow() { time.sleep_ms(300) }\n";
+  let files = [
+    ("a/a_test.pithy", slow),
+    ("b/b_test.pithy", "@test fn b() { nothing() }\n"),
+    ("c/c_test.pithy", "@test fn c() {}\n"),
+  ];
+  let (code, stdout, stderr) = in_project("order", &files, &["test"]);
+  assert_eq!(
+    stdout, "a\nok    slow\n1 passed, 0 failed\n\nb\n\nc\nok    c\n1 passed, 0 failed\n",
+    "{stderr}"
+  );
+  assert!(stderr.contains("unknown function `nothing`"), "{stderr}");
+  assert_eq!(code, 1);
+}
+
 #[test]
 fn no_tests() {
   let (code, _, stderr) = pithy(&["test", "empty"]);

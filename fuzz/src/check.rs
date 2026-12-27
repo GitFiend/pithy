@@ -215,7 +215,7 @@ impl Bench {
 
   fn check_one(&self, text: &Text, expected: &Outcome, build: &Build) -> Result<(), Bug> {
     let options = pithy::Options {
-      tests: false,
+      tests: pithy::Tests::No,
       debug: build.debug,
       copies: false,
     };

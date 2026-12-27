@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::{FuncDecl, Ident, Item, implicit_fn};
 use crate::diag::{LINE_BITS, SourceMap, Span};
 use crate::sema::{NameKind, NameUse};
-use crate::{Failure, Options, Package, TEST_SUFFIX, lexer, mono};
+use crate::{Failure, Options, Package, TEST_SUFFIX, Tests, lexer, mono};
 
 /// The packages that can use each other's declarations: those of a module,
 /// or one alone outside any.
@@ -140,7 +140,7 @@ fn other_os_names(dir: &Path) -> Result<Vec<String>, String> {
 pub fn find(project: &Project) -> Result<Report, Failure> {
   let options = Options {
     // No package needs a `main`.
-    tests: true,
+    tests: Tests::All,
     debug: false,
     copies: false,
   };

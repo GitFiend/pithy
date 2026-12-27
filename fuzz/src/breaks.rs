@@ -82,7 +82,7 @@ fn accepted(rule: &str) -> Bug {
 /// The errors in a program, or `None` if it compiles.
 fn errors(text: &Text) -> Option<pithy::Failure> {
   let options = pithy::Options {
-    tests: false,
+    tests: pithy::Tests::No,
     debug: true,
     copies: false,
   };

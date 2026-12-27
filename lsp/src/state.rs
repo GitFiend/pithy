@@ -83,7 +83,7 @@ impl State {
           }
         }
         let options = Options {
-          tests: true,
+          tests: pithy::Tests::All,
           debug: false,
           copies: false,
         };

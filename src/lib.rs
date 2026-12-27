@@ -138,13 +138,23 @@ impl Package {
   }
 }
 
+/// Which `@test` functions a program runs instead of `main`, for `pithy
+/// test`. They are those of `packages[0]`, which `load_tests` read with its
+/// test files.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tests {
+  /// None: the program runs its `main`.
+  #[default]
+  No,
+  All,
+  /// Those in one file, by its index in the package's `files`.
+  File(usize),
+}
+
 /// How to compile a program.
 #[derive(Clone, Copy, Default)]
 pub struct Options {
-  /// For `pithy test`: the program runs the `@test` functions of
-  /// `packages[0]`, which `load_tests` read with its test files, instead
-  /// of `main`.
-  pub tests: bool,
+  pub tests: Tests,
   /// The C names, with `#line`, the Pithy line each of its lines comes
   /// from, so that a debugger shows the Pithy source.
   pub debug: bool,
@@ -365,7 +375,12 @@ fn parse(packages: &[Package], options: Options) -> Parsed {
     paths: vec![String::new()],
     std_base,
     files: Vec::new(),
-    test_mode: options.tests,
+    test_mode: options.tests != Tests::No,
+    // The prelude and the standard library's files come before it.
+    test_file: match options.tests {
+      Tests::File(i) => Some(1 + STD.len() + i),
+      Tests::No | Tests::All => None,
+    },
   };
   for path in packages
     .iter()
@@ -502,8 +517,12 @@ pub fn load(input: &Path) -> Result<Vec<Package>, String> {
 }
 
 /// Reads a program as `load` does, for `pithy test`: the package `input`
-/// names also gets its test files. The packages it imports do not.
+/// names also gets its test files. The packages it imports do not. A test
+/// file is part of its directory's package, so naming one reads that.
 pub fn load_tests(input: &Path) -> Result<Vec<Package>, String> {
+  if is_test_file(input) && input.is_file() {
+    return load_with(&dir_of(input), true);
+  }
   load_with(input, true)
 }
 

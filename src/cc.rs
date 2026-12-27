@@ -8,8 +8,8 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 use std::{env, fs, thread};
 
@@ -36,12 +36,31 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// How long an object file stays in the cache after a build last used it.
 const KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
-/// A name no other build uses at the same time, since tests build in
-/// parallel, in this process and in others.
-fn unique(what: &str) -> String {
+/// A file name nothing else uses at the same time, since programs are built
+/// and tested in parallel, in this process and in others.
+pub fn unique(what: &str) -> String {
   static NEXT: AtomicU32 = AtomicU32::new(0);
   let n = NEXT.fetch_add(1, Ordering::Relaxed);
   format!("pithy-{}-{n}-{what}", std::process::id())
+}
+
+/// As many at once as there are processors.
+pub fn processors() -> usize {
+  thread::available_parallelism().map_or(4, |n| n.get())
+}
+
+/// Runs a C compiler once fewer than `processors()` of them are running, for
+/// all the builds of this process together: `pithy test` builds packages in
+/// parallel, and each build compiles its files in parallel.
+fn in_turn<T>(run: impl FnOnce() -> T) -> T {
+  static RUNNING: Mutex<usize> = Mutex::new(0);
+  static DONE: Condvar = Condvar::new();
+  let running = RUNNING.lock().unwrap();
+  *DONE.wait_while(running, |n| *n >= processors()).unwrap() += 1;
+  let result = run();
+  *RUNNING.lock().unwrap() -= 1;
+  DONE.notify_one();
+  result
 }
 
 /// How to build a program.
@@ -156,13 +175,15 @@ pub fn build(
     fs::write(&c_part, text)
       .and_then(|()| fs::rename(&c_part, &c_path))
       .map_err(|e| format!("cannot write {}: {e}", c_path.display()))?;
-    let status = Command::new(&compiler)
-      .args(&flags)
-      .arg("-c")
-      .arg("-o")
-      .arg(&part)
-      .arg(&c_path)
-      .status();
+    let status = in_turn(|| {
+      Command::new(&compiler)
+        .args(&flags)
+        .arg("-c")
+        .arg("-o")
+        .arg(&part)
+        .arg(&c_path)
+        .status()
+    });
     if !keep_c {
       let _ = fs::remove_file(&c_path);
     }
@@ -180,16 +201,14 @@ pub fn build(
     result
   };
 
-  // As many compilers at once as there are processors.
   let files = match mode {
     Mode::Dev => program.files(),
     Mode::Release => vec![program.single()],
   };
   let next = AtomicUsize::new(0);
   let results: Mutex<Vec<Option<Result<PathBuf, String>>>> = Mutex::new(vec![None; files.len()]);
-  let workers = thread::available_parallelism().map_or(4, |n| n.get());
   thread::scope(|s| {
-    for _ in 0..workers.min(files.len()) {
+    for _ in 0..processors().min(files.len()) {
       s.spawn(|| {
         loop {
           let i = next.fetch_add(1, Ordering::Relaxed);
@@ -233,13 +252,12 @@ pub fn build(
     // reason, the usual one links, and reports what is wrong as before.
     if mode == Mode::Dev
       && let Some(linker) = fast_linker()
-      && command(Some(linker))
-        .output()
+      && in_turn(|| command(Some(linker)).output())
         .is_ok_and(|o| o.status.success())
     {
       return Ok(());
     }
-    let status = command(None).status();
+    let status = in_turn(|| command(None).status());
     match status {
       Ok(s) if s.success() => Ok(()),
       Ok(_) => Err(

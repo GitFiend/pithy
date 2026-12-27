@@ -97,7 +97,7 @@ fn run_case(path: &Path) -> Result<(), String> {
 
   // With `#line`, as a dev build has it, so that every case checks it.
   let options = pithy::Options {
-    tests: false,
+    tests: pithy::Tests::No,
     debug: true,
     copies: false,
   };

@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::{env, fs};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::{env, fs, thread};
 
 use pithy::copies::Counts;
 use pithy::{cc, log};
@@ -22,7 +24,8 @@ commands:
             $PITHY_INSTALL_DIR, to run by name from any directory
   uninstall remove a program `install` put there: `pithy uninstall <name>`
   test      run the tests of a package, or of every package in a directory
-            and below it: the `@test` functions in its `*_test.pithy` files
+            and below it, several at once: the `@test` functions in its
+            `*_test.pithy` files, or in the one file named
   check     find the errors in a package and its test files, without
             building it; in a directory, every package in it and below it
   dead      list the declarations that no program of the project uses, and
@@ -225,7 +228,14 @@ fn run() -> Result<u8, String> {
   }
 
   if command == "test" {
-    return test(&input, filter.as_deref(), &link, mode, sanitize, copies);
+    let options = TestOptions {
+      filter: filter.as_deref(),
+      link: &link,
+      mode,
+      sanitize,
+      copies,
+    };
+    return test(&input, &options);
   }
 
   let counts = copies.then(Counts::new).transpose()?;
@@ -234,7 +244,7 @@ fn run() -> Result<u8, String> {
   log::packages(&packages);
   log::stage("compile");
   let options = pithy::Options {
-    tests: false,
+    tests: pithy::Tests::No,
     // `emit-c` shows the C as it is, without `#line`.
     debug: mode == cc::Mode::Dev && command != "emit-c",
     copies: counts.is_some(),
@@ -323,21 +333,44 @@ fn is_c_input(arg: &str) -> bool {
     .is_some_and(|e| matches!(e.to_str(), Some("c" | "o" | "a" | "so" | "dylib")))
 }
 
-/// `pithy test`: builds and runs the tests of each package with test files,
-/// and fails if any test fails or any package does not build.
-fn test(
-  input: &Path,
-  filter: Option<&str>,
-  link: &[String],
+/// What `pithy test` was asked for, for every package it tests.
+struct TestOptions<'a> {
+  filter: Option<&'a str>,
+  link: &'a [String],
   mode: cc::Mode,
   sanitize: bool,
   copies: bool,
-) -> Result<u8, String> {
+}
+
+/// What testing one package gave.
+#[derive(Default)]
+struct Tested {
+  /// Whether every test passed, or why they did not run.
+  passed: Option<Result<bool, String>>,
+  /// What the tests' program wrote, unless it wrote straight to this
+  /// program's output, and the report of `--copies`.
+  stdout: Vec<u8>,
+  stderr: Vec<u8>,
+  /// For the log: how far it got, and what went wrong or how each test did.
+  stage: &'static str,
+  failure: Option<pithy::Failure>,
+  results: Vec<u8>,
+}
+
+/// `pithy test`: builds and runs the tests of each package with test files,
+/// as many packages at once as there are processors, and fails if any test
+/// fails or any package does not build. What each gives is shown whole, in
+/// the order of the packages.
+fn test(input: &Path, options: &TestOptions) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
     pithy::package_dirs(input, &pithy::is_test_file, &mut dirs)?;
   } else {
     dirs.push(input.to_path_buf());
+  }
+  if let [dir] = &dirs[..] {
+    let tested = test_package(dir, options, false);
+    return Ok(u8::from(!show_tested(dir, &tested)));
   }
   if dirs.is_empty() {
     return Err(format!(
@@ -347,56 +380,126 @@ fn test(
     ));
   }
   let mut ok = true;
-  for (i, dir) in dirs.iter().enumerate() {
-    if dirs.len() > 1 {
-      if i > 0 {
-        println!();
-      }
-      // `./calc` from `pithy test .` reads better as `calc`.
-      let shown = dir
-        .strip_prefix(".")
-        .ok()
-        .filter(|d| !d.as_os_str().is_empty());
-      println!("{}", shown.unwrap_or(dir).display());
-    }
-    let _ = std::io::stdout().flush();
-    match test_package(dir, filter, link, mode, sanitize, copies) {
-      Ok(passed) => ok &= passed,
-      Err(msg) => {
-        log::error(&msg);
-        eprint!("{msg}");
-        if !msg.ends_with('\n') {
-          eprintln!();
+  let next = AtomicUsize::new(0);
+  let (sender, receiver) = mpsc::channel();
+  thread::scope(|s| {
+    for _ in 0..cc::processors().min(dirs.len()) {
+      let (sender, next, dirs) = (sender.clone(), &next, &dirs);
+      let work = move || {
+        loop {
+          let i = next.fetch_add(1, Ordering::Relaxed);
+          let Some(dir) = dirs.get(i) else { break };
+          if sender.send((i, test_package(dir, options, true))).is_err() {
+            break;
+          }
         }
-        ok = false;
+      };
+      // The compiler recurses, and a thread has a smaller stack than the
+      // main one unless told.
+      thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn_scoped(s, work)
+        .map_err(|e| format!("cannot start a thread: {e}"))?;
+    }
+    drop(sender);
+    // Those that finished before one ahead of them.
+    let mut waiting: Vec<Option<Tested>> = dirs.iter().map(|_| None).collect();
+    let mut shown = 0;
+    for (i, tested) in receiver {
+      waiting[i] = Some(tested);
+      while let Some(tested) = waiting.get_mut(shown).and_then(Option::take) {
+        let dir = &dirs[shown];
+        if shown > 0 {
+          println!();
+        }
+        // `./calc` from `pithy test .` reads better as `calc`.
+        let name = dir
+          .strip_prefix(".")
+          .ok()
+          .filter(|d| !d.as_os_str().is_empty());
+        println!("{}", name.unwrap_or(dir).display());
+        ok &= show_tested(dir, &tested);
+        shown += 1;
       }
     }
-  }
+    Ok::<(), String>(())
+  })?;
   Ok(u8::from(!ok))
 }
 
-/// Builds the tests of one package and runs them. Returns whether they all
-/// passed.
-fn test_package(
+/// Shows and logs what testing a package gave, and returns whether every
+/// test passed.
+fn show_tested(dir: &Path, tested: &Tested) -> bool {
+  let mut stdout = std::io::stdout();
+  let _ = stdout.write_all(&tested.stdout);
+  let _ = stdout.flush();
+  let _ = std::io::stderr().write_all(&tested.stderr);
+  log::stage(tested.stage);
+  if let Some(failure) = &tested.failure {
+    log::failure(failure);
+  }
+  log::tests(&dir.to_string_lossy(), &tested.results);
+  match &tested.passed {
+    Some(Ok(passed)) => *passed,
+    Some(Err(msg)) => {
+      log::error(msg);
+      eprint!("{msg}");
+      if !msg.ends_with('\n') {
+        eprintln!();
+      }
+      false
+    }
+    None => unreachable!("`test_package` sets it"),
+  }
+}
+
+/// Builds the tests of one package, or of one of its test files, and runs
+/// them. With `capture`, what they print is kept rather than shown.
+fn test_package(input: &Path, options: &TestOptions, capture: bool) -> Tested {
+  let mut tested = Tested::default();
+  tested.passed = Some(run_tests(input, options, capture, &mut tested));
+  tested
+}
+
+fn run_tests(
   input: &Path,
-  filter: Option<&str>,
-  link: &[String],
-  mode: cc::Mode,
-  sanitize: bool,
-  copies: bool,
+  options: &TestOptions,
+  capture: bool,
+  tested: &mut Tested,
 ) -> Result<bool, String> {
+  let &TestOptions {
+    filter,
+    link,
+    mode,
+    sanitize,
+    copies,
+  } = options;
   let counts = copies.then(Counts::new).transpose()?;
-  log::stage("load");
+  tested.stage = "load";
   let packages = pithy::load_tests(input)?;
   log::packages(&packages);
-  log::stage("compile");
+  tested.stage = "compile";
+  let tests = match pithy::is_test_file(input) && input.is_file() {
+    true => {
+      let name = pithy::shown(input);
+      let file = packages[0].files.iter().position(|f| f.name == name);
+      pithy::Tests::File(file.ok_or_else(|| format!("{name} is for another operating system"))?)
+    }
+    false => pithy::Tests::All,
+  };
   let options = pithy::Options {
-    tests: true,
+    tests,
     debug: mode == cc::Mode::Dev,
     copies: counts.is_some(),
   };
-  let c_source =
-    pithy::compile(&input.to_string_lossy(), &packages, options).inspect_err(log::failure)?;
+  let c_source = match pithy::compile(&input.to_string_lossy(), &packages, options) {
+    Ok(c_source) => c_source,
+    Err(failure) => {
+      let msg = failure.text();
+      tested.failure = Some(failure);
+      return Err(msg);
+    }
+  };
   let mut inputs: Vec<String> = packages
     .iter()
     .flat_map(|p| &p.c_files)
@@ -409,10 +512,10 @@ fn test_package(
     .flat_map(|p| p.links.iter().cloned())
     .collect();
   let libraries = pithy::link::resolve(&all, &compiler)?;
-  let exe = env::temp_dir().join(format!("pithy-test-{}", std::process::id()));
-  log::stage("cc");
+  let exe = env::temp_dir().join(cc::unique("test"));
+  tested.stage = "cc";
   cc::build(&c_source, &exe, mode, sanitize, &inputs, &libraries)?;
-  log::stage("run");
+  tested.stage = "run";
   let mut command = Command::new(&exe);
   command.args(filter);
   // For the log, the runner also writes how each test turned out.
@@ -423,17 +526,23 @@ fn test_package(
   if let Some(counts) = &counts {
     command.env(pithy::copies::VAR, counts.path());
   }
-  let status = command.status();
+  let status = match capture {
+    true => command.stdin(Stdio::inherit()).output().map(|out| {
+      tested.stdout = out.stdout;
+      tested.stderr = out.stderr;
+      out.status
+    }),
+    false => command.status(),
+  };
   let _ = fs::remove_file(&exe);
   if let Some(results) = &results {
-    if let Ok(bytes) = fs::read(results) {
-      log::tests(&input.to_string_lossy(), &bytes);
-    }
+    tested.results = fs::read(results).unwrap_or_default();
     let _ = fs::remove_file(results);
   }
   let status = status.map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
   if let Some(counts) = &counts {
-    eprint!("{}", counts.report(&c_source.sources, &packages)?);
+    let report = counts.report(&c_source.sources, &packages)?;
+    tested.stderr.extend(report.into_bytes());
   }
   Ok(status.success())
 }
@@ -473,7 +582,7 @@ fn check(input: &Path) -> Result<u8, String> {
         log::stage("check");
         // In test mode, so that a library package needs no `main`.
         let options = pithy::Options {
-          tests: true,
+          tests: pithy::Tests::All,
           debug: false,
           copies: false,
         };

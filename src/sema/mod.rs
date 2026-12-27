@@ -181,6 +181,9 @@ pub struct Packages {
   /// Compiling for `pithy test`: the main package's `@test` functions are
   /// run, and it need not have a `main`.
   pub test_mode: bool,
+  /// The one file whose tests run, by its index in `files`, or `None` for
+  /// those of every file.
+  pub test_file: Option<usize>,
 }
 
 pub struct FileScope {
@@ -1741,7 +1744,10 @@ fn check_with<'a>(
     } else if f.name.name == "main" {
       diags.push(Diag::new(f.name.span, "`main` cannot be a test"));
     }
-    tests.push((f.name.name.clone(), i));
+    let file = g.sm.file_index(f.name.span.start);
+    if pkgs.test_file.is_none_or(|only| only == file) {
+      tests.push((f.name.name.clone(), i));
+    }
   }
 
   diags.append(&mut g.private_uses.borrow_mut());
