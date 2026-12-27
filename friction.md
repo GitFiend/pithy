@@ -154,9 +154,10 @@ From agents that wrote small programs (an assembler and stack VM, a JSON parser 
 
 From splitting pithygame's `game` into a package for each feature, Dec 27, 2026.
 
-- [ ] **Test helpers cannot be shared between packages.** What a `_test.pithy` file declares is seen only in its own package, so splitting a package splits its tests from the helpers they share.
+- [x] **Test helpers cannot be shared between packages.** What a `_test.pithy` file declares is seen only in its own package, so splitting a package splits its tests from the helpers they share.
   - Seen in pithygame: 16 helpers (`alone`, `ship`, `play` and so on) used by the tests of what are now five packages.
   - **Cost:** a package of ordinary `pub` functions, `game/testkit`, that only tests import, though nothing says so or keeps the program from importing it.
+  - **Decided Dec 27, 2026:** left as it is. A package of `pub` helpers is the way to share them. A build leaves out what the program does not reach, and `pithy dead` lists the helpers as used only by tests. If it comes up again, a directory whose name ends in `_test` could be a package that only test files and other such packages can import, as `_test.pithy` and `_test.c` files are only for tests.
 - [x] **`pithy test` cannot run one package that has others below it.** `pithy test game` also tests every package under `game/`, and `pithy test game/play_test.pithy` does not see the rest of the package, so it fails with `unknown type`.
   - **Cost:** to run packages' tests side by side without running any twice, the script copied the project and deleted the nested tests from the copy.
   - **Fixed Dec 27, 2026:** `pithy test` tests packages in parallel, so nothing needs to run them side by side: pithygame's 304 tests take 16 s where they took 54 s. A test file named alone is compiled with the rest of its package, by `pithy check` as well, and only its own tests run. There is still no way to run a package without those below it, except a file at a time.
