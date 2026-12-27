@@ -1,6 +1,7 @@
 //! Compiles a program, builds the C in several ways, runs each, and compares
 //! what they do with what the interpreter says.
 
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -31,6 +32,8 @@ pub struct Build {
   flags: &'static [&'static str],
   /// With `#line`, as a dev build has it.
   debug: bool,
+  /// Only for programs with threads.
+  threads: bool,
 }
 
 const SANITIZERS: &[&str] = &[
@@ -40,37 +43,58 @@ const SANITIZERS: &[&str] = &[
   "-fno-sanitize-recover=undefined",
 ];
 
+/// ThreadSanitizer cannot be used with the others.
+const RACES: &[&str] = &["-O1", "-g", "-fsanitize=thread"];
+
 /// In the order to use them. Clang is the quicker at both, and the other is
 /// left the optimised build, so that the C has to suit the two.
 const BUILDS: &[Build] = &[
+  Build {
+    name: "clang with ThreadSanitizer",
+    compiler: "clang",
+    flags: RACES,
+    debug: true,
+    threads: true,
+  },
+  Build {
+    name: "gcc with ThreadSanitizer",
+    compiler: "gcc",
+    flags: RACES,
+    debug: true,
+    threads: true,
+  },
   Build {
     name: "clang -O0 with sanitizers",
     compiler: "clang",
     flags: SANITIZERS,
     debug: true,
+    threads: false,
   },
   Build {
     name: "gcc -O0 with sanitizers",
     compiler: "gcc",
     flags: SANITIZERS,
     debug: true,
+    threads: false,
   },
   Build {
     name: "gcc -O2",
     compiler: "gcc",
     flags: &["-O2"],
     debug: false,
+    threads: false,
   },
   Build {
     name: "clang -O2",
     compiler: "clang",
     flags: &["-O2"],
     debug: false,
+    threads: false,
   },
 ];
 
-/// The first build with sanitizers whose compiler is installed, and the
-/// first with optimisation.
+/// The first build of each kind whose compiler is installed: with sanitizers,
+/// with the one for threads, and with optimisation.
 pub fn builds() -> Vec<&'static Build> {
   let there = |b: &&Build| {
     Command::new(b.compiler)
@@ -78,9 +102,12 @@ pub fn builds() -> Vec<&'static Build> {
       .output()
       .is_ok_and(|o| o.status.success())
   };
-  [true, false]
-    .iter()
-    .filter_map(|debug| (BUILDS.iter()).filter(|b| b.debug == *debug).find(there))
+  [(true, false), (true, true), (false, false)]
+    .into_iter()
+    .filter_map(|kind| {
+      let mut of_kind = BUILDS.iter().filter(|b| (b.debug, b.threads) == kind);
+      of_kind.find(there)
+    })
     .collect()
 }
 
@@ -91,9 +118,19 @@ fn thread_name() -> String {
   std::thread::current().name().unwrap_or("").to_string()
 }
 
-/// Keeps panics in the compiler for `quietly` to report.
+thread_local! {
+  /// Whether the thread is in `quietly`.
+  static QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Keeps panics in the compiler for `quietly` to report. One in the fuzzer
+/// is printed.
 pub fn catch_panics() {
   panic::set_hook(Box::new(|info| {
+    if !QUIET.get() {
+      eprintln!("the fuzzer {info}");
+      return;
+    }
     let mut panics = PANICS.lock().unwrap_or_else(|e| e.into_inner());
     panics.push((thread_name(), info.to_string().replace('\n', " ")));
   }));
@@ -101,7 +138,10 @@ pub fn catch_panics() {
 
 /// Runs a part of the compiler, with a panic as a bug.
 pub fn quietly<T>(f: impl FnOnce() -> T) -> Result<T, Bug> {
-  panic::catch_unwind(AssertUnwindSafe(f)).map_err(|_| {
+  let outer = QUIET.replace(true);
+  let result = panic::catch_unwind(AssertUnwindSafe(f));
+  QUIET.set(outer);
+  result.map_err(|_| {
     let mut panics = PANICS.lock().unwrap_or_else(|e| e.into_inner());
     let me = thread_name();
     let at = panics.iter().position(|(name, _)| *name == me);
@@ -166,8 +206,10 @@ impl Bench {
     // The disk is not what is being tested: without it, a crash is only
     // harder to find.
     let _ = fs::write(self.current(), text.whole());
-    builds
-      .iter()
+    let words = ["thread.", ".par_map(", ".par_each("];
+    let threads = (text.files.iter()).any(|f| words.iter().any(|w| f.text.contains(w)));
+    (builds.iter())
+      .filter(|b| threads || !b.threads)
       .find_map(|b| self.check_one(text, expected, b).err())
   }
 
@@ -358,6 +400,10 @@ fn trouble(e: &std::io::Error) -> Bug {
 fn sanitizer(err: &str) -> Option<String> {
   if let Some((_, what)) = err.lines().find_map(|l| l.split_once("runtime error: ")) {
     return Some(format!("undefined behaviour: {}", general(what)));
+  }
+  if let Some((_, what)) = (err.lines()).find_map(|l| l.split_once("WARNING: ThreadSanitizer: ")) {
+    let what = what.split(" (").next().unwrap_or(what);
+    return Some(format!("threads: {}", general(what)));
   }
   let (_, what) = err.lines().find_map(|l| l.split_once("ERROR: "))?;
   let what = what.split_once(": ").map_or(what, |(_, w)| w);

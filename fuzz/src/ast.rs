@@ -494,11 +494,11 @@ pub enum StmtKind {
     place: Place,
     at: Option<Expr>,
   },
-  /// `let var = over.map(fn(param) { body })`, or `.filter`. The body ends
-  /// in a `Yield`.
+  /// `let var = over.map(fn(param) { body })`, or one of the others in
+  /// `How`. The body ends in a `Yield`.
   Closure {
     var: Var,
-    filter: bool,
+    how: How,
     over: Expr,
     param: Var,
     body: Block,
@@ -539,8 +539,33 @@ pub enum StmtKind {
   Return(Option<Expr>),
   /// The `return` of a closure.
   Yield(Expr),
+  /// `place.par_each(fn(index, mut var) { body })`
+  ParEach(Var, Var, Place, Block),
+  /// Starts a thread whose result the variable gets at the `Join`. The body
+  /// ends in a `Yield`.
+  Spawn(Var, Block),
+  Join(Var),
+  /// A thread that goes through `over` and sends what `make` ends with, and a
+  /// loop that receives each as `var`. With `queued`, the thread ends before
+  /// the loop starts.
+  Pipe {
+    queued: bool,
+    over: Expr,
+    param: Var,
+    make: Block,
+    var: Var,
+    body: Block,
+  },
   /// A line that does not compile: see `breaks.rs`.
   Wrong(String),
+}
+
+/// What a closure is given to.
+#[derive(Clone, Copy, PartialEq)]
+pub enum How {
+  Map,
+  Filter,
+  ParMap,
 }
 
 #[derive(Clone)]
@@ -672,6 +697,7 @@ impl Stmt {
       | StmtKind::Keys(_, e)
       | StmtKind::EachMap(_, _, e, _)
       | StmtKind::Match(e, ..)
+      | StmtKind::Pipe { over: e, .. }
       | StmtKind::Yield(e) => vec![e],
       StmtKind::Take { place, at, .. } => place.exprs().chain(at).collect(),
       StmtKind::Assign(p, _, e) => p.exprs().chain([e]).collect(),
@@ -679,10 +705,16 @@ impl Stmt {
       StmtKind::IfMut(_, p, ..)
       | StmtKind::EachMut(_, _, p, _)
       | StmtKind::EachMapMut(_, _, p, _)
+      | StmtKind::ParEach(_, _, p, _)
       | StmtKind::MatchMut(p, ..) => p.exprs().collect(),
       StmtKind::Range(_, a, b, _) => vec![a, b],
       StmtKind::Return(e) => e.iter_mut().collect(),
-      StmtKind::Block(_) | StmtKind::Wrong(_) | StmtKind::Break | StmtKind::Continue => vec![],
+      StmtKind::Block(_)
+      | StmtKind::Spawn(..)
+      | StmtKind::Join(_)
+      | StmtKind::Wrong(_)
+      | StmtKind::Break
+      | StmtKind::Continue => vec![],
     }
   }
 
@@ -695,7 +727,10 @@ impl Stmt {
       | StmtKind::EachMap(.., body)
       | StmtKind::EachMapMut(.., body)
       | StmtKind::While { body, .. }
+      | StmtKind::ParEach(.., body)
+      | StmtKind::Spawn(_, body)
       | StmtKind::Block(body) => vec![body],
+      StmtKind::Pipe { make, body, .. } => vec![make, body],
       StmtKind::If(_, a, b) | StmtKind::IfLet(_, _, a, b) | StmtKind::IfMut(_, _, a, b) => {
         vec![a, b]
       }
@@ -713,7 +748,7 @@ impl Stmt {
     use StmtKind::*;
     matches!(
       self.kind,
-      Let { .. } | Take { .. } | Closure { .. } | Keys(..)
+      Let { .. } | Take { .. } | Closure { .. } | Keys(..) | Spawn(..)
     )
   }
 
@@ -731,7 +766,9 @@ impl Stmt {
     match &self.kind {
       Let { var, .. } | IfLet(var, ..) | Range(var, ..) | Keys(var, _) => (vec![*var], vec![]),
       Take { var, place, .. } | IfMut(var, place, ..) => (vec![*var], vec![place.var]),
-      Closure { var, param, .. } => (vec![*var, *param], vec![]),
+      Closure { var, param, .. } | Pipe { var, param, .. } => (vec![*var, *param], vec![]),
+      ParEach(i, var, p, _) => (vec![*i, *var], vec![p.var]),
+      Spawn(var, _) => (vec![*var], vec![]),
       Assign(p, ..) | Vec(_, p, _) => (vec![], vec![p.var]),
       Each(i, var, ..) => ([some(i), vec![*var]].concat(), vec![]),
       EachMut(i, var, p, _) => ([some(i), vec![*var]].concat(), vec![p.var]),
@@ -740,9 +777,8 @@ impl Stmt {
       EachMapMut(k, v, p, _) => (vec![*k, *v], vec![p.var]),
       Match(_, arms, _) => (named(arms), vec![]),
       MatchMut(p, arms, _) => (named(arms), vec![p.var]),
-      Do(_) | Print(_) | If(..) | Block(_) | Break | Continue | Return(_) | Yield(_) | Wrong(_) => {
-        (vec![], vec![])
-      }
+      Do(_) | Print(_) | If(..) | Block(_) | Break | Continue | Return(_) | Yield(_) | Join(_)
+      | Wrong(_) => (vec![], vec![]),
     }
   }
 }
@@ -778,7 +814,7 @@ pub fn names(params: &[(Var, bool)], body: &Block) -> Names {
 
 impl Program {
   /// Only to go through a body.
-  fn of_body(body: Block) -> Program {
+  pub fn of_body(body: Block) -> Program {
     let func = Func {
       generics: vec![],
       params: vec![],
@@ -789,6 +825,83 @@ impl Program {
       funcs: vec![func],
       ..Program::default()
     }
+  }
+
+  /// Whether a value of a type can go to another thread. What has a `drop`
+  /// could, but then prints whenever the thread gets to it.
+  pub fn can_send(&self, ty: &Ty) -> bool {
+    self.can_send_in(ty, &mut Vec::new())
+  }
+
+  fn can_send_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+    if seen.contains(ty) {
+      return true;
+    }
+    seen.push(ty.clone());
+    match ty {
+      Ty::Shared(_) | Ty::Weak(_) | Ty::Fn(..) | Ty::Param(_) => false,
+      Ty::Struct(s) => {
+        !self.drops.contains(s) && self.structs[*s].iter().all(|t| self.can_send_in(t, seen))
+      }
+      Ty::Enum(e) => {
+        let mut held = self.enums[*e].iter().flatten();
+        held.all(|t| self.can_send_in(t, seen))
+      }
+      _ => ty.inside().into_iter().all(|t| self.can_send_in(t, seen)),
+    }
+  }
+
+  /// Whether what a thread does shows only in its result: it prints nothing,
+  /// and uses no global. In a parallel `loops`, it does not wait either.
+  pub fn is_apart(&self, body: &Block, loops: bool) -> bool {
+    let (mut found, mut todo) = (BTreeSet::new(), vec![body]);
+    let mut apart = true;
+    while let Some(body) = todo.pop() {
+      let names = names(&[], body);
+      apart &= !names.outer.iter().any(|v| self.globals.contains_key(v));
+      let mut one = Program::of_body(body.clone());
+      one.each_block(&mut |block| {
+        apart &= !block.iter().any(|s| match s.kind {
+          StmtKind::Print(_) => true,
+          StmtKind::Spawn(..) | StmtKind::Pipe { .. } => loops,
+          _ => false,
+        });
+      });
+      one.each_expr(&mut |e| match e.kind {
+        ExprKind::Resource(..) => apart = false,
+        ExprKind::Call(f, _) if found.insert(f) => todo.push(&self.funcs[f].body),
+        _ => {}
+      });
+    }
+    apart
+  }
+
+  /// Whether that is so of every thread in the program.
+  pub fn threads_are_apart(&self) -> bool {
+    let mut bodies: Vec<(Block, bool)> = Vec::new();
+    self.clone().each_block(&mut |block| {
+      for s in block {
+        match &s.kind {
+          StmtKind::ParEach(.., body)
+          | StmtKind::Closure {
+            how: How::ParMap,
+            body,
+            ..
+          } => bodies.push((body.clone(), true)),
+          StmtKind::Spawn(_, body) => bodies.push((body.clone(), false)),
+          StmtKind::Pipe { over, make, .. } => {
+            let mut body = make.clone();
+            let kind = StmtKind::Do(over.clone());
+            body.push(Stmt { id: s.id, kind });
+            bodies.push((body, false));
+          }
+          _ => {}
+        }
+      }
+    });
+    bodies
+      .iter()
+      .all(|(body, loops)| self.is_apart(body, *loops))
   }
 
   /// Calls `f` with each block, those inside others and the bodies of
@@ -1137,6 +1250,7 @@ impl Program {
       globals: BTreeSet::new(),
       on_line: false,
       picks: false,
+      sends: None,
     };
     for i in self.reached() {
       w.func(i);
@@ -1227,6 +1341,9 @@ struct Writer<'a> {
   /// In the argument that picks the integer type of a `T: Int`. A number
   /// there would take the type of a later argument.
   picks: bool,
+  /// The channel that the body being written sends its result to, and how
+  /// deep the body is.
+  sends: Option<(Var, usize)>,
 }
 
 impl Writer<'_> {
@@ -1510,16 +1627,68 @@ impl Writer<'_> {
       }
       StmtKind::Closure {
         var,
-        filter,
+        how,
         over,
         param,
         body,
       } => {
         let over = self.atom(over);
-        let name = if *filter { "filter" } else { "map" };
+        let name = match how {
+          How::Map => "map",
+          How::Filter => "filter",
+          How::ParMap => "par_map",
+        };
         self.put(&format!("let x{var} = {over}.{name}(fn(x{param}) {{"));
         self.block(body);
         self.put("})");
+      }
+      StmtKind::ParEach(index, var, place, body) => {
+        let place = self.place(place);
+        self.put(&format!("{place}.par_each(fn(x{index}, mut x{var}) {{"));
+        self.block(body);
+        self.put("})");
+      }
+      StmtKind::Spawn(var, body) => {
+        self.put(&format!("let t{var} = thread.spawn(fn() {{"));
+        self.block(body);
+        self.put("})");
+      }
+      StmtKind::Join(var) => self.put(&format!("let x{var} = t{var}.join()")),
+      StmtKind::Pipe {
+        queued,
+        over,
+        param,
+        make,
+        var,
+        body,
+      } => {
+        let ty = self.ty(&self.program.vars[*var]);
+        self.put(&format!("let c{var}: thread.Chan[{ty}] = thread.chan()"));
+        self.put(&format!("let t{var} = thread.spawn(fn() {{"));
+        self.depth += 1;
+        let over = self.expr(over, false);
+        self.put(&format!("for x{param} in {over} {{"));
+        let outer = self.sends.replace((*var, self.depth + 1));
+        self.block(make);
+        self.sends = outer;
+        self.put("}");
+        self.put(&format!("c{var}.close()"));
+        self.depth -= 1;
+        self.put("})");
+        if *queued {
+          self.put(&format!("t{var}.join()"));
+        }
+        self.put("while true {");
+        self.depth += 1;
+        self.put(&format!(
+          "let Option.Some(x{var}) = c{var}.recv() else {{ break }}"
+        ));
+        self.depth -= 1;
+        self.block(body);
+        self.put("}");
+        if !queued {
+          self.put(&format!("t{var}.join()"));
+        }
       }
       StmtKind::Do(e) => {
         let e = self.expr(e, false);
@@ -1636,8 +1805,13 @@ impl Writer<'_> {
       }
       StmtKind::Wrong(line) => self.put(line),
       StmtKind::Yield(e) => {
+        // One of a closure inside is not at the depth of the sender's.
+        let sends = self.sends.filter(|(_, depth)| *depth == self.depth);
         let e = self.expr(e, false);
-        self.put(&format!("return {e}"));
+        match sends {
+          Some((var, _)) => self.put(&format!("c{var}.send({e})")),
+          None => self.put(&format!("return {e}")),
+        }
       }
     }
   }

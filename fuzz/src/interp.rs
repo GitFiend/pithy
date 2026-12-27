@@ -1480,7 +1480,7 @@ impl<'a> Interp<'a> {
       }
       StmtKind::Closure {
         var,
-        filter,
+        how,
         over,
         param,
         body,
@@ -1488,19 +1488,52 @@ impl<'a> Interp<'a> {
         let mut made = Vec::new();
         for item in self.list(over)? {
           self.set(*param, item.clone());
-          let Flow::Return(Some(v)) = self.block(body)? else {
-            return Err(Stop::Invalid);
-          };
+          let v = self.result(body);
+          let v = if *how == How::ParMap { apart(v)? } else { v? };
           self.keep(&v);
-          match (filter, v) {
-            (false, v) => made.push(v),
-            (true, Value::Bool(true)) => made.push(item),
-            (true, _) => {}
+          match (how, v) {
+            (How::Map | How::ParMap, v) => made.push(v),
+            (How::Filter, Value::Bool(true)) => made.push(item),
+            (How::Filter, _) => {}
           }
         }
         // Its last item is not kept.
         self.set(*param, Value::Bool(false));
         self.set(*var, Value::Vec(made));
+      }
+      // It gets copies of what it uses, so when it runs does not show.
+      StmtKind::Spawn(var, body) => {
+        let v = self.result(body);
+        self.set(*var, apart(v)?);
+      }
+      StmtKind::Join(var) => {
+        if self.refs[*var].is_none() {
+          return Err(Stop::Invalid);
+        }
+      }
+      StmtKind::Pipe {
+        queued: _,
+        over,
+        param,
+        make,
+        var,
+        body,
+      } => {
+        let mut sent = Vec::new();
+        let items = self.list(over);
+        for item in apart(items)? {
+          self.set(*param, item);
+          let v = self.result(make);
+          sent.push(apart(v)?);
+        }
+        for v in sent {
+          self.set(*var, v);
+          match self.pass(body)? {
+            Flow::Next | Flow::Continue => {}
+            Flow::Break => break,
+            flow => return Ok(flow),
+          }
+        }
       }
       StmtKind::Do(e) => {
         self.expr(e)?;
@@ -1610,27 +1643,11 @@ impl<'a> Interp<'a> {
         }
       }
       StmtKind::EachMut(index, var, p, body) => {
-        let found = self.find(p)?;
-        let (r, inside) = self.borrow(found)?;
-        let mut left = Flow::Next;
-        for i in 0..self.items(&r)?.len() {
-          let mut item = r.clone();
-          item.path.push(Part::At(i));
-          self.refs[*var] = Some(item);
-          if let Some(index) = index {
-            self.set(*index, Value::Int(i as i64));
-          }
-          match self.pass(body)? {
-            Flow::Next | Flow::Continue => {}
-            Flow::Break => break,
-            flow => {
-              left = flow;
-              break;
-            }
-          }
-        }
-        self.unlock(inside);
-        return Ok(left);
+        return self.each_mut(*index, *var, p, body);
+      }
+      StmtKind::ParEach(index, var, p, body) => {
+        let flow = self.each_mut(Some(*index), *var, p, body);
+        return apart(flow);
       }
       StmtKind::While {
         var,
@@ -1743,10 +1760,57 @@ impl<'a> Interp<'a> {
   }
 
   /// One pass of a loop.
+  /// What the body of a closure returns.
+  fn result(&mut self, body: &'a [Stmt]) -> Res<Value> {
+    match self.block(body)? {
+      Flow::Return(Some(v)) => Ok(v),
+      _ => Err(Stop::Invalid),
+    }
+  }
+
+  fn each_mut(
+    &mut self,
+    index: Option<Var>,
+    var: Var,
+    p: &'a Place,
+    body: &'a [Stmt],
+  ) -> Res<Flow> {
+    let found = self.find(p)?;
+    let (r, inside) = self.borrow(found)?;
+    let mut left = Flow::Next;
+    for i in 0..self.items(&r)?.len() {
+      let mut item = r.clone();
+      item.path.push(Part::At(i));
+      self.refs[var] = Some(item);
+      if let Some(index) = index {
+        self.set(index, Value::Int(i as i64));
+      }
+      match self.pass(body)? {
+        Flow::Next | Flow::Continue => {}
+        Flow::Break => break,
+        flow => {
+          left = flow;
+          break;
+        }
+      }
+    }
+    self.unlock(inside);
+    Ok(left)
+  }
+
   fn pass(&mut self, body: &'a [Stmt]) -> Res<Flow> {
     self.spend(1)?;
     self.block(body)
   }
+}
+
+/// What came of work on another thread. When a trap there ends the program is
+/// open, so there may be none.
+fn apart<T>(result: Res<T>) -> Res<T> {
+  result.map_err(|stop| match stop {
+    Stop::Trap(_) => Stop::Fuel,
+    stop => stop,
+  })
 }
 
 /// The names in a function or a closure, without those of globals, which mean

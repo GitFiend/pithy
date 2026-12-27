@@ -53,6 +53,10 @@ struct Gen {
   returns: Option<Option<Ty>>,
   /// In a loop over a `Map`, whose order may not show: no prints or calls.
   quiet: bool,
+  /// Whether the program has threads.
+  threads: bool,
+  /// On another thread, whether that is in a parallel loop, which cannot wait.
+  apart: Option<bool>,
   /// A statement to follow the one just made.
   then: Option<Stmt>,
   /// The types of function the program has: a few, so that a value of one
@@ -159,6 +163,8 @@ fn one(
     in_loop: None,
     returns: None,
     quiet: false,
+    threads: false,
+    apart: None,
     then: None,
     fn_types: Vec::new(),
     in_box: false,
@@ -176,6 +182,8 @@ fn one(
     depth: None,
     open: usize::MAX,
   };
+  // A `drop` prints, and a thread may not.
+  g.threads = focus != Focus::Drop && g.rng.percent(30);
   g.whole();
   if narrow {
     g.squeeze();
@@ -187,6 +195,9 @@ fn one(
     g.rare_math();
   }
   let program = g.repair(narrow)?;
+  if !program.threads_are_apart() {
+    return None;
+  }
   let outcome = interp::run(&program).ok()?;
   if interp::shows_order(&program, &outcome) {
     return None;
@@ -1139,7 +1150,9 @@ impl Gen {
 
   /// Whether the code being made can call a function.
   fn can_call(&self, f: usize) -> bool {
-    f < self.open || self.depth.is_some()
+    let body = |f: usize| &self.program.funcs[f].body;
+    let fits = |loops| self.program.is_apart(body(f), loops);
+    (f < self.open || self.depth.is_some()) && self.apart.is_none_or(fits)
   }
 
   fn head(&mut self, deep: bool) -> Head {
@@ -2463,6 +2476,13 @@ impl Gen {
         return;
       }
       self.left -= 1;
+      if self.threads && depth > 0 && !self.quiet && self.rng.percent(20) {
+        self.thread(out, depth - 1);
+        if leaves(out) {
+          return;
+        }
+        continue;
+      }
       let Some(s) = self.one(depth) else { continue };
       out.push(s);
       let then = self.then.take();
@@ -2769,8 +2789,10 @@ impl Gen {
     let Ty::Vec(elem) = &ty else { return None };
     let (over, inside) = self.over(p, &ty);
     let param = self.new_var((**elem).clone());
-    let filter = self.rng.percent(40);
-    let gives = if filter { Ty::Bool } else { self.small_ty() };
+    let (how, gives) = match self.rng.percent(40) {
+      true => (How::Filter, Ty::Bool),
+      false => (How::Map, self.small_ty()),
+    };
     // In a closure, `return` and `break` are its own.
     let (in_loop, returns) = (self.in_loop.take(), self.returns.take());
     let scope = self.scope.len();
@@ -2786,15 +2808,234 @@ impl Gen {
     body.push(self.stmt(StmtKind::Yield(e)));
     self.scope.truncate(scope);
     (self.in_loop, self.returns) = (in_loop, returns);
-    let var = self.new_var(if filter { ty } else { Ty::vec(gives) });
+    let var = self.new_var(match how {
+      How::Filter => ty,
+      _ => Ty::vec(gives),
+    });
     self.show(var, Access::Read);
     Some(StmtKind::Closure {
       var,
-      filter,
+      how,
       over,
       param,
       body,
     })
+  }
+
+  /// Runs `f` to make what another thread runs, or several in a parallel loop.
+  /// It can read the variables around it that can be sent, but not `hidden`.
+  fn on_thread<T>(&mut self, loops: bool, hidden: &[Var], f: impl FnOnce(&mut Gen) -> T) -> T {
+    let before = self.scope.clone();
+    for l in &mut self.scope {
+      let ty = &self.program.vars[l.var];
+      if hidden.contains(&l.var)
+        || self.program.globals.contains_key(&l.var)
+        || !self.program.can_send(ty)
+      {
+        l.access = Access::Nothing;
+      } else if l.access == Access::Change {
+        l.access = Access::Read;
+      }
+    }
+    let (in_loop, returns) = (self.in_loop.take(), self.returns.take());
+    let (locked, depth) = (self.locked.take(), self.depth.take());
+    let params = std::mem::take(&mut self.params);
+    let apart = self.apart;
+    self.apart = Some(loops || apart == Some(true));
+    let made = f(self);
+    self.apart = apart;
+    self.params = params;
+    (self.locked, self.depth) = (locked, depth);
+    (self.in_loop, self.returns) = (in_loop, returns);
+    self.scope = before;
+    made
+  }
+
+  /// The body of a thread, which ends with a value of the type `gives`, if
+  /// any, and prints nothing.
+  fn thread_body(&mut self, depth: usize, vars: &[(Var, Access)], gives: Option<&Ty>) -> Block {
+    for (var, access) in vars {
+      self.show(*var, *access);
+    }
+    let mut body = Vec::new();
+    if gives.is_none() || self.rng.percent(65) {
+      self.stmts(&mut body, depth);
+    }
+    if let Some(ty) = gives {
+      // The element itself shows where its result ends up.
+      let mut own = vars.iter().map(|(var, _)| *var);
+      let own = own.rfind(|var| self.program.vars[*var] == *ty);
+      let e = match own {
+        Some(var) if self.rng.percent(80) => self.read(Place::var(var)),
+        _ => self.expr(ty, 2),
+      };
+      body.push(self.stmt(StmtKind::Yield(e)));
+    }
+    let program = &mut self.program;
+    each_inside(&mut body, &mut |s| {
+      if let StmtKind::Print(e) = &s.kind {
+        program.vars.push(e.ty.clone());
+        s.kind = StmtKind::Let {
+          var: program.vars.len() - 1,
+          mutable: false,
+          typed: false,
+          init: e.clone(),
+        };
+      }
+    });
+    body
+  }
+
+  /// A type that can be sent.
+  fn sent_ty(&mut self) -> Ty {
+    for _ in 0..4 {
+      let ty = self.any_ty();
+      if self.program.can_send(&ty) {
+        return ty;
+      }
+    }
+    Ty::vec(Ty::Str)
+  }
+
+  /// A `Vec` whose elements can be sent.
+  fn sent_vec(&mut self, access: Access) -> Option<(Place, Ty)> {
+    let program = Program {
+      structs: self.program.structs.clone(),
+      enums: self.program.enums.clone(),
+      drops: self.program.drops.clone(),
+      ..Program::default()
+    };
+    let is_sent = |t: &Ty| matches!(t, Ty::Vec(e) if program.can_send(e));
+    self.place(access, is_sent, &[])
+  }
+
+  /// Adds a parallel loop over so many elements that a worker takes several
+  /// at a time, and prints them all.
+  fn long_loop(&mut self, out: &mut Block) {
+    let n = 100 + self.rng.below(500) as i64;
+    let list = self.new_var(Ty::vec(I64));
+    out.push(self.stmt(StmtKind::Let {
+      var: list,
+      mutable: true,
+      typed: true,
+      init: Expr::new(Ty::vec(I64), ExprKind::Vec(vec![])),
+    }));
+    let i = self.new_var(I64);
+    let item = self.read(Place::var(i));
+    let push = self.stmt(StmtKind::Vec(VecOp::Push, Place::var(list), vec![item]));
+    let fill = StmtKind::Range(i, Expr::int(0), Expr::int(n), vec![push]);
+    out.push(self.stmt(fill));
+    let (index, var) = (self.new_var(I64), self.new_var(I64));
+    let vars = [(index, Access::Read), (var, Access::Change)];
+    let mut body = self.on_thread(true, &[], |g| g.thread_body(0, &vars, None));
+    let index_value = self.read(Place::var(index));
+    let add = StmtKind::Assign(Place::var(var), Some(Op::WrapAdd), index_value);
+    body.push(self.stmt(add));
+    out.push(self.stmt(StmtKind::ParEach(index, var, Place::var(list), body)));
+    self.show(list, Access::Change);
+    let e = self.read(Place::var(list));
+    let s = self.print(e);
+    out.push(s);
+  }
+
+  /// Adds something that other threads do.
+  fn thread(&mut self, out: &mut Block, depth: usize) {
+    // What is in a parallel loop cannot wait for a thread.
+    let waits = self.apart != Some(true);
+    if self.apart.is_none() && self.in_loop.is_none() && self.rng.percent(12) {
+      return self.long_loop(out);
+    }
+    match self.rng.below(10) {
+      0..3 => {
+        let Some((p, ty)) = self.sent_vec(Access::Read) else {
+          return;
+        };
+        let Ty::Vec(elem) = &ty else { return };
+        let (over, _) = self.over(p, &ty);
+        let param = self.new_var((**elem).clone());
+        let gives = match self.rng.percent(50) {
+          true => (**elem).clone(),
+          false => self.sent_ty(),
+        };
+        let body = self.on_thread(true, &[], |g| {
+          g.thread_body(depth, &[(param, Access::Read)], Some(&gives))
+        });
+        let var = self.new_var(Ty::vec(gives));
+        self.show(var, Access::Read);
+        out.push(self.stmt(StmtKind::Closure {
+          var,
+          how: How::ParMap,
+          over,
+          param,
+          body,
+        }));
+      }
+      3..5 => {
+        let Some((p, Ty::Vec(elem))) = self.sent_vec(Access::Change) else {
+          return;
+        };
+        let (index, var) = (self.new_var(I64), self.new_var(*elem));
+        let kept = self.kept(&p);
+        let vars = [(index, Access::Read), (var, Access::Change)];
+        let body = self.on_thread(true, &kept, |g| g.thread_body(depth, &vars, None));
+        out.push(self.stmt(StmtKind::ParEach(index, var, p, body)));
+      }
+      5..8 if waits => {
+        let gives = self.sent_ty();
+        let body = self.on_thread(false, &[], |g| g.thread_body(depth, &[], Some(&gives)));
+        let sent: Vec<Var> = (names(&[], &body).outer.into_iter())
+          .filter(|v| self.can_change(*v))
+          .collect();
+        let var = self.new_var(gives);
+        out.push(self.stmt(StmtKind::Spawn(var, body)));
+        // The thread has a copy, which this does not reach.
+        if !sent.is_empty() && self.rng.percent(70) {
+          let changed = *self.rng.pick(&sent);
+          out.extend(self.change(changed));
+        }
+        if self.rng.percent(50) {
+          self.stmts(out, depth);
+        }
+        if !leaves(out) {
+          out.push(self.stmt(StmtKind::Join(var)));
+          self.show(var, Access::Read);
+        }
+      }
+      8.. if waits => {
+        let made = self.on_thread(false, &[], |g| {
+          let (p, ty) = g.sent_vec(Access::Read)?;
+          let Ty::Vec(elem) = &ty else { return None };
+          let (over, _) = g.over(p, &ty);
+          let param = g.new_var((**elem).clone());
+          let gives = match g.rng.percent(50) {
+            true => (**elem).clone(),
+            false => g.sent_ty(),
+          };
+          let make = g.thread_body(depth, &[(param, Access::Read)], Some(&gives));
+          Some((over, param, make, gives))
+        });
+        let Some((over, param, make, gives)) = made else {
+          return;
+        };
+        let var = self.new_var(gives);
+        let mut body = self.loop_body(depth, &[(var, Access::Read)], true);
+        if self.apart.is_none() && self.rng.percent(75) {
+          // Shows the order they come in.
+          let e = self.read(Place::var(var));
+          body.insert(0, self.print(e));
+        }
+        let queued = self.rng.percent(50);
+        out.push(self.stmt(StmtKind::Pipe {
+          queued,
+          over,
+          param,
+          make,
+          var,
+          body,
+        }));
+      }
+      _ => {}
+    }
   }
 
   fn if_some(&mut self, depth: usize) -> Option<StmtKind> {
@@ -3269,6 +3510,13 @@ fn defuse(program: &mut Program, id: usize) -> bool {
         };
       }
       StmtKind::Return(Some(e)) | StmtKind::Yield(e) => *e = shape.simplest(&e.ty),
+      StmtKind::Spawn(var, body) => {
+        let e = shape.simplest(&vars[*var]);
+        body.splice(..body.len().saturating_sub(1), []);
+        if let Some(last) = body.last_mut() {
+          last.kind = StmtKind::Yield(e);
+        }
+      }
       _ => {
         block.remove(i);
       }
@@ -3277,6 +3525,13 @@ fn defuse(program: &mut Program, id: usize) -> bool {
   // Code that does not run can still use it.
   let uses = |f: &Func, var| names(&f.params, &f.body).outer.contains(&var);
   !gone.is_some_and(|var| program.funcs.iter().any(|f| uses(f, var)))
+}
+
+/// Calls `f` with each statement in a block, those in closures included.
+fn each_inside(block: &mut Block, f: &mut impl FnMut(&mut Stmt)) {
+  let mut one = Program::of_body(std::mem::take(block));
+  one.each_block(&mut |block| block.iter_mut().for_each(&mut *f));
+  *block = one.funcs.remove(0).body;
 }
 
 /// The ids of a statement and those in its blocks.

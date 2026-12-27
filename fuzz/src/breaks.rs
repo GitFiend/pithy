@@ -2,7 +2,7 @@
 //! to reject. Most breaks are one wrong line, and the only errors are to be
 //! on that line. The rest take something out that the program needs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::ast::*;
 use crate::check::{Bug, general, quietly};
@@ -164,6 +164,8 @@ fn spots(program: &Program) -> Vec<Spot> {
   // change the elements.
   let mut looped: HashMap<usize, (Var, bool)> = HashMap::new();
   let whole = |p: &Place| p.steps.is_empty() && !program.globals.contains_key(&p.var);
+  // What a thread is sent, by the number of its body.
+  let mut sent: HashMap<usize, Var> = HashMap::new();
   each_block(&mut program.clone(), &mut |n, _, block| {
     // The blocks of its statements come after it, each before those inside.
     let mut at = n + 1;
@@ -179,6 +181,14 @@ fn spots(program: &Program) -> Vec<Spot> {
         _ => None,
       };
       looped.extend(over.map(|over| (at, over)));
+      let around = match &s.kind {
+        StmtKind::Spawn(_, body) => names(&[], body).outer,
+        StmtKind::ParEach(index, var, _, body) => {
+          names(&[(*index, false), (*var, true)], body).outer
+        }
+        _ => BTreeSet::new(),
+      };
+      sent.extend(around.first().map(|var| (at, *var)));
       at += count(s);
     }
   });
@@ -219,6 +229,10 @@ fn spots(program: &Program) -> Vec<Spot> {
       };
       add(0, rule, line.clone());
       add(block.len(), rule, line);
+    }
+    if let Some(var) = sent.get(&n) {
+      let rule = "a thread changes what is around it";
+      add(0, rule, format!("x{var} = x{var}"));
     }
     if let Some(f) = of {
       let func = &program.funcs[f];

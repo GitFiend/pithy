@@ -192,7 +192,8 @@ impl Search<'_> {
     // what the first shows, and takes longer.
     let builds = match seed.is_multiple_of(OPTIMISED_EVERY) {
       true => &self.builds[..],
-      false => &self.builds[..1],
+      // Those with sanitizers.
+      false => &self.builds[..self.builds.len().min(2)],
     };
     let Some((_, bug)) = verdict(&program, bench, builds) else {
       return;
