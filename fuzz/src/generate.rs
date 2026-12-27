@@ -2976,6 +2976,8 @@ impl Gen {
         };
         let (index, var) = (self.new_var(I64), self.new_var(*elem));
         let kept = self.kept(&p);
+        // The body cannot use the box, and nothing after it is to.
+        self.locked = None;
         let vars = [(index, Access::Read), (var, Access::Change)];
         let body = self.on_thread(true, &kept, |g| g.thread_body(depth, &vars, None));
         out.push(self.stmt(StmtKind::ParEach(index, var, p, body)));
