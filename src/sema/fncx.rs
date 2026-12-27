@@ -733,16 +733,6 @@ impl<'a> FnCx<'a> {
 
   pub(super) fn declare(&mut self, name: &Ident, ty: Ty, kind: VarKind) -> LocalId {
     self.f.from_literal.remove(&name.name);
-    // `pkg.x` would mean the package's `x`, never this variable's field.
-    if self.g.scope(name.span).imports.contains_key(&name.name) {
-      self.err(
-        name.span,
-        format!(
-          "`{}` is the name of an imported package; give the variable another name",
-          name.name
-        ),
-      );
-    }
     if self.f.scopes.last().unwrap().contains_key(&name.name) {
       self.err(
         name.span,

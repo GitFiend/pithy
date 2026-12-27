@@ -465,7 +465,7 @@ impl<'a> FnCx<'a> {
           Ty::Struct(sid, args) => {
             let def = &g.tt.structs[*sid];
             let Some(idx) = def.fields.iter().position(|(n, _)| *n == field.name) else {
-              let hint = self.method_hint(&pi.ty, &field.name);
+              let hint = self.field_hint(base, &pi.ty, &field.name);
               let msg = format!("struct `{}` has no field `{}`{hint}", def.name, field.name);
               self.err(field.span, msg);
               return None;
@@ -507,7 +507,7 @@ impl<'a> FnCx<'a> {
             self.temp_place(len, len_ty, e.span, out)
           }
           other => {
-            let hint = self.method_hint(other, &field.name);
+            let hint = self.field_hint(base, other, &field.name);
             let msg = format!(
               "type `{}` has no field `{}`{hint}",
               self.name(other),
@@ -620,9 +620,32 @@ impl<'a> FnCx<'a> {
     }
   }
 
+  /// The end of a message about `base.name` when it means nothing for the
+  /// variable `base`, but would name something in an imported package that
+  /// the variable hides.
+  pub(super) fn hidden_hint(&self, base: &Expr, name: &str) -> Option<String> {
+    let ExprKind::Name(var) = &base.kind else {
+      return None;
+    };
+    let g = self.g;
+    let &pkg = g.scope(base.span).imports.get(var)?;
+    let k = key(pkg, name);
+    let fns = g.overloads.named(&k);
+    let has = g.pub_keys.contains(&k) || fns.iter().any(|(_, f)| g.pub_fns.contains(f));
+    has.then(|| {
+      format!(
+        "`{var}` is a variable here, which hides the package `{var}`; to use the package's `{name}`, rename the variable, or the import with `as`"
+      )
+    })
+  }
+
   /// The end of a message about a missing field, for when a function of
-  /// that name could be called on the value instead.
-  fn method_hint(&self, ty: &Ty, name: &str) -> String {
+  /// that name could be called on the value instead, or the variable hides
+  /// a package that has the name.
+  fn field_hint(&self, base: &Expr, ty: &Ty, name: &str) -> String {
+    if let Some(hint) = self.hidden_hint(base, name) {
+      return format!("; {hint}");
+    }
     match find_fn(self.g, self.bounds, name, ty, Reach::Type, &mut any_fn) {
       Some(Found::Func(_) | Found::Required(_)) => {
         format!("; `{name}` is a function, called as `x.{name}(...)`")

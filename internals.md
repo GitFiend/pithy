@@ -134,7 +134,7 @@ As built in step 1:
 
 As built in step 2:
 
-- **The parser resolves package names.** Imports come first in a file, so the parser knows the names they give, and turns `geom.Point`, `geom.f` and `geom.Shape.Circle` into one dotted name, in expressions, types, patterns and bounds. A local variable with a package's name is an error, so the parse never hides a variable's field.
+- **The parser resolves package names.** Imports come first in a file, so the parser knows the names they give, and turns `geom.Point`, `geom.f` and `geom.Shape.Circle` into one dotted name, in expressions, types, patterns and bounds. It keeps track of the parameters and variables in scope that have a package's name (`shadowed`), whose `geom.x` in an expression stays a field. A new way to bind a name must call `bind` or `bind_pattern`, or `geom.x` would mean the package there.
 - **Declarations are kept under a key per package.** Each map of names in the checker is keyed by `<package>:<name>`, and the prelude's names by the name alone. One lookup finds a name written in a file: a dotted name in its package, and a plain name in the file's package and then the prelude. The file comes from the name's span, so nothing threads a scope through the checker.
 - **Declaring a name the prelude has is still an error,** as before modules, rather than shadowing it.
 - **Built-in types meet bounds only with the prelude's functions.** Before, the program could give `i64` a function that met its own trait, or replace the derived `eq` of `Option` and `Vec`. Both would now mean different things in different packages, so the first is called but meets no bound, and the second is an error, as is an `eq`, `hash` or `drop` declared outside its type's package. Two tests changed for this.

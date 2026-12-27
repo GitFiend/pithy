@@ -160,10 +160,10 @@ struct Parser {
   /// of them is parsed as one name, `name.x`, which sema looks up in the
   /// package.
   imports: Vec<String>,
-  /// Imported names that a parameter or variable in scope also has, which
-  /// is an error that sema reports. Until the end of its scope `name.x` is
-  /// parsed as a field of the variable, as the code means, rather than
-  /// giving an error for every use.
+  /// The names of imported packages that a parameter or variable in scope
+  /// also has. It hides the package: until the end of its scope, `name.x` in
+  /// an expression is parsed as a field of the variable. Types, patterns and
+  /// struct literals still name the package, as no variable can be there.
   shadowed: Vec<String>,
 }
 
@@ -328,6 +328,41 @@ impl Parser {
     if self.imports.contains(&name.name) {
       self.shadowed.push(name.name.clone());
     }
+  }
+
+  /// Notes the names a pattern binds, as `bind` does.
+  fn bind_pattern(&mut self, pat: &Pattern) {
+    match &pat.kind {
+      PatKind::Bind(name) => self.bind(name),
+      PatKind::Variant { args: pats, .. } | PatKind::Or(pats) => {
+        for p in pats {
+          self.bind_pattern(p);
+        }
+      }
+      PatKind::Wildcard | PatKind::Literal(_) => {}
+    }
+  }
+
+  /// Whether `.Name {` comes next where a struct literal can be. Only a
+  /// package has a type to name there, so a variable of the package's name
+  /// does not hide it.
+  fn at_qualified_literal(&self) -> bool {
+    !self.no_struct_lit
+      && matches!(
+        self.toks[self.pos..],
+        [
+          Token { tok: Tok::Dot, .. },
+          Token {
+            tok: Tok::Ident(_),
+            ..
+          },
+          Token {
+            tok: Tok::LBrace,
+            ..
+          },
+          ..
+        ]
+      )
   }
 
   /// `pkg.name` when `pkg` is a package this file imports, as one name.
@@ -1118,6 +1153,7 @@ impl Parser {
       }
       self.bump();
       let else_block = self.block()?;
+      self.bind_pattern(&pat);
       return Ok(StmtKind::LetElse {
         pat,
         init,
@@ -1152,7 +1188,13 @@ impl Parser {
       None
     };
     let cond = self.head_expr()?;
-    let then = self.block()?;
+    let in_scope = self.shadowed.len();
+    if let Some(b) = &binds {
+      self.bind_pattern(&b.pat);
+    }
+    let then = self.block();
+    self.shadowed.truncate(in_scope);
+    let then = then?;
     // Allow `else` on the line after the closing brace.
     let mut ahead = self.pos;
     while self.toks[ahead].tok == Tok::Newline {
@@ -1198,6 +1240,8 @@ impl Parser {
         break;
       }
       let pat = self.pattern()?;
+      let in_scope = self.shadowed.len();
+      self.bind_pattern(&pat);
       let guard = if self.eat(&Tok::If) {
         Some(self.expr()?)
       } else {
@@ -1222,6 +1266,7 @@ impl Parser {
           span,
         }
       };
+      self.shadowed.truncate(in_scope);
       arms.push(Arm { pat, guard, body });
       if !matches!(self.peek(), Tok::Newline | Tok::Comma | Tok::RBrace) {
         return self.unexpected("the end of the arm");
@@ -1616,7 +1661,8 @@ impl Parser {
       }
       Tok::Ident(name) => {
         let span = self.bump().span;
-        let Ident { name, span } = if self.shadowed.contains(&name) {
+        let Ident { name, span } = if self.shadowed.contains(&name) && !self.at_qualified_literal()
+        {
           Ident { name, span }
         } else {
           self.qualified(Ident { name, span })

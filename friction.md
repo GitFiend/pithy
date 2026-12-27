@@ -149,3 +149,16 @@ From agents that wrote small programs (an assembler and stack VM, a JSON parser 
   - **Fixed Dec 15, 2026:** the quick reference says that the compiler adds the boxes.
 - [x] **Updating a struct in a `Map` is not shown.** `m[k].field += x` works and `if mut Option.Some(r) = m.get(k)` is "cannot mutably borrow a temporary value"; an agent tried the second first.
   - **Fixed Dec 15, 2026:** the errors for changing what `get` gave, in an `if mut` or through a name bound by `let ... else`, `if let` or `match`, say that it is a copy and to use `m[k]`. Before, the one for `let ... else` said to use `var`, which changes only the copy. Changing a value only if it is there still looks the key up twice, with `m.has(k)` and `m[k]`.
+
+## Splitting a package
+
+From splitting pithygame's `game` into a package for each feature, Dec 27, 2026.
+
+- [ ] **Test helpers cannot be shared between packages.** What a `_test.pithy` file declares is seen only in its own package, so splitting a package splits its tests from the helpers they share.
+  - Seen in pithygame: 16 helpers (`alone`, `ship`, `play` and so on) used by the tests of what are now five packages.
+  - **Cost:** a package of ordinary `pub` functions, `game/testkit`, that only tests import, though nothing says so or keeps the program from importing it.
+- [ ] **`pithy test` cannot run one package that has others below it.** `pithy test game` also tests every package under `game/`, and `pithy test game/play_test.pithy` does not see the rest of the package, so it fails with `unknown type`.
+  - **Cost:** to run packages' tests side by side without running any twice, the script copied the project and deleted the nested tests from the copy.
+- [x] **A package's name is taken from every local in the files that import it.** `planets`, `asteroids` and `gpu` are natural names for both. A listed import, `import "stargame/game/planets" { Maps }`, takes the name too.
+  - **Cost:** locals renamed in three files, and the GPU's package named `graphics` rather than rename `gpu` throughout its users.
+  - **Fixed Dec 27, 2026:** a parameter or variable can have the name of an imported package, and hides it until the end of its scope. A use of the package there is an error that says so.

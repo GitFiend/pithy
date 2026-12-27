@@ -885,8 +885,10 @@ impl<'a> FnCx<'a> {
             msg = format!(
               "{msg}; `{name}` is a variable that holds a function: call it as `{name}(x, ...)`"
             );
-          } else if let Some(hint) = self
-            .elsewhere_hint(callee.span, name, ty)
+          } else if let Some(hint) = method
+            .then(|| self.hidden_hint(arg, name))
+            .flatten()
+            .or_else(|| self.elsewhere_hint(callee.span, name, ty))
             .or_else(|| self.helper_hint(ty, name))
             .or_else(|| self.order_hint(short, ty, reach))
           {

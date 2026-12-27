@@ -1,0 +1,7 @@
+pub struct Planet { pub size: i64 }
+pub enum Kind { Rock, Gas(i64) }
+pub const LIMIT: i64 = 100
+
+pub fn make(size: i64): Planet { return Planet { size: size } }
+pub fn size(): i64 { return -1 }
+pub fn big(p: Planet): bool { return p.size > 5 }

@@ -1,0 +1,78 @@
+// A parameter or variable can have the name of an imported package. Until
+// the end of its scope `name.x` is the variable's, however it was bound, and
+// after it the package's again. `size` is in the package too, so reading it
+// from the wrong one would show.
+
+import "app/planets"
+
+struct World { planets: Vec[planets.Planet] }
+
+struct Tally { size: i64, LIMIT: i64 }
+
+fn param(mut planets: Tally): i64 {
+  planets.size += 1
+  return planets.size
+}
+
+fn let_else(o: Option[Tally]): i64 {
+  let Option.Some(planets) = o else { return planets.LIMIT }
+  return planets.LIMIT
+}
+
+fn arms(o: Option[Tally]): i64 {
+  match o {
+    Option.Some(planets) if planets.LIMIT > 50 => return planets.LIMIT
+    Option.Some(planets) => { return planets.size }
+    Option.None => return planets.LIMIT
+  }
+}
+
+// Where only a type or a pattern can be, the name is still the package's.
+fn types(planets: i64, k: planets.Kind): i64 {
+  let p: planets.Planet = planets.Planet { size: planets }
+  let grow = fn(q: planets.Planet): i64 { return q.size + planets }
+  match k {
+    planets.Kind.Gas(n) => return grow(p) + n
+    planets.Kind.Rock => return 0
+  }
+}
+
+fn main() {
+  var tally = Tally { size: 1, LIMIT: 2 }
+  print(param(mut tally))                                     // expect: 2
+  print(let_else(Option.Some(tally)))                         // expect: 2
+  print(let_else(Option.None))                                // expect: 100
+  print(arms(Option.Some(Tally { size: 1, LIMIT: 60 })))      // expect: 60
+  print(arms(Option.Some(Tally { size: 1, LIMIT: 2 })))       // expect: 1
+  print(arms(Option.None))                                    // expect: 100
+
+  for planets in [tally] { print(planets.LIMIT) }             // expect: 2
+  for planets in 0..1 { print(planets) }                      // expect: 0
+  for i, planets in [tally] { print(planets.LIMIT + i) }      // expect: 2
+  print(planets.LIMIT)                                        // expect: 100
+
+  if let Option.Some(planets) = Option.Some(tally) {
+    print(planets.LIMIT)                                      // expect: 2
+  } else {
+    print(planets.LIMIT)
+  }
+  print(planets.LIMIT)                                        // expect: 100
+
+  let read = fn(planets: Tally): i64 { return planets.LIMIT }
+  print(read(tally))                                          // expect: 2
+
+  // The value is read before the name is the variable's.
+  let w = World { planets: [planets.make(9)] }
+  {
+    let planets = planets.make(3)
+    print(planets.size)                                       // expect: 3
+    print(planets.big())                                      // expect: false
+    let inner = fn(): i64 { return planets.size }
+    print(inner())                                            // expect: 3
+  }
+  let gas = planets.Kind.Gas(3)
+  let planets = w.planets
+  print(planets.len)                                          // expect: 1
+  print(planets[0].big())                                     // expect: true
+  print(types(4, gas))                                        // expect: 11
+}

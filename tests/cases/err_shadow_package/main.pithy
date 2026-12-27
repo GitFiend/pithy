@@ -1,0 +1,27 @@
+// A variable with the name of an imported package hides it, and a use of the
+// package there says so.
+
+import "app/planets" { make }
+
+struct Clock { last: i64 }
+
+fn main() {
+  let clock = Clock { last: 1 }
+  {
+    let planets = [make(1)]
+    print(planets.LIMIT)             // error: has no field `LIMIT`; `planets` is a variable here, which hides the package `planets`; to use the package's `LIMIT`, rename the variable, or the import with `as`
+    let p = planets.make(2)          // error: `planets` is a variable here, which hides the package `planets`; to use the package's `make`
+    let n = planets.size()           // error: `planets` is a variable here, which hides the package `planets`; to use the package's `size`
+    let k = planets.Kind.Gas(1)      // error: has no field `Kind`; `planets` is a variable here
+    print(planets.nothing)           // error: type `Vec[planets.Planet]` has no field `nothing`
+  }
+  {
+    let planets = clock
+    print(planets.LIMIT)             // error: struct `Clock` has no field `LIMIT`; `planets` is a variable here
+  }
+  {
+    let planets = make(1)
+    print(planets.big(1))            // error: `big` takes
+  }
+  let x = planets                    // error: `planets` is a package, not a value
+}
