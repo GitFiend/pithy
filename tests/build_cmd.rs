@@ -137,3 +137,44 @@ fn a_fast_build_uses_the_compiler_in_cc() {
   );
   fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_change_to_a_constant_changes_only_the_c_of_files_that_use_it() {
+  let files = |table: &str| -> Vec<String> {
+    let source = |name: &str, text: String| pithy::Source {
+      name: name.to_string(),
+      text,
+    };
+    let package = pithy::Package {
+      path: String::new(),
+      files: vec![
+        source(
+          "main.pithy",
+          "fn main() {\n  print(total() + other())\n}\n".to_string(),
+        ),
+        source(
+          "table.pithy",
+          format!(
+            "const TABLE: Vec[i64] = {table}\n\nfn total(): i64 {{\n  return TABLE[0] + TABLE[1]\n}}\n"
+          ),
+        ),
+        source(
+          "other.pithy",
+          "fn other(): i64 {\n  return 1\n}\n".to_string(),
+        ),
+      ],
+      c_files: Vec::new(),
+      links: Vec::new(),
+    };
+    pithy::compile("t", &[package], pithy::Options::default())
+      .unwrap_or_else(|e| panic!("{e}"))
+      .files()
+  };
+  let (before, after) = (files("[1, 2]"), files("[1, 3]"));
+  let changed: Vec<&String> = (before.iter().zip(&after))
+    .filter(|(a, b)| a != b)
+    .map(|(_, b)| b)
+    .collect();
+  assert_eq!(changed.len(), 1, "{changed:?}");
+  assert!(changed[0].contains("p_total(void) {"), "{}", changed[0]);
+}

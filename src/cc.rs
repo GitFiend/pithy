@@ -17,8 +17,8 @@ use crate::CProgram;
 use crate::link::Flags;
 
 /// The C compiler: `$CC`, or `cc`. A fast build takes `clang` over `cc`
-/// when it is on `PATH`: at `-O1`, Clang built pithygame in 2.3 s and GCC in
-/// 3.9 s, and what Clang built ran twice as fast.
+/// when it is on `PATH`: at `-O1`, Clang built pithygame in 1.9 s and GCC in
+/// 3.4 s, and what Clang built ran twice as fast.
 pub fn compiler(mode: Mode) -> String {
   env::var("CC").unwrap_or_else(|_| {
     let clang = mode == Mode::Fast && on_path("clang");

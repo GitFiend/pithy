@@ -4,6 +4,7 @@ pub mod abi;
 pub mod ast;
 pub mod bounds;
 pub mod cc;
+mod cdecls;
 pub mod cgen;
 pub mod copies;
 pub mod dead;

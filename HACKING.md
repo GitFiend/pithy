@@ -13,7 +13,7 @@ lexer → parser → sema → mono → own → cgen → cc
         (ast)   (types, ir)          (runtime.h)
 ```
 
-- `sema/` resolves names, checks types and exclusivity, and lowers to the IR. `mono` makes one copy of each generic function per set of type arguments, `own` adds the reference-count retains and drops, `cgen` writes C, and `cc` runs the C compiler with its cache.
+- `sema/` resolves names, checks types and exclusivity, and lowers to the IR. `mono` makes one copy of each generic function per set of type arguments, `own` adds the reference-count retains and drops, `cgen` writes C, `cdecls` picks the declarations each C file needs, and `cc` runs the C compiler with its cache.
 - `threads.rs` checks, after `mono`, that nothing a thread runs uses a mutable global.
 - `std/` holds the prelude and the standard library's packages, embedded in the compiler. A package's `.c` file is its C side.
 - `fmt/fmt.pithy` is the formatter, a Pithy program that `fmt.rs` compiles on first use. Its tokens must match `lexer.rs`.

@@ -204,6 +204,12 @@ world.entities->data[i].pos.x += 1;
 
 The C side of `math` is in the same file as the program in a release build, so that `math.floor` is one instruction. An `asm` label hid it on macOS (fixed Dec 27, 2026): Clang took the labelled prototype for another function than the one defined, and each `floor`, `min` or `sqrt` was a call. A function that takes and gives only numbers is now declared and called by its real name. Making a tile of pithygame's ground, which is mostly noise, took about 5% less time. A signature with a pointer keeps the label, as its C type can differ from the definition's (`const char *`, for one).
 
+### Each C file has only the declarations it needs
+
+A dev or fast build compiles a C file for each source file, and all of them used to start with every type, prototype, helper and constant of the program: 42,000 lines in pithygame. So a change to one number in a constant compiled 69 of its 70 files again. Since Dec 28, 2026, `src/cdecls.rs` splits that text into declarations and gives each file those its code names, and those they name in turn. In pithygame, built with `--fast`, that change went from 2.3 s to 0.45 s, as only one file uses the constant, a change to one function from 0.54 s to 0.45 s, and a build from nothing from 2.3 s to 1.9 s.
+
+The split reads the C rather than having `cgen` note each name it writes, so a new form of declaration in `cgen` has to be one that `cdecls.rs` knows. A name it misses is an error from the C compiler, which `tests/golden.rs` finds, since it compiles every case this way with warnings as errors.
+
 ### C hazards
 
 - **Evaluation order.** C leaves argument order unspecified. Emit explicit temporaries to get left-to-right evaluation.

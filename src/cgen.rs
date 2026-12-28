@@ -4,10 +4,11 @@
 //! one for the functions of each of the program's source files, a main one
 //! with `main`, the standard library's functions and the state the files
 //! share, and one for the C side of the standard library. Each but the last
-//! starts with the same declarations: the runtime, the types, a prototype
-//! of every function, and the helpers. Helpers stay
-//! `static`, so each file has its own copy to inline. A change to a
-//! function changes only its file's C, so only that file is compiled again.
+//! starts with the runtime and the declarations its code needs, which
+//! `cdecls.rs` picks: types, prototypes of functions, and helpers. Helpers
+//! stay `static`, so each file has its own copy to inline. A change to a
+//! function changes only its file's C, and one to a constant or a type only
+//! the C of the files that reach it, so only those are compiled again.
 //!
 //! Every user name is prefixed (`p_` functions, `P_` types, `f_` fields,
 //! `v_` variants) or suffixed with its local id, so no source name can
@@ -50,6 +51,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ast::{BinOp, UNIT};
+use crate::cdecls::Decls;
 use crate::ir::*;
 use crate::types::*;
 
@@ -67,8 +69,8 @@ pub struct CProgram {
   /// of the runtime. It seldom changes, so it is seldom compiled.
   std_c: String,
   /// The types, the prototypes and the helpers, after the prelude. Every
-  /// file but the main one starts with it, so each function it defines is
-  /// `static inline`: a C compiler leaves out one that a file does not use,
+  /// file but the first starts with those it needs, so each function they
+  /// define is `static inline`: a C compiler leaves out one that a file does not use,
   /// where it compiles every plain `static` one, in every file.
   decls: String,
   /// The code of each of the other files, with a name for it: `main`
@@ -82,10 +84,11 @@ impl CProgram {
   /// The text of each C file.
   pub fn files(&self) -> Vec<String> {
     let first = format!("#define PITHY_MAIN_PART\n{}{}", self.prelude, self.std_c);
+    let decls = Decls::new(&self.decls);
     let rest = self
       .parts
       .iter()
-      .map(|(_, code)| format!("{}{}{code}", self.prelude, self.decls));
+      .map(|(_, code)| format!("{}{}{code}", self.prelude, decls.needed_by(code)));
     std::iter::once(first).chain(rest).collect()
   }
 
