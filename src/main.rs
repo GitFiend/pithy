@@ -46,13 +46,17 @@ options:
   --release     for `build`, `run` and `test`: optimise the program, leave out
                 the code it does not use, and strip it. It takes longer to
                 build. Without it a build is quick, and can be debugged
+  --fast        for `build`, `run` and `test`: optimise a little. The program
+                runs several times faster, and a change is still quick to
+                build, but a debugger cannot show every variable
   --copies      for `run` and `test`: say afterwards which lines copied a
                 shared buffer by writing to it, how often and how much
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
   -- <args>     for `run`: pass the rest of the arguments to the program
   --version     print the git commit the compiler was built from
 
-The C compiler is taken from $CC, or `cc` if unset.";
+The C compiler is taken from $CC, or `cc` if unset. With `--fast` and no
+$CC, it is `clang` if that is installed.";
 
 fn main() -> ExitCode {
   log::start(env::args().skip(1).collect());
@@ -90,6 +94,7 @@ const TAKES: &[(&str, &[&str])] = &[
   ("`-o`", &["build"]),
   ("`--sanitize`", &["build", "run", "test"]),
   ("`--copies`", &["run", "test"]),
+  ("`--fast`", &["build", "run", "test"]),
   ("`--release`", &["build", "run", "test", "install"]),
   ("`--check`", &["fmt"]),
   ("`--filter`", &["test"]),
@@ -117,6 +122,7 @@ fn run() -> Result<u8, String> {
   let mut output = None;
   let mut sanitize = false;
   let mut copies = false;
+  let mut fast = false;
   let mut release = false;
   let mut fmt_check = false;
   // Passed on to the C compiler after the generated C, in order.
@@ -133,6 +139,7 @@ fn run() -> Result<u8, String> {
       "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
       "--sanitize" => sanitize = true,
       "--copies" => copies = true,
+      "--fast" => fast = true,
       "--release" => release = true,
       "--check" => fmt_check = true,
       "--filter" => filter = Some(args.next().ok_or("`--filter` needs a word")?),
@@ -169,6 +176,7 @@ fn run() -> Result<u8, String> {
     (output.is_some(), "`-o`"),
     (sanitize, "`--sanitize`"),
     (copies, "`--copies`"),
+    (fast, "`--fast`"),
     (release, "`--release`"),
     (fmt_check, "`--check`"),
     (filter.is_some(), "`--filter`"),
@@ -184,9 +192,15 @@ fn run() -> Result<u8, String> {
       return Err(format!("only {} {option}\n\n{USAGE}", takers_text(takers)));
     }
   }
-  let mode = match release || command == "install" {
-    true => cc::Mode::Release,
-    false => cc::Mode::Dev,
+  if fast && release {
+    return Err("`--fast` and `--release` are two ways to build; give one".to_string());
+  }
+  let mode = if release || command == "install" {
+    cc::Mode::Release
+  } else if fast {
+    cc::Mode::Fast
+  } else {
+    cc::Mode::Dev
   };
   if command == "doc" {
     let text = pithy::doc::doc(input.as_deref().and_then(Path::to_str))?;
@@ -246,7 +260,7 @@ fn run() -> Result<u8, String> {
   let options = pithy::Options {
     tests: pithy::Tests::No,
     // `emit-c` shows the C as it is, without `#line`.
-    debug: mode == cc::Mode::Dev && command != "emit-c",
+    debug: mode != cc::Mode::Release && command != "emit-c",
     copies: counts.is_some(),
   };
   let c_source =
@@ -259,7 +273,7 @@ fn run() -> Result<u8, String> {
     .map(|f| f.to_string_lossy().into_owned());
   link.splice(0..0, package_c);
 
-  let compiler = cc::compiler();
+  let compiler = cc::compiler(mode);
   let libraries = || {
     let all: Vec<pithy::link::Library> = packages
       .iter()
@@ -489,7 +503,7 @@ fn run_tests(
   };
   let options = pithy::Options {
     tests,
-    debug: mode == cc::Mode::Dev,
+    debug: mode != cc::Mode::Release,
     copies: counts.is_some(),
   };
   let c_source = match pithy::compile(&input.to_string_lossy(), &packages, options) {
@@ -506,7 +520,7 @@ fn run_tests(
     .map(|f| f.to_string_lossy().into_owned())
     .collect();
   inputs.extend(link.iter().cloned());
-  let compiler = cc::compiler();
+  let compiler = cc::compiler(mode);
   let all: Vec<pithy::link::Library> = packages
     .iter()
     .flat_map(|p| p.links.iter().cloned())

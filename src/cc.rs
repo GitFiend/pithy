@@ -16,9 +16,19 @@ use std::{env, fs, thread};
 use crate::CProgram;
 use crate::link::Flags;
 
-/// The C compiler: `$CC`, or `cc`.
-pub fn compiler() -> String {
-  env::var("CC").unwrap_or_else(|_| "cc".to_string())
+/// The C compiler: `$CC`, or `cc`. A fast build takes `clang` over `cc`
+/// when it is on `PATH`: at `-O1`, Clang built pithygame in 2.3 s and GCC in
+/// 3.9 s, and what Clang built ran twice as fast.
+pub fn compiler(mode: Mode) -> String {
+  env::var("CC").unwrap_or_else(|_| {
+    let clang = mode == Mode::Fast && on_path("clang");
+    if clang { "clang" } else { "cc" }.to_string()
+  })
+}
+
+/// Whether a directory of `PATH` has a file called `name`.
+fn on_path(name: &str) -> bool {
+  env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|d| d.join(name).is_file()))
 }
 
 /// Where pithy keeps what it compiled for the next time, if there is such
@@ -69,6 +79,9 @@ pub enum Mode {
   /// Quickly, to try a change: each C file apart, so that a change
   /// recompiles only the files it changed, with what a debugger needs.
   Dev,
+  /// To run fast enough while working on the program: as `Dev`, but
+  /// optimised a little, so that a debugger cannot show every variable.
+  Fast,
   /// To run fast and be given to others: one C file, optimised, with the
   /// code nothing uses left out and the symbols stripped.
   Release,
@@ -76,8 +89,8 @@ pub enum Mode {
 
 /// Compiles the program's C files, then links them with the C inputs and
 /// the libraries. The two steps are separate so that a failure is blamed on
-/// the right one. The C should have `#line` in it for `Mode::Dev`, and not
-/// for `Mode::Release`.
+/// the right one. The C should have `#line` in it, except for
+/// `Mode::Release`.
 pub fn build(
   program: &CProgram,
   exe: &Path,
@@ -86,7 +99,7 @@ pub fn build(
   link: &[String],
   libraries: &Flags,
 ) -> Result<(), String> {
-  let compiler = compiler();
+  let compiler = compiler(mode);
   let sanitize_flags: &[&str] = if sanitize {
     &["-g", "-fsanitize=address,undefined"]
   } else {
@@ -97,6 +110,7 @@ pub fn build(
   // their own let the linker leave out the ones nothing calls.
   let optimise: &[&str] = match mode {
     Mode::Dev => &["-O0", "-g"],
+    Mode::Fast => &["-O1", "-g"],
     Mode::Release => &["-O2", "-ffunction-sections", "-fdata-sections"],
   };
   let mut link_flags: Vec<&str> = optimise.to_vec();
@@ -151,9 +165,9 @@ pub fn build(
       .hash(&mut hasher);
     let key = format!("{:016x}", hasher.finish());
     let object = dir.join(format!("{key}.o"));
-    // In a dev build the C is kept by its object, where a debugger stepping
-    // through code with no Pithy line, such as a helper, finds it.
-    let keep_c = mode == Mode::Dev && cache.is_some();
+    // The C of a build with `#line` is kept by its object, where a debugger
+    // stepping through code with no Pithy line, such as a helper, finds it.
+    let keep_c = mode != Mode::Release && cache.is_some();
     let c_path = match keep_c {
       true => dir.join(format!("{key}.c")),
       false => env::temp_dir().join(unique("c")).with_extension("c"),
@@ -202,7 +216,7 @@ pub fn build(
   };
 
   let files = match mode {
-    Mode::Dev => program.files(),
+    Mode::Dev | Mode::Fast => program.files(),
     Mode::Release => vec![program.single()],
   };
   let next = AtomicUsize::new(0);
@@ -250,7 +264,7 @@ pub fn build(
     };
     // A faster linker is tried quietly. When it fails, for whatever
     // reason, the usual one links, and reports what is wrong as before.
-    if mode == Mode::Dev
+    if mode != Mode::Release
       && let Some(linker) = fast_linker()
       && in_turn(|| command(Some(linker)).output())
         .is_ok_and(|o| o.status.success())
@@ -276,8 +290,8 @@ pub fn build(
   result
 }
 
-/// A linker faster than the system's, for a dev build, which is linked
-/// each time it is built: `mold`, else `lld`, when the C compiler can find
+/// A linker faster than the system's, for a dev or fast build, which is
+/// linked each time it is built: `mold`, else `lld`, when the C compiler can find
 /// it on `PATH`. Linking pithygame, with wgpu-native's static library, took
 /// 0.54 s with GNU ld and 0.03 s with mold. Not on macOS, whose own linker
 /// is already fast.
@@ -285,11 +299,9 @@ fn fast_linker() -> Option<&'static str> {
   if cfg!(target_os = "macos") {
     return None;
   }
-  let path = env::var_os("PATH")?;
-  let dirs: Vec<PathBuf> = env::split_paths(&path).collect();
   ["mold", "lld"]
     .into_iter()
-    .find(|name| dirs.iter().any(|d| d.join(format!("ld.{name}")).is_file()))
+    .find(|name| on_path(&format!("ld.{name}")))
 }
 
 /// Removes the object files no build has used for a while, and what builds

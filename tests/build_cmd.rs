@@ -72,7 +72,7 @@ fn output_of(exe: &Path) -> String {
 }
 
 #[test]
-fn dev_and_release_builds_run_the_same() {
+fn every_kind_of_build_runs_the_same() {
   let dir = scratch("modes");
   let prog = dir.join("hello");
   fs::create_dir_all(&prog).unwrap();
@@ -83,8 +83,10 @@ fn dev_and_release_builds_run_the_same() {
   )
   .unwrap();
   build(&prog, &["-o", "dev"]);
+  build(&prog, &["--fast", "-o", "fast"]);
   build(&prog, &["--release", "-o", "release"]);
   assert_eq!(output_of(&prog.join("dev")), "hi\n");
+  assert_eq!(output_of(&prog.join("fast")), "hi\n");
   assert_eq!(output_of(&prog.join("release")), "hi\n");
   fs::remove_dir_all(&dir).unwrap();
 }
@@ -101,4 +103,37 @@ fn only_builds_take_release() {
     stderr.contains("only `build`, `run`, `test` and `install` take `--release`"),
     "{stderr}"
   );
+}
+
+#[test]
+fn a_build_is_fast_or_for_release_but_not_both() {
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .args(["build", "--fast", "--release"])
+    .output()
+    .unwrap();
+  assert!(!out.status.success());
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(
+    stderr.starts_with("`--fast` and `--release` are two ways to build"),
+    "{stderr}"
+  );
+}
+
+#[test]
+fn a_fast_build_uses_the_compiler_in_cc() {
+  let dir = scratch("fast-cc");
+  fs::write(dir.join("main.pithy"), MAIN).unwrap();
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .args(["build", "--fast"])
+    .current_dir(&dir)
+    .env("CC", "no-such-compiler")
+    .output()
+    .unwrap();
+  assert!(!out.status.success());
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(
+    stderr.contains("cannot run the C compiler `no-such-compiler`"),
+    "{stderr}"
+  );
+  fs::remove_dir_all(&dir).unwrap();
 }

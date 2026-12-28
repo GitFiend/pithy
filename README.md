@@ -57,6 +57,7 @@ A directory is one program: every `.pithy` file in it is compiled together, and 
 ```sh
 pithy run                   # compile and run
 pithy build                 # write ./game
+pithy run --fast            # optimised a little, and still quick to build
 pithy build --release       # optimised and stripped, for running fast and giving to others
 pithy install               # build for release into ~/.local/bin, to run as `game` anywhere
 pithy uninstall game        # remove it again
@@ -79,6 +80,7 @@ To work on another directory or a single file, name it after the command, as `pi
 | `-o <path>` | `build` | Output path. The default for a file is its path without the extension. A directory builds into the current one: the root of a project is named by the module in its `pithy.mod`, another package by the last part of its import path, and a directory outside a project by its own name. |
 | `--check` | `fmt` | Changes nothing, lists the files that are not formatted, and exits with code 1 if there are any. |
 | `--filter <word>` | `test` | Runs only the tests whose names contain the word. |
+| `--fast` | `build`, `run`, `test` | Optimises the program a little, and is still quick to build after a change. Not together with `--release`. |
 | `--release` | `build`, `run`, `test` | Optimises the program, leaves out the code it does not use, and strips it. |
 | `--copies` | `run`, `test` | Says afterwards which lines [copied a shared buffer](#finding-copies) by writing to it. |
 | `--sanitize` | `build`, `run`, `test` | Builds with AddressSanitizer and UndefinedBehaviorSanitizer. |
@@ -96,9 +98,13 @@ Pithy keeps a record of what it installed in `.pithy-installed` in that director
 
 Only the executable is installed. A program that opens files beside its source by a relative path, such as pictures or settings, looks for them in the directory it is run from. A shared library a package links from its own directory is found where it was when the program was built, so the program stops working if that checkout moves.
 
-### Dev and release builds
+### Dev, fast and release builds
 
-A dev build compiles each source file to its own C file, compiles those in parallel, and caches the results in `$XDG_CACHE_HOME/pithy` (or `~/.cache/pithy`), so the next build recompiles only what changed. On Linux it links with `mold`, or else `lld`, when one is installed, as linking is most of the time of a build that changed little. A release build compiles the program as one C file with `-O2` so the C compiler can optimise across all of it, and drops the functions nothing calls.
+A dev build compiles each source file to its own C file, compiles those in parallel, and caches the results in `$XDG_CACHE_HOME/pithy` (or `~/.cache/pithy`), so the next build recompiles only what changed. On Linux it links with `mold`, or else `lld`, when one is installed, as linking is most of the time of a build that changed little.
+
+With `--fast`, a build works in the same way but at `-O1`, for a program that is too slow to work on in a dev build, such as a game. It uses `clang` when that is installed and `$CC` is not set, since Clang is quicker than GCC at this and made faster programs. A game of 30,000 lines took 2.3 s to build from nothing and 0.6 s after a change to one function, against 1.6 s and 0.5 s for a dev build and 15 s for a release build with GCC, and its heaviest work ran about ten times faster than in a dev build. A debugger still finds the Pithy lines, but cannot show every variable.
+
+A release build compiles the program as one C file with `-O2` so the C compiler can optimise across all of it, and drops the functions nothing calls.
 
 ### Debugging
 
