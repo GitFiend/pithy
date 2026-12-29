@@ -1,0 +1,29 @@
+// A part of a part, both read in place, views the variable that the first
+// does: a call that changes the variable gets a copy of what it overlaps.
+struct Doc { lines: Vec[Vec[i64]], out: Vec[Vec[i64]] }
+
+fn grow(mut v: Vec[Vec[i64]], w: Vec[Vec[i64]]) {
+  for i in 0..20 { v.push([i]) }
+  v[0] = [7]
+  print(w.len.str() + " " + w[0][0].str())
+}
+
+fn main() {
+  let r = 0..1
+  var a = [[1], [2]]
+  a.append(a[..][r])
+  print(a.len)                    // expect: 3
+  a.append(a[r][r])
+  print(a.len)                    // expect: 4
+  grow(mut a, a[0..3][r][r])      // expect: 1 1
+  var d = Doc { lines: [[4], [5]], out: [] }
+  d.lines.append(d.lines[1..][r])
+  d.out.append(d.lines[..][r])
+  print(d.lines.len + d.out.len)  // expect: 4
+  var n = [[[1], [2]], [[3]]]
+  n[0].append(n[..][0][r])
+  print(n[0].len)                 // expect: 3
+  var s = "abcdef"
+  s += s[1..][r]
+  print(s)                        // expect: abcdefb
+}

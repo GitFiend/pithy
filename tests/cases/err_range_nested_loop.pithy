@@ -1,0 +1,9 @@
+// A loop over a part of a part borrows the variable that both are parts of.
+fn main() {
+  var a = [[1], [2]]
+  let r = 0..2
+  for x in a[r][r] {
+    a.push([9]) // error: `a` is borrowed by the enclosing `for`
+    print(x[0])
+  }
+}

@@ -926,6 +926,8 @@ impl FnCx<'_> {
     };
     self.push(out, span, ir::StmtKind::Let(local, rv));
     if view && src_root == root {
+      // A view of another is one of what that one views.
+      let path = self.f.view_roots.get(&root).cloned().unwrap_or(path);
       self.f.view_roots.insert(local, path);
     }
     (Operand::Local(local), ty)
