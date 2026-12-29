@@ -1,0 +1,90 @@
+// Closures in a variable. One that is only called and lent stays in the frame
+// and one that is kept gets a box, and neither shows: each has the values its
+// variables had when it was made.
+struct Res { name: String }
+fn drop(mut r: Res) { print("drop " + r.name) }
+struct Mesh { v: Vec[i64], w: Vec[i64] }
+
+fn apply(f: fn(i64): i64, x: i64): i64 { return f(x) }
+fn each(v: Vec[i64], f: fn(i64)) { for x in v { f(x) } }
+fn keep(f: escaping fn(i64): i64): fn(i64): i64 { return f }
+
+// Changed while it is used, so the closure keeps the old value.
+fn changed(): i64 {
+  var n = 1
+  var v = [1, 2, 3]
+  let f = fn(x: i64): i64 { return x * n + v[0] }
+  n = 100
+  v[0] = 50
+  return f(2) + v[0]
+}
+// Changed by a closure lent to a call.
+fn by_lent(v: Vec[i64]): i64 {
+  var n = 1
+  let f = fn(x: i64): i64 { return x + n }
+  each(v, fn(x) { n += f(x) })
+  return n
+}
+// Lent, called with a call as its argument, and used by another closure.
+fn uses(mut m: Mesh): i64 {
+  let f = fn(k: i64): i64 { return m.v[k] }
+  let g = fn(k: i64): i64 { return f(k) + f(k + 1) }
+  var t = 0
+  each([0, 1], fn(k) { t += g(k) })
+  m.v[0] = 9
+  return t + f(f(0)) + apply(f, 1) + g(0)
+}
+// Stays a box.
+fn stored(n: i64): Vec[fn(i64): i64] {
+  var out: Vec[fn(i64): i64] = []
+  let f = fn(x: i64): i64 { return x + n }
+  out.push(f)
+  let g = fn(x: i64): i64 { return x * n }
+  out.push(keep(g))
+  let h = fn(x: i64): i64 { return g(x) }
+  print(h(1))
+  return out
+}
+fn shares() {
+  var r = shared(Res { name: "one" })
+  if true {
+    let f = fn(): String { return r.value.name }
+    r = shared(Res { name: "two" })
+    print(f() + " " + r.value.name)
+    print("end of block")
+  }
+  print("end")
+}
+fn choose(b: bool, n: i64): i64 {
+  let f = if b { fn(x: i64): i64 { return x + n } } else { fn(x: i64): i64 { return x - n } }
+  return f(10)
+}
+fn text(s: String): i64 {
+  var out = ""
+  let f = fn(a: i64): String { return s[a..] }
+  for i in 0..3 { out += f(i) }
+  return out.len
+}
+fn main() {
+  print(changed())
+  print(by_lent([1, 2, 3]))
+  var m = Mesh { v: [1, 2, 3], w: [] }
+  print(uses(mut m))
+  for f in stored(3) { print(f(4)) }
+  shares()
+  print(choose(true, 1) + choose(false, 1))
+  print(text("hello"))
+}
+// expect: 53
+// expect: 10
+// expect: 15
+// expect: 3
+// expect: 7
+// expect: 12
+// expect: one two
+// expect: end of block
+// expect: drop one
+// expect: end
+// expect: drop two
+// expect: 20
+// expect: 12

@@ -401,6 +401,20 @@ impl Proj {
   }
 }
 
+/// Where a closure keeps what it captured.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Env {
+  /// It is lent to a call, and uses the variables themselves, which it can
+  /// change.
+  Lent,
+  /// It only reads what it captured, through addresses in the frame, and
+  /// nothing changes that while it is used. See `closures.rs`.
+  Frame,
+  /// It can be stored: each capture is copied into a reference-counted box,
+  /// and the local must not be `by_ref`.
+  Boxed,
+}
+
 #[derive(Clone)]
 pub enum Rvalue {
   Use(Operand),
@@ -448,9 +462,7 @@ pub enum Rvalue {
   CallValue(Place, Vec<Arg>),
   /// A function value for a closure: the function its body became, that
   /// function's type arguments, and the local each capture points at.
-  /// With the flag, the closure can be stored: each capture is copied
-  /// into a reference-counted box, and the local must not be `by_ref`.
-  Closure(FuncId, Vec<Ty>, Vec<LocalId>, bool),
+  Closure(FuncId, Vec<Ty>, Vec<LocalId>, Env),
   /// A pointer that lends the local, of the type, to C for the call whose
   /// arguments it is part of: the data of a `Vec` or `String`, the
   /// elements of an array, or the address of anything else.

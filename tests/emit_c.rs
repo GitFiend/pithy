@@ -416,3 +416,45 @@ fn main() {
     assert!(!body.contains(made), "{body}");
   }
 }
+
+#[test]
+fn a_closure_that_never_leaves_is_not_on_the_heap() {
+  let c = whole_c(
+    "frame",
+    r#"
+fn each(v: Vec[i64], f: fn(i64)) { for x in v { f(x) } }
+
+fn called(v: Vec[i64]): i64 {
+  let at = fn(k: i64): i64 { return v[k] }
+  let both = fn(k: i64): i64 { return at(k) + at(at(k)) }
+  var t = 0
+  each(v, fn(x) { t += both(x) })
+  return t
+}
+
+fn before(n: i64): i64 {
+  var m = n
+  let old = fn(): i64 { return m }
+  m += 1
+  return old() + m
+}
+
+fn kept(n: i64): i64 {
+  let add = fn(x: i64): i64 { return x + n }
+  let all = [add]
+  let f = all[0]
+  return f(2)
+}
+
+fn main() {
+  print(called([0, 1]))
+  print(before(1))
+  print(kept(1))
+}
+"#,
+  );
+  let boxed = |name| fn_c(&c, name).contains("pithy_alloc");
+  assert!(!boxed("called"), "{c}");
+  assert!(!boxed("before"), "{c}");
+  assert!(boxed("kept"), "{c}");
+}

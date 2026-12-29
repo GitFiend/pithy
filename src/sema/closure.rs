@@ -408,7 +408,8 @@ impl<'a> FnCx<'a> {
       caller_line: false,
       extern_sym: None,
     });
-    let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids, boxed);
+    let env = if boxed { ir::Env::Boxed } else { ir::Env::Lent };
+    let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids, env);
     (self.temp(out, ty.clone(), rv, e.span), ty)
   }
 }

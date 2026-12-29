@@ -14,7 +14,7 @@ use std::mem::take;
 
 use crate::ir::*;
 use crate::loops::Target;
-use crate::own::{changes, find_closures};
+use crate::own::{changes, find_writers};
 
 pub fn join(program: &mut Program) {
   for f in &mut program.funcs {
@@ -28,7 +28,7 @@ pub fn join(program: &mut Program) {
       continue;
     }
     let mut closures = HashMap::new();
-    find_closures(&f.body, &mut closures);
+    find_writers(&f.body, &mut closures);
     let once = (f.locals.iter().zip(&mentions))
       .map(|(l, n)| l.name.is_none() && *n == 1)
       .collect();
@@ -38,7 +38,7 @@ pub fn join(program: &mut Program) {
 }
 
 struct Cx {
-  /// What each closure and pointer reaches; see `find_closures`.
+  /// What each closure and pointer could change; see `find_writers`.
   closures: HashMap<LocalId, Vec<LocalId>>,
   /// Whether each local is a temporary with one use.
   once: Vec<bool>,

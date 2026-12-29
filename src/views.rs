@@ -61,6 +61,12 @@ pub fn borrow(program: &mut Program, owns: Owns) {
       }
     });
     kept.extend(closures.values().flatten());
+    // Nor does a closure in the frame change what it reaches.
+    walk(&f.body, &mut |s| {
+      if let StmtKind::Let(id, Rvalue::Closure(.., Env::Frame)) = &s.kind {
+        closures.remove(id);
+      }
+    });
     let mut cx = Cx {
       locals: &f.locals,
       types,
@@ -102,7 +108,7 @@ fn name_parts(stmts: &mut Vec<Stmt>, locals: &[Local]) {
 struct Cx<'a> {
   locals: &'a [Local],
   types: &'a TypeTable,
-  /// What each closure and pointer reaches, views apart.
+  /// What each closure and pointer reaches, apart from those that only read.
   closures: HashMap<LocalId, Vec<LocalId>>,
   /// The locals that are stored or returned somewhere, or that a closure or
   /// a pointer reaches.

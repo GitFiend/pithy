@@ -76,6 +76,15 @@ What it costs:
 
 **A `Range` in an index** (built Dec 29, 2026). The parser makes a part of `v[a..b]`, but only its index's type tells that `v[r]` is one, so sema finds out in `place_steps`, once it has worked out the index, and reads the two ends out of the struct. Whoever may read a part in place says so before that for any index (`may_be_part`), and an element ignores it.
 
+### Closures in the frame
+
+A closure that is not written as the argument of a call can be stored, so sema gives it a box on the heap for its captures. `src/closures.rs` (built Dec 29, 2026) finds those that never are: when the function only calls the closure or lends it to calls, itself or in another closure that stays in the frame, it reaches its captures through an array of addresses, as a closure lent to a call does. In `let high = fn(k) { return m.vertices[k].z }` inside a loop, the box was an allocation on every pass, while the same closure written in the call made none. pithygame went from 33 boxed closures to 2, and from 959,000 allocations by its first frame to 595,000.
+
+- **It keeps the values from when it was made.** A captured variable that a statement up to the closure's last use could change is copied to a local first. Any other is used where it is.
+- **It only reads.** `Env::Frame` marks it apart from a closure lent to a call (`Env::Lent`), which can change what it captures, so a call to it does not stop a part being a view or a read from sharing a count (`own::find_writers`).
+- **What it keeps alive goes when it did before.** A copy of a `Shared`, whose `drop` can be seen to run, is held to the end of the closure's block.
+- **Left in a box:** a closure given by a branch, `let f = if b { fn... } else { fn... }`, and one passed to `thread.spawn`.
+
 ### Strings
 
 A string literal is a view of its static bytes (built Dec 9, 2026): a header in the frame, as for a part, whose `data` points at the literal. So reading one, as in `s += " "` or `f("name")`, allocates nothing, and storing one copies it, as storing a part does. Before, each use allocated a `String` and freed it; a word count that appended a space after each word made 8 million allocations for it. Its bytes can be read but not assigned, and `b.utf8()` on a `Vec[u8]` checks that the bytes are UTF-8, so a `String` is always valid text.
@@ -188,7 +197,7 @@ Each construct maps to plain C with no runtime beyond an allocator, a trap handl
 | Drop | A generated `T_release`; plain data skips it |
 | Mutation of a copy-on-write type | `T_make_unique(&handle)`, then the write |
 | Non-escaping closure | Function pointer plus a pointer to a stack array of captured addresses; the body is a C function that takes the array first |
-| Escaping closure | The same pair, with the pointer into a reference-counted box that holds a copy of each captured value and a function to free it; `NULL` when nothing is captured |
+| Escaping closure | The same pair, unless it [never leaves the function](#closures-in-the-frame), with the pointer into a reference-counted box that holds a copy of each captured value and a function to free it; `NULL` when nothing is captured |
 | `ptr[T]` | `T *` |
 | `extern type T` | An incomplete `struct`, used only behind a pointer |
 | `extern fn` | A prototype bound to the C symbol with an `asm` label; one of the standard library's own C that passes only numbers, a prototype with its real name |

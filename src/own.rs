@@ -90,12 +90,8 @@ pub fn insert(program: &mut Program) {
           && stored_then_used(&f.body, p, &closures, owns, false, false)
       })
       .collect();
-    let mut writers = closures.clone();
-    walk(&f.body, &mut |s| {
-      if let StmtKind::Let(id, Rvalue::Part { view: true, .. }) = &s.kind {
-        writers.remove(id);
-      }
-    });
+    let mut writers = HashMap::new();
+    find_writers(&f.body, &mut writers);
     let mut cx = Cx {
       closures,
       writers,
@@ -145,7 +141,7 @@ struct Cx<'a> {
   /// local each pointer points into. A statement that uses the closure or
   /// the pointer may read or change them.
   closures: HashMap<LocalId, Vec<LocalId>>,
-  /// `closures` without the views, which reach a local only to read it.
+  /// `closures` without those that only read what they reach.
   writers: HashMap<LocalId, Vec<LocalId>>,
   /// The handles that each value with a `drop` was read through. A
   /// statement that uses the value needs them alive, but does not read or
@@ -717,7 +713,7 @@ pub(crate) fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<Local
   walk(stmts, &mut |stmt| {
     match &stmt.kind {
       // One that owns copies of its captures reaches nothing.
-      StmtKind::Let(id, Rvalue::Closure(_, _, captures, false)) => {
+      StmtKind::Let(id, Rvalue::Closure(_, _, captures, Env::Lent | Env::Frame)) => {
         let mut reached = captures.clone();
         for capture in captures {
           reached.extend(out.get(capture).into_iter().flatten());
@@ -769,6 +765,19 @@ pub(crate) fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<Local
         }
       }
       _ => {}
+    }
+  });
+}
+
+/// `find_closures` without what reaches a local only to read it: a view, and
+/// a closure in the frame.
+pub(crate) fn find_writers(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
+  find_closures(stmts, out);
+  walk(stmts, &mut |s| {
+    if let StmtKind::Let(id, Rvalue::Part { view: true, .. } | Rvalue::Closure(.., Env::Frame)) =
+      &s.kind
+    {
+      out.remove(id);
     }
   });
 }
@@ -842,7 +851,7 @@ fn leaves(stmt: &Stmt) -> bool {
 /// handled separately, because it may move a local of any enclosing block.
 pub(crate) fn consumed(kind: &StmtKind, owns: Owns) -> Vec<LocalId> {
   // A closure that can be stored takes a copy of each capture.
-  if let StmtKind::Let(_, Rvalue::Closure(_, _, captures, true)) = kind {
+  if let StmtKind::Let(_, Rvalue::Closure(_, _, captures, Env::Boxed)) = kind {
     return captures.clone();
   }
   let ops: Vec<&Operand> = match kind {

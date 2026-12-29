@@ -3529,7 +3529,7 @@ static inline {n} {cstr}({n} s, int line) {{
         };
         self.c_fn(*fid, c_fn)
       }
-      Rvalue::Closure(fid, _, captures, true) if !captures.is_empty() => {
+      Rvalue::Closure(fid, _, captures, Env::Boxed) if !captures.is_empty() => {
         // A box that holds a copy of each captured value.
         let (env, drop) = self.boxes[fid].clone();
         let b = format!("{name}_env");
@@ -3558,7 +3558,8 @@ static inline {n} {cstr}({n} s, int line) {{
       }
       Rvalue::Closure(fid, _, captures, _) => {
         // The addresses of the captured variables, in an array that
-        // lives as long as the call the closure is passed to.
+        // lives as long as the call the closure is passed to, or as
+        // the variable it is in.
         let env = if captures.is_empty() {
           "NULL".to_string()
         } else {

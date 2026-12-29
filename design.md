@@ -292,7 +292,7 @@ A closure captures by borrow when it cannot outlive the call it is passed to, an
 | --- | --- | --- |
 | Where it appears | A closure literal passed directly to a function-typed parameter | Bound to a variable, stored, returned, or passed to an `escaping` parameter |
 | Captures | By borrow; may mutate captured `var` locals | By copy; captured values are read-only |
-| Environment | On the caller's stack | Reference-counted heap box |
+| Environment | On the caller's stack | Reference-counted heap box, or on the stack when the function only calls it or lends it (Dec 29, 2026) |
 | Exclusivity | Its captures count as borrows at the call site | Nothing to check |
 
 Function-typed parameters are non-escaping by default. The callee may call the closure or pass it on to another non-escaping parameter, but may not store or return it. Marking the parameter `escaping` lifts that restriction and switches callers to capture by copy.

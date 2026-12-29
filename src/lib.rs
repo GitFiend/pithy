@@ -6,6 +6,7 @@ pub mod bounds;
 pub mod cc;
 mod cdecls;
 pub mod cgen;
+pub mod closures;
 pub mod concat;
 pub mod copies;
 pub mod dead;
@@ -251,6 +252,7 @@ pub fn for_this_os(path: &Path) -> bool {
 /// rendered diagnostics.
 pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<CProgram, Failure> {
   let (mut program_ir, sm) = analyse(packages, options, mono::Keep::Reached)?;
+  closures::keep_in_frame(&mut program_ir);
   concat::join(&mut program_ir);
   own::insert(&mut program_ir);
   unique::hoist(&mut program_ir);
