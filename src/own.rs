@@ -55,6 +55,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem::take;
 
 use crate::ir::*;
+use crate::loops::{Relation, Target};
 use crate::types::{Ty, TypeTable};
 use crate::views;
 
@@ -507,7 +508,12 @@ impl Cx<'_> {
     walk(stmt, &mut |s| {
       moved |= consumed(&s.kind, self.owns).contains(&root) || first_piece(&s.kind) == Some(root);
     });
-    moved || changes(stmt, &[id, root], &self.writers)
+    moved
+      || changes(
+        stmt,
+        &[Target::whole(id), Target::whole(root)],
+        &self.writers,
+      )
   }
 }
 
@@ -884,24 +890,28 @@ fn first_piece(kind: &StmtKind) -> Option<LocalId> {
   }
 }
 
-/// Whether a statement, or one nested in one, could change a local in
-/// `watched`: writes to it, gives it a value, or uses a closure or a pointer
-/// that reaches it.
+/// Whether a statement, or one nested in one, could change what is in
+/// `watched`: writes to it or to what holds it, gives its local a value, or
+/// uses a closure or a pointer that reaches its local. A write to another
+/// field of the local changes nothing watched.
 pub(crate) fn changes(
   stmts: &[Stmt],
-  watched: &[LocalId],
+  watched: &[Target],
   closures: &HashMap<LocalId, Vec<LocalId>>,
 ) -> bool {
   let mut found = false;
   walk(stmts, &mut |s| {
     s.kind.each_access(&mut |place, access| {
-      found |= watched.contains(&place.local) && !matches!(access, Access::Read | Access::Len);
+      found |= !matches!(access, Access::Read | Access::Len)
+        && (watched.iter())
+          .any(|w| !matches!(w.relation(place), Relation::Unrelated | Relation::Apart));
     });
-    found |= matches!(s.kind, StmtKind::Init(target, _) if watched.contains(&target));
+    found |=
+      matches!(s.kind, StmtKind::Init(target, _) if watched.iter().any(|w| w.local == target));
     s.kind.each_local(&mut |l| {
       found |= closures
         .get(&l)
-        .is_some_and(|r| r.iter().any(|r| watched.contains(r)));
+        .is_some_and(|r| watched.iter().any(|w| r.contains(&w.local)));
     });
   });
   found

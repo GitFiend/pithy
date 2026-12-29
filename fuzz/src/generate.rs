@@ -2645,7 +2645,8 @@ impl Gen {
         }
       }
       30..42 => return self.assign(&[], false),
-      42..58 => return self.vec_stmt(&[]),
+      42..45 => self.part_of_field()?,
+      45..58 => return self.vec_stmt(&[]),
       58..62 => {
         let list = |t: &Ty| matches!(t, Ty::Vec(_) | Ty::Map(..));
         let (place, ty) = self.place(Access::Change, list, &[])?;
@@ -2777,6 +2778,60 @@ impl Gen {
       }
     }
     None
+  }
+
+  /// A block that holds a part of a field in a variable while the struct
+  /// changes: `let r = s.a[1..]`, a change to `s`, and a use of `r`. The
+  /// part is read in place when the change is to another field.
+  fn part_of_field(&mut self) -> Option<StmtKind> {
+    if self.quiet {
+      return None;
+    }
+    let has_parts = |t: &Ty| matches!(t, Ty::Str | Ty::Vec(_));
+    let mut found = None;
+    for _ in 0..6 {
+      let (p, ty) = self.place(Access::Change, has_parts, &[])?;
+      if matches!(p.steps.first(), Some(Step::Field(_))) && !self.program.boxed(&p) {
+        found = Some((p, ty));
+        break;
+      }
+    }
+    let (p, ty) = found?;
+    let of = p.var;
+    let from = Box::new(Expr::int(self.rng.percent(40) as i64));
+    let part = ExprKind::Slice(Box::new(self.read(p)), Some(from), None);
+    let scope = self.scope.len();
+    let var = self.new_var(ty.clone());
+    self.show(var, Access::Read);
+    let init = Expr::new(ty.clone(), part);
+    let mut body = vec![self.stmt(StmtKind::Let {
+      var,
+      mutable: false,
+      typed: false,
+      init,
+    })];
+    let others: Vec<Var> = (self.scope.iter())
+      .map(|l| l.var)
+      .filter(|v| *v != of)
+      .collect();
+    if self.rng.percent(60)
+      && let Some((to, _)) = self.place(Access::Change, |t| *t == ty, &others)
+    {
+      let part = self.read(Place::var(var));
+      body.push(self.stmt(match ty {
+        Ty::Str => StmtKind::Assign(to, Some(Op::Add), part),
+        _ => StmtKind::Vec(VecOp::Append, to, vec![part]),
+      }));
+    }
+    if self.rng.percent(70) {
+      body.extend(self.change(of));
+    }
+    let part = self.read(Place::var(var));
+    if self.shows(&ty) {
+      body.push(self.print(part));
+    }
+    self.scope.truncate(scope);
+    Some(StmtKind::Block(body))
   }
 
   /// Stores a value in a place, not in the variables `not`. With `part`,

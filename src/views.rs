@@ -11,8 +11,10 @@
 //!   global or C memory, which something else could change;
 //! - it is never stored, changed, or reached by a closure or a pointer. One
 //!   that is stored needs the copy, and is best made one at once;
-//! - no statement from it to its last use changes the local it starts at,
-//!   nor the one that this shares a buffer with. `s += s[1..]` is a copy.
+//! - no statement from it to its last use changes the variable or the field
+//!   it is a part of, nor one that this shares a buffer with. `s += s[1..]`
+//!   is a copy, and `p.out += p.text[1..]` a view: only fields tell places
+//!   apart, so in `v[i].out += v[j].text[1..]` it is a copy.
 //!
 //! A part of a temporary, `f()[1..]`, is a view only as part of a larger
 //! expression: a variable that viewed it would keep the whole buffer.
@@ -20,6 +22,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ir::*;
+use crate::loops::Target;
 use crate::own::{Owns, changes, consumed, find_closures, reached_only_here, silent};
 use crate::types::TypeTable;
 
@@ -54,7 +57,7 @@ pub fn borrow(program: &mut Program, owns: Owns) {
       if let StmtKind::Let(id, Rvalue::Part { view: true, .. }) = &s.kind
         && let Some(viewed) = closures.remove(id)
       {
-        behind.insert(*id, viewed);
+        behind.insert(*id, viewed.into_iter().map(Target::whole).collect());
       }
     });
     kept.extend(closures.values().flatten());
@@ -104,8 +107,8 @@ struct Cx<'a> {
   /// The locals that are stored or returned somewhere, or that a closure or
   /// a pointer reaches.
   kept: HashSet<LocalId>,
-  /// The locals whose buffers each view borrows.
-  behind: HashMap<LocalId, Vec<LocalId>>,
+  /// What holds the buffers that each view borrows.
+  behind: HashMap<LocalId, Vec<Target>>,
 }
 
 impl Cx<'_> {
@@ -118,8 +121,8 @@ impl Cx<'_> {
       walk(std::slice::from_ref(stmt), &mut |s| {
         s.kind.each_local(&mut |id| {
           last.insert(id, i);
-          for &viewed in self.behind.get(&id).into_iter().flatten() {
-            last.insert(viewed, i);
+          for viewed in self.behind.get(&id).into_iter().flatten() {
+            last.insert(viewed.local, i);
           }
         })
       });
@@ -131,7 +134,7 @@ impl Cx<'_> {
       if let Some((id, behind)) = self.viewed(stmts, i, &made) {
         let end = last.get(&id).copied().unwrap_or(i);
         let mut watched = behind.clone();
-        watched.push(id);
+        watched.push(Target::whole(id));
         if !changes(&stmts[i + 1..=end], &watched, &self.closures) {
           self.behind.insert(id, behind);
           if let StmtKind::Let(_, Rvalue::Part { view, .. }) = &mut stmts[i].kind {
@@ -146,13 +149,13 @@ impl Cx<'_> {
   }
 
   /// The local of a part that could be a view, if statement `i` makes one,
-  /// and the locals that must not change while it is used.
+  /// and what must not change while it is used.
   fn viewed(
     &self,
     stmts: &[Stmt],
     i: usize,
     made: &HashMap<LocalId, usize>,
-  ) -> Option<(LocalId, Vec<LocalId>)> {
+  ) -> Option<(LocalId, Vec<Target>)> {
     let StmtKind::Let(
       id,
       Rvalue::Part {
@@ -173,8 +176,8 @@ impl Cx<'_> {
     {
       return None;
     }
-    let mut behind = vec![root];
-    behind.extend(self.behind.get(&root).into_iter().flatten());
+    let mut behind = vec![self.held(src)];
+    behind.extend(self.behind.get(&root).into_iter().flatten().cloned());
     if self.locals[root].name.is_none() {
       match made.get(&root).map(|&at| &stmts[at].kind) {
         // A field or an element, read out to take a part of it.
@@ -182,8 +185,8 @@ impl Cx<'_> {
           if self.closures.contains_key(&place.local) || !self.plain(place) {
             return None;
           }
-          behind.push(place.local);
-          behind.extend(self.behind.get(&place.local).into_iter().flatten());
+          behind.push(self.held(place));
+          behind.extend(self.behind.get(&place.local).into_iter().flatten().cloned());
         }
         Some(StmtKind::Let(..))
           if self.locals[*id].name.is_none() && silent(self.types, &self.locals[root].ty) => {}
@@ -191,6 +194,11 @@ impl Cx<'_> {
       }
     }
     Some((*id, behind))
+  }
+
+  /// The variable or the field that holds the place.
+  fn held(&self, place: &Place) -> Target {
+    Target::holding(place, &self.locals[place.local].ty, self.types)
   }
 
   /// Whether nothing but the local that the place starts at leads to it.

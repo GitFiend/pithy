@@ -6,6 +6,8 @@ struct Doc { title: String, lines: Vec[String], out: String }
 
 struct Note { text: String }
 
+struct Two { a: Doc, b: Doc }
+
 fn size(s: String): i64 { return s.len }
 
 fn shout(mut s: String) { s += "!" }
@@ -104,6 +106,71 @@ fn fields(mut d: Doc) {
   d.out += t
 }
 
+fn retitle(mut d: Doc) { d.title += "@" }
+
+fn grow(mut s: String) { s += "0123456789012345678901234567890123456789" }
+
+// Only what a part is of has to stay as it is, not the fields beside it.
+fn beside(mut t: Two): String {
+  let part = t.a.title[1..]
+  t.a.out += part
+  t.b.title += "b"
+  t.b = Doc { title: "new", lines: [], out: part }
+  grow(mut t.a.out)
+  t.a.lines.push(part)
+  t.a.out = part
+  return part + t.a.out + t.b.out
+}
+
+// Each of these changes what the part is of, through it or what holds it.
+fn within(mut t: Two): String {
+  let first = t.a.title[1..]
+  grow(mut t.a.title)
+  let second = t.a.title[2..5]
+  retitle(mut t.a)
+  let third = t.a.title[..2]
+  t.a = Doc { title: "gone", lines: ["x", "yz"], out: "" }
+  let fourth = t.a.lines[1][..1]
+  t.a.lines[0] += "w"
+  t.a.lines[1] = "other"
+  let fifth = t.a.title[1..]
+  t = Two { a: t.b, b: t.a }
+  let sixth = t.b.title[2..]
+  run(fn() { t.b.title += "e" })
+  return first + "," + second + "," + third + "," + fourth + "," + fifth + "," + sixth
+}
+
+// Two fields that share a buffer: a change to one leaves the other.
+fn sharing(): String {
+  var d = Doc { title: "a" + 12.str() + "bcd", lines: [], out: "" }
+  d.out = d.title
+  d.out += d.title[1..]
+  d.out += d.out[..2]
+  let part = d.title[2..]
+  d.out = d.title
+  d.out += part
+  return d.out + d.title
+}
+
+@union struct Bits { a: [u8; 4], b: [u8; 4] }
+
+struct Holder { bits: Bits, n: i64 }
+
+fn sum(v: Vec[u8]): i64 {
+  var total = 0
+  for x in v { total += x as i64 }
+  return total
+}
+
+// The fields of a union share their bytes, so changing one changes the other.
+fn overlaid(): i64 {
+  var h = Holder { bits: Bits { a: [1, 2, 3, 4] }, n: 0 }
+  let part = unsafe { h.bits.a[1..] }
+  h.n = 1
+  h.bits.b = [9, 9, 9, 9]
+  return sum(part) + h.n
+}
+
 fn boxed(): String {
   let a = shared(Note { text: "one two" })
   let b = a
@@ -147,6 +214,12 @@ fn main() {
   var d = Doc { title: "title", lines: ["line"], out: ">" }
   fields(mut d)
   print(d.out + d.title)
+  var t = Two { a: d, b: d }
+  print(beside(mut t))
+  print(t.a.lines.len + t.b.lines.len)
+  print(within(mut t))
+  print(sharing())
+  print(overlaid())
   print(boxed())
   print(array_part())
   print(from_map())
@@ -164,6 +237,11 @@ fn main() {
 // expect: bcb?
 // expect: abcdefbcabcdefbccdabcdefbcabcdefbc1210
 // expect: >itlelitititle~
+// expect: itle~itle~itle~
+// expect: 2
+// expect: itle~,tle,ti,y,one,ne
+// expect: a12bcd2bcda12bcd
+// expect: 10
 // expect: oneone two! two!
 // expect: 58
 // expect: alfall

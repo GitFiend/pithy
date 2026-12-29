@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::mem::take;
 
 use crate::ir::*;
+use crate::loops::Target;
 use crate::own::{changes, find_closures};
 
 pub fn join(program: &mut Program) {
@@ -93,7 +94,9 @@ impl Cx {
     };
     let mut read = Vec::new();
     for piece in &pieces {
-      piece.op().each_local(&mut |id| read.push(id));
+      piece
+        .op()
+        .each_local(&mut |id| read.push(Target::whole(id)));
     }
     // A closure or a pointer could change what it reaches.
     let safe = !changes(between, &read, &self.closures);

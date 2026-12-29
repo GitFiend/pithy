@@ -68,11 +68,11 @@ What it costs:
 - One more word in each buffer.
 - Every place that allocates or grows a buffer sets `data`, which is in the C emitter's `vec_alloc`, `vec_push`, `vec_reserve` and `String`'s append.
 
-**Parts that become views** (built Dec 29, 2026, `src/views.rs`). Sema makes a view where a part is read in its own statement, and a copy elsewhere. Before the ownership pass, a copy becomes a view when nobody can tell: it is never stored, changed, or reached by a closure or a pointer, and no statement up to its last use changes the local it starts at. So `let rest = line[1..]`, `out += s[a..b]` and the operands of `+` copy nothing, and `s += s[1..]` still does. Left as copies:
+**Parts that become views** (built Dec 29, 2026, `src/views.rs`). Sema makes a view where a part is read in its own statement, and a copy elsewhere. Before the ownership pass, a copy becomes a view when nobody can tell: it is never stored, changed, or reached by a closure or a pointer, and no statement up to its last use changes the variable or the field it is a part of. So `let rest = line[1..]`, `out += s[a..b]`, `p.out += p.text[a..b]` and the operands of `+` copy nothing, and `s += s[1..]` still does. Left as copies:
 
 - A part of a `Shared` or a global, which another handle can change. A view would hold a count on the whole buffer, so that a write to the box would copy all of it to save a copy of the part.
 - A variable with a part of a temporary, `let w = f()[1..]`, which would keep the whole buffer alive.
-- `p.out += p.text[a..b]`: the check is for the local, `p`, and not for the field.
+- A part of one element while another changes, `v[i].out += v[j].text[1..]`: only fields tell places apart, and those of a `@union`, which share their bytes, do not.
 
 ### Strings
 

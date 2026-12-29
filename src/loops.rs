@@ -1,5 +1,6 @@
 //! What a loop body does with a `Vec` from before the loop: shared by the
-//! passes that take checks out of loops, `unique.rs` and `bounds.rs`.
+//! passes that take checks out of loops, `unique.rs` and `bounds.rs`. What a
+//! statement could change (`own::changes`) is told by the same `Target`s.
 //!
 //! Each pass asks whether every mention of the `Vec`'s local in the body
 //! is one it accepts, given how the place stands to the `Vec` and what the
@@ -13,9 +14,11 @@
 use std::collections::HashSet;
 
 use crate::ir::*;
+use crate::types::{Ty, TypeTable};
 
-/// A `Vec` a loop uses: a local and the fields from it.
-#[derive(Clone, PartialEq)]
+/// A `Vec` a loop uses, or a value that must not change: a local and the
+/// fields from it.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Target {
   pub(crate) local: LocalId,
   pub(crate) fields: Vec<usize>,
@@ -46,6 +49,33 @@ pub(crate) enum Use {
 }
 
 impl Target {
+  /// All of a local.
+  pub(crate) fn whole(local: LocalId) -> Target {
+    Target {
+      local,
+      fields: Vec::new(),
+    }
+  }
+
+  /// The field that holds the place, which starts at a local of type `ty`:
+  /// as many fields as lead from the local before any other step. The fields
+  /// of a `@union` share their bytes, so it ends at one.
+  pub(crate) fn holding(place: &Place, ty: &Ty, types: &TypeTable) -> Target {
+    let mut ty = ty.clone();
+    let mut fields = Vec::new();
+    for step in &place.proj {
+      match (step, &ty) {
+        (Proj::Field(i), Ty::Struct(id, ..)) if !types.structs[*id].union => fields.push(*i),
+        _ => break,
+      }
+      ty = step.ty(&ty, types);
+    }
+    Target {
+      local: place.local,
+      fields,
+    }
+  }
+
   pub(crate) fn place(&self) -> Place {
     Place {
       local: self.local,

@@ -308,6 +308,54 @@ fn main() {
 }
 
 #[test]
+fn a_part_of_a_field_is_a_view_while_other_fields_change() {
+  let c = whole_c(
+    "part-field",
+    r#"
+struct Parser { text: String, out: String, seen: Vec[String] }
+
+fn copy_out(mut p: Parser, a: i64, b: i64): i64 {
+  p.out += p.text[a..b]
+  return p.out.len
+}
+
+fn held(mut p: Parser): i64 {
+  let part = p.text[1..]
+  p.out += part
+  p.seen.reserve(4)
+  return part.len
+}
+
+fn itself(mut p: Parser): i64 {
+  p.out += p.out[1..]
+  return p.out.len
+}
+
+fn replaced(mut p: Parser): i64 {
+  let part = p.text[1..]
+  p = Parser { text: "", out: "", seen: [] }
+  return part.len
+}
+
+fn main() {
+  var p = Parser { text: "hello", out: "", seen: [] }
+  print(copy_out(mut p, 1, 3) + itself(mut p))
+  print(held(mut p) + replaced(mut p))
+}
+"#,
+  );
+  for (name, copies) in [
+    ("copy_out", false),
+    ("held", false),
+    ("itself", true),
+    ("replaced", true),
+  ] {
+    let body = fn_c(&c, name);
+    assert_eq!(body.contains("retain_Vec_u8("), copies, "{name}: {body}");
+  }
+}
+
+#[test]
 fn a_chain_of_plus_is_joined_at_once() {
   let c = whole_c(
     "chain",
