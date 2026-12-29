@@ -166,3 +166,25 @@ From splitting pithygame's `game` into a package for each feature, Dec 27, 2026.
 - [x] **A package's name is taken from every local in the files that import it.** `planets`, `asteroids` and `gpu` are natural names for both. A listed import, `import "stargame/game/planets" { Maps }`, takes the name too.
   - **Cost:** locals renamed in three files, and the GPU's package named `graphics` rather than rename `gpu` throughout its users.
   - **Fixed Dec 27, 2026:** a parameter or variable can have the name of an imported package, and hides it until the end of its scope. A use of the package there is an error that says so.
+
+## Descriptors with an optional part
+
+From giving pithygame's scene a depth buffer, Dec 29, 2026.
+
+- [ ] **A `ptr` field cannot be lent something in one case and be null in another.** A field takes a value to lend, or a `ptr` such as `c.null()`, and an `if` between the two has no one type. An empty `Vec` does not do either, as it lends a pointer that is not null.
+  - Seen in pithygame, `game/render/renderer.pithy`: `object_pipeline` and `height_pipeline` are the same 30-line descriptor, but for `depth_stencil`, the targets and the samples; and `open_pass`, `open_scene` and `post_pipeline` each write their descriptor twice, for `timestamp_writes` or `blend`.
+  - **Workaround:** the whole call written out once for each case.
+  - **Perhaps:** a `ptr[T]` field that is lent an `Option[T]`, `None` being null.
+
+## Asking about the elements of a `Vec`
+
+From cutting pithygame's rocks into pieces, Dec 29, 2026.
+
+- [ ] **There is no `any` or `all` for a `Vec`.** I guessed both while asking whether every corner of a triangle is on one side of a line.
+  - Seen in pithygame, `engine/mesh/mesh.pithy`, `piece`.
+  - **Workaround:** a loop. It was needed there in the end anyway, as lists made for each of 180,000 triangles cost about 0.04 s.
+- [ ] **Trying one `Option` after another nests a `match` for each.** `game/models.pithy` asks three packages in turn for a shape, and hands on each `Some` by hand.
+  - **Perhaps:** an `or_else(fn)` for `Option`, if it is not there under another name.
+  - The same for `map`: `game/render/renderer.pithy` has a function, `sorted`, only to apply another to what an `Option[Mesh]` holds.
+- [ ] **gcc warns of `free` on a borrowed `Vec`'s header, in a program that is right.** `-Wfree-nonheap-object`, in `release_Vec_u8` inlined into `vec_copy_Vec_u8`, where a part of a `Vec` is appended (`engine/graphics`, saving a picture). It came when the program first used `par_map` for its shapes.
+  - **Cost:** twenty lines of C at every release build, which look like a fault in the program. I have only read the generated code's guard for `PITHY_BORROWED`, not proved it.
