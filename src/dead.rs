@@ -50,8 +50,9 @@ pub struct Decl {
   /// The words it is declared with, such as `fn` or `extern type`.
   pub kind: &'static str,
   pub name: String,
-  /// It is an `extern fn`, or a type or `const` in a file with one: part of a binding to a C library, which covers more of the
-  /// library than a program needs.
+  /// It is an `extern fn`, or a type or `const` in a file with one: part of
+  /// a binding to a C library, which covers more of the library than a
+  /// program needs.
   pub in_binding: bool,
   /// The part of the file it covers, attributes included.
   pub source: Range<usize>,

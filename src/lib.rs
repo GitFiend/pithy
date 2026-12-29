@@ -17,6 +17,7 @@ pub mod install;
 pub mod ir;
 pub mod lexer;
 pub mod link;
+pub mod loc;
 pub mod log;
 pub mod loops;
 pub mod mono;
@@ -208,6 +209,14 @@ pub fn is_test_file(path: &Path) -> bool {
     .file_name()
     .and_then(|n| n.to_str())
     .is_some_and(|n| n.ends_with(TEST_SUFFIX))
+}
+
+/// Whether a file of a package, Pithy or C, is only for its tests.
+fn is_for_tests(path: &Path) -> bool {
+  path
+    .file_stem()
+    .and_then(|n| n.to_str())
+    .is_some_and(|n| n.ends_with("_test"))
 }
 
 /// The compiler's git commit, with `-dirty-<hash of the diff>` when it was
@@ -590,30 +599,65 @@ fn load_with(input: &Path, tests: bool) -> Result<Vec<Package>, String> {
   Ok(packages)
 }
 
-/// The directories at and below `dir` that hold a file `wanted` picks, in
-/// name order, leaving out hidden directories and symbolic links.
+/// Calls `visit` with `dir` and each directory below it, and what is in it,
+/// in name order. Hidden directories and symbolic links to directories are
+/// left out.
+fn walk(dir: &Path, visit: &mut dyn FnMut(&Path, &[fs::DirEntry])) -> Result<(), String> {
+  let fail = |e| format!("cannot read {}: {e}", dir.display());
+  let mut entries = fs::read_dir(dir)
+    .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+    .map_err(fail)?;
+  entries.sort_by_key(fs::DirEntry::file_name);
+  visit(dir, &entries);
+  for entry in entries {
+    // Of the entry itself, so a link is not a directory.
+    let is_dir = entry.file_type().map_err(fail)?.is_dir();
+    if is_dir && !entry.file_name().to_string_lossy().starts_with('.') {
+      walk(&entry.path(), visit)?;
+    }
+  }
+  Ok(())
+}
+
+/// The directories at and below `dir` that hold a file `wanted` picks, as
+/// `walk` finds them.
 pub fn package_dirs(
   dir: &Path,
   wanted: &dyn Fn(&Path) -> bool,
   out: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
-  let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
-  let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-  paths.sort();
-  if paths.iter().any(|p| p.is_file() && wanted(p)) {
-    out.push(dir.to_path_buf());
-  }
-  for path in paths {
-    let hidden = path
-      .file_name()
-      .and_then(|n| n.to_str())
-      .is_some_and(|n| n.starts_with('.'));
-    let link = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
-    if path.is_dir() && !hidden && !link {
-      package_dirs(&path, wanted, out)?;
+  walk(dir, &mut |dir, entries| {
+    // A link to a file is read as part of a package, so it counts here.
+    let picks = |p: PathBuf| p.is_file() && wanted(&p);
+    if entries.iter().any(|e| picks(e.path())) {
+      out.push(dir.to_path_buf());
     }
+  })
+}
+
+/// The file `input`, or the files with one of `extensions` in each package
+/// at and below the directory `input`, whichever operating system they are
+/// for. Symbolic links are left out, so that no file comes twice.
+fn package_files(input: &Path, extensions: &[&str]) -> Result<Vec<PathBuf>, String> {
+  if !input.is_dir() {
+    return Ok(vec![input.to_path_buf()]);
   }
-  Ok(())
+  let mut paths = Vec::new();
+  walk(input, &mut |_, entries| {
+    let files: Vec<PathBuf> = (entries.iter())
+      .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+      .map(fs::DirEntry::path)
+      .collect();
+    let has = |p: &Path, ext: &str| p.extension().is_some_and(|e| e == ext);
+    if files.iter().any(|p| has(p, "pithy")) {
+      let wanted = |p: &PathBuf| extensions.iter().any(|ext| has(p, ext));
+      paths.extend(files.into_iter().filter(wanted));
+    }
+  })?;
+  if paths.is_empty() {
+    return Err(format!("{} has no .pithy files", shown(input)));
+  }
+  Ok(paths)
 }
 
 /// Reads the package that `input`, a file or a directory, is, and none of
@@ -764,11 +808,9 @@ fn header_of(file: &Source) -> (Vec<String>, Vec<link::Library>) {
   (paths, links)
 }
 
-/// The `.c` files of a package's directory, in name order. A single file
-/// has none.
-/// The `.c` files of a package's directory for this system, leaving out
-/// those whose names end in `_test.c` unless `tests` is set, as
-/// `read_dir_or_file` leaves out test files.
+/// The `.c` files of a package's directory for this system, in name order,
+/// leaving out those whose names end in `_test.c` unless `tests` is set, as
+/// `read_dir_or_file` leaves out test files. A single file has none.
 fn c_files_of(input: &Path, tests: bool) -> Result<Vec<PathBuf>, String> {
   if !input.is_dir() {
     return Ok(Vec::new());
@@ -778,13 +820,7 @@ fn c_files_of(input: &Path, tests: bool) -> Result<Vec<PathBuf>, String> {
     .filter_map(|e| e.ok().map(|e| e.path()))
     .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "c"))
     .filter(|p| for_this_os(p))
-    .filter(|p| {
-      tests
-        || !p
-          .file_stem()
-          .and_then(|n| n.to_str())
-          .is_some_and(|n| n.ends_with("_test"))
-    })
+    .filter(|p| tests || !is_for_tests(p))
     .collect();
   paths.sort();
   Ok(paths)

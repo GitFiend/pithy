@@ -134,6 +134,11 @@ fn slot(b: &[u8; SLOT]) -> Option<Copy> {
 
 /// "1 copy", or "99,996 copies".
 fn count(n: u64) -> String {
+  grouped(n) + if n == 1 { " copy" } else { " copies" }
+}
+
+/// "1,234": a number with its thousands apart.
+pub(crate) fn grouped(n: u64) -> String {
   let digits = n.to_string();
   let mut text = String::new();
   for (i, d) in digits.chars().enumerate() {
@@ -142,7 +147,7 @@ fn count(n: u64) -> String {
     }
     text.push(d);
   }
-  text + if n == 1 { " copy" } else { " copies" }
+  text
 }
 
 /// "80 B", or "9.3 GB", in powers of 1000.

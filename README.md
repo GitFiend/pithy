@@ -63,6 +63,7 @@ pithy install               # build for release into ~/.local/bin, to run as `ga
 pithy uninstall game        # remove it again
 pithy check                 # report every error in the project, without building
 pithy dead                  # list the code that no program or test uses
+pithy loc                   # count the lines of code; --by-file lists each file
 pithy test                  # run the tests; --filter <word> runs only some
 pithy fmt                   # format in place; --check changes nothing
 pithy doc                   # documentation, from the compiler itself
@@ -75,9 +76,12 @@ To work on another directory or a single file, name it after the command, as `pi
 
 `dead` lists the functions, types, constants and variables that nothing uses, then those that only tests use, and exits with code 1 if there are any of the first kind. It reads the whole project, the one with the `pithy.mod`, and code is in use when any `main` in it reaches it; in a project with no `main`, whatever is `pub` is in use. Given a directory or a file, it lists what is in there, still looking for uses everywhere. What nothing uses can all be deleted at once, with the imports that list it. Unused parts of a binding to a C library are listed last and do not affect the exit code, since a binding usually covers more than a program needs; they are only counted, unless you name the file.
 
+`loc` counts the lines with code, those with only a comment and the blank ones, with Pithy, C and the tests of each (files named `_test`) apart. It counts the `.pithy`, `.c` and `.h` files of every package in the directory and below it, also those for other operating systems and those with errors. C files in a directory with no `.pithy` file are not part of a package, and are left out unless you name them.
+
 | Option | Applies to | Effect |
 | --- | --- | --- |
 | `-o <path>` | `build` | Output path. The default for a file is its path without the extension. A directory builds into the current one: the root of a project is named by the module in its `pithy.mod`, another package by the last part of its import path, and a directory outside a project by its own name. |
+| `--by-file` | `loc` | Counts each file too, those with the most code first. |
 | `--check` | `fmt` | Changes nothing, lists the files that are not formatted, and exits with code 1 if there are any. |
 | `--filter <word>` | `test` | Runs only the tests whose names contain the word. |
 | `--fast` | `build`, `run`, `test` | Optimises the program a little, and is still quick to build after a change. Not together with `--release`. |

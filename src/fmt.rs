@@ -25,15 +25,7 @@ pub struct Report {
 /// Formats a file, or every `.pithy` file in a directory and below it. With
 /// `check`, finds the files that would change, and leaves them as they are.
 pub fn fmt(input: &Path, check: bool) -> Result<Report, String> {
-  let mut paths = Vec::new();
-  if input.is_dir() {
-    find(input, &mut paths)?;
-    if paths.is_empty() {
-      return Err(format!("{} has no .pithy files", shown(input)));
-    }
-  } else {
-    paths.push(input.to_path_buf());
-  }
+  let paths = crate::package_files(input, &["pithy"])?;
   let formatter = Formatter::new(cc::cache_dir().as_deref())?;
   let mut report = Report {
     changed: Vec::new(),
@@ -61,26 +53,6 @@ fn fmt_file(formatter: &Formatter, path: &Path, check: bool) -> Result<bool, Str
     fs::write(path, formatted).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
   }
   Ok(true)
-}
-
-/// Adds the `.pithy` files in `dir` and below it, in name order. Hidden
-/// directories and symbolic links are left out.
-fn find(dir: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
-  let fail = |e| format!("cannot read {}: {e}", dir.display());
-  let mut entries = fs::read_dir(dir)
-    .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-    .map_err(fail)?;
-  entries.sort_by_key(fs::DirEntry::file_name);
-  for entry in entries {
-    let kind = entry.file_type().map_err(fail)?;
-    let path = entry.path();
-    if kind.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
-      find(&path, paths)?;
-    } else if kind.is_file() && path.extension().is_some_and(|e| e == "pithy") {
-      paths.push(path);
-    }
-  }
-  Ok(())
 }
 
 /// The formatter, compiled.

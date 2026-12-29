@@ -30,6 +30,8 @@ commands:
             building it; in a directory, every package in it and below it
   dead      list the declarations that no program of the project uses, and
             those that only its tests use
+  loc       count the lines of code, comments and blanks in a file, or in the
+            Pithy and C files of every package in a directory and below it
   emit-c    print the generated C
   fmt       format a file, or every .pithy file in a directory and below it
   doc       print documentation: `pithy doc` says of what
@@ -41,6 +43,7 @@ options:
   -o <path>     output path for `build` (default: the source name without its extension)
   -l<name>      link the C library `name`, as `-lm`
   -L<dir>       look for libraries in `dir`
+  --by-file     for `loc`: count each file too, those with the most code first
   --check       for `fmt`: change nothing, and list the files that would change
   --filter <w>  for `test`: run only the tests whose names contain `w`
   --release     for `build`, `run` and `test`: optimise the program, leave out
@@ -83,6 +86,7 @@ const COMMANDS: &[&str] = &[
   "test",
   "check",
   "dead",
+  "loc",
   "emit-c",
   "fmt",
   "doc",
@@ -96,6 +100,7 @@ const TAKES: &[(&str, &[&str])] = &[
   ("`--copies`", &["run", "test"]),
   ("`--fast`", &["build", "run", "test"]),
   ("`--release`", &["build", "run", "test", "install"]),
+  ("`--by-file`", &["loc"]),
   ("`--check`", &["fmt"]),
   ("`--filter`", &["test"]),
   (
@@ -125,6 +130,7 @@ fn run() -> Result<u8, String> {
   let mut fast = false;
   let mut release = false;
   let mut fmt_check = false;
+  let mut by_file = false;
   // Passed on to the C compiler after the generated C, in order.
   let mut link: Vec<String> = Vec::new();
   let mut program_args: Vec<String> = Vec::new();
@@ -142,6 +148,7 @@ fn run() -> Result<u8, String> {
       "--fast" => fast = true,
       "--release" => release = true,
       "--check" => fmt_check = true,
+      "--by-file" => by_file = true,
       "--filter" => filter = Some(args.next().ok_or("`--filter` needs a word")?),
       "-l" | "-L" => {
         let value = args.next().ok_or(format!("`{arg}` needs a value"))?;
@@ -161,7 +168,8 @@ fn run() -> Result<u8, String> {
       _ if command.is_none() => command = Some(arg),
       // Before the program, which is otherwise the first path: in `pithy
       // run glue.c`, the program is the current directory.
-      _ if is_c_input(&arg) => link.push(arg),
+      // `loc` builds nothing, and counts a C file as any other.
+      _ if is_c_input(&arg) && command.as_deref() != Some("loc") => link.push(arg),
       _ if input.is_none() => input = Some(PathBuf::from(arg)),
       _ => return Err(format!("unexpected argument `{arg}`\n\n{USAGE}")),
     }
@@ -179,6 +187,7 @@ fn run() -> Result<u8, String> {
     (fast, "`--fast`"),
     (release, "`--release`"),
     (fmt_check, "`--check`"),
+    (by_file, "`--by-file`"),
     (filter.is_some(), "`--filter`"),
     (!link.is_empty(), "C inputs, `-l` and `-L`"),
     (!program_args.is_empty(), "program arguments"),
@@ -239,6 +248,13 @@ fn run() -> Result<u8, String> {
 
   if command == "dead" {
     return dead(&input);
+  }
+
+  if command == "loc" {
+    let table = pithy::loc::table(&pithy::loc::count(&input)?, by_file);
+    // As for `doc`, the reader may close the pipe early.
+    let _ = std::io::stdout().write_all(table.as_bytes());
+    return Ok(0);
   }
 
   if command == "test" {
