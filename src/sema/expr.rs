@@ -40,6 +40,40 @@ impl<'a> FnCx<'a> {
     ty
   }
 
+  /// `a..b` as a value: the prelude's `Range`.
+  fn range(
+    &mut self,
+    start: &Expr,
+    end: &Expr,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
+    let want = Ty::Int(IntTy::I64);
+    let mut ok = true;
+    let mut ends = Vec::new();
+    for (e, pinned) in [(start, has_call(end)), (end, false)] {
+      let (op, ty) = self.expr(e, Some(&want), out);
+      ends.push(self.pin(op, &ty, pinned, e.span, out));
+      if ty != want && ty != Ty::Error {
+        let hint = match ty {
+          Ty::Int(_) => "; convert it with `as i64`",
+          _ => "",
+        };
+        let msg = format!(
+          "the ends of a `Range` are `i64`, found `{}`{hint}",
+          self.name(&ty)
+        );
+        self.err(e.span, msg);
+      }
+      ok &= ty == want;
+    }
+    if !ok {
+      return bad();
+    }
+    let ty = Ty::Struct(self.g.range, Vec::new());
+    (self.temp(out, ty.clone(), Rvalue::Struct(ends), span), ty)
+  }
+
   /// Reads the value of a variable, a field or an element.
   fn read_place(&mut self, e: &Expr, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
     let Some(pi) = self.lower_place(e, false, out) else {
@@ -112,7 +146,12 @@ impl<'a> FnCx<'a> {
         Meaning::Fns(fids) => self.fn_value(e, n, &fids, hint, out),
         _ => self.read_place(e, out),
       },
-      ExprKind::Field(..) | ExprKind::Index(..) => self.read_place(e, out),
+      ExprKind::Field(..) => self.read_place(e, out),
+      ExprKind::Index(..) => {
+        self.next.view = view;
+        self.read_place(e, out)
+      }
+      ExprKind::Range(start, end) => self.range(start, end, e.span, out),
       ExprKind::MapLit(entries) => self.map_literal(entries, hint, e.span, out),
       ExprKind::Unary(UnOp::Neg, inner) => {
         if let ExprKind::Int(v) = inner.kind {
@@ -302,9 +341,9 @@ impl<'a> FnCx<'a> {
         els,
       } => self.if_value(binds.as_deref(), cond, then, els, hint, e.span, out),
       ExprKind::Try(inner) => self.try_expr(inner, hint, e.span, out),
-      // `unsafe { p[a..b] }` alone is lowered in place, so that it can
-      // still be a view.
-      ExprKind::Unsafe(b) if let Some(inner) = unsafe_part(b) => {
+      // `unsafe { p[a..b] }` or `unsafe { p[r] }` alone is lowered in
+      // place, so that it can still be a view.
+      ExprKind::Unsafe(b) if let Some(inner) = unsafe_index(b) => {
         self.unsafe_depth += 1;
         self.next.view = view;
         let r = self.expr(inner, hint, out);
@@ -1727,33 +1766,43 @@ impl<'a> FnCx<'a> {
   }
 }
 
-/// The length of a `[...]` that is only lent to C for a call or looped
-/// over, which can then be a fixed array in the function's frame rather
-/// than a `Vec`: one with elements. An empty one stays a `Vec`, which lends
-/// a pointer that is not null.
 /// Whether the expression is `v[a..b]`, or `unsafe { p[a..b] }`, which can
 /// be a view where it is written.
 pub(super) fn is_part(e: &Expr) -> bool {
   match &e.kind {
     ExprKind::Part(..) => true,
-    ExprKind::Unsafe(b) => unsafe_part(b).is_some(),
+    ExprKind::Unsafe(b) => unsafe_index(b).is_some_and(is_part),
     _ => false,
   }
 }
 
-/// The part that is all an `unsafe` block holds.
-fn unsafe_part(b: &Block) -> Option<&Expr> {
+/// Whether the expression is a part, or would be if its index were a
+/// `Range`: `v[r]`. Only its index's type tells, once that is known.
+pub(super) fn may_be_part(e: &Expr) -> bool {
+  match &e.kind {
+    ExprKind::Part(..) | ExprKind::Index(_, _, None) => true,
+    ExprKind::Unsafe(b) => unsafe_index(b).is_some(),
+    _ => false,
+  }
+}
+
+/// The part or the element that is all an `unsafe` block holds.
+fn unsafe_index(b: &Block) -> Option<&Expr> {
   match &b.stmts[..] {
     [
       crate::ast::Stmt {
         kind: StmtKind::Expr(inner),
         ..
       },
-    ] if matches!(inner.kind, ExprKind::Part(..)) => Some(inner),
+    ] if matches!(inner.kind, ExprKind::Part(..) | ExprKind::Index(_, _, None)) => Some(inner),
     _ => None,
   }
 }
 
+/// The length of a `[...]` that is only lent to C for a call or looped
+/// over, which can then be a fixed array in the function's frame rather
+/// than a `Vec`: one with elements. An empty one stays a `Vec`, which lends
+/// a pointer that is not null.
 pub(super) fn literal_len(e: &Expr) -> Option<u64> {
   match &e.kind {
     ExprKind::ArrayLit(elems) if !elems.is_empty() => Some(elems.len() as u64),

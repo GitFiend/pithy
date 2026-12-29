@@ -1,0 +1,29 @@
+// A range is two `i64`s: not a collection, and not something to change through.
+
+fn f(mut v: Vec[i64]) {}
+
+fn main() {
+  let n = 3 as i32
+  let a = 0..n  // error: the ends of a `Range` are `i64`, found `i32`; convert it with `as i64`
+  let b = 0.."y"  // error: the ends of a `Range` are `i64`, found `String`
+  var v = [1, 2, 3]
+  let r = 0..2
+  f(mut v[r])  // error: cannot mutably borrow a temporary value; a variable, field or element is needed
+  v[r] = [1]  // error: cannot assign to a temporary value; a variable, field or element is needed
+  for mut x in v[r] { x += 1 }  // error: cannot mutably borrow a temporary value; a variable, field or element is needed
+  for mut i in r {}  // error: the variable of a range loop cannot be `mut`
+  for i, x in r {}  // error: a range loop has one variable, the number: `for i in start..end`
+  for x in v[r] { v.push(x) }  // error: cannot mutably borrow this place: `v` is borrowed by the enclosing `for`
+  let m: Map[String, i64] = []
+  print(m[r])  // error: expected `String`, found `Range`
+  let k: Map[Range, i64] = []
+  print(k[0..2])  // error: `[a..b]` takes part of a `Vec`, a `String`, a fixed array or a `ptr`, not a `Map[Range, i64]`; to look up a range as a key, write `m[(a..b)]`
+  print(r[0])  // error: cannot index a value of type `Range`
+  print(r + 1)  // error: `+` cannot be applied to `Range`; it has no `op_add`
+  let c = 0..1..2  // error: the ends of a `Range` are `i64`, found `Range`
+  print(v[r else []])  // error: `else` in an index gives the value for a missing `Map` key, but this is a `Vec[i64]`
+  let p = v[r].len + v[0..2].len
+  print(3[r])  // error: cannot index a value of type `i64`
+  0..3  // error: this expression is not used; only calls can be statements
+  if r { }  // error: expected `bool`, found `Range`
+}

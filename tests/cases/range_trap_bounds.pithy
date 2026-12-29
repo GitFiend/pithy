@@ -1,0 +1,9 @@
+// A `Range` knows nothing of what it is used on, so its ends are checked there.
+fn main() {
+  let r = "a longer text".split_ranges(" ")[2]
+  let v = [1, 2, 3]
+  print(v[0..2])
+  print(v[r])                          // trap: range out of bounds at
+}
+
+// expect: [1, 2]

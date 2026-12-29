@@ -17,11 +17,12 @@ const PREC = {
   or: 1,
   and: 2,
   compare: 3,
-  add: 4,
-  multiply: 5,
-  cast: 6,
-  unary: 7,
-  postfix: 8,
+  range: 4,
+  add: 5,
+  multiply: 6,
+  cast: 7,
+  unary: 8,
+  postfix: 9,
 };
 
 /** `rule` repeated with `sep` between, allowing a trailing `sep`. */
@@ -323,11 +324,9 @@ module.exports = grammar({
       field('pattern', $.identifier),
       optional(seq(',', optional($.mutable_specifier), field('value', $.identifier))),
       'in',
-      field('iterable', choice($._expression, $.range_expression)),
+      field('iterable', $._expression),
       field('body', $.block),
     ),
-
-    range_expression: $ => seq(field('start', $._expression), '..', field('end', $._expression)),
 
     while_statement: $ => seq(
       'while',
@@ -363,6 +362,7 @@ module.exports = grammar({
       $.unary_expression,
       $.try_expression,
       $.binary_expression,
+      $.range_expression,
       $.cast_expression,
       $.if_expression,
       $.match_expression,
@@ -435,6 +435,13 @@ module.exports = grammar({
       field('index', $._expression),
       optional(seq('else', field('fallback', $._expression))),
       ']',
+    )),
+
+    // `a..b`, in the head of a `for` or as a value.
+    range_expression: $ => prec.left(PREC.range, seq(
+      field('start', $._expression),
+      '..',
+      field('end', $._expression),
     )),
 
     // `v[a..b]`, `v[a..]` and `v[..b]`.

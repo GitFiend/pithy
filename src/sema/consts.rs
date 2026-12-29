@@ -324,7 +324,7 @@ pub(super) fn const_form(g: &Globals, e: &Expr, usage: ConstUse) -> Result<(), S
     ExprKind::Binary(op, _, a, b) if usage == Compiled || op.is_arithmetic() || op.is_bitwise() => {
       all(g, [&**a, &**b], usage)
     }
-    ExprKind::ArrayRepeat(a, n) => all(g, [&**a, &**n], usage),
+    ExprKind::ArrayRepeat(a, b) | ExprKind::Range(a, b) => all(g, [&**a, &**b], usage),
     ExprKind::ArrayLit(items) => all(g, items, usage),
     ExprKind::StructLit { fields, .. } => all(g, fields.iter().map(|(_, value)| value), usage),
     ExprKind::Field(base, _) if is_enum(base) => Ok(()),

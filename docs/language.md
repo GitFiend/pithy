@@ -231,7 +231,7 @@ let Shape.Circle(centre, r) = shape else { return 0 }
       }
   }
   ```
-- `for i in a..b` counts from `a` up to `b`, leaving `b` out, and runs no times when `b <= a`. There is no `..=`.
+- `for i in a..b` counts from `a` up to `b`, leaving `b` out, and runs no times when `b <= a`. There is no `..=`. `for i in r` does the same with a range in a variable; see [Ranges](#ranges).
 - `for x in xs` goes through a `Vec`, an array or the bytes of a `String`, with `x` a read-only copy of each element. The body cannot change `xs`. A `[...]` written there, as in `for corner in [a, b, c, d]`, is a fixed array, so the loop allocates nothing.
 - `for mut x in xs` makes `x` the element itself, so assigning to `x` changes `xs`. The body cannot use `xs` in any other way. To read other elements while changing each one, loop over the indices, `for i in 0..xs.len`, and change `xs[i]`; copying `xs` before the loop would copy every element when the loop first changes one.
 - `for i, x in xs` gives each element with its index, an `i64` counting from 0, so the body need not write `xs[i]`. `for i, mut x in xs` lends the element as `for mut` does; the index cannot be `mut`. Either name can be `_`. There is no form with two names for a range, which already gives the number.
@@ -351,7 +351,7 @@ print(total([7, 8]))           // a [...] for a `Vec` parameter: no `Vec` made
 - **A part read where it is written costs nothing.** As an argument for a parameter that is not `mut`, including the receiver of a method call (`line[1..].trim()`, `pixels.append(all[start..end])`), as the collection of a `for`, as a `Map` key (`counts[line[a..b] else 0] += 1`), which the map copies only if it adds the key, with `.len` and `[i]`, and compared with `==`, `!=`, `<` and the rest when neither side makes a call, the part is a view of the elements in their buffer. Every function that takes a `Vec` or `String` takes a part.
 - **Appending a part, or joining it with `+`, reads it in place:** `out += line[a..b]`, `p.out += p.text[a..b]` and `s[..i] + s[i + 1..]` make no `String` for the parts. A part of what is appended to, as in `s += s[1..]`, is copied first.
 - **A part of a `Shared` box or a global is copied** when it is appended, joined or put in a variable, since another handle could change the box.
-- **Storing a part copies it,** into a field, an element, a `push`, a captured variable or a `return`, as storing a parameter would. A part never keeps the rest of its buffer alive.
+- **Storing a part copies it,** into a field, an element, a `push`, a captured variable or a `return`, as storing a parameter would. A part never keeps the rest of its buffer alive. To keep one without a copy, keep its [range](#ranges).
 - **A part in a variable is a copy in what it means,** so a later change to `v` does not show in `let w = v[a..b]`. It costs nothing when `w` is only read, and nothing changes `v` before the last use of `w`. Where `v` is a field, as in `let w = p.text[a..b]`, a change to another field, `p.out += w`, does not count; where it is an element, a change to any part of its collection does. One of a value that has no variable, as in `let w = f()[1..]`, is always copied.
 - A part is read-only: it cannot be a `mut` argument or the collection of a `for mut`. Change the elements by index, `for i in a..b { v[i] = ... }`.
 - A part of a variable that the same call borrows with `mut`, or that a later argument of the call could change, is copied first, so the callee sees the elements as they were, as for a whole `Vec`. A part of a `Shared` box or a global holds a count on the buffer for the call, so changes made to the box through another handle while it runs leave the part as it was.
@@ -359,6 +359,30 @@ print(total([7, 8]))           // a [...] for a `Vec` parameter: no `Vec` made
 - A fixed array works wherever a `Vec` of its elements is wanted, as `xs[0..]` does. Passed to a parameter of type `Vec`, compared with a `Vec`, or used with a function that only reads a `Vec`, as in `xs.contains(2)`, it is read where it is, so no `Vec` is made; nor is one for a `[...]` with elements passed to such a parameter. Stored as a `Vec`, in a variable, a field, an element or a return value, it is copied. A function that changes its `Vec`, such as `push` or `sort`, does not take one. In `if c { xs } else { v }` with nothing else to give a type, the first branch decides, so there the `Vec` goes first.
 - In `unsafe`, `p[a..b]` on a `ptr[T]` is a part of the memory C owns, `b - a` elements from `p[a]`, which the `unsafe` block promises are there; `p[..b]` starts at `p`. It needs an end, as a `ptr` does not know its length. `pixels.append(unsafe { row[0..width] })` copies a row of an image from C with no `Vec` in between: an `unsafe` block that is only a part is a part where it is written.
 - Lent to C, as an argument for a `ptr[T]` parameter, a part is a pointer to its first element.
+
+## Ranges
+
+```
+let line = "ann,34,wellington"
+let f = line.split_ranges(",")      // [0..3, 4..6, 7..17]
+print(line[f[2]])                   // wellington, not copied
+let Option.Some(age) = line[f[1]].parse_int() else { return }
+
+let r = 2..5
+print(r.end - r.start)              // 3
+for i in r { print(i) }             // 2, 3, 4
+print([10, 20, 30, 40, 50][r])      // [30, 40, 50]
+```
+
+- `a..b` is a value of the type `Range`, the prelude's `struct Range { start: i64, end: i64 }`. It is a struct like any other: it can be stored, passed, returned, compared with `==`, used as a `Map` key and printed, and a `var` one can have its ends changed.
+- **`v[r]` is the part `v[r.start..r.end]`,** and is one in every way: it costs nothing where it is only read, storing it copies it, and it traps when the range does not fit; see [Parts](#parts).
+- **A range is how to keep a part without copying it.** A part cannot be stored without a copy, and a range holds only two numbers, so a parser can keep the range of each token, or a function return where it found something. `s.split_ranges(sep)` gives the ranges of the parts that `s.split(sep)` would copy.
+- **Nothing ties a range to what it was made for.** On another `String`, or on the same one after it changed, it takes whatever is there now, or traps when it is out of bounds or splits a character.
+- `for i in r` counts from `r.start` up to `r.end`, which are read before the loop starts. A range whose end is not past its start counts nothing, but as a part it traps when its start is past its end.
+- The ends are `i64`, so another integer type is converted first: `0..n as i64`. Written in the head of a `for` or in an index, `a..b` can have ends of any integer type, as no `Range` is made.
+- A range needs both ends; only an index can leave one out, `v[a..]`.
+- `..` binds tighter than comparisons and looser than arithmetic, so `r == a..b + 1` needs no parentheses.
+- In an index, `a..b` always takes a part, so a range is looked up as a key of a `Map` with parentheses, `m[(a..b)]`, or from a variable.
 
 ## String
 
@@ -394,6 +418,7 @@ print("width is " + width.str())    // width is 40
   | --- | --- |
   | `s.split(sep)` | The parts between each `sep`, as a `Vec[String]`. Two in a row give an empty part. |
   | `for part in s.split_each(sep)` | A loop over the same parts, each lent to the body without a copy and without making the `Vec`. Storing a part copies it. |
+  | `s.split_ranges(sep)` | Where the same parts are, as a `Vec[Range]`: `s[r]` is the part, with no copy of it made. See [Ranges](#ranges). |
   | `s.words()` | The runs of text between spaces, tabs and line endings, with no empty ones. |
   | `s.trim()` | `s` without spaces, tabs and line endings at either end. |
   | `s.trim_start()`, `s.trim_end()` | The same at one end only. |

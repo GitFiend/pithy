@@ -55,7 +55,7 @@ pub(super) fn has_call(e: &Expr) -> bool {
     | ExprKind::Try(base)
     | ExprKind::Cast(base, _) => has_call(base),
     ExprKind::ArrayRepeat(value, _) => has_call(value),
-    ExprKind::Binary(_, _, a, b) => has_call(a) || has_call(b),
+    ExprKind::Binary(_, _, a, b) | ExprKind::Range(a, b) => has_call(a) || has_call(b),
     ExprKind::Index(a, b, fallback) => {
       has_call(a) || has_call(b) || fallback.as_deref().is_some_and(has_call)
     }
@@ -143,7 +143,7 @@ pub(super) fn expr_names(e: &Expr, out: &mut Vec<String>) {
     | ExprKind::Try(base)
     | ExprKind::Cast(base, _) => expr_names(base, out),
     ExprKind::ArrayRepeat(value, _) => expr_names(value, out),
-    ExprKind::Binary(_, _, a, b) => {
+    ExprKind::Binary(_, _, a, b) | ExprKind::Range(a, b) => {
       expr_names(a, out);
       expr_names(b, out);
     }

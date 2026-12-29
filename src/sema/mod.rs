@@ -15,6 +15,7 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::diag::{Diag, SourceMap, Span};
 use crate::ir::{self, LocalId, Operand, PartOf, Place, Proj, Rvalue};
+use crate::parser::{NO_MUT_NUMBER, ONE_VARIABLE};
 use crate::types::*;
 
 mod call;
@@ -293,6 +294,8 @@ struct Globals<'a> {
   /// is not a number, and its `Order` enum, which `compare` returns.
   ord_trait: usize,
   order: usize,
+  /// The prelude's `Range`, which `a..b` makes.
+  range: usize,
   /// The prelude's `Str` trait, which `assert_eq` checks before showing
   /// the values it compares.
   str_trait: usize,
@@ -783,6 +786,7 @@ fn check_with<'a>(
     spawn_fn: None,
     par_fns: HashSet::new(),
     order: 0,
+    range: 0,
     required: HashSet::new(),
     globals: Vec::new(),
     global_ids: HashMap::new(),
@@ -1205,6 +1209,20 @@ fn check_with<'a>(
       id
     }
     _ => panic!("the prelude must declare `enum Order {{ Less Equal Greater }}`"),
+  };
+
+  g.range = match g.types.get("Range") {
+    Some(&TypeDef::Struct(id))
+      if (g.tt.structs[id].fields.iter())
+        .map(|(n, t)| (n.as_str(), t))
+        .eq([
+          ("start", &Ty::Int(IntTy::I64)),
+          ("end", &Ty::Int(IntTy::I64)),
+        ]) =>
+    {
+      id
+    }
+    _ => panic!("the prelude must declare `struct Range {{ start: i64, end: i64 }}`"),
   };
 
   let mut funcs = Vec::new();

@@ -6,6 +6,12 @@ use crate::lexer::{Tok, Token};
 
 type PResult<T> = Result<T, Diag>;
 
+const OPEN_RANGE: &str =
+  "a range needs both ends, `a..b`; only an index can leave one out, as in `v[a..]` and `v[..b]`";
+pub(crate) const ONE_VARIABLE: &str =
+  "a range loop has one variable, the number: `for i in start..end`";
+pub(crate) const NO_MUT_NUMBER: &str = "the variable of a range loop cannot be `mut`";
+
 /// Parses a whole file. On a syntax error the parser skips to the next
 /// top-level declaration, so one run can report an error per declaration.
 pub fn parse(toks: Vec<Token>) -> (Module, Vec<Diag>) {
@@ -210,6 +216,18 @@ impl Parser {
 
   #[track_caller]
   fn unexpected<T>(&self, wanted: &str) -> PResult<T> {
+    let before = &self.toks[self.pos.max(1) - 1];
+    if before.tok == Tok::DotDot && *self.peek() == Tok::Eq {
+      let msg = "there is no `..=`: `a..b` leaves out `b`, so write `a..b + 1`";
+      return Err(Diag::new(before.span.to(self.span()), msg));
+    }
+    if before.tok == Tok::DotDot || *self.peek() == Tok::DotDot {
+      let at = match self.peek() {
+        Tok::DotDot => self.span(),
+        _ => before.span,
+      };
+      return Err(Diag::new(at, OPEN_RANGE));
+    }
     Err(Diag::new(
       self.span(),
       format!("expected {wanted}, found {}", self.peek().describe()),
@@ -1002,11 +1020,8 @@ impl Parser {
           let value = self.ident("a loop variable for the value")?;
           self.loop_in()?;
           let iter = self.head_expr()?;
-          if *self.peek() == Tok::DotDot {
-            return Err(Diag::new(
-              self.span(),
-              "a range loop has one variable, the number: `for i in start..end`",
-            ));
+          if matches!(iter.kind, ExprKind::Range(..)) {
+            return Err(Diag::new(iter.span, ONE_VARIABLE));
           }
           let in_scope = self.shadowed.len();
           self.bind(&var);
@@ -1027,15 +1042,11 @@ impl Parser {
           });
         }
         self.loop_in()?;
-        let start = self.head_expr()?;
-        if self.eat(&Tok::DotDot) {
+        let iter = self.head_expr()?;
+        if let ExprKind::Range(start, end) = iter.kind {
           if is_mut {
-            return Err(Diag::new(
-              mut_span,
-              "the variable of a range loop cannot be `mut`",
-            ));
+            return Err(Diag::new(mut_span, NO_MUT_NUMBER));
           }
-          let end = self.head_expr()?;
           let in_scope = self.shadowed.len();
           self.bind(&var);
           let body = self.block();
@@ -1043,8 +1054,8 @@ impl Parser {
           let body = body?;
           StmtKind::For {
             var,
-            start,
-            end,
+            start: *start,
+            end: *end,
             body,
           }
         } else {
@@ -1056,7 +1067,7 @@ impl Parser {
           StmtKind::ForEach {
             var,
             is_mut,
-            iter: start,
+            iter,
             body,
           }
         }
@@ -1436,9 +1447,21 @@ impl Parser {
   /// Operators bind as in Go: the bitwise ones that act like `*` with the
   /// multiplications, those that act like `+` with the additions, and all
   /// of them tighter than comparisons, so `a & mask == 0` needs no parentheses.
+  /// `..` goes between the two, as in Swift: `r == a..b + 1`. One with no end
+  /// before a `]` is left for the index it is in, `v[a..]`.
   fn binary(&mut self, min_prec: u8) -> PResult<Expr> {
     let mut lhs = self.cast()?;
     loop {
+      if min_prec <= 4 && *self.peek() == Tok::DotDot && *self.peek2() != Tok::RBracket {
+        self.bump();
+        let end = self.binary(5)?;
+        let span = lhs.span.to(end.span);
+        lhs = Expr {
+          kind: ExprKind::Range(Box::new(lhs), Box::new(end)),
+          span,
+        };
+        continue;
+      }
       let (op, prec) = match self.peek() {
         Tok::OrOr => (BinOp::Or, 1),
         Tok::AndAnd => (BinOp::And, 2),
@@ -1448,19 +1471,19 @@ impl Parser {
         Tok::Le => (BinOp::Le, 3),
         Tok::Gt => (BinOp::Gt, 3),
         Tok::Ge => (BinOp::Ge, 3),
-        Tok::Plus => (BinOp::Add, 4),
-        Tok::Minus => (BinOp::Sub, 4),
-        Tok::PlusPercent => (BinOp::WrapAdd, 4),
-        Tok::MinusPercent => (BinOp::WrapSub, 4),
-        Tok::Pipe => (BinOp::BitOr, 4),
-        Tok::Caret => (BinOp::BitXor, 4),
-        Tok::Star => (BinOp::Mul, 5),
-        Tok::Slash => (BinOp::Div, 5),
-        Tok::Percent => (BinOp::Rem, 5),
-        Tok::StarPercent => (BinOp::WrapMul, 5),
-        Tok::Amp => (BinOp::BitAnd, 5),
-        Tok::Shl => (BinOp::Shl, 5),
-        Tok::Shr => (BinOp::Shr, 5),
+        Tok::Plus => (BinOp::Add, 5),
+        Tok::Minus => (BinOp::Sub, 5),
+        Tok::PlusPercent => (BinOp::WrapAdd, 5),
+        Tok::MinusPercent => (BinOp::WrapSub, 5),
+        Tok::Pipe => (BinOp::BitOr, 5),
+        Tok::Caret => (BinOp::BitXor, 5),
+        Tok::Star => (BinOp::Mul, 6),
+        Tok::Slash => (BinOp::Div, 6),
+        Tok::Percent => (BinOp::Rem, 6),
+        Tok::StarPercent => (BinOp::WrapMul, 6),
+        Tok::Amp => (BinOp::BitAnd, 6),
+        Tok::Shl => (BinOp::Shl, 6),
+        Tok::Shr => (BinOp::Shr, 6),
         _ => break,
       };
       if prec < min_prec {
@@ -1555,38 +1578,52 @@ impl Parser {
         } else {
           Some(self.nested_expr()?)
         };
-        if self.eat(&Tok::DotDot) {
-          let to = if *self.peek() == Tok::RBracket {
-            None
-          } else {
-            Some(Box::new(self.nested_expr()?))
-          };
-          self.expect(Tok::RBracket)?;
-          let span = self.span_from(e.span);
-          e = Expr {
-            kind: ExprKind::Part(Box::new(e), from.map(Box::new), to),
+        let (from, to) = match from {
+          // Not `v[(a..b)]`, whose index is a `Range`.
+          Some(Expr {
+            kind: ExprKind::Range(from, to),
             span,
-          };
-          continue;
-        }
-        // Without a start, the `..` was there.
-        let index = from.expect("an index");
-        // `map[key else fallback]`
-        let fallback = if self.eat(&Tok::Else) {
-          Some(Box::new(self.nested_expr()?))
-        } else {
-          None
+          }) if span.start == from.span.start => (Some(from), Some(to)),
+          from if self.eat(&Tok::DotDot) => {
+            let to = if *self.peek() == Tok::RBracket {
+              None
+            } else {
+              Some(Box::new(self.nested_expr()?))
+            };
+            (from.map(Box::new), to)
+          }
+          // Without a start, the `..` was there.
+          index => {
+            e = self.index(e, index.expect("an index"))?;
+            continue;
+          }
         };
         self.expect(Tok::RBracket)?;
         let span = self.span_from(e.span);
         e = Expr {
-          kind: ExprKind::Index(Box::new(e), Box::new(index), fallback),
+          kind: ExprKind::Part(Box::new(e), from, to),
           span,
         };
         continue;
       }
       return Ok(e);
     }
+  }
+
+  /// The rest of `base[index]` after its index.
+  fn index(&mut self, base: Expr, index: Expr) -> PResult<Expr> {
+    // `map[key else fallback]`
+    let fallback = if self.eat(&Tok::Else) {
+      Some(Box::new(self.nested_expr()?))
+    } else {
+      None
+    };
+    self.expect(Tok::RBracket)?;
+    let span = self.span_from(base.span);
+    Ok(Expr {
+      kind: ExprKind::Index(Box::new(base), Box::new(index), fallback),
+      span,
+    })
   }
 
   fn args(&mut self) -> PResult<Vec<Arg>> {

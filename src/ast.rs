@@ -379,6 +379,9 @@ pub enum ExprKind {
   /// `base[start..end]`, `base[start..]` or `base[..end]`: the elements of
   /// a `Vec`, a `String`, a fixed array or a `ptr` from `start` up to `end`.
   Part(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
+  /// `a..b` as a value, a `Range`. In the head of a `for`, and written in an
+  /// index, it is a `For` or a `Part` instead.
+  Range(Box<Expr>, Box<Expr>),
   Call {
     callee: Ident,
     args: Vec<Arg>,

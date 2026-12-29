@@ -1000,28 +1000,14 @@ impl<'a> Interp<'a> {
       }
       ExprKind::Slice(a, from, to) => {
         let whole = self.expr(a)?;
-        let len = match &whole {
-          Value::Vec(items) => items.len(),
-          Value::Str(s) => s.len(),
-          _ => return Err(Stop::Invalid),
-        } as i64;
-        let from = from.as_ref().map_or(Ok(0), |e| self.int(e))?;
-        let to = to.as_ref().map_or(Ok(len), |e| self.int(e))?;
-        if from < 0 || from > to || to > len {
-          return Err(Stop::Trap("range out of bounds"));
-        }
-        let (from, to) = (from as usize, to as usize);
-        match whole {
-          Value::Vec(items) => Value::Vec(items[from..to].to_vec()),
-          Value::Str(s) => {
-            let text = std::str::from_utf8(&s).map_err(|_| Stop::Invalid)?;
-            if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
-              return Err(Stop::Trap("range splits a character"));
-            }
-            Value::Str(s[from..to].to_vec())
-          }
-          _ => return Err(Stop::Invalid),
-        }
+        let from = from.as_ref().map(|e| self.int(e)).transpose()?;
+        let to = to.as_ref().map(|e| self.int(e)).transpose()?;
+        part(whole, from, to)?
+      }
+      ExprKind::ByRange(a, from, to) => {
+        let whole = self.expr(a)?;
+        let (from, to) = (self.int(from)?, self.int(to)?);
+        part(whole, Some(from), Some(to))?
       }
       ExprKind::Index(a, i) => {
         let (items, i) = (self.list(a)?, self.int(i)?);
@@ -1875,4 +1861,29 @@ fn vec_op(op: VecOp, items: &mut Vec<Value>, args: Vec<Value>) -> Res<()> {
     VecOp::Clear => items.clear(),
   }
   Ok(())
+}
+
+/// The part of a `Vec` or a `String` between two indexes.
+fn part(whole: Value, from: Option<i64>, to: Option<i64>) -> Result<Value, Stop> {
+  let len = match &whole {
+    Value::Vec(items) => items.len(),
+    Value::Str(s) => s.len(),
+    _ => return Err(Stop::Invalid),
+  } as i64;
+  let (from, to) = (from.unwrap_or(0), to.unwrap_or(len));
+  if from < 0 || from > to || to > len {
+    return Err(Stop::Trap("range out of bounds"));
+  }
+  let (from, to) = (from as usize, to as usize);
+  Ok(match whole {
+    Value::Vec(items) => Value::Vec(items[from..to].to_vec()),
+    Value::Str(s) => {
+      let text = std::str::from_utf8(&s).map_err(|_| Stop::Invalid)?;
+      if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+        return Err(Stop::Trap("range splits a character"));
+      }
+      Value::Str(s[from..to].to_vec())
+    }
+    _ => return Err(Stop::Invalid),
+  })
 }

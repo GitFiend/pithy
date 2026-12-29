@@ -130,7 +130,7 @@ fn space_start(s: String): i64 {
 
 // The parts of `s` between each `sep`. Two `sep`s in a row give an empty
 // part, and an empty `sep` gives `s` alone. Each part is a `String` of its
-// own; `split_each` only lends them.
+// own; `split_each` only lends them, and `split_ranges` says where they are.
 pub fn split(s: String, sep: String): Vec[String] {
   var out: Vec[String] = []
   for part in s.split_each(sep) {
@@ -139,30 +139,48 @@ pub fn split(s: String, sep: String): Vec[String] {
   return out
 }
 
-// The parts that `split` gives, one at a time for a loop,
-// `for part in s.split_each(",") { ... }`. Each is lent to the body without
-// a copy, and storing one copies it.
-pub fn split_each(s: String, sep: String, body: fn(String): bool) {
-  if sep.len == 0 {
-    body(s)
-    return
-  }
-  var start = 0
-  var i = 0
+// Where the next `sep` starts, from index `from` on, or `s.len` when there is
+// none. An empty `sep` is never found.
+fn sep_from(s: String, sep: String, from: i64): i64 {
+  if sep.len == 0 { return s.len }
+  var i = from
   while i + sep.len <= s.len {
     var j = 0
     while j < sep.len && s[i + j] == sep[j] {
       j += 1
     }
-    if j == sep.len {
-      if !body(s[start..i]) { return }
-      i += sep.len
-      start = i
-    } else {
-      i += 1
-    }
+    if j == sep.len { return i }
+    i += 1
   }
-  body(s[start..])
+  return s.len
+}
+
+// The parts that `split` gives, one at a time for a loop,
+// `for part in s.split_each(",") { ... }`. Each is lent to the body without
+// a copy, and storing one copies it.
+pub fn split_each(s: String, sep: String, body: fn(String): bool) {
+  var start = 0
+  while true {
+    let end = sep_from(s, sep, start)
+    if !body(s[start..end]) || end == s.len { return }
+    start = end + sep.len
+  }
+}
+
+// Where the parts that `split` gives are in `s`, each as a `Range`, so that
+// only the ones that are kept need a `String` of their own: after
+// `let f = line.split_ranges(",")`, `line[f[2]]` is the third part, read in
+// place. The ranges are of the text as it was: they do not follow a change
+// to `s`, and mean nothing in another `String`.
+pub fn split_ranges(s: String, sep: String): Vec[Range] {
+  var out: Vec[Range] = []
+  var start = 0
+  while true {
+    let end = sep_from(s, sep, start)
+    out.push(start..end)
+    if end == s.len { return out }
+    start = end + sep.len
+  }
 }
 
 // The words of `s`: the runs of text between spaces, tabs and line endings.

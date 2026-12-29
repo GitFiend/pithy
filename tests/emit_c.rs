@@ -356,6 +356,45 @@ fn main() {
 }
 
 #[test]
+fn a_range_in_an_index_makes_a_view() {
+  let c = whole_c(
+    "range-index",
+    r#"
+struct Note { text: String, word: Range }
+
+fn size(s: String): i64 { return s.len }
+
+fn read(line: String, f: Vec[Range]): i64 {
+  var out = line.len.str()
+  out += line[f[0]]
+  for b in line[f[1]] { out += (b as i64).str() }
+  let kept = line[f[1]]
+  return size(line[f[0]]) + line[f[1]].len + kept.len + out.len
+}
+
+fn boxed(n: Shared[Note]): i64 {
+  return size(n.value.text[n.value.word])
+}
+
+fn main() {
+  let n = shared(Note { text: "a b", word: 0..1 })
+  print(read("a b", "a b".split_ranges(" ")) + boxed(n))
+}
+"#,
+  );
+  let read = fn_c(&c, "read");
+  assert!(!read.contains("retain_Vec_u8(&"), "{read}");
+  // It holds a count on the text in the box, and still copies no part.
+  let boxed = fn_c(&c, "boxed");
+  let holds = boxed.matches("retain_Vec_u8(&").count();
+  assert_eq!(
+    (holds, boxed.matches("PITHY_BORROWED").count()),
+    (1, 1),
+    "{boxed}"
+  );
+}
+
+#[test]
 fn a_chain_of_plus_is_joined_at_once() {
   let c = whole_c(
     "chain",

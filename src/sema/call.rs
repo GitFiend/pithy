@@ -450,7 +450,7 @@ impl<'a> FnCx<'a> {
       | ExprKind::Unary(_, base)
       | ExprKind::MethodCall { recv: base, .. } => self.self_typed(base),
       ExprKind::Binary(_, _, l, r) => self.self_typed(l) || self.self_typed(r),
-      ExprKind::Cast(..) => true,
+      ExprKind::Cast(..) | ExprKind::Range(..) => true,
       ExprKind::Call { callee, .. } => {
         let fns = self.g.callee_fns(callee.span, &callee.name);
         !fns.is_empty() && fns.iter().all(|&f| !self.g.sigs[f].ret.has_params())
@@ -625,7 +625,7 @@ impl<'a> FnCx<'a> {
       && method
     {
       // A receiver `v[a..b]` is a view, as an argument is.
-      self.next.view = super::expr::is_part(base);
+      self.next.view = super::expr::may_be_part(base);
       let pi = self.lower_place(base, later_calls, out);
       self.next = Next::default();
       let Some(mut pi) = pi else {
@@ -779,7 +779,7 @@ impl<'a> FnCx<'a> {
           }
         }
         (None, None) => {
-          self.next.view = super::expr::is_part(arg);
+          self.next.view = super::expr::may_be_part(arg);
           let pi = self.lower_place(arg, later_calls, out);
           self.next = Next::default();
           match pi {
@@ -1389,11 +1389,17 @@ impl<'a> FnCx<'a> {
           .filter(|u| u.writes && within(u.span, later.span))
       };
       let stale = (all[..i].iter().zip(params).enumerate()).find_map(|(k, ((_, arg), param))| {
+        // A part of a variable, `v[a..b]` or `v[r]`, reads the variable.
         let mut arg = *arg;
-        while let ExprKind::Part(base, ..) = &arg.kind {
-          arg = base;
-        }
-        let read = (uses.iter()).find(|u| !param.is_mut && !u.writes && u.span == arg.span)?;
+        let read = loop {
+          let read = (uses.iter()).find(|u| !param.is_mut && !u.writes && u.span == arg.span);
+          match &arg.kind {
+            ExprKind::Part(base, ..) | ExprKind::Index(base, _, None) if read.is_none() => {
+              arg = base
+            }
+            _ => break read,
+          }
+        }?;
         let parts = matches!(
           read.ty,
           Ty::Str

@@ -397,7 +397,7 @@ impl<'a> FnCx<'a> {
           return self.temp_place(op, ty, e.span, out);
         }
         // `v[a..b].len` reads the part at once, so it can be a view.
-        self.next.view = super::expr::is_part(base);
+        self.next.view = super::expr::may_be_part(base);
         let mut pi = self.place_steps(base, pin_indices, out)?;
         self.next = Next::default();
         unbox(&mut pi);
@@ -519,8 +519,10 @@ impl<'a> FnCx<'a> {
         }
       }
       ExprKind::Index(base, index, fallback) => {
+        // Whether this can be a view, if the index is a `Range`.
+        let view = std::mem::take(&mut self.next).view;
         // As does `v[a..b][i]`, unless working out `i` could change `v`.
-        self.next.view = super::expr::is_part(base) && !has_call(index);
+        self.next.view = super::expr::may_be_part(base) && !has_call(index);
         let mut pi = self.place_steps(base, pin_indices, out)?;
         self.next = Next::default();
         unbox(&mut pi);
@@ -529,6 +531,10 @@ impl<'a> FnCx<'a> {
         {
           let mut pi = self.through_ptr(pi, &inner, e.span, out)?;
           let (op, ity) = self.expr(index, None, out);
+          if self.is_range(&ity) {
+            pi.ty = Ty::Ptr(inner);
+            return self.part_by(pi, op, base.span, e.span, view, out);
+          }
           if !matches!(ity, Ty::Int(_) | Ty::Error) {
             let msg = format!("an index must be an integer, found `{}`", self.name(&ity));
             self.err(index.span, msg);
@@ -544,7 +550,7 @@ impl<'a> FnCx<'a> {
           // A key is only looked up, and the map copies it if it adds it,
           // so a part, `m[s[a..b]]`, is read in place. `pin` below copies
           // it when code after it could change what it views.
-          self.next.view = super::expr::is_part(index);
+          self.next.view = super::expr::may_be_part(index);
           let (key, got) = self.expr(index, Some(&key_ty), out);
           self.next = Next::default();
           self.expect(&got, &key_ty, index.span);
@@ -596,9 +602,12 @@ impl<'a> FnCx<'a> {
             return None;
           }
         };
-        pi.string_byte = pi.ty == Ty::Str;
         // Any integer type can index; a negative index is out of bounds.
         let (op, ity) = self.expr(index, None, out);
+        if self.is_range(&ity) {
+          return self.part_by(pi, op, base.span, e.span, view, out);
+        }
+        pi.string_byte = pi.ty == Ty::Str;
         if !matches!(ity, Ty::Int(_) | Ty::Error) {
           let msg = format!(
             "an array index must be an integer, found `{}`",
@@ -771,36 +780,8 @@ impl FnCx<'_> {
       return bad();
     };
     unbox(&mut pi);
-    let (of, ty) = match &pi.ty {
-      Ty::Vec(elem) => (PartOf::Vec, Ty::Vec(elem.clone())),
-      Ty::Str => (PartOf::Str, Ty::Str),
-      Ty::Array(elem, n) => (PartOf::Array(*n), Ty::Vec(elem.clone())),
-      Ty::Ptr(elem) => {
-        self.require_unsafe(e.span, "taking the elements a `ptr` points at");
-        if end.is_none() {
-          self.err(
-            e.span,
-            "a `ptr` does not know how many elements it points at, so the range needs an end",
-          );
-        }
-        if let Ty::Extern(id) = &**elem {
-          let msg = format!(
-            "`p[a..b]` counts in elements, and the size of the C type `{}` is not known",
-            self.g.tt.externs[*id]
-          );
-          self.err(e.span, msg);
-        }
-        (PartOf::Ptr, Ty::Vec(elem.clone()))
-      }
-      Ty::Error => return bad(),
-      other => {
-        let msg = format!(
-          "`[a..b]` takes part of a `Vec`, a `String`, a fixed array or a `ptr`, not a `{}`",
-          self.name(other)
-        );
-        self.err(base.span, msg);
-        return bad();
-      }
+    let Some((of, ty)) = self.part_type(&pi.ty, end.is_some(), base.span, e.span) else {
+      return bad();
     };
     let bound = |cx: &mut Self, b: Option<&Expr>, out: &mut Vec<ir::Stmt>| {
       let b = b?;
@@ -816,12 +797,114 @@ impl FnCx<'_> {
     };
     let start = bound(self, start, out);
     let end = bound(self, end, out);
+    self.make_part(pi, (of, ty), [start, end], view, base.span, e.span, out)
+  }
+
+  /// Whether a type is the prelude's `Range`.
+  pub(super) fn is_range(&self, ty: &Ty) -> bool {
+    matches!(ty, Ty::Struct(id, _) if *id == self.g.range)
+  }
+
+  /// The two ends of a `Range`, read out of it.
+  pub(super) fn range_ends(
+    &mut self,
+    range: &Place,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> [Operand; 2] {
+    [0, 1].map(|field| {
+      let mut end = range.clone();
+      end.proj.push(Proj::Field(field));
+      self.temp(out, Ty::Int(IntTy::I64), Rvalue::Read(end), span)
+    })
+  }
+
+  /// `base[r]` for a `Range`: the part of `pi`, the place of `base`.
+  fn part_by(
+    &mut self,
+    pi: PlaceInfo,
+    range: Operand,
+    base: Span,
+    span: Span,
+    view: bool,
+    out: &mut Vec<ir::Stmt>,
+  ) -> Option<PlaceInfo> {
+    if !self.check_unlocked(&pi, base) {
+      return None;
+    }
+    self.note_use(&pi, base, false);
+    let made = self.part_type(&pi.ty, true, base, span)?;
+    let Operand::Local(local) = range else {
+      unreachable!("a struct is in a local")
+    };
+    let range = Place {
+      local,
+      proj: Vec::new(),
+    };
+    let ends = self.range_ends(&range, span, out).map(Some);
+    let (op, ty) = self.make_part(pi, made, ends, view, base, span, out);
+    self.temp_place(op, ty, span, out)
+  }
+
+  /// What a part of a value of type `ty` is taken of, and its own type.
+  fn part_type(&mut self, ty: &Ty, has_end: bool, base: Span, span: Span) -> Option<(PartOf, Ty)> {
+    Some(match ty {
+      Ty::Vec(elem) => (PartOf::Vec, Ty::Vec(elem.clone())),
+      Ty::Str => (PartOf::Str, Ty::Str),
+      Ty::Array(elem, n) => (PartOf::Array(*n), Ty::Vec(elem.clone())),
+      Ty::Ptr(elem) => {
+        self.require_unsafe(span, "taking the elements a `ptr` points at");
+        if !has_end {
+          self.err(
+            span,
+            "a `ptr` does not know how many elements it points at, so the range needs an end",
+          );
+        }
+        if let Ty::Extern(id) = &**elem {
+          let msg = format!(
+            "`p[a..b]` counts in elements, and the size of the C type `{}` is not known",
+            self.g.tt.externs[*id]
+          );
+          self.err(span, msg);
+        }
+        (PartOf::Ptr, Ty::Vec(elem.clone()))
+      }
+      Ty::Error => return None,
+      other => {
+        let hint = match other {
+          Ty::Map(key, _) if self.is_range(key) => {
+            "; to look up a range as a key, write `m[(a..b)]`"
+          }
+          _ => "",
+        };
+        let msg = format!(
+          "`[a..b]` takes part of a `Vec`, a `String`, a fixed array or a `ptr`, not a `{}`{hint}",
+          self.name(other)
+        );
+        self.err(base, msg);
+        return None;
+      }
+    })
+  }
+
+  /// The part of `pi` between two ends that are already worked out.
+  #[allow(clippy::too_many_arguments)]
+  fn make_part(
+    &mut self,
+    pi: PlaceInfo,
+    (of, ty): (PartOf, Ty),
+    [start, end]: [Option<Operand>; 2],
+    view: bool,
+    base: Span,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) -> (Operand, Ty) {
     // A buffer in a box could be changed through another handle while the
     // view is used, so the view reads it out, which holds a count on it.
     let root = pi.place.local;
     let path = pi.path.clone();
     let src = if pi.shared || pi.place.proj.iter().any(|p| matches!(p, Proj::Deref)) {
-      let (op, _) = self.read(pi, base.span, out);
+      let (op, _) = self.read(pi, base, out);
       let Operand::Local(id) = op else {
         unreachable!("a read gives a local")
       };
@@ -841,7 +924,7 @@ impl FnCx<'_> {
       end,
       view,
     };
-    self.push(out, e.span, ir::StmtKind::Let(local, rv));
+    self.push(out, span, ir::StmtKind::Let(local, rv));
     if view && src_root == root {
       self.f.view_roots.insert(local, path);
     }

@@ -4,7 +4,7 @@
 
 const LIMIT = 10
 
-struct Range { lo: u32, hi: u32 }
+struct Band { lo: u32, hi: u32 }
 
 struct Pair[T] { a: T, b: T }
 
@@ -13,10 +13,10 @@ enum Shape {
   Box(i64, i64)
 }
 
-var table: Vec[Range] = [
-  Range { lo: 0x300, hi: 0x36F },
-  Range { lo: 0x483, hi: 0x489 },
-  Range { lo: 0x591, hi: 0x5BD },
+var table: Vec[Band] = [
+  Band { lo: 0x300, hi: 0x36F },
+  Band { lo: 0x483, hi: 0x489 },
+  Band { lo: 0x591, hi: 0x5BD },
 ]
 
 fn area(s: Shape): i64 {
@@ -33,7 +33,7 @@ fn fresh(): Vec[i64] {
 fn main() {
   print(table.len)                                     // expect: 3
   print(table[2].hi)                                   // expect: 1469
-  table.push(Range { lo: 1, hi: 2 })
+  table.push(Band { lo: 1, hi: 2 })
   print(table.len)                                     // expect: 4
 
   let nums = [-1, LIMIT, LIMIT * 2, 0x7fffffffffffffff]

@@ -74,6 +74,8 @@ What it costs:
 - A variable with a part of a temporary, `let w = f()[1..]`, which would keep the whole buffer alive.
 - A part of one element while another changes, `v[i].out += v[j].text[1..]`: only fields tell places apart, and those of a `@union`, which share their bytes, do not.
 
+**A `Range` in an index** (built Dec 29, 2026). The parser makes a part of `v[a..b]`, but only its index's type tells that `v[r]` is one, so sema finds out in `place_steps`, once it has worked out the index, and reads the two ends out of the struct. Whoever may read a part in place says so before that for any index (`may_be_part`), and an element ignores it.
+
 ### Strings
 
 A string literal is a view of its static bytes (built Dec 9, 2026): a header in the frame, as for a part, whose `data` points at the literal. So reading one, as in `s += " "` or `f("name")`, allocates nothing, and storing one copies it, as storing a part does. Before, each use allocated a `String` and freed it; a word count that appended a space after each word made 8 million allocations for it. Its bytes can be read but not assigned, and `b.utf8()` on a `Vec[u8]` checks that the bytes are UTF-8, so a `String` is always valid text.

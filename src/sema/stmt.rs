@@ -208,20 +208,7 @@ impl<'a> FnCx<'a> {
         };
         // The end is evaluated once, so the body cannot move it.
         let hi = self.pin(hi, &hi_ty, true, end.span, out);
-        self.f.scopes.push(HashMap::new());
-        let id = self.declare(var, ty, VarKind::LoopVar);
-        let mut body_ir = Vec::new();
-        self.f.breaks.push(false);
-        self.block(body, &mut body_ir);
-        self.f.breaks.pop();
-        self.f.scopes.pop();
-        let kind = ir::StmtKind::ForRange {
-          var: id,
-          start: lo,
-          end: hi,
-          body: body_ir,
-        };
-        self.push(out, s.span, kind);
+        self.count(var, ty, [lo, hi], body, s.span, out);
       }
       StmtKind::ForEach {
         var,
@@ -350,10 +337,46 @@ impl<'a> FnCx<'a> {
     } else {
       self.loop_place(iter, is_mut, out)
     };
-    let Some(pi) = pi else {
+    let Some(mut pi) = pi else {
       return;
     };
+    unbox(&mut pi);
+    if self.is_range(&pi.ty) {
+      if is_mut {
+        self.err(var.span, NO_MUT_NUMBER);
+      }
+      // Read before the loop, so the body cannot move them.
+      let ends = self.range_ends(&pi.place, iter.span, out);
+      self.count(var, Ty::Int(IntTy::I64), ends, body, span, out);
+      return;
+    }
     self.for_elements(None, var, is_mut, pi, iter, body, span, out);
+  }
+
+  /// The loop `for var in lo..hi`, over numbers of type `ty`.
+  fn count(
+    &mut self,
+    var: &Ident,
+    ty: Ty,
+    [lo, hi]: [Operand; 2],
+    body: &Block,
+    span: Span,
+    out: &mut Vec<ir::Stmt>,
+  ) {
+    self.f.scopes.push(HashMap::new());
+    let id = self.declare(var, ty, VarKind::LoopVar);
+    let mut body_ir = Vec::new();
+    self.f.breaks.push(false);
+    self.block(body, &mut body_ir);
+    self.f.breaks.pop();
+    self.f.scopes.pop();
+    let kind = ir::StmtKind::ForRange {
+      var: id,
+      start: lo,
+      end: hi,
+      body: body_ir,
+    };
+    self.push(out, span, kind);
   }
 
   /// The place of the collection a loop goes over. A `[...]` written there
@@ -382,7 +405,10 @@ impl<'a> FnCx<'a> {
     if super::expr::literal_len(iter).is_none() {
       // The body can change a variable the index uses, and the loop stays with
       // the collection it started on.
-      return self.lower_place(iter, true, out);
+      self.next.view = super::expr::may_be_part(iter);
+      let pi = self.lower_place(iter, true, out);
+      self.next = Next::default();
+      return pi;
     }
     self.next.fixed = true;
     let (op, ty) = self.expr(iter, None, out);
@@ -529,6 +555,10 @@ impl<'a> FnCx<'a> {
       return;
     };
     unbox(&mut pi);
+    if self.is_range(&pi.ty) {
+      self.err(iter.span, ONE_VARIABLE);
+      return;
+    }
     let Ty::Map(key_ty, value_ty) = &pi.ty else {
       // `for i, x in v`: each element and its index.
       self.for_elements(Some(key), value, is_mut, pi, iter, body, span, out);

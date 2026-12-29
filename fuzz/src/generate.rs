@@ -1961,7 +1961,10 @@ impl Gen {
         _ => Expr::int(1 + self.rng.below(4) as i64),
       })
     });
-    ExprKind::Slice(of, from, to)
+    match (from, to) {
+      (Some(from), Some(to)) if self.rng.percent(50) => ExprKind::ByRange(of, from, to),
+      (from, to) => ExprKind::Slice(of, from, to),
+    }
   }
 
   /// A call of a function that gives `ty`. With `changes`, of one that has a
@@ -3578,7 +3581,7 @@ fn roots(program: &Program, e: &Expr, out: &mut Vec<Var>) {
   match &e.kind {
     // One in a box is copied, so the body can change it.
     ExprKind::Place(p) if !program.boxed(p) => out.push(p.var),
-    ExprKind::Slice(a, ..) => roots(program, a, out),
+    ExprKind::Slice(a, ..) | ExprKind::ByRange(a, ..) => roots(program, a, out),
     ExprKind::If(_, a, b) => {
       roots(program, a, out);
       roots(program, b, out);

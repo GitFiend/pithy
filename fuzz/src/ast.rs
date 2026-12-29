@@ -397,6 +397,8 @@ pub enum ExprKind {
   Vec(Vec<Expr>),
   Repeat(Box<Expr>, Box<Expr>),
   Slice(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
+  /// The same with the two ends in a `Range`: `v[(a..b)]`.
+  ByRange(Box<Expr>, Box<Expr>, Box<Expr>),
   /// An element of a value that is not a place.
   Index(Box<Expr>, Box<Expr>),
   Len(Box<Expr>),
@@ -641,7 +643,7 @@ impl Expr {
         .chain(to)
         .map(|e| &mut **e)
         .collect(),
-      If(a, b, c) => vec![a, b, c],
+      If(a, b, c) | ByRange(a, b, c) => vec![a, b, c],
       Struct(items) | Vec(items) | Enum(_, items) | Resource(_, items) | Math(_, _, items) => {
         items.iter_mut().collect()
       }
@@ -1988,6 +1990,9 @@ impl Writer<'_> {
         let from = from.as_ref().map_or(String::new(), |e| self.atom(e));
         let to = to.as_ref().map_or(String::new(), |e| self.atom(e));
         format!("{a}[{from}..{to}]")
+      }
+      ExprKind::ByRange(a, from, to) => {
+        format!("{}[({}..{})]", self.atom(a), self.atom(from), self.atom(to))
       }
       ExprKind::Index(a, i) => format!("{}[{}]", self.atom(a), self.expr(i, false)),
       ExprKind::Len(a) => format!("{}.len", self.atom(a)),

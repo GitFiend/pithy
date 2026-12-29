@@ -15,6 +15,16 @@ enum Result[T, E] {
   Err(E)
 }
 
+// The whole numbers from `start` up to `end`, leaving out `end`: what `a..b`
+// makes. `for i in r` counts through them, and `v[r]` is the part `v[a..b]`
+// of a `Vec`, a `String` or a fixed array. A range holds two numbers and
+// nothing of what it is a range of, so it can be stored where a part would
+// be a copy.
+struct Range {
+  start: i64
+  end: i64
+}
+
 // The types below are the compiler's, declared here so that they have a
 // place in the source. Each field is one the compiler gives the type.
 
@@ -258,6 +268,11 @@ fn str[T: Str](o: Option[T]): String {
     Option.Some(x) => "Option.Some(" + x.str() + ")"
     Option.None => "Option.None"
   }
+}
+
+// A range as it is written: `2..5`.
+fn str(r: Range): String {
+  return r.start.str() + ".." + r.end.str()
 }
 
 fn str[T: Str, E: Str](r: Result[T, E]): String {

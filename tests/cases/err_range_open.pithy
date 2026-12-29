@@ -1,0 +1,6 @@
+// Only an index can leave out an end of a range. One error per declaration.
+fn a() { let r = 2.. }      // error: a range needs both ends, `a..b`
+fn b() { let r = ..3 }      // error: a range needs both ends, `a..b`
+fn c() { print([1, 2..]) }  // error: a range needs both ends, `a..b`
+fn d() { let r = 0..=3 }    // error: there is no `..=`: `a..b` leaves out `b`, so write `a..b + 1`
+fn e() { for i in 0.. { } } // error: a range needs both ends, `a..b`

@@ -1,0 +1,226 @@
+// `a..b` as a value: a `Range`, which is stored, passed and returned like any
+// struct, counts in a `for`, and takes a part where it is an index.
+
+struct Token { kind: String, at: Range }
+
+struct Doc { text: String, toks: Vec[Token], out: String }
+
+const HEAD = 0..2
+const BANDS: Vec[Range] = [0..3, 10 - 5..6 + 1]
+
+var last: Range = 1..3
+
+fn word(s: String, from: i64): Range {
+  var end = from
+  while end < s.len && s[end] != ' ' { end += 1 }
+  return from..end
+}
+
+fn size(s: String): i64 { return s.len }
+
+fn sum(v: Vec[i64]): i64 {
+  var total = 0
+  for x in v { total += x }
+  return total
+}
+
+fn twice(r: Range): Range { return r.start * 2..r.end * 2 }
+
+fn next(mut n: i64): i64 {
+  n += 1
+  return n
+}
+
+fn grow(mut s: String): Range {
+  s += "!"
+  return 0..s.len
+}
+
+fn values() {
+  let r = 2..5
+  print(r)
+  print(r.start + r.end)
+  var w = r
+  w.end += 1
+  w.start = 0
+  print(w.str() + " " + r.str())
+  print(r == 2..5)
+  print([1..2, 3..4])
+  print(Option.Some(twice(r)))
+  print(Range { start: 7, end: 9 })
+  var n = 0
+  print(n..next(mut n))
+  print(next(mut n)..next(mut n))
+  let small = 3 as u8
+  print(small as i64..4)
+  let pick = if r.start == 2 { 0..1 } else { 1..2 }
+  print(pick)
+  assert_eq(HEAD, 0..2)
+}
+
+fn loops() {
+  var r = 1..4
+  var total = 0
+  for i in r {
+    // Read before the loop.
+    r.end = 100
+    total += i
+  }
+  print(total)
+  for i in 5..2 { print(i) }
+  let none = 5..2
+  for i in none { print(i) }
+  for band in BANDS {
+    for i in band { total += i }
+  }
+  print(total)
+  for i in word("ab cd", 3) { print(i) }
+  for i in (0..2) { print(i) }
+  let held = shared(0..3)
+  for i in held.value {
+    if i == 1 { continue }
+    held.value.end = 0
+    print(i)
+  }
+  for i in last { total += i }
+  print(total)
+}
+
+fn parts() {
+  let line = "alpha beta gamma"
+  let r = word(line, 6)
+  print(line[r])
+  print(line[r].len + size(line[r]))
+  print(line[r][1..] + line[r][0..1])
+  print(line[r][0] == 'b')
+  print(line[word(line, 11)].starts_with("gam"))
+  let v = [10, 20, 30, 40]
+  print(sum(v[1..3]) + sum(v[HEAD]))
+  for x in v[last] { print(x) }
+  for i, x in v[BANDS[0]] { print(i * x) }
+  let fixed: [i64; 4] = [1, 2, 3, 4]
+  print(sum(fixed[last]))
+  let grid = [[1, 2, 3], [4, 5, 6]]
+  for x in grid[1] { print(x) }
+  print(sum(grid[1][last]))
+  var copy = v[last]
+  copy.push(9)
+  print(copy)
+  print(v)
+  let at: Map[String, Range] = ["b": 6..10]
+  print(line[at["b"]] + line[at["none" else 0..1]])
+  let names: Map[Range, String] = [0..1: "first", 2..5: "second"]
+  let key = 2..5
+  print(names[key] + names[(0..1)])
+  var counts: Map[String, i64] = []
+  counts[line[r] else 0] += 2
+  print(counts[line[r]])
+}
+
+// What a part is of can change while the part is used.
+fn changes(mut d: Doc) {
+  for tok in d.toks {
+    d.out += d.text[tok.at]
+    d.out += "/" + tok.kind + " "
+  }
+  let first = d.text[d.toks[0].at]
+  d.text = "gone"
+  d.out += first
+  var s = "abcdef"
+  s += "g"
+  let r = 1..3
+  s += s[r]
+  let head = s[r]
+  s += head
+  s = s[r] + s + s[grow(mut s)]
+  print(s)
+}
+
+fn boxed(): String {
+  let a = shared(Doc { text: "one two", toks: [], out: "" })
+  let r = word(a.value.text, 4)
+  let part = a.value.text[r]
+  a.value.text += "."
+  a.value.out += a.value.text[r]
+  return part + a.value.out + size(a.value.text[r]).str()
+}
+
+fn split() {
+  let line = "id,,name,"
+  let f = line.split_ranges(",")
+  print(f)
+  for r in f { print("[" + line[r] + "]") }
+  print("abc".split_ranges(""))
+  print("".split_ranges(","))
+  print("a--b---c".split_ranges("--"))
+  let text = "x, y, z"
+  let parts = text.split(", ")
+  let ranges = text.split_ranges(", ")
+  for i in 0..parts.len { assert_eq(parts[i], text[ranges[i]]) }
+  print("12,30".split_ranges(",").map(fn(r) { return "12,30"[r].parse_int().unwrap() }))
+}
+
+fn main() {
+  values()
+  loops()
+  parts()
+  var d = Doc { text: "let x", toks: [Token { kind: "kw", at: 0..3 }, Token { kind: "id", at: 4..5 }], out: "" }
+  changes(mut d)
+  print(d.out)
+  print(boxed())
+  split()
+}
+
+// expect: 2..5
+// expect: 7
+// expect: 0..6 2..5
+// expect: true
+// expect: [1..2, 3..4]
+// expect: Option.Some(4..10)
+// expect: 7..9
+// expect: 0..1
+// expect: 2..3
+// expect: 3..4
+// expect: 0..1
+// expect: 6
+// expect: 20
+// expect: 3
+// expect: 4
+// expect: 0
+// expect: 1
+// expect: 0
+// expect: 2
+// expect: 23
+// expect: beta
+// expect: 8
+// expect: etab
+// expect: true
+// expect: true
+// expect: 80
+// expect: 20
+// expect: 30
+// expect: 0
+// expect: 20
+// expect: 60
+// expect: 5
+// expect: 4
+// expect: 5
+// expect: 6
+// expect: 11
+// expect: [20, 30, 9]
+// expect: [10, 20, 30, 40]
+// expect: betaa
+// expect: secondfirst
+// expect: 2
+// expect: bcabcdefgbcbcabcdefgbcbc!
+// expect: let/kw x/id let
+// expect: twotwo3
+// expect: [0..2, 3..3, 4..8, 9..9]
+// expect: [id]
+// expect: []
+// expect: [name]
+// expect: []
+// expect: [0..3]
+// expect: [0..0]
+// expect: [0..1, 3..4, 6..8]
+// expect: [12, 30]
