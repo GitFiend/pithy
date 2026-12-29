@@ -1,8 +1,8 @@
 // Orders: parse lines of comma-separated orders, some of them malformed,
 // group them by customer in `Shared` records reached from two indexes, sort
-// with closures over several keys, and print a formatted report. `split`,
-// `split_each`, `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` boxes
-// and their borrow checks, and `sort_by`.
+// with closures over several keys, and print a formatted report.
+// `split_ranges`, `split_each`, `parse_int`, `Result` errors, `Map`s with
+// `String` keys, `Shared` boxes and their borrow checks, and `sort_by`.
 
 const LINES = 200000
 const ROUNDS = 3
@@ -60,15 +60,15 @@ fn number(text: String): Result[i64, LineError] {
 }
 
 fn parse_line(line: String): Result[Sale, LineError] {
-  let parts = line.split(",")
-  if parts.len != 6 { return Result.Err(LineError.Fields(parts.len)) }
+  let f = line.split_ranges(",")
+  if f.len != 6 { return Result.Err(LineError.Fields(f.len)) }
   return Result.Ok(Sale {
-    id: try number(parts[0])
-    customer: parts[1]
-    product: parts[2]
-    qty: try number(parts[3])
-    cents: try number(parts[4])
-    region: parts[5]
+    id: try number(line[f[0]])
+    customer: line[f[1]]
+    product: line[f[2]]
+    qty: try number(line[f[3]])
+    cents: try number(line[f[4]])
+    region: line[f[5]]
   })
 }
 

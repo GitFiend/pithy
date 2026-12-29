@@ -34,7 +34,7 @@ better, since each run times Rust on the same machine. Rows before Dec 19,
 | `binarytrees` | A recursive enum whose boxes the compiler adds: allocation and release |
 | `words` | `String` building, views of a `String` as `Map` keys, hashing |
 | `json` | Parse text into a recursive enum, walk it, transform and sort it with closures, write it back: `Result` and `try`, element and payload bindings, string building |
-| `orders` | Comma-separated lines with malformed ones: `split`, `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` records reached from two indexes, `sort_by`, padded report |
+| `orders` | Comma-separated lines with malformed ones: `split_ranges` (`split` until Dec 29, 2026), `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` records reached from two indexes, `sort_by`, padded report |
 | `ecs` | An entity-component system written as a game would first write it: stores of components found through ids with generations, swap-removal, `Option` lookups, `String` components, a store written while others are read |
 
 The Rust is idiomatic safe Rust: checked indexing, `&` and `&mut` borrows,
