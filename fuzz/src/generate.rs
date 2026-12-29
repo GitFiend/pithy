@@ -1089,7 +1089,9 @@ impl Gen {
     let var = *self.rng.pick(&globals);
     let ty = self.program.vars[var].clone();
     let on_heap = |t: &Ty| matches!(t, Ty::Str | Ty::Vec(_) | Ty::Map(..) | Ty::Shared(_));
-    let captured = self.place(Access::Read, on_heap, &globals)?.0;
+    let mut not = self.never_stored();
+    not.extend(&globals);
+    let captured = self.place(Access::Read, on_heap, &not)?.0;
     let mut made = self.a_closure(&ty, None, false);
     if let ExprKind::Fn(_, body) = &mut made.kind {
       let other = self.program.plain(&ty);
@@ -2143,6 +2145,15 @@ impl Gen {
     (e, uses)
   }
 
+  /// The variables that a closure that can be stored cannot use, as it would
+  /// copy them: a function that is lent, and a value with a `drop`.
+  fn never_stored(&self) -> Vec<Var> {
+    let drops = |t: &Ty| matches!(t, Ty::Struct(s) if self.program.drops.contains(s));
+    (self.scope.iter().map(|l| l.var))
+      .filter(|v| self.program.lent.contains(v) || drops(&self.program.vars[*v]))
+      .collect()
+  }
+
   /// A closure of a type. One that is `lent` uses the variables around it
   /// directly, except those that the call borrows, and can change them if it
   /// says so. Any other gets a copy of each. An `inline` one is on one line.
@@ -2151,16 +2162,12 @@ impl Gen {
       unreachable!("a closure has a function's type")
     };
     let before = self.scope.clone();
+    let hidden = match lent {
+      Some((_, borrowed)) => borrowed.to_vec(),
+      None => self.never_stored(),
+    };
     for l in &mut self.scope {
-      let hidden = match lent {
-        Some((_, borrowed)) => borrowed.contains(&l.var),
-        // A value with a `drop` cannot be stored either.
-        None => {
-          self.program.lent.contains(&l.var)
-            || matches!(&self.program.vars[l.var], Ty::Struct(s) if self.program.drops.contains(s))
-        }
-      };
-      if hidden {
+      if hidden.contains(&l.var) {
         l.access = Access::Nothing;
       } else if l.access == Access::Change && !lent.is_some_and(|(changes, _)| changes) {
         l.access = Access::Read;
