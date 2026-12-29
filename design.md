@@ -132,7 +132,7 @@ Until now a part of a `Vec` or `String` was always a copy: `v.slice(a, b)` made 
 
 - **`v[a..b]` is a read-only borrow of the elements from `a` up to `b`,** on a `Vec`, a `String` or a fixed array; `v[a..]` goes to the end and `v[..b]` starts at 0. Both short forms were wanted (decided with the user). The bounds are checked when it is made, and for a `String` both ends must fall between characters, which looks at two bytes, so that a part of a `String` is always valid text.
 - **It is used where a read-only borrow of a whole one is,** so every function that takes a `Vec` or `String` takes a part. Where that is, in full, is in the guide under Parts.
-- **Storing one copies it,** as storing any borrowed parameter does: into a `let`, a `var`, a field, an element, a captured variable, or a return. It is explicit, because it is a store. A part is never stored as a share of its buffer, so a small part cannot keep a large buffer alive.
+- **Storing one copies it,** as storing any borrowed parameter does: into a `let`, a `var`, a field, an element, a captured variable, or a return. It is explicit, because it is a store. Since Dec 29, 2026, the copy into a variable is left out when the variable is only read and what it is a part of does not change meanwhile, by the reasoning under Reading a place into a `let`; what the program does is the same. A part is never stored as a share of its buffer, so a small part cannot keep a large buffer alive.
 - **`slice` is gone** (decided with the user): `let w = v[a..b]` is the copy it made, and two ways to write it would be one too many.
 - **A read-only `Vec` or `String` parameter takes a part with no change to it.** There is no second version of each library function for parts, which a `Slice[T]` type would need or a trait over both would hide.
 
@@ -140,9 +140,9 @@ How it is built, and what it costs, is in `internals.md`. In short, a view is an
 
 What it leaves for later:
 
-- A part as an operand of `+` copies it: `s[..i] + s[i + 1..]` makes two copies and then the result.
+- A part as an operand of `+` copied it: `s[..i] + s[i + 1..]` made two copies and then the result. Fixed Dec 29, 2026.
 - A function cannot return part of its input without copying it: `trim` still makes a new `String`. An owning `Slice[T]` could be added for that if the copies show up, and nothing here prevents it.
-- `let part = v[a..b]` copies. A local borrow (Later extensions, under The exclusivity rule) would make it free, but changes what can be done with `v` while `part` lives, so it is a separate decision.
+- `let part = v[a..b]` copied. A local borrow would have made it free, but would change what can be done with `v` while `part` lives. Since Dec 29, 2026, it is a view where nobody can tell, with no new rule.
 - A `for mut` over a part, which would change part of a `Vec` in place; a loop over the indices does it now.
 
 Alternatives considered:

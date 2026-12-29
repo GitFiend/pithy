@@ -2376,6 +2376,50 @@ impl Gen {
     vec![p.var]
   }
 
+  /// A chain of `+` with a call in it that changes what the chain reads
+  /// before and after: `s + "a" + f(mut s) + s`.
+  fn chain(&mut self) -> Option<Expr> {
+    let calls: Vec<usize> = (0..self.program.funcs.len())
+      .filter(|&f| self.can_call(f) && self.changes(f) && self.program.funcs[f].ret.is_some())
+      .collect();
+    if calls.is_empty() {
+      return None;
+    }
+    // One that is given a `String` or a number to change, if there is one:
+    // these are read when the chain is joined, and not before.
+    let plain: Vec<usize> = (calls.iter().copied())
+      .filter(|&f| {
+        let params = &self.program.funcs[f].params;
+        (params.iter()).any(|(v, m)| *m && matches!(self.program.vars[*v], Ty::Str | Ty::Int(_)))
+      })
+      .collect();
+    let f = *self
+      .rng
+      .pick(if plain.is_empty() { &calls } else { &plain });
+    let call = self.call_of(f, true)?;
+    let ExprKind::Call(_, args) = &call.kind else {
+      return None;
+    };
+    let mut read: Vec<Expr> = (args.iter())
+      .filter_map(|arg| match arg {
+        Arg::Mut(p) => Some(self.read(p.clone())),
+        _ => None,
+      })
+      .collect();
+    read.push(call);
+    let mut read: Vec<Expr> = (read.into_iter())
+      .filter(|e| self.shows(&e.ty))
+      .map(|e| match e.ty {
+        Ty::Str => e,
+        _ => Expr::new(Ty::Str, ExprKind::ToStr(Box::new(e))),
+      })
+      .collect();
+    let first = read.first()?.clone();
+    read.insert(1, self.literal(&Ty::Str, 0));
+    read.push(first);
+    read.into_iter().reduce(|a, b| self.bin(Op::Add, a, b))
+  }
+
   // ---- statements ----
 
   /// Declares a variable, or prints one.
@@ -2385,6 +2429,7 @@ impl Gen {
     } else {
       let call = match self.rng.percent(30) {
         true => self.call_value(Some(&ty), true),
+        false if ty == Ty::Str && self.rng.percent(50) => self.chain(),
         false => self.call(&ty, true),
       };
       match call {
@@ -2631,6 +2676,11 @@ impl Gen {
         }
       }
       68..72 if !self.quiet => {
+        if self.rng.percent(60)
+          && let Some(e) = self.chain()
+        {
+          return Some(self.print(e));
+        }
         let ty = self.any_ty();
         let e = self.expr(&ty, 2);
         return Some(self.print(e));

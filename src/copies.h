@@ -22,10 +22,8 @@ PITHY_SHARED char pithy_copies_busy;
 // NULL when nobody is counting.
 PITHY_SHARED struct pithy_copy *pithy_copies;
 // The line of the program that is running, packed as a trap's is. A function
-// of the standard library leaves it as its caller's. PITHY_NOT_COUNTED
-// while a copy is what the line asks for.
+// of the standard library leaves it as its caller's.
 PITHY_SHARED PITHY_TLS int pithy_at;
-#define PITHY_NOT_COUNTED (-1)
 
 // Gives the caller its line back, when a function returns.
 static inline void pithy_at_restore(const int *at) {
@@ -46,7 +44,7 @@ static inline void pithy_copies_start(void) {
 
 // Counts a copy of a shared buffer. The last slot takes what does not fit.
 static inline void pithy_copied(const char *type, size_t bytes) {
-    if (!pithy_copies || pithy_at == PITHY_NOT_COUNTED) return;
+    if (!pithy_copies) return;
     while (__atomic_test_and_set(&pithy_copies_busy, __ATOMIC_ACQUIRE)) {
     }
     const size_t last = PITHY_COPY_SLOTS - 1;

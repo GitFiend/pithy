@@ -17,6 +17,8 @@
 //!   go through a call to where it is kept with one owner. See `owned`.
 //! - Lending changes nothing for the `String` appended to another, whose bytes are copied,
 //!   and for a key that is looked up in a `Map`.
+//! - A chain of `+` reads its pieces, and takes the first when this is its
+//!   last use, to append to it in place.
 //! - A local that copies a value out of a place shares the place's count
 //!   instead of taking one when nothing can change the place, or the local,
 //!   while the local is used: `let x = v[i]`, a `for` element or a `match`
@@ -54,9 +56,11 @@ use std::mem::take;
 
 use crate::ir::*;
 use crate::types::{Ty, TypeTable};
+use crate::views;
 
 pub fn insert(program: &mut Program) {
   let owns = &owned(program);
+  views::borrow(program, owns);
   let types = &program.types;
   for (fid, f) in program.funcs.iter_mut().enumerate() {
     let types_of = f.locals.iter().map(|l| l.ty.clone()).collect();
@@ -85,8 +89,15 @@ pub fn insert(program: &mut Program) {
           && stored_then_used(&f.body, p, &closures, owns, false, false)
       })
       .collect();
+    let mut writers = closures.clone();
+    walk(&f.body, &mut |s| {
+      if let StmtKind::Let(id, Rvalue::Part { view: true, .. }) = &s.kind {
+        writers.remove(id);
+      }
+    });
     let mut cx = Cx {
       closures,
+      writers,
       boxed,
       managed: f
         .locals
@@ -133,6 +144,8 @@ struct Cx<'a> {
   /// local each pointer points into. A statement that uses the closure or
   /// the pointer may read or change them.
   closures: HashMap<LocalId, Vec<LocalId>>,
+  /// `closures` without the views, which reach a local only to read it.
+  writers: HashMap<LocalId, Vec<LocalId>>,
   /// The handles that each value with a `drop` was read through. A
   /// statement that uses the value needs them alive, but does not read or
   /// change them.
@@ -238,6 +251,20 @@ impl Cx<'_> {
             frame.owned.remove(pos);
           }
           _ => emit(&mut out, StmtKind::Retain(id)),
+        }
+      }
+
+      // A chain of `+` appends to its first text at that one's last use.
+      if let Some(first) = first_piece(&stmt.kind)
+        && last.get(&first) == Some(&i)
+        && counts[i].get(&first) == Some(&1)
+      {
+        let owned = &mut self.frames.last_mut().unwrap().owned;
+        if let Some(pos) = owned.iter().position(|o| *o == first) {
+          owned.remove(pos);
+          if let StmtKind::Let(_, Rvalue::Concat { take, .. }) = &mut stmt.kind {
+            *take = true;
+          }
         }
       }
 
@@ -444,24 +471,11 @@ impl Cx<'_> {
         continue;
       };
       let (id, root) = (*id, place.local);
-      // A compiler box can be changed only through the place, but a
-      // `Shared` box or a global through another handle, and C memory by
-      // anything.
-      let mut ty = self.types_of[root].clone();
-      let mut plain = true;
-      for step in &place.proj {
-        plain &= match step {
-          Proj::Deref => matches!(ty, Ty::Rc(_)),
-          Proj::KeyOr(..) => false,
-          _ => true,
-        };
-        ty = step.ty(&ty, self.types);
-      }
       if !self.managed[id]
         || self.guard[id]
         || self.kept[id]
         || root == id
-        || !plain
+        || !reached_only_here(place, &self.types_of[root], self.types)
         || self.closures.contains_key(&root)
         || self.closures.contains_key(&id)
       {
@@ -488,38 +502,17 @@ impl Cx<'_> {
   /// Whether the statement, or one nested in it, could change `id` or
   /// `root`, or move `root` away.
   fn disturbs(&self, stmt: &Stmt, id: LocalId, root: LocalId) -> bool {
-    let watched = |l: LocalId| l == id || l == root;
-    let mut found = false;
-    walk(std::slice::from_ref(stmt), &mut |s| {
-      s.kind.each_access(&mut |place, access| {
-        if watched(place.local) && !matches!(access, Access::Read | Access::Len) {
-          found = true;
-        }
-      });
-      if let StmtKind::Init(target, _) = s.kind
-        && watched(target)
-      {
-        found = true;
-      }
-      if consumed(&s.kind, self.owns).contains(&root) {
-        found = true;
-      }
-      s.kind.each_local(&mut |l| {
-        if self
-          .closures
-          .get(&l)
-          .is_some_and(|r| r.iter().any(|r| watched(*r)))
-        {
-          found = true;
-        }
-      });
+    let stmt = std::slice::from_ref(stmt);
+    let mut moved = false;
+    walk(stmt, &mut |s| {
+      moved |= consumed(&s.kind, self.owns).contains(&root) || first_piece(&s.kind) == Some(root);
     });
-    found
+    moved || changes(stmt, &[id, root], &self.writers)
   }
 }
 
 /// For each function, whether it owns each of its parameters.
-type Owns<'a> = &'a [Vec<bool>];
+pub(crate) type Owns<'a> = &'a [Vec<bool>];
 
 /// Finds the parameters that functions own: those a function would store,
 /// or pass to one that owns it, as its last use. A borrowed one would leave
@@ -590,7 +583,7 @@ fn owned(program: &Program) -> Vec<Vec<bool>> {
 /// Whether nothing a program does can tell when a value of the type is
 /// dropped: it holds no `Shared`, whose box may have a `drop` or a `Weak`,
 /// and no function, which may hold one.
-fn silent(types: &TypeTable, ty: &Ty) -> bool {
+pub(crate) fn silent(types: &TypeTable, ty: &Ty) -> bool {
   fn look(types: &TypeTable, ty: &Ty, seen: &mut HashSet<Ty>) -> bool {
     if !seen.insert(ty.clone()) {
       return true;
@@ -714,7 +707,7 @@ fn find_boxed(
 
 /// Records the captures of every closure value made in the statements, and
 /// the local behind every pointer.
-fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
+pub(crate) fn find_closures(stmts: &[Stmt], out: &mut HashMap<LocalId, Vec<LocalId>>) {
   walk(stmts, &mut |stmt| {
     match &stmt.kind {
       // One that owns copies of its captures reaches nothing.
@@ -841,7 +834,7 @@ fn leaves(stmt: &Stmt) -> bool {
 
 /// The locals whose value the statement stores somewhere. `Return` is
 /// handled separately, because it may move a local of any enclosing block.
-fn consumed(kind: &StmtKind, owns: Owns) -> Vec<LocalId> {
+pub(crate) fn consumed(kind: &StmtKind, owns: Owns) -> Vec<LocalId> {
   // A closure that can be stored takes a copy of each capture.
   if let StmtKind::Let(_, Rvalue::Closure(_, _, captures, true)) = kind {
     return captures.clone();
@@ -878,6 +871,57 @@ fn consumed(kind: &StmtKind, owns: Owns) -> Vec<LocalId> {
       _ => None,
     })
     .collect()
+}
+
+/// The local that a chain of `+` starts with.
+fn first_piece(kind: &StmtKind) -> Option<LocalId> {
+  match kind {
+    StmtKind::Let(_, Rvalue::Concat { pieces, .. }) => match pieces.first() {
+      Some(Piece::Str(Operand::Local(id))) => Some(*id),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Whether a statement, or one nested in one, could change a local in
+/// `watched`: writes to it, gives it a value, or uses a closure or a pointer
+/// that reaches it.
+pub(crate) fn changes(
+  stmts: &[Stmt],
+  watched: &[LocalId],
+  closures: &HashMap<LocalId, Vec<LocalId>>,
+) -> bool {
+  let mut found = false;
+  walk(stmts, &mut |s| {
+    s.kind.each_access(&mut |place, access| {
+      found |= watched.contains(&place.local) && !matches!(access, Access::Read | Access::Len);
+    });
+    found |= matches!(s.kind, StmtKind::Init(target, _) if watched.contains(&target));
+    s.kind.each_local(&mut |l| {
+      found |= closures
+        .get(&l)
+        .is_some_and(|r| r.iter().any(|r| watched.contains(r)));
+    });
+  });
+  found
+}
+
+/// Whether the place is reached only through the local it starts at, of type
+/// `ty`: a compiler box can be changed only through the place, but a
+/// `Shared` box or a global through another handle, and C memory by
+/// anything. The fallback for a missing key does not count either.
+pub(crate) fn reached_only_here(place: &Place, ty: &Ty, types: &TypeTable) -> bool {
+  let mut ty = ty.clone();
+  place.proj.iter().all(|step| {
+    let only = match step {
+      Proj::Deref => matches!(ty, Ty::Rc(_)),
+      Proj::KeyOr(..) => false,
+      _ => true,
+    };
+    ty = step.ty(&ty, types);
+    only
+  })
 }
 
 /// Counts every mention of a local in a statement, including nested blocks.

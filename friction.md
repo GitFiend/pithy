@@ -31,9 +31,10 @@ The first section is the copies and allocations a program could not avoid, becau
   - **Cost:** two or three allocations for every glyph and shape of the UI, every frame.
   - **Possible direction:** a literal that is only looped over is a fixed array.
   - **Decided Dec 8, 2026:** a `[...]` written as the collection of a `for` is a fixed array. With the previous entry, about 150 allocations a frame fewer in the game. The corners `overlay` collected in a `Vec` for `quad` are a fixed array since parts were built, passed to `quad`'s `Vec` parameter as a view.
-- [ ] **A part as an operand of `+` is a copy.** `digits[..point] + digits[point + 1..]` copies both parts and then makes the result, where reading them in place would do.
+- [x] **A part as an operand of `+` is a copy.** `digits[..point] + digits[point + 1..]` copies both parts and then makes the result, where reading them in place would do.
   - Seen in `json/json.pithy`, formatting numbers.
   - **Cost:** two allocations per number written; small.
+  - **Fixed Dec 29, 2026:** the parts are read in place, and a chain of `+` allocates once. So is `out += s[a..b]`, and a part in a variable that is only read. internals.md: Views of part of a buffer.
 - [ ] **Changing a `Map`'s value through a local copies it every time.** `var list = by_region[k else []]; list.push(c); by_region[k] = list` reads like the way to add to a list in a map, but `list` shares its buffer with the map's value, so each `push` copies the whole list.
   - Seen in `bench/orders`, Dec 9, 2026, writing it the obvious way first. `by_region[k else []].push(c)` changes it in place.
   - **Cost:** orders ran at 3.9 times Rust's time instead of 2.0; half the time was `vec_unique` and the release of the old copy. Nothing warns, and the slow form is the one a reader of other languages writes.

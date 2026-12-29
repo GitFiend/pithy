@@ -1,0 +1,81 @@
+// A chain of `+` is worked out at once, with each side as it was when the
+// chain reached it.
+
+struct P { x: i64, name: String }
+
+var log = ""
+
+fn note(s: String): String {
+  log += s
+  return s
+}
+
+fn grow(mut s: String): String {
+  s += "."
+  return s
+}
+
+fn bump(mut n: i64): i64 {
+  n += 1
+  return n
+}
+
+fn run(f: fn()): String {
+  f()
+  return "ran"
+}
+
+fn early(ok: bool): Result[String, String] {
+  let r: Result[String, String] = if ok { Result.Ok("fine") } else { Result.Err("bad") }
+  return Result.Ok("<" + try r + ">" + 1.str())
+}
+
+fn main() {
+  let p = P { x: -7, name: "pn" }
+  print("(" + p.name + ":" + p.x.str() + ", " + true.str() + ", " + 1.5.str() + ")")
+  print(3.str() + "m" + (4 as u8).str())
+  print(("a" + 1.str()) + ("b" + (2.str() + "c")))
+
+  // Each side is read before a later one changes it.
+  var s = "s"
+  print(s + "-" + grow(mut s) + "-" + grow(mut s) + "-" + s)
+  var n = 1
+  print(n.str() + " " + bump(mut n).str() + " " + n.str() + " " + bump(mut n).str())
+  print(s + "|" + run(fn() { s += "c" }) + "|" + s)
+  print(note("1") + note("2") + note("3") + log)
+
+  // The first can be added to in place, and only then.
+  var t = "start"
+  t += "ed"
+  let u = t + "?"
+  t = t + "!" + t
+  t = t + t
+  print(u + t)
+  let same = t + ""
+  t += "x"
+  print(same.len.str() + " " + t.len.str())
+  print("" + "" + "end" + "")
+  print(("" + "").len)
+  print(match early(true) { Result.Ok(v) => v, Result.Err(e) => e + "!" })
+  print(match early(false) { Result.Ok(v) => v, Result.Err(e) => e + "!" })
+  print("abcdef"[..2] + p.name[1..] + "xyz"[1..] + (if n > 2 { "yes" } else { "no" }))
+  var line = ""
+  for i in 0..5 { line = line + i.str() + "," }
+  print(line)
+}
+
+// expect: (pn:-7, true, 1.5)
+// expect: 3m4
+// expect: a1b2c
+// expect: s-s.-s..-s..
+// expect: 1 2 2 3
+// expect: s..|ran|s..c
+// expect: 123123
+// expect: started?started!startedstarted!started
+// expect: 30 31
+// expect: end
+// expect: 0
+// expect: <fine>1
+// expect: bad!
+// expect: abnyzyes
+// expect: 0,1,2,3,4,

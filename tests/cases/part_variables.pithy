@@ -1,0 +1,169 @@
+// A part held in a variable or appended is read in place when nothing can
+// tell. It is still a copy in what it means: a later change to what it was
+// taken from does not show in it.
+
+struct Doc { title: String, lines: Vec[String], out: String }
+
+struct Note { text: String }
+
+fn size(s: String): i64 { return s.len }
+
+fn shout(mut s: String) { s += "!" }
+
+fn read_only(line: String): i64 {
+  let rest = line[1..]
+  let inner = rest[1..]
+  return size(rest) * 10 + size(inner)
+}
+
+fn changed_after(): String {
+  var line = "abcdef"
+  line += "g"
+  let rest = line[1..3]
+  line += "h"
+  line = "new"
+  return rest + line
+}
+
+fn changed_in_loop(): String {
+  var text = "ab"
+  var out = ""
+  for i in 0..4 {
+    let head = text[..2]
+    text += i.str()
+    out += head
+    let tail = text[2..]
+    out += tail
+  }
+  return out
+}
+
+fn given_away(line: String): Vec[String] {
+  let rest = line[2..]
+  var kept: Vec[String] = [rest]
+  kept.push(rest)
+  kept[0] += "x"
+  return kept
+}
+
+fn returned(line: String): String {
+  let rest = line[1..]
+  if rest.len > 3 { return rest }
+  return line
+}
+
+fn var_part(line: String): String {
+  var rest = line[1..]
+  rest += "+"
+  shout(mut rest)
+  return rest + line
+}
+
+fn captured(line: String): i64 {
+  let rest = line[1..]
+  let f = fn(): i64 { return rest.len }
+  return f() + rest.len
+}
+
+fn run(f: fn()) { f() }
+
+fn changed_by_closure(): String {
+  var line = "abc"
+  line += "d"
+  let rest = line[1..]
+  run(fn() { line += "e" })
+  return rest + "/" + line
+}
+
+fn elements(v: Vec[String]): String {
+  let some = v[1..]
+  let first = some[0]
+  var w = v
+  w[1] += "?"
+  return first + some[1] + w[1]
+}
+
+fn onto_itself(): String {
+  var s = "abc"
+  s += "def"
+  s += s[1..3]
+  s += s[..]
+  s += s[2..4] + s
+  var v = [1, 2, 3]
+  v.append(v[..][0..2])
+  for i in 0..600 { v.push(i) }
+  v.append(v[..][..])
+  return s + v.len.str()
+}
+
+fn fields(mut d: Doc) {
+  d.out += d.title[1..]
+  d.out += d.lines[0][..2]
+  let t = d.title[..2]
+  d.title += "~"
+  d.out += t
+}
+
+fn boxed(): String {
+  let a = shared(Note { text: "one two" })
+  let b = a
+  let word = a.value.text[..3]
+  b.value.text += "!"
+  b.value.text += a.value.text[3..]
+  return word + b.value.text
+}
+
+fn array_part(): i64 {
+  var a = [1, 2, 3, 4]
+  let p = a[1..3]
+  a[1] = 50
+  var total = 0
+  for x in p { total += x }
+  let q = a[1..3]
+  for x in q { total += x }
+  return total
+}
+
+fn from_map(): String {
+  var m: Map[String, String] = ["k": "value"]
+  let p = m["k"][1..3]
+  m["k"] = "other"
+  let q = m["none" else "fallback"][..4]
+  m["none"] = "zzzzzzz"
+  return p + q
+}
+
+fn main() {
+  print(read_only("hello"))
+  print(changed_after())
+  print(changed_in_loop())
+  for s in given_away("abcd") { print(s) }
+  print(returned("abcdef") + returned("ab"))
+  print(var_part("xyz"))
+  print(captured("four"))
+  print(changed_by_closure())
+  print(elements(["a", "b", "c"]))
+  print(onto_itself())
+  var d = Doc { title: "title", lines: ["line"], out: ">" }
+  fields(mut d)
+  print(d.out + d.title)
+  print(boxed())
+  print(array_part())
+  print(from_map())
+}
+
+// expect: 43
+// expect: bcnew
+// expect: ab0ab01ab012ab0123
+// expect: cdx
+// expect: cd
+// expect: bcdefab
+// expect: yz+!xyz
+// expect: 6
+// expect: bcd/abcde
+// expect: bcb?
+// expect: abcdefbcabcdefbccdabcdefbcabcdefbc1210
+// expect: >itlelitititle~
+// expect: oneone two! two!
+// expect: 58
+// expect: alfall

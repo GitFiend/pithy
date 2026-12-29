@@ -123,7 +123,8 @@ fn a_stored_part_is_a_copy() {
     r#"
 fn main() {
   let v = [1, 2, 3]
-  let w = v[1..]
+  var w = v[1..]
+  w.push(4)
   print(w)
 }
 "#,
@@ -245,4 +246,86 @@ fn main() {
   // `extern fn` may clash with a header.
   assert!(c.contains("PITHY_SYM(\"pithy_os_exists\")"), "{c}");
   assert!(c.contains("PITHY_SYM(\"labs\")"), "{c}");
+}
+
+/// The C of a function that gives an `i64`, from its name to its end.
+fn fn_c(c: &str, name: &str) -> String {
+  // The last mention: a prototype comes first.
+  let start = (c.rfind(&format!("\nint64_t p_{name}("))).expect(name);
+  let start = start + c[start..].find("{\n").expect("a body");
+  let end = start + c[start..].find("\n}\n").unwrap();
+  c[start..end].to_string()
+}
+
+#[test]
+fn a_part_that_is_only_read_is_a_view_in_a_variable_too() {
+  let c = whole_c(
+    "part-variable",
+    r#"
+fn size(s: String): i64 { return s.len }
+
+fn read(line: String): i64 {
+  let rest = line[1..]
+  return size(rest) + size(rest[1..])
+}
+
+fn append(line: String): i64 {
+  var out = line.len.str()
+  out += line[1..]
+  return out.len
+}
+
+fn changed(line: String): i64 {
+  var text = line
+  let rest = text[1..]
+  text += "x"
+  return size(rest) + text.len
+}
+
+fn itself(line: String): i64 {
+  var text = line
+  text += text[1..]
+  return text.len
+}
+
+fn main() {
+  print(read("hello") + append("hello") + changed("hello") + itself("hello"))
+}
+"#,
+  );
+  for name in ["read", "append"] {
+    let body = fn_c(&c, name);
+    assert!(!body.contains("retain"), "{name}: {body}");
+  }
+  // These need the part as it was.
+  for (name, part) in [("changed", "&rest_"), ("itself", "&t")] {
+    let body = fn_c(&c, name);
+    assert!(
+      body.contains(&format!("retain_Vec_u8({part}")),
+      "{name}: {body}"
+    );
+  }
+}
+
+#[test]
+fn a_chain_of_plus_is_joined_at_once() {
+  let c = whole_c(
+    "chain",
+    r#"
+fn size(s: String): i64 { return s.len }
+
+fn chain(name: String, n: i64): i64 {
+  return size("(" + name[1..] + ":" + n.str() + ("," + name) + ")")
+}
+
+fn main() {
+  print(chain("name", 12))
+}
+"#,
+  );
+  let body = fn_c(&c, "chain");
+  assert_eq!(body.matches("str_concat(").count(), 1, "{body}");
+  for made in ["retain", "str_append", "str_of_int"] {
+    assert!(!body.contains(made), "{body}");
+  }
 }

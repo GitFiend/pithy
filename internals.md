@@ -35,7 +35,7 @@ In `if let Option.Some(x) = v.pop()`, the `Option` is in a temporary that the wh
 `--copies` (built Dec 22, 2026) adds `src/copies.h` and a call where a write copies a shared buffer: in `vec_own`, `map_unique`, `rc_mut` and `str_append`. Without the option the C is the same as before.
 
 - **The line** is in a variable, `pithy_at`, that each statement of the program sets first and each function of the program gives back when it returns. The standard library's functions leave it alone, so a copy in one is its caller's, also after it has called a closure. Passing the line as `@caller_line` does would have meant marking every library function that writes, and functions that call others.
-- **`a + b` starts as a copy of `a`** that is then appended to. Its temporary has no name, which tells it from `s += b`, and it is not counted.
+- **`a + b` is not counted.** A new `String` is what it asks for.
 - **The counts** are in a file that `pithy` makes and the program maps into memory, shared. A program can end by a trap, `os.exit` or a signal, and each test is a process of its own; a table printed at the end would have needed code for each of these, in more than one place.
 
 ## Loops
@@ -68,11 +68,19 @@ What it costs:
 - One more word in each buffer.
 - Every place that allocates or grows a buffer sets `data`, which is in the C emitter's `vec_alloc`, `vec_push`, `vec_reserve` and `String`'s append.
 
+**Parts that become views** (built Dec 29, 2026, `src/views.rs`). Sema makes a view where a part is read in its own statement, and a copy elsewhere. Before the ownership pass, a copy becomes a view when nobody can tell: it is never stored, changed, or reached by a closure or a pointer, and no statement up to its last use changes the local it starts at. So `let rest = line[1..]`, `out += s[a..b]` and the operands of `+` copy nothing, and `s += s[1..]` still does. Left as copies:
+
+- A part of a `Shared` or a global, which another handle can change. A view would hold a count on the whole buffer, so that a write to the box would copy all of it to save a copy of the part.
+- A variable with a part of a temporary, `let w = f()[1..]`, which would keep the whole buffer alive.
+- `p.out += p.text[a..b]`: the check is for the local, `p`, and not for the field.
+
 ### Strings
 
 A string literal is a view of its static bytes (built Dec 9, 2026): a header in the frame, as for a part, whose `data` points at the literal. So reading one, as in `s += " "` or `f("name")`, allocates nothing, and storing one copies it, as storing a part does. Before, each use allocated a `String` and freed it; a word count that appended a space after each word made 8 million allocations for it. Its bytes can be read but not assigned, and `b.utf8()` on a `Vec[u8]` checks that the bytes are UTF-8, so a `String` is always valid text.
 
 A view lent to a parameter is copied once on entry when the function stores the parameter and then uses it again (fixed Dec 10, 2026). Storing a view puts the copy in the view's own handle, which is safe only when nothing reads the view after; that holds for a view the function makes, but not for one its caller lent. `asset.load_atlas("pictures", ...)` in the game built `dir + "/" + name` in a loop, and the second pass read the buffer the first had grown and freed. Such a parameter is now retained on entry and owned by the function, so each store shares it, and a parameter stored only as its last use is left as it was, so a function that stores its argument only on an error path does not copy a literal on every call.
+
+**A chain of `+` is one `Concat`** (built Dec 29, 2026, `src/concat.rs`). Sema makes one of two pieces for each `+`, and the pass joins a chain, so that `";" + r.str() + ";" + g.str()` adds up the lengths, allocates once and copies each piece once. Before, the first piece was copied to a buffer of its size, which then grew. The pieces are read when the chain is joined, so one stays apart when a statement in between, such as `f(mut s)` in `s + "a" + f(mut s)`, could change it. A first piece that is at its last use and is the only owner of its buffer is appended to in place. A short session of gitfiend-cli went from 18,878 allocations to 11,224 with this and the views above, `bench/ecs` from 176,110 to 64,395, and `bench/json` from 4.65 million to 3.68, 3.5% faster.
 
 The text of a number or a `bool` appended to a `String`, `s += n.str()` or `s + n.str()`, is written into a buffer in the frame and appended from there, with no `String` made for it (built Dec 10, 2026). Integers are written two digits at a time rather than with `snprintf`. `bench/orders` writes 1.4 million numbers into its input and went from 2.00 times Rust's time to 1.46, and `bench/json` from 1.86 to 1.68; Rust's `write!` formats into the buffer it is given in the same way.
 

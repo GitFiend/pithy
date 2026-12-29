@@ -340,7 +340,7 @@ let v = [1, 2, 3, 4, 5]
 print(total(v[1..3]))          // 5: the elements at 1 and 2, not copied
 for x in v[3..] { print(x) }   // 4, 5
 print(v[..2].len)              // 2
-let w = v[1..]                 // stored: a new Vec [2, 3, 4, 5]
+var w = v[1..]                 // to be changed: a new Vec [2, 3, 4, 5]
 let line = "  key = value"
 print(line[2..5])              // key
 print(total([7, 8]))           // a [...] for a `Vec` parameter: no `Vec` made
@@ -349,7 +349,10 @@ print(total([7, 8]))           // a [...] for a `Vec` parameter: no `Vec` made
 - `v[a..b]` takes the elements of a `Vec`, a `String` or a fixed array from index `a` up to `b`, leaving out `b`. `v[a..]` goes to the end and `v[..b]` starts at 0. The ends can be any integer type. A part of a `String` is a `String`; of a `Vec` or a fixed array, a `Vec`.
 - Making a part checks its ends: it traps when `a` is past `b` or `b` is past the end, and on a `String`, when either end falls inside a character, so a part of a `String` is always valid text.
 - **A part read where it is written costs nothing.** As an argument for a parameter that is not `mut`, including the receiver of a method call (`line[1..].trim()`, `pixels.append(all[start..end])`), as the collection of a `for`, as a `Map` key (`counts[line[a..b] else 0] += 1`), which the map copies only if it adds the key, with `.len` and `[i]`, and compared with `==`, `!=`, `<` and the rest when neither side makes a call, the part is a view of the elements in their buffer. Every function that takes a `Vec` or `String` takes a part.
-- **Storing a part copies it,** into a `let` or `var`, a field, an element, a `push`, a captured variable or a `return`, as storing a parameter would. A part never keeps the rest of its buffer alive.
+- **Appending a part, or joining it with `+`, reads it in place:** `out += line[a..b]` and `s[..i] + s[i + 1..]` make no `String` for the parts. A part of what is appended to, as in `s += s[1..]`, is copied first.
+- **A part of a `Shared` box or a global is copied** when it is appended, joined or put in a variable, since another handle could change the box.
+- **Storing a part copies it,** into a field, an element, a `push`, a captured variable or a `return`, as storing a parameter would. A part never keeps the rest of its buffer alive.
+- **A part in a variable is a copy in what it means,** so a later change to `v` does not show in `let w = v[a..b]`. It costs nothing when `w` is only read, and nothing changes the variable that `v` starts with before the last use of `w`. One of a value that has no variable, as in `let w = f()[1..]`, is always copied.
 - A part is read-only: it cannot be a `mut` argument or the collection of a `for mut`. Change the elements by index, `for i in a..b { v[i] = ... }`.
 - A part of a variable that the same call borrows with `mut`, or that a later argument of the call could change, is copied first, so the callee sees the elements as they were, as for a whole `Vec`. A part of a `Shared` box or a global holds a count on the buffer for the call, so changes made to the box through another handle while it runs leave the part as it was.
 - A loop over `v[a..b]` borrows `v` as a loop over `v` does: the body cannot change `v`.
@@ -379,7 +382,7 @@ print("width is " + width.str())    // width is 40
 
 - A `String` is UTF-8 text held in the same kind of buffer as a `Vec[u8]`. It is a value, with the same sharing, copy-on-write and moves as a `Vec`.
 - A literal is written in double quotes on one line. The escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\x` with two hex digits up to `\x7f`, such as `"\x1b[0m"`, and `\u` with 1 to 6 hex digits in braces for any character, such as `"caf\u{e9}"` or `"\u{1F600}"`, which is written as its UTF-8 bytes. `\x` stops at `7f` so that a string stays UTF-8.
-- `a + b` joins two strings into a new one, `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
+- `a + b` joins two strings into a new one, and a chain such as `"(" + name + ": " + n.str() + ")"` makes only the whole text, in one allocation; `s += t` appends to `s`, `==` and `!=` compare the bytes, and `<`, `<=`, `>` and `>=` order them byte by byte; see [Ordering](#ordering).
 - `s.len`, `s[i]` and `for b in s` work in bytes, each a `u8`. A byte can be read but not assigned.
 - `s.bytes()` and `b.utf8()` convert in both directions. The result shares the buffer, so nothing is copied unless one side is later changed. `utf8` traps if the bytes are not valid UTF-8; `b.try_utf8()` returns an `Option` instead, and `b.utf8_lossy()` puts `�` in place of each bad byte. A `[...]` literal before `.utf8()` is a `Vec[i64]`, so bytes written out are given their type first: `let b: Vec[u8] = [104, 105]`.
 - `str(x)`, or `x.str()`, is the text of a number or a `bool`. A float gets the shortest text that reads back as the same value of its type, so `str(0.1)` is `"0.1"`, and a whole number below 1e17 is written out in full, so `str(1e16)` is `"10000000000000000"` and `str(1e17)` is `"1e+17"`; `print` writes floats the same way. A type can have a `str` of its own, which `print` uses; see [Built-ins](#built-ins).
@@ -1323,7 +1326,7 @@ Inference flows from the context into an expression and never from later code:
 - Values that several threads can change.
 - A `const` that is a `Map`, a `const` inside a function, and a global whose first value is computed.
 - For strings: interpolation such as `"{x}"`.
-- A part that can be kept without a copy: `let w = v[a..b]` and returning a part copy the elements.
+- A part that can be stored or returned without a copy of its elements.
 - A trap inside a function of the standard library, such as `s.trim()[..n]`, names the library's line rather than the caller's.
 - Calling a function value that has no name, as in `make()(1)`.
 - Calling Pithy from C.

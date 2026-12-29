@@ -523,6 +523,14 @@ pub enum Rvalue {
   /// of the message there. It is owned by whoever takes it, so it can be
   /// taken once.
   ThreadTake(Operand),
+  /// The `String` pieces of a `+` chain after each other. The first is the
+  /// result, with the rest appended, when it is the only owner of its buffer
+  /// and `take` says that this is its last use, which the ownership pass
+  /// finds; otherwise the result is one new buffer.
+  Concat {
+    pieces: Vec<Piece>,
+    take: bool,
+  },
   /// A new `String` holding the text of a literal.
   Str(String),
   /// The elements from `start`, or 0, up to `end`, or the end, of what is at
@@ -554,6 +562,23 @@ pub enum Rvalue {
   MapSlots(Place),
   /// Whether a slot of the `Map` at the place holds an entry.
   MapLive(Place, Operand),
+}
+
+/// One of the texts that a `Concat` joins.
+#[derive(Clone)]
+pub enum Piece {
+  /// A `String`, which is only read.
+  Str(Operand),
+  /// The text of a number or a `bool`, of the type.
+  Text(Operand, Ty),
+}
+
+impl Piece {
+  pub fn op(&self) -> &Operand {
+    match self {
+      Piece::Str(op) | Piece::Text(op, _) => op,
+    }
+  }
 }
 
 /// What a `Part` is taken of.
@@ -856,6 +881,7 @@ impl Rvalue {
         src.each_local(visit);
         ops(&mut [start, end].into_iter().flatten(), visit);
       }
+      Rvalue::Concat { pieces, .. } => ops(&mut pieces.iter().map(Piece::op), visit),
       Rvalue::MapNew(entries) => ops(&mut entries.iter().flat_map(|(k, v)| [k, v]), visit),
       Rvalue::Struct(items)
       | Rvalue::Variant(_, items)

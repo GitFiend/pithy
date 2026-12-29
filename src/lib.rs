@@ -6,6 +6,7 @@ pub mod bounds;
 pub mod cc;
 mod cdecls;
 pub mod cgen;
+pub mod concat;
 pub mod copies;
 pub mod dead;
 pub mod diag;
@@ -24,6 +25,7 @@ pub mod sema;
 pub mod threads;
 pub mod types;
 pub mod unique;
+pub mod views;
 
 pub use cgen::CProgram;
 
@@ -249,6 +251,7 @@ pub fn for_this_os(path: &Path) -> bool {
 /// rendered diagnostics.
 pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<CProgram, Failure> {
   let (mut program_ir, sm) = analyse(packages, options, mono::Keep::Reached)?;
+  concat::join(&mut program_ir);
   own::insert(&mut program_ir);
   unique::hoist(&mut program_ir);
   abi::choose(&mut program_ir);

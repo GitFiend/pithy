@@ -738,6 +738,7 @@ const STRING_HELPERS: &[&str] = &[
   "str_cstr",
   "str_from_c",
   "str_append",
+  "str_concat",
   "str_eq",
   "str_hash",
   "str_print",
@@ -2387,10 +2388,12 @@ static inline {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     let cstr = h("str_cstr");
     let from_c = h("str_from_c");
     let release = self.helper("release", &Ty::Str);
-    let (alloc, lit, append, eq, print, check) = (
+    let retain = self.helper("retain", &Ty::Str);
+    let (alloc, lit, append, concat, eq, print, check) = (
       h("vec_alloc"),
       h("str_lit"),
       h("str_append"),
+      h("str_concat"),
       h("str_eq"),
       h("str_print"),
       h("str_check"),
@@ -2499,6 +2502,40 @@ static inline void {append}({n} *h, {n} tail) {{
     memcpy(v->data + len, tail->data, add);
     v->len = total;
     *h = v;
+}}
+
+// `first` and then the bytes of the `n` texts in `rest`, for a chain of `+`.
+// With `take`, `first` is given away, and the result is its buffer when that
+// has no other owner. Its room then doubles, as for an append.
+static inline {n} {concat}({n} first, const {n} *rest, size_t n, bool take) {{
+    size_t len = first ? first->len : 0, total = len;
+    for (size_t i = 0; i < n; i++) {{
+        if (rest[i] && __builtin_add_overflow(total, rest[i]->len, &total)) pithy_out_of_memory();
+    }}
+    if (total == len) {{
+        if (!take) {retain}(&first);
+        return first;
+    }}
+    {n} v = first;
+    if (!take || !first || PITHY_COUNT(first) != 1) {{
+        v = {alloc}(total);
+        if (first) memcpy(v->data, first->data, len);
+        if (take) {release}(&first);
+    }} else if (total > v->cap) {{
+        size_t cap = pithy_double(v->cap);
+        if (cap < total) cap = total;
+        v = pithy_alloc(v, sizeof *v + v->cap, sizeof *v, cap, 1, __alignof__(*v));
+        v->cap = cap;
+        v->data = v->items;
+    }}
+    v->len = total;
+    uint8_t *at = v->data + len;
+    for (size_t i = 0; i < n; i++) {{
+        if (!rest[i]) continue;
+        memcpy(at, rest[i]->data, rest[i]->len);
+        at += rest[i]->len;
+    }}
+    return v;
 }}
 
 static inline bool {eq}({n} a, {n} b) {{
@@ -2772,18 +2809,38 @@ static inline {n} {cstr}({n} s, int line) {{
     }
   }
 
-  /// Writes `text`, which appends to the `String` at the place. The place
-  /// is a temporary for `a + b`, which starts it as `a`: a new `String` is
-  /// what that asks for, so it does not count as a copy of a shared buffer.
-  fn append_line(&mut self, f: &Func, place: &Place, indent: usize, text: &str) {
-    let joins = place.proj.is_empty() && f.locals[place.local].name.is_none();
-    if self.copies && joins {
-      let text =
-        format!("{{ int at = pithy_at; pithy_at = PITHY_NOT_COUNTED; {text} pithy_at = at; }}");
-      self.line(indent, &text);
-    } else {
-      self.line(indent, text);
-    }
+  /// Writes the text of a number or a `bool` into a buffer `name` in this
+  /// frame, and declares `{name}_h`, a header that views it, as a literal's
+  /// does.
+  fn number_text(&mut self, f: &Func, value: &Operand, ty: &Ty, name: &str, indent: usize) {
+    let v = operand(f, value);
+    let (fill, start) = match ty {
+      Ty::Int(t) if t.signed() => (
+        format!("pithy_int_text({name}, (long long){v})"),
+        format!("{name} + 24 - {name}_n"),
+      ),
+      Ty::Int(_) => (
+        format!("pithy_uint_text({name}, (unsigned long long){v})"),
+        format!("{name} + 24 - {name}_n"),
+      ),
+      Ty::Float(t) => (
+        format!("pithy_float_text({name}, {v}, {})", *t == FloatTy::F32),
+        name.to_string(),
+      ),
+      _ => (
+        format!("({v} ? (memcpy({name}, \"true\", 4), 4) : (memcpy({name}, \"false\", 5), 5))"),
+        name.to_string(),
+      ),
+    };
+    let n = self.type_names[&Ty::Str].clone();
+    self.line(indent, &format!("char {name}[32];"));
+    self.line(indent, &format!("size_t {name}_n = (size_t){fill};"));
+    self.line(
+      indent,
+      &format!(
+        "struct {n}_buf {name}_h = {{ .count = PITHY_BORROWED, .len = {name}_n, .cap = {name}_n, .data = (uint8_t *)({start}) }};"
+      ),
+    );
   }
 
   /// The C that counts a copy of the shared buffer `old`, of a type and a
@@ -2913,34 +2970,10 @@ static inline {n} {cstr}({n} s, int line) {{
       // through a header that views it, as a literal's is.
       StmtKind::AppendText(place, value, ty) => {
         let target = self.place_mut(f, place, line);
-        let v = operand(f, value);
-        let (fill, start) = match ty {
-          Ty::Int(t) if t.signed() => (format!("pithy_int_text(b, (long long){v})"), "b + 24 - n"),
-          Ty::Int(_) => (
-            format!("pithy_uint_text(b, (unsigned long long){v})"),
-            "b + 24 - n",
-          ),
-          Ty::Float(t) => (
-            format!("pithy_float_text(b, {v}, {})", *t == FloatTy::F32),
-            "b",
-          ),
-          _ => (
-            format!("({v} ? (memcpy(b, \"true\", 4), 4) : (memcpy(b, \"false\", 5), 5))"),
-            "b",
-          ),
-        };
-        let n = self.type_names[&Ty::Str].clone();
         let append = self.helper("str_append", &Ty::Str).to_string();
         self.line(indent, "{");
-        self.line(indent + 1, "char b[32];");
-        self.line(indent + 1, &format!("size_t n = (size_t){fill};"));
-        self.line(
-          indent + 1,
-          &format!(
-            "struct {n}_buf h = {{ .count = PITHY_BORROWED, .len = n, .cap = n, .data = (uint8_t *)({start}) }};"
-          ),
-        );
-        self.append_line(f, place, indent + 1, &format!("{append}(&{target}, &h);"));
+        self.number_text(f, value, ty, "b", indent + 1);
+        self.line(indent + 1, &format!("{append}(&{target}, &b_h);"));
         self.line(indent, "}");
       }
       StmtKind::Append(place, value) => {
@@ -2950,7 +2983,7 @@ static inline {n} {cstr}({n} s, int line) {{
           self.helper("str_append", &ty),
           operand(f, value)
         );
-        self.append_line(f, place, indent, &text);
+        self.line(indent, &text);
       }
       StmtKind::CheckUtf8(value) => {
         let text = format!(
@@ -3778,6 +3811,30 @@ static inline {n} {cstr}({n} s, int line) {{
           self.helper("str_cstr", &Ty::Str),
           op(value)
         )
+      }
+      Rvalue::Concat { pieces, take } => {
+        self.line(indent, &format!("{c_ty} {name};"));
+        self.line(indent, "{");
+        let mut texts = Vec::new();
+        for (i, piece) in pieces.iter().enumerate() {
+          texts.push(match piece {
+            Piece::Str(op) => operand(f, op),
+            Piece::Text(op, ty) => {
+              let b = format!("b{i}");
+              self.number_text(f, op, ty, &b, indent + 1);
+              format!("&{b}_h")
+            }
+          });
+        }
+        let (n, rest) = (texts.len() - 1, texts[1..].join(", "));
+        let concat = self.helper("str_concat", ty).to_string();
+        self.line(indent + 1, &format!("{c_ty} rest[{n}] = {{ {rest} }};"));
+        self.line(
+          indent + 1,
+          &format!("{name} = {concat}({}, rest, {n}, {take});", texts[0]),
+        );
+        self.line(indent, "}");
+        return;
       }
       Rvalue::Str(text) if text.is_empty() => "NULL".to_string(),
       // A view of the literal's static bytes, in a header in this frame,

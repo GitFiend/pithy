@@ -435,16 +435,6 @@ pub(super) fn const_run(
         let value = const_get(op, env)?;
         env.insert(place.local, value);
       }
-      // `+` on strings lowers to this.
-      ir::StmtKind::Append(place, op) if place.proj.is_empty() => {
-        let (Some(ConstValue::Str(left)), ConstValue::Str(right)) =
-          (env.get(&place.local), const_get(op, env)?)
-        else {
-          return Err(NOT_CONST);
-        };
-        let joined = ConstValue::Str(format!("{left}{right}"));
-        env.insert(place.local, joined);
-      }
       // `&&` and `||` lower to this.
       ir::StmtKind::If(cond, then, els) => match const_scalar(cond, env)? {
         Operand::Bool(true) => const_run(then, locals, env)?,
@@ -506,6 +496,16 @@ pub(super) fn const_rvalue(
   Ok(match rv {
     Rvalue::Use(op) => const_get(op, env)?,
     Rvalue::Str(text) => ConstValue::Str(text.clone()),
+    Rvalue::Concat { pieces, .. } => {
+      let mut joined = String::new();
+      for piece in pieces {
+        let ConstValue::Str(text) = const_get(piece.op(), env)? else {
+          return Err(NOT_CONST);
+        };
+        joined += &text;
+      }
+      ConstValue::Str(joined)
+    }
     Rvalue::Struct(ops) => ConstValue::Struct(ty.clone(), all(ops)?),
     Rvalue::Variant(idx, ops) => ConstValue::Variant(ty.clone(), *idx, all(ops)?),
     Rvalue::Array(ops) => ConstValue::Array(ty.clone(), all(ops)?),
