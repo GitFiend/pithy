@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use std::{env, fs, thread};
 
 use pithy::copies::Counts;
+use pithy::turns::Turns;
 use pithy::{cc, log};
 
 const USAGE: &str =
@@ -24,7 +25,7 @@ commands:
             $PITHY_INSTALL_DIR, to run by name from any directory
   uninstall remove a program `install` put there: `pithy uninstall <name>`
   test      run the tests of a package, or of every package in a directory
-            and below it, several at once: the `@test` functions in its
+            and below it, several tests at once: the `@test` functions in its
             `*_test.pithy` files, or in the one file named
   check     find the errors in a package and its test files, without
             building it; in a directory, every package in it and below it
@@ -258,7 +259,14 @@ fn run() -> Result<u8, String> {
   }
 
   if command == "test" {
+    // Counting copies is for one process at a time to do. Without turns, for
+    // whatever reason, each package's tests run one at a time.
+    let turns = match copies {
+      true => None,
+      false => Turns::start(cc::processors()).ok(),
+    };
     let options = TestOptions {
+      turns: turns.as_ref(),
       filter: filter.as_deref(),
       link: &link,
       mode,
@@ -365,6 +373,7 @@ fn is_c_input(arg: &str) -> bool {
 
 /// What `pithy test` was asked for, for every package it tests.
 struct TestOptions<'a> {
+  turns: Option<&'a Turns>,
   filter: Option<&'a str>,
   link: &'a [String],
   mode: cc::Mode,
@@ -498,6 +507,7 @@ fn run_tests(
   tested: &mut Tested,
 ) -> Result<bool, String> {
   let &TestOptions {
+    turns,
     filter,
     link,
     mode,
@@ -552,6 +562,9 @@ fn run_tests(
   let results = log::active().then(|| exe.with_extension("results"));
   if let Some(results) = &results {
     command.env("PITHY_TEST_RESULTS", results);
+  }
+  if let Some(turns) = turns {
+    command.env(pithy::turns::VAR, turns.path());
   }
   if let Some(counts) = &counts {
     command.env(pithy::copies::VAR, counts.path());

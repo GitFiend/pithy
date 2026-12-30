@@ -178,3 +178,34 @@ fn a_change_to_a_constant_changes_only_the_c_of_files_that_use_it() {
   assert_eq!(changed.len(), 1, "{changed:?}");
   assert!(changed[0].contains("p_total(void) {"), "{}", changed[0]);
 }
+
+/// Another way to write a program's path finds what the first compiled,
+/// all but the one C file that names the program.
+#[test]
+fn the_path_given_does_not_change_the_cache() {
+  let dir = scratch("spelling");
+  fs::create_dir_all(dir.join("hello")).unwrap();
+  let main = "fn main() {\n  print(twice(2))\n}\n";
+  fs::write(dir.join("hello/main.pithy"), main).unwrap();
+  let twice = "fn twice(n: i64): i64 {\n  return n * 2\n}\n";
+  fs::write(dir.join("hello/twice.pithy"), twice).unwrap();
+  let test = "@test fn doubles() {\n  assert_eq(twice(2), 4)\n}\n";
+  fs::write(dir.join("hello/twice_test.pithy"), test).unwrap();
+  let objects = |path: &str| {
+    let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+      .args(["test", path])
+      .env("XDG_CACHE_HOME", dir.join("cache"))
+      .current_dir(&dir)
+      .output()
+      .unwrap();
+    assert!(out.status.success());
+    fs::read_dir(dir.join("cache/pithy/obj"))
+      .unwrap()
+      .filter(|e| e.as_ref().unwrap().path().extension().unwrap() == "o")
+      .count()
+  };
+  let first = objects("hello");
+  assert!(first >= 3, "{first}");
+  assert_eq!(objects("./hello"), first + 1);
+  fs::remove_dir_all(&dir).unwrap();
+}

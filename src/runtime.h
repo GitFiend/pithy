@@ -91,6 +91,9 @@ static inline void pithy_trap_start(void) {
 #define PITHY_PRINT_END() ((void)0)
 #endif
 
+// What the program is called, defined in the file that has `main`.
+extern const char *const pithy_program;
+
 // A trap's message. `loc` holds the index of the file in `pithy_files`, plus
 // one, above its low PITHY_LINE_BITS bits, and the line in them.
 static inline void pithy_trap_print(const char *what, int loc) {
@@ -100,7 +103,7 @@ static inline void pithy_trap_print(const char *what, int loc) {
         int line = loc & ((1 << PITHY_LINE_BITS) - 1);
         fprintf(stderr, "trap: %s at %s:%d\n", what, file, line);
     } else {
-        fprintf(stderr, "trap: %s in %s\n", what, PITHY_PROGRAM);
+        fprintf(stderr, "trap: %s in %s\n", what, pithy_program);
     }
 }
 

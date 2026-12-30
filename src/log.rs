@@ -97,7 +97,7 @@ pub fn active() -> bool {
 }
 
 /// Notes the results the test runner wrote for the package in `package`,
-/// in the form `TEST_RUNNER` in `cgen.rs` describes. A record cut short,
+/// in the form `test_runner.h` describes. A record cut short,
 /// as by a runner that crashed, ends them.
 pub fn tests(package: &str, results: &[u8]) {
   with(|e| {

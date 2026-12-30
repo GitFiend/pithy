@@ -175,6 +175,38 @@ fn packages_are_shown_in_order() {
   assert_eq!(code, 1);
 }
 
+/// The tests of one package run at once too, and are shown in order: the
+/// first here ends only once the second has started.
+#[test]
+fn tests_of_a_package_overlap() {
+  if pithy::cc::processors() < 2 {
+    return;
+  }
+  let text = "import \"os\"
+import \"time\"
+@test fn waits() {
+  for _ in 0..500 {
+    if os.exists(\"started\") { return }
+    time.sleep_ms(20)
+  }
+  assert(false)
+}
+@test fn starts() {
+  print(\"shown\")
+  os.write_file(\"started\", \"\").unwrap()
+  assert(false)
+}
+@test fn last() {}
+";
+  let (code, stdout, stderr) = in_project("overlap", &[("a_test.pithy", text)], &["test"]);
+  assert_eq!(
+    stdout,
+    "ok    waits\nFAIL  starts\n      shown\n      trap: assertion failed at a_test.pithy:13\nok    last\n2 passed, 1 failed\n",
+    "{stderr}"
+  );
+  assert_eq!(code, 1);
+}
+
 #[test]
 fn no_tests() {
   let (code, _, stderr) = pithy(&["test", "empty"]);

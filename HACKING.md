@@ -17,7 +17,7 @@ lexer → parser → sema → mono → own → cgen → cc
 - `threads.rs` checks, after `mono`, that nothing a thread runs uses a mutable global.
 - `std/` holds the prelude and the standard library's packages, embedded in the compiler. A package's `.c` file is its C side.
 - `fmt/fmt.pithy` is the formatter, a Pithy program that `fmt.rs` compiles on first use. Its tokens must match `lexer.rs`.
-- `dead.rs` is `pithy dead`, which follows the names the checker resolved from every `main` of a project. `loc.rs` is `pithy loc`, `doc.rs` is `pithy doc`, `copies.rs` and `copies.h` are `--copies`, `log.rs` the diagnostics log, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
+- `dead.rs` is `pithy dead`, which follows the names the checker resolved from every `main` of a project. `loc.rs` is `pithy loc`, `doc.rs` is `pithy doc`, `copies.rs` and `copies.h` are `--copies`, `log.rs` the diagnostics log, `test_runner.h` runs the tests of a program and `turns.rs` limits how many run at once over every package, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
 - `lsp/` is the language server, a crate of its own so that the compiler has no dependencies.
 - `fuzz/` looks for compiler bugs with random programs; see [Fuzzing](#fuzzing).
 - `docs/language.md` and `docs/quick.md` are embedded by `pithy doc`.
