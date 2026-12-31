@@ -440,16 +440,28 @@ impl<'a> FnCx<'a> {
   /// `as`, a call of a function whose return type is not generic, and
   /// arithmetic on these. Not `[]` or `Option.None`, say, which need one.
   fn self_typed(&self, e: &Expr) -> bool {
+    self.typed(e, false)
+  }
+
+  /// The same, for an expression in a branch that has not been checked: a
+  /// name that is not known yet is taken for a variable the branch or its
+  /// pattern declares.
+  pub(super) fn typed_there(&self, e: &Expr) -> bool {
+    self.typed(e, true)
+  }
+
+  fn typed(&self, e: &Expr, unseen: bool) -> bool {
     match &e.kind {
-      ExprKind::Name(n) => matches!(
-        self.meaning(n, e.span),
-        Meaning::Local | Meaning::Global | Meaning::Const
-      ),
+      ExprKind::Name(n) => match self.meaning(n, e.span) {
+        Meaning::Local | Meaning::Global | Meaning::Const => true,
+        Meaning::Unknown => unseen,
+        _ => false,
+      },
       ExprKind::Field(base, _)
       | ExprKind::Index(base, ..)
       | ExprKind::Unary(_, base)
-      | ExprKind::MethodCall { recv: base, .. } => self.self_typed(base),
-      ExprKind::Binary(_, _, l, r) => self.self_typed(l) || self.self_typed(r),
+      | ExprKind::MethodCall { recv: base, .. } => self.typed(base, unseen),
+      ExprKind::Binary(_, _, l, r) => self.typed(l, unseen) || self.typed(r, unseen),
       ExprKind::Cast(..) | ExprKind::Range(..) => true,
       ExprKind::Call { callee, .. } => {
         let fns = self.g.callee_fns(callee.span, &callee.name);

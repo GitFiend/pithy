@@ -1300,6 +1300,7 @@ Inference flows from the context into an expression and never from later code:
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
 - A closure takes its parameter types from the type its context requires, and its return type from there or from its first `return`.
 - A `[...]` literal becomes a fixed array when the required type is one, and is a `Vec` otherwise. An empty `[]` becomes a `Map` when the required type is one.
+- An `if` or `match` used as a value takes its type from the required type, or else from its first branch that can say one: not `Option.None`, `[]` or `Result.Ok(x)`, and not a number literal when another branch is, say, a variable. So `if c { Option.None } else { Option.Some(x) }` needs no type written. `if c { Result.Ok(1) } else { Result.Err("x") }` does, as each branch gives only half of it.
 - A `[...]` literal takes its element type from the required type, or else from its first element. A number literal first takes the type of the first later element that has one of its own, as an argument does in a call: `[0, half]` with an `f32` `half` is a `Vec[f32]`.
 - A `[key: value]` literal takes the types of its keys and values from the required type, or else from its first entry.
 
