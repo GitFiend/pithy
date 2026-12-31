@@ -1153,6 +1153,12 @@ impl<'a> FnCx<'a> {
               _ if concrete => param.ty.clone(),
               _ => inf.hint(&param.ty),
             };
+            let want = match &param.ty {
+              Ty::Ptr(elem) if is_extern && let Some(option) = self.option_want(arg, elem) => {
+                option
+              }
+              _ => Some(want),
+            };
             self.into_shared = new_box;
             // A `[...]` for a `Vec` parameter is a fixed array in this
             // function's frame, passed as a view.
@@ -1164,7 +1170,7 @@ impl<'a> FnCx<'a> {
             };
             let mut r = match param.ty {
               Ty::Error => self.expr_as(arg, &Ty::Error, out),
-              _ => self.expr(arg, Some(&want), out),
+              _ => self.expr(arg, want.as_ref(), out),
             };
             if to_vec && let Ty::Array(elem, n) = r.1.clone() {
               r = self.array_as_vec(r.0, &elem, n, true, arg.span, out);

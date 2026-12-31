@@ -573,6 +573,42 @@ What each kind of argument lends is in the guide under Calling C.
 - **A `[...]` that is only lent is a fixed array in the caller's frame** (decided Dec 8, 2026). As an argument for a `ptr[T]` parameter or in a `ptr[T]` field of a lending literal, a `[...]` with elements is a `[T; n]`, not a `Vec`, since it cannot outlive the call and its length is known; its elements take `T` as their type, so `[1, 2, 3]` lent to a `ptr[i32]` holds `i32`s. The renderer of a game made two heap allocations for each pass and bind group, every frame, for data a stack array holds. An empty one stays a `Vec`, which lends a pointer that is not null, and so does a `[x; n]`. One lent to a `ptr[u8]`, which is C's `void *`, keeps its elements' own type, as before. For the same reason, a `[...]` written as the collection of a `for` is a fixed array: `for c in [a, b, c, d]` made a `Vec` every time it was reached, two or three times for each glyph of a game's UI, every frame. Together these took about 150 allocations a frame out of the game.
 - **The length is the program's to get right.** The language guarantees the pointer; it does not know how far C will read or write. A length annotation that lets the compiler check a size argument against the lent `Vec` is listed as a later extension.
 
+### Lending an `Option` (decided and built Dec 31, 2026)
+
+Many C structs have a pointer that is null when a part is left out. A `ptr[T]` field takes a value to lend or a pointer such as `c.null()`, and nothing that is one or the other, so a program that decides at run time had to write the whole call twice. In a game's renderer, `open_pass`, `open_scene` and `post_pipeline` each did, for one field.
+
+**The rule.** Where a value can be lent to a `ptr[T]`, an `Option` of that value can be too. `Some(x)` lends `x` as `x` alone would be lent, and `None` is the null pointer.
+
+```
+let writes = if let Option.Some(s) = stamp {
+  Option.Some(wgpu.PassTimestampWrites { query_set: set, beginning_of_pass_write_index: s.begin, end_of_pass_write_index: s.end })
+} else { Option.None }
+
+return encoder.begin_render_pass(wgpu.RenderPassDescriptor {
+  color_attachment_count: 1,
+  color_attachments: [target],
+  timestamp_writes: writes,          // null when nothing is timed
+})
+```
+
+- **Fields and parameters alike,** as the two take the same values today. `mut` parameters are left out: C would write through a pointer that may be null, and nothing bound so far wants that.
+- **What it can hold.** Anything the `ptr[T]` takes: a `T`, a `Vec[T]`, a `[T; n]`, a `String` for a `ptr[u8]`, and any plain data for a `ptr[u8]`. `Some` of an empty `Vec` still lends a pointer that is not null, so a program can say which of the two it means. An `Option[ptr[T]]` for a `ptr[T]` is not lent, as it holds the pointer already: `p.unwrap_or(c.null())` works today.
+- **Nothing becomes ambiguous.** An enum with a payload is not plain, so there is no `ptr[Option[T]]` that the same argument could mean. Every program this accepts was an error before.
+- **No new promise about C.** `c.null()` is already taken anywhere a `ptr` is, without `unsafe`, so whether a function allows null is still for the declaration's author to know.
+- **It lives as long as any other lend.** The `Option` is copied into the caller's frame, and C is given the address of its payload, or its buffer for a `Vec`, until the call returns. The `Option` itself is never on the heap.
+
+**In the compiler.** `check_lend` looks at the payload's type when it is given an `Option`, and the C for a lend becomes a test of the tag, with the address on one side and `NULL` on the other. An `Option.Some(...)` or `Option.None` written in the field needs a type to aim for, or `None` is "cannot infer the type parameter `T`": it is `Option` of what the field would want of the payload. So does one that is an arm of an `if` or a `match` there, where a `[...]` in a `Some` is a `Vec`, as arms can have different lengths.
+
+**What it does not do.** A literal inside `Some` does not lend in its turn, nor does one in a variable or an arm of an `if`, as today: only the literals written directly in the call do. So a part that itself points at other data, such as a pipeline's `fragment` with its `targets`, still takes two calls when it is optional. `BlendState`, `DepthStencilState` and `PassTimestampWrites`, the parts that need this now, point at nothing the program lends.
+
+**Instead of this:**
+
+- **An `if` in the field whose arms are a value and `c.null()`.** It needs no `Option`, and lends could pass into the arms and so cover `fragment`. But the arms have different types, which no other `if` allows, and what an arm makes would have to outlive its block. The choice also could not be handed on, as `post_pipeline` would like to take an optional `BlendState` as a parameter.
+- **An empty `Vec` as null.** That undoes the decision above that it lends a valid pointer, which `memcpy` and others need.
+- **A type for a nullable pointer, apart from `ptr[T]`.** It would say which functions allow null, but every binding would have to be written again to say it, and lending to it would need this rule as well.
+
+**Open:** whether a `cstr` parameter should take an `Option[String]` in the same way. C often allows null there, and `c.null()` cannot be given for one today, so such a function has to be bound with a `ptr[u8]`. No program has needed it yet, so it is left out.
+
 ### C strings
 
 `cstr` is a parameter type for `extern fn` only, and is `const char *` in C. A literal is passed as it stands. Any other `String` gets a zero byte after its text, in its own spare capacity when there is room: no `String` reads past its length, so this is safe even when the buffer is shared. The rules are in the guide under Calling C.

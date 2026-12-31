@@ -1157,6 +1157,7 @@ create_pipeline(Pipeline {
 - A `[...]` with elements, lent as an argument or in a field, is a fixed array in the caller's frame, so it costs no allocation, and its elements take the type the pointer points to: `[1, 2, 3]` lent to a `ptr[i32]` holds `i32`s. An empty `[]` is a `Vec`, which lends a pointer that is not null.
 - Only the literals written in the call lend. A struct with a `ptr` field built anywhere else, or passed through a Pithy function first, holds a pointer: `c.null()`, one C gave, or one made in `unsafe`. To build a descriptor in pieces, write a function that makes the call itself.
 - What C is given is only read: a lent field is never `mut`.
+- An `Option` lends what it holds, and `None` is a null pointer, in a field and as an argument that is not `mut`. So a part that is there only sometimes needs no second call: `pair: if both { Option.Some(Pair { a: 1, b: 2 }) } else { Option.None }`. `Some` of an empty `Vec` is still not null. A literal inside the `Some` does not lend in its turn.
 
 A `ptr[T]` is also a value: C can return one, and a program can keep it in a variable, a field, a `Vec` or a global, compare two with `==`, and pass it back. Going through one needs `unsafe`, because the compiler cannot check it. The functions for pointers are in the standard library's `c` package, as Go's are in `unsafe`, so a file that works with pointers says so:
 

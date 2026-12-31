@@ -1,0 +1,72 @@
+// An `Option` lends C what it holds, and `None` is a null pointer.
+// link: extern_lend_option.c
+
+import "c"
+
+struct Pair { a: i32, b: i32 }
+struct Parts { pair: ptr[Pair] = c.null(), numbers: ptr[i32] = c.null(), count: usize = 0, text: ptr[u8] = c.null() }
+struct Outer { count: usize, parts: ptr[Parts] }
+
+extern fn show(p: ptr[Parts])
+extern fn show_outer(o: ptr[Outer])
+extern fn show_pair(p: ptr[Pair])
+extern fn first_byte(p: ptr[u8]): i32
+extern fn first(p: ptr[i32]): i32
+
+fn pair(n: i32): Option[Pair] {
+  return if n > 0 { Option.Some(Pair { a: n, b: n + 1 }) } else { Option.None }
+}
+
+fn draw(p: Option[Pair], numbers: Option[Vec[i32]], text: Option[String]) {
+  let count = numbers.unwrap_or([]).len as usize
+  show(Parts { pair: p, numbers: numbers, count: count, text: text })
+}
+
+fn main() {
+  // From variables, with a `Vec` and a `String` that own buffers.
+  var numbers: Vec[i32] = []
+  for i in 0..3 { numbers.push(i as i32) }
+  draw(pair(1), Option.Some(numbers), Option.Some("a" + "b"))
+  // expect: pair 1 2, numbers 0 1 2, text ab
+  draw(pair(0), Option.None, Option.None)
+  // expect: no pair, no numbers, no text
+  // `Some` of an empty `Vec` is not null.
+  draw(Option.None, Option.Some([]), Option.None)
+  // expect: no pair, numbers, no text
+
+  // Written in the field, alone or in an arm, in either order.
+  show(Parts { pair: Option.None, numbers: Option.Some([7, 8]), count: 2, text: Option.Some("xy") })
+  // expect: no pair, numbers 7 8, text xy
+  for on in [true, false] {
+    show(Parts {
+      pair: if on { Option.None } else { Option.Some(Pair { a: 3, b: 4 }) },
+      numbers: match on {
+        true => Option.Some([1])
+        false => Option.Some([1, 2])
+      },
+      count: if on { 1 } else { 2 },
+    })
+  }
+  // expect: no pair, numbers 1, no text
+  // expect: pair 3 4, numbers 1 2, no text
+
+  // From a call, and deeper in the literals.
+  show_outer(Outer { count: 2, parts: [Parts { pair: pair(5) }, Parts { pair: pair(0) }] })
+  // expect: pair 5 6, no numbers, no text
+  // expect: no pair, no numbers, no text
+
+  // As an argument.
+  let p = pair(9)
+  show_pair(p)                                                         // expect: 9 10
+  show_pair(pair(0))                                                   // expect: null
+  show_pair(Option.None)                                               // expect: null
+  show_pair(Option.Some(Pair { a: 1, b: 1 }))                          // expect: 1 1
+  show(Option.None)                                                    // expect: no parts
+  print(first(Option.Some(5)))                                         // expect: 5
+  print(first(Option.Some([6, 7])))                                    // expect: 6
+  print(first(if p.is_none() { Option.None } else { Option.Some(8) })) // expect: 8
+  print(first_byte(Option.Some("A")))                                  // expect: 65
+  print(first_byte(p))                                                 // expect: 9
+  print(first_byte(Option.Some(200)))                                  // expect: 200
+  print(first_byte(Option.None))                                       // expect: -1
+}

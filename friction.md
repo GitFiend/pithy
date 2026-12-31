@@ -69,7 +69,7 @@ The first section is the copies and allocations a program could not avoid, becau
 - [ ] **A function cannot make a value that lends.** Only the literals written in the call lend, so a helper cannot turn a `String` into the `{data, length}` view C wants.
   - Seen in `render/renderer.pithy`: `wgpu.StringView { data: vs, length: vs.len as usize }` is written out 9 times, for entry points and labels.
   - Also a pointer field that is there only sometimes: a pass's `timestamp_writes` is lent when the GPU is timed, and null when not. Since only literals written in the call lend, pithygame's `render/renderer.pithy` `open_pass` writes the whole `begin_render_pass` call twice, once with `timestamp_writes: [...]` and once without (Dec 18, 2026).
-  - **design.md:** "Lending pointers to C". A `from`-like conversion applied where a literal lends, or a way for a function's result to borrow its argument for the call, would cover it.
+  - **design.md:** "Lending pointers to C". A `from`-like conversion applied where a literal lends, or a way for a function's result to borrow its argument for the call, would cover it. The field that is there only sometimes is fixed: a `ptr[T]` is lent an `Option[T]` (Dec 31, 2026; "Lending an `Option`").
 - [ ] **What a field default can be.** A default is a constant, and constants cannot hold a `Map` or NaN.
   - A `Map` field has to be given in every literal: `Font { faces: [] }` in `render/text.pithy`, and `Gen { zeros: [] }` in `tools/wgpugen`.
   - WebGPU's `depthClearValue` defaults to NaN, so its field has no default and every depth attachment must give it.
@@ -172,10 +172,10 @@ From splitting pithygame's `game` into a package for each feature, Dec 27, 2026.
 
 From giving pithygame's scene a depth buffer, Dec 29, 2026.
 
-- [ ] **A `ptr` field cannot be lent something in one case and be null in another.** A field takes a value to lend, or a `ptr` such as `c.null()`, and an `if` between the two has no one type. An empty `Vec` does not do either, as it lends a pointer that is not null.
+- [x] **A `ptr` field cannot be lent something in one case and be null in another.** A field takes a value to lend, or a `ptr` such as `c.null()`, and an `if` between the two has no one type. An empty `Vec` does not do either, as it lends a pointer that is not null.
   - Seen in pithygame, `game/render/renderer.pithy`: `object_pipeline` and `height_pipeline` are the same 30-line descriptor, but for `depth_stencil`, the targets and the samples; and `open_pass`, `open_scene` and `post_pipeline` each write their descriptor twice, for `timestamp_writes` or `blend`.
   - **Workaround:** the whole call written out once for each case.
-  - **Perhaps:** a `ptr[T]` field that is lent an `Option[T]`, `None` being null.
+  - **Fixed Dec 31, 2026:** a `ptr[T]` is lent an `Option[T]`, `None` being null. design.md: Lending an `Option`.
 
 ## Asking about the elements of a `Vec`
 

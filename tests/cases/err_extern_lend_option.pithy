@@ -1,0 +1,23 @@
+// What an `Option` cannot lend.
+
+import "c"
+
+struct Pair { a: i32, b: i32 }
+struct Holder { pair: ptr[Pair] = c.null() }
+struct Outer { holder: ptr[Holder] }
+
+extern fn take(h: ptr[Holder])
+extern fn take_outer(o: ptr[Outer])
+extern fn fill(mut p: ptr[Pair])
+
+fn main() {
+  take(Holder { pair: Option.Some("x") })   // error: a `ptr[Pair]` field takes a `Pair`, a `Vec[Pair]` or a `[Pair; n]`, or an `Option` of one, not an `Option[String]`
+  var o = Option.Some(Pair { a: 1, b: 2 })
+  fill(mut o)                               // error: an `Option` cannot be lent with `mut`
+  let p: Option[ptr[Pair]] = Option.None
+  take(Holder { pair: p })                  // error: an `Option[ptr[Pair]]` holds a pointer already, so it is not lent; `unwrap_or(c.null())` gives the `ptr[Pair]`
+  take(Holder { pair: p.unwrap_or(c.null()) })
+  // A literal in a `Some` does not lend in its turn.
+  take_outer(Outer { holder: Option.Some(Holder { pair: Pair { a: 1, b: 2 } }) }) // error: a value is lent to a `ptr` field only in the arguments
+  let kept = Holder { pair: o }             // error: expected `ptr[Pair]`, found `Option[Pair]`
+}
