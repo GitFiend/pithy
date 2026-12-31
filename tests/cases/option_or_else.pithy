@@ -1,0 +1,35 @@
+// `or_else` tries another source only when there is no value yet.
+
+fn small(n: i64): Option[String] {
+  print("small")
+  return if n < 10 { Option.Some("small " + n.str()) } else { Option.None }
+}
+
+fn even(n: i64): Option[String] {
+  print("even")
+  return if n % 2 == 0 { Option.Some("even " + n.str()) } else { Option.None }
+}
+
+fn nothing(): Option[String] { return Option.None }
+
+fn name(n: i64): String {
+  return small(n).or_else(fn() { return even(n) }).or_else(nothing).unwrap_or("none")
+}
+
+fn main() {
+  print(name(3))
+  // expect: small
+  // expect: small 3
+  print(name(12))
+  // expect: small
+  // expect: even
+  // expect: even 12
+  print(name(13))
+  // expect: small
+  // expect: even
+  // expect: none
+  // The receiver can be used again.
+  let o = Option.Some([1, 2])
+  let p = o.or_else(fn() { return Option.None })
+  print(o == p) // expect: true
+}

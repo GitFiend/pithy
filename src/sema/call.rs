@@ -367,7 +367,7 @@ impl<'a> FnCx<'a> {
     };
     if is("Option") {
       return Some(format!(
-        "`Option` has `is_some`, `is_none`, `unwrap` and `unwrap_or`{expect}; for the rest, take the value out with `let Option.Some(x) = v else {{ ... }}`, a `match`, or `try v`"
+        "`Option` has `is_some`, `is_none`, `unwrap`, `unwrap_or` and `or_else`{expect}; for the rest, take the value out with `let Option.Some(x) = v else {{ ... }}`, a `match`, or `try v`"
       ));
     }
     if is("Result") {

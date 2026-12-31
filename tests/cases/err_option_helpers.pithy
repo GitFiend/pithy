@@ -8,8 +8,8 @@ fn parse(s: String): Result[i64, String] {
 
 fn main() {
   let o = "7".parse_int()
-  print(o.map(fn(n: i64): i64 { return n + 1 })) // error: there is no function `map` for a first argument of type `Option[i64]`; `Option` has `is_some`, `is_none`, `unwrap` and `unwrap_or`; for the rest, take the value out with `let Option.Some(x) = v else { ... }`, a `match`, or `try v`
-  print(o.expect("a number"))                    // error: there is no function `expect` for a first argument of type `Option[i64]`; `Option` has `is_some`, `is_none`, `unwrap` and `unwrap_or`; `unwrap` traps at the line of its call, so it needs no message
+  print(o.map(fn(n: i64): i64 { return n + 1 })) // error: there is no function `map` for a first argument of type `Option[i64]`; `Option` has `is_some`, `is_none`, `unwrap`, `unwrap_or` and `or_else`; for the rest, take the value out with `let Option.Some(x) = v else { ... }`, a `match`, or `try v`
+  print(o.expect("a number"))                    // error: there is no function `expect` for a first argument of type `Option[i64]`; `Option` has `is_some`, `is_none`, `unwrap`, `unwrap_or` and `or_else`; `unwrap` traps at the line of its call, so it needs no message
   let r = parse("x")
   print(r.ok())                                  // error: there is no function `ok` for a first argument of type `Result[i64, String]`; `Result` has `is_ok`, `is_err`, `unwrap` and `unwrap_or`; for the rest
 }

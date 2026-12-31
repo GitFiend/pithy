@@ -181,11 +181,13 @@ From giving pithygame's scene a depth buffer, Dec 29, 2026.
 
 From cutting pithygame's rocks into pieces, Dec 29, 2026.
 
-- [ ] **There is no `any` or `all` for a `Vec`.** I guessed both while asking whether every corner of a triangle is on one side of a line.
+- [x] **There is no `any` or `all` for a `Vec`.** I guessed both while asking whether every corner of a triangle is on one side of a line.
   - Seen in pithygame, `engine/mesh/mesh.pithy`, `piece`.
   - **Workaround:** a loop. It was needed there in the end anyway, as lists made for each of 180,000 triangles cost about 0.04 s.
-- [ ] **Trying one `Option` after another nests a `match` for each.** `game/models.pithy` asks three packages in turn for a shape, and hands on each `Some` by hand.
+  - **Fixed Dec 31, 2026:** `v.any(f)` and `v.all(f)`, in `vec`. design.md: Asking about a `Vec`'s elements.
+- [x] **Trying one `Option` after another nests a `match` for each.** `game/models.pithy` asks three packages in turn for a shape, and hands on each `Some` by hand.
   - **Perhaps:** an `or_else(fn)` for `Option`, if it is not there under another name.
   - The same for `map`: `game/render/renderer.pithy` has a function, `sorted`, only to apply another to what an `Option[Mesh]` holds.
+  - **Fixed Dec 31, 2026:** `a(name).or_else(fn() { return b(name) })`. `map` stays out, as `if let` does it in a line. design.md: Helpers on `Option` and `Result`.
 - [ ] **gcc warns of `free` on a borrowed `Vec`'s header, in a program that is right.** `-Wfree-nonheap-object`, in `release_Vec_u8` inlined into `vec_copy_Vec_u8`, where a part of a `Vec` is appended (`engine/graphics`, saving a picture). It came when the program first used `par_map` for its shapes.
   - **Cost:** twenty lines of C at every release build, which look like a fault in the program. I have only read the generated code's guard for `PITHY_BORROWED`, not proved it.

@@ -206,6 +206,24 @@ pub fn contains[T: Eq](v: Vec[T], x: T): bool {
   return v.find(x) != Option.None
 }
 
+// Whether `f` is true for at least one element of `v`, so `false` when it is
+// empty. It calls `f` in order, and stops at the first that is.
+pub fn any[T](v: Vec[T], f: fn(T): bool): bool {
+  for x in v {
+    if f(x) { return true }
+  }
+  return false
+}
+
+// Whether `f` is true for every element of `v`, so `true` when it is empty.
+// It calls `f` in order, and stops at the first that is not.
+pub fn all[T](v: Vec[T], f: fn(T): bool): bool {
+  for x in v {
+    if !f(x) { return false }
+  }
+  return true
+}
+
 // Element by element, with a `Vec` before every longer one that starts
 // with it. `a < b` calls this.
 fn compare[T: Ord](a: Vec[T], b: Vec[T]): Order {

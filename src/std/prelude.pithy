@@ -306,6 +306,12 @@ fn unwrap_or[T](o: Option[T], fallback: T): T {
   return value
 }
 
+// `o` when it has a value, or else what `f` gives, which is called only
+// then: `a(name).or_else(fn() { return b(name) })` tries `a`, then `b`.
+fn or_else[T](o: Option[T], f: fn(): Option[T]): Option[T] {
+  return if o.is_some() { o } else { f() }
+}
+
 fn is_ok[T, E](r: Result[T, E]): bool {
   return match r {
     Result.Ok(_) => true
