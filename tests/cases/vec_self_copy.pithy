@@ -1,0 +1,29 @@
+// A `Vec` copied into itself, whole or in part, is read as it was before.
+
+struct S { v: Vec[String] }
+
+const C = [1, 2, 3]
+
+fn add(mut v: Vec[String], more: Vec[String]) { v.append(more) }
+
+fn main() {
+  var a = ["a" + "1", "b" + "2", "c" + "3"]
+  a.append(a[0..2])
+  print(a)                        // expect: [a1, b2, c3, a1, b2]
+  a.overwrite(1, a[0..3])
+  print(a)                        // expect: [a1, a1, b2, c3, b2]
+  add(mut a, a)
+  print(a)                        // expect: [a1, a1, b2, c3, b2, a1, a1, b2, c3, b2]
+  var s = S { v: ["x" + "1", "y" + "2"] }
+  s.v.append(s.v)
+  s.v.overwrite(1, s.v[..2])
+  print(s.v)                      // expect: [x1, x1, y2, y2]
+  let g = shared(["q" + "1", "r" + "1"])
+  g.value.append(g.value)
+  print(g.value)                  // expect: [q1, r1, q1, r1]
+  // A constant's elements are static.
+  var v = C
+  v.append(v)
+  print(v)                        // expect: [1, 2, 3, 1, 2, 3]
+  print(C)                        // expect: [1, 2, 3]
+}

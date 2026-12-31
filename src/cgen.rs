@@ -1894,10 +1894,9 @@ static inline void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t en
     }}
     size_t count = (size_t)(end - start);
     if (count == 0) return;
-    // When `src` is the buffer being written, a count of its own makes
-    // `unique` give `*h` a copy, so `src` stays as it was.
-    int same = src == *h;
-    if (same) PITHY_MORE(src);
+    // `src` can be the buffer being written, as in `v.append(v)`. It then has
+    // an owner of its own, since a call copies what it also borrows mutably,
+    // so `unique` gives `*h` a copy and `src` stays as it was.
     size_t need = (size_t)at + count;
     if (need > len) {{
         {reserve}(h, (int64_t)(need - len));
@@ -1907,7 +1906,6 @@ static inline void {copy}({n} *h, int64_t at, {n} src, int64_t start, int64_t en
     {n} v = *h;
     {copy_elems}
     if (need > len) v->len = need;
-    if (same) {release}(&src);
 }}
 
 // Swaps two elements. Each keeps its one owner, so no count changes.
