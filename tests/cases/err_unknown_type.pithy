@@ -1,0 +1,29 @@
+// A type that is not known is reported where it is written, and what uses it
+// is not reported as well.
+struct G { a: Vec[Typo], n: i64 }       // error: unknown type `Typo`
+
+fn ok(): Result[i64, Typo] {            // error: unknown type `Typo`
+  return Result.Ok(3)
+}
+
+fn double(): fn(Typo): i64 {            // error: unknown type `Typo`
+  return fn(x) { return 1 }
+}
+
+fn take(p: Option[Typo], n: i64) {}     // error: unknown type `Typo`
+
+fn uses(g: G) {
+  print(g.a.len)
+  for x in g.a { print(x.y) }
+  g.a.add(1)
+  print(g.a[0].z)
+}
+
+fn main() {
+  let a: Option[Typo] = Option.None     // error: unknown type `Typo`
+  let _: Option[Typo] = Option.None     // error: unknown type `Typo`
+  take(Option.None, 1)
+  let g = G { a: Option.None, n: 1 }
+  // One that the program does not say is still an error.
+  let b = Option.None                   // error: cannot infer the type parameter `T` of `Option.None`
+}

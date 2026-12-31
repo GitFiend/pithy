@@ -612,6 +612,10 @@ fn check(input: &Path) -> Result<u8, String> {
     ));
   }
   let mut shown = HashSet::new();
+  // The errors of the packages before this one, by where they are and what
+  // kind they are. Their text can differ, as a type is named without its
+  // package in the package's own check, `P`, and with it in others, `lib.P`.
+  let mut reported = HashSet::new();
   let mut ok = true;
   for dir in &dirs {
     log::stage("load");
@@ -631,7 +635,13 @@ fn check(input: &Path) -> Result<u8, String> {
         };
         match pithy::check(&packages, options) {
           Ok(()) => continue,
-          Err(failure) => {
+          Err(mut failure) => {
+            ok = false;
+            failure.retain(|r| !reported.contains(&place(r)));
+            reported.extend(failure.records.iter().map(place));
+            if failure.records.is_empty() {
+              continue;
+            }
             log::failure(&failure);
             failure.messages
           }
@@ -649,6 +659,11 @@ fn check(input: &Path) -> Result<u8, String> {
     }
   }
   Ok(u8::from(!ok))
+}
+
+/// Where an error is and what kind it is.
+fn place(r: &pithy::diag::Record) -> (String, u32, u32, String) {
+  (r.file.clone(), r.line, r.col, r.id.clone())
 }
 
 /// `pithy dead`: lists the declarations in `input` that nothing uses, and

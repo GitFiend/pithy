@@ -272,7 +272,7 @@ struct Globals<'a> {
   pub_fns: HashSet<ir::FuncId>,
   /// The keys of the tests' names. Nothing calls a test, so its name is
   /// not one of the package's: `@test fn delete` can test `delete`.
-  test_keys: HashSet<String>,
+  test_keys: HashMap<String, Span>,
   /// For each function name, the packages other than the prelude that
   /// declare one. `x.f()` may reach the one in the package of `x`'s type.
   fn_name_pkgs: HashMap<String, Vec<usize>>,
@@ -378,6 +378,19 @@ impl Globals<'_> {
   /// the prelude, whose names every package sees.
   fn taken<T>(&self, map: &HashMap<String, T>, name: &Ident) -> bool {
     map.contains_key(&self.decl_key(name)) || map.contains_key(&name.name)
+  }
+
+  /// Where the declaration is that has already taken `name`, to end the
+  /// error for a second one. Empty if it is the prelude's or the compiler's.
+  fn first_at(&self, name: &Ident, kind: NameKind) -> String {
+    match self.defs.keyed.get(&self.decl_key(name)) {
+      Some(&(span, found)) if found == kind => self.other_at(span),
+      _ => String::new(),
+    }
+  }
+
+  fn other_at(&self, span: Span) -> String {
+    format!("; the other is at {}", self.sm.file_line(span.start))
   }
 
   /// The keys a name written at a span may be kept under, in the order to
@@ -767,7 +780,7 @@ fn check_with<'a>(
     pub_keys: HashSet::new(),
     fn_pkgs: HashMap::new(),
     pub_fns: HashSet::new(),
-    test_keys: HashSet::new(),
+    test_keys: HashMap::new(),
     fn_name_pkgs: HashMap::new(),
     private_uses: RefCell::new(Vec::new()),
     types: HashMap::new(),
@@ -819,7 +832,11 @@ fn check_with<'a>(
     if g.taken(&g.const_ids, &d.name) {
       diags.push(Diag::new(
         d.name.span,
-        format!("`{}` is already defined", d.name.name),
+        format!(
+          "`{}` is already defined{}",
+          d.name.name,
+          g.first_at(&d.name, NameKind::Const)
+        ),
       ));
       continue;
     }
@@ -851,7 +868,11 @@ fn check_with<'a>(
         if reserved_type(&name.name) || g.taken(&g.types, name) {
           diags.push(Diag::new(
             name.span,
-            format!("type `{}` is already defined", name.name),
+            format!(
+              "type `{}` is already defined{}",
+              name.name,
+              g.first_at(name, NameKind::Type)
+            ),
           ));
         } else {
           let key = g.decl_key(name);
@@ -878,7 +899,11 @@ fn check_with<'a>(
     if reserved_type(&name.name) || g.taken(&g.types, name) {
       diags.push(Diag::new(
         name.span,
-        format!("type `{}` is already defined", name.name),
+        format!(
+          "type `{}` is already defined{}",
+          name.name,
+          g.first_at(name, NameKind::Type)
+        ),
       ));
       declared.push(None);
       continue;
@@ -1117,7 +1142,11 @@ fn check_with<'a>(
     if g.taken(&g.trait_ids, &t.name) {
       diags.push(Diag::new(
         t.name.span,
-        format!("trait `{}` is already defined", t.name.name),
+        format!(
+          "trait `{}` is already defined{}",
+          t.name.name,
+          g.first_at(&t.name, NameKind::Trait)
+        ),
       ));
       continue;
     }
@@ -1356,17 +1385,17 @@ fn check_with<'a>(
       let others = g.fns_named(f.name.span, name);
       let is_test = f.test.is_some();
       let clash = if is_test {
-        (!g.test_keys.insert(g.decl_key(&f.name)))
-          .then(|| "; another test has this name".to_string())
+        let first = *(g.test_keys.entry(g.decl_key(&f.name))).or_insert(f.name.span);
+        (first != f.name.span).then(|| ("; another test has this name".to_string(), Some(first)))
       } else if IN_PLACE.contains(&name.as_str()) && !f.in_prelude {
-        Some(String::new())
+        Some((String::new(), None))
       } else if params.iter().all(|p| p.ty != Ty::Error)
         && let Some(&(_, other)) =
           (others.iter()).find(|&&(_, id)| same_calls(&params, &g.sigs[id].params))
       {
         let theirs = &g.sigs[other].params;
         let same = params.iter().zip(theirs).all(|(a, b)| a.ty == b.ty);
-        Some(match first {
+        let detail = match first {
           None => String::new(),
           Some(ty) if same && params.len() == 1 => format!(" for `{}`", g.tt.name(ty)),
           Some(_) if same => {
@@ -1380,21 +1409,26 @@ fn check_with<'a>(
             "; functions can share a name only when their parameters differ in number or in type"
               .to_string()
           }
-        })
+        };
+        Some((detail, g.defs.funcs.get(other).copied()))
       } else {
         None
       };
-      if let Some(detail) = clash {
+      if let Some((detail, first)) = clash {
         // The prelude's names are every package's.
         let by_prelude =
           !f.in_prelude && !is_test && others.iter().all(|(_, id)| !g.fn_pkgs.contains_key(id));
         let by = if by_prelude { " by the prelude" } else { "" };
+        let at = match first {
+          Some(span) if !by_prelude => g.other_at(span),
+          _ => String::new(),
+        };
         diags.push(Diag::new(
           f.name.span,
           if detail.starts_with(';') {
-            format!("function `{name}` is already defined{by}{detail}")
+            format!("function `{name}` is already defined{by}{detail}{at}")
           } else {
-            format!("function `{name}` is already defined{detail}{by}")
+            format!("function `{name}` is already defined{detail}{by}{at}")
           },
         ));
         continue;
@@ -1592,9 +1626,13 @@ fn check_with<'a>(
       None
     };
     if let Some(what) = clash {
+      let mut at = g.first_at(&d.name, NameKind::Global);
+      if at.is_empty() {
+        at = g.first_at(&d.name, NameKind::Const);
+      }
       diags.push(Diag::new(
         d.name.span,
-        format!("`{name}` is already {what}"),
+        format!("`{name}` is already {what}{at}"),
       ));
       continue;
     }

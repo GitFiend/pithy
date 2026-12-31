@@ -483,6 +483,10 @@ impl<'a> FnCx<'a> {
               NameKind::Field,
               Some(&field_ty),
             );
+            // The field's type is already reported.
+            if field_ty == Ty::Error {
+              return None;
+            }
             pi.packed |= def.packed;
             pi.place.proj.push(Proj::Field(idx));
             pi.path.steps.push(Step::Field(idx));

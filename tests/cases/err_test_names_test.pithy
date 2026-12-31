@@ -9,7 +9,7 @@ fn delete(n: i64): i64 { return n - 1 }
 }
 
 @test fn once() {}
-@test fn once() {} // error: function `once` is already defined; another test has this name
+@test fn once() {} // error: function `once` is already defined; another test has this name; the other is at err_test_names_test.pithy:
 
 fn main() {
   once() // error: `once` is a test, which only `pithy test` calls

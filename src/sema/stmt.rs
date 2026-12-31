@@ -50,10 +50,14 @@ impl<'a> FnCx<'a> {
         // `let _ = value` evaluates the value and releases it at once,
         // binding nothing, so it can be written any number of times.
         let want = ty.as_ref().map(|t| self.resolve(t));
-        let (_, got) = self.expr(init, want.as_ref(), out);
-        if let Some(want) = want {
-          self.expect(&got, &want, init.span);
-        }
+        let got = match want {
+          Some(want) => {
+            let (_, got) = self.expr_as(init, &want, out);
+            self.expect(&got, &want, init.span);
+            got
+          }
+          None => self.expr(init, None, out).1,
+        };
         self.check_kept(&got, init.span);
       }
       StmtKind::Let {
@@ -64,13 +68,13 @@ impl<'a> FnCx<'a> {
       } => {
         let want = ty.as_ref().map(|t| self.resolve(t));
         let typed = want.is_some();
-        let (op, got) = self.expr(init, want.as_ref(), out);
-        let ty = match want {
+        let (op, ty) = match want {
           Some(want) => {
+            let (op, got) = self.expr_as(init, &want, out);
             self.expect(&got, &want, init.span);
-            want
+            (op, want)
           }
-          None => got,
+          None => self.expr(init, None, out),
         };
         let ty = if ty == Ty::Unit {
           self.err(init.span, "this call returns no value");
@@ -269,7 +273,7 @@ impl<'a> FnCx<'a> {
             None
           }
           Some(e) => {
-            let (op, ty) = self.expr(e, Some(&ret), out);
+            let (op, ty) = self.expr_as(e, &ret, out);
             self.expect(&ty, &ret, e.span);
             Some(op)
           }

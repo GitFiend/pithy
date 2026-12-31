@@ -1,0 +1,4 @@
+fn main() {
+  let a: f32 = 1.5
+  print(a.compare(2.5)) // error: `f32`; a float has none, as `NaN` has no place in an order; `a.total_compare(b)` gives one for sorting
+}

@@ -138,3 +138,31 @@ fn a_function_nothing_calls_is_checked_to_the_end() {
   assert_eq!(code, 1);
   assert!(stderr.contains("endless series"), "{stderr}");
 }
+
+#[test]
+fn an_error_that_names_a_type_is_shown_and_logged_once() {
+  let root = shop("types");
+  // `geom`'s own check names the type `P`, and the programs' `geom.P`.
+  fs::write(
+    root.join("geom/geom.pithy"),
+    "pub struct P { x: i64 }\n\npub fn twice(n: i64): i64 {\n  return [P { x: n }].nope()\n}\n",
+  )
+  .unwrap();
+  fs::remove_file(root.join("geom/geom_test.pithy")).unwrap();
+  let log = root.join("log");
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .arg("check")
+    .current_dir(&root)
+    .env("PITHY_DIAG_LOG", &log)
+    .output()
+    .unwrap();
+  let stderr = String::from_utf8(out.stderr).unwrap();
+  assert_eq!(out.status.code(), Some(1));
+  assert_eq!(
+    stderr.matches("there is no function `nope`").count(),
+    1,
+    "{stderr}"
+  );
+  let line = fs::read_to_string(log.join("log.jsonl")).unwrap();
+  assert_eq!(line.matches("\"msg\":").count(), 1, "{line}");
+}

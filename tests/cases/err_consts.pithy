@@ -4,7 +4,7 @@ fn taken() {}
 var counter: i64 = 0
 
 const A = 1
-const A = 2                         // error: `A` is already defined
+const A = 2                         // error: `A` is already defined; the other is at err_consts.pithy:
 const taken = 3                     // error: `taken` is already a function
 var A: i64 = 0                      // error: 9:5: error: `A` is already defined
 const B = seven()                   // error: this must be known when the program is compiled

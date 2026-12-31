@@ -519,6 +519,10 @@ pub(super) struct FnCx<'a> {
   /// although they are not `return`, `break` or `continue`: calls of
   /// `never` functions, `assert(false)`, and loops with no way out.
   pub(super) leaving: HashSet<Span>,
+  /// Set while a value is checked whose type is written with an error, as
+  /// in `let x: Vec[Typo] = ...`. That is already reported, and so says why
+  /// a type in the value cannot be inferred.
+  pub(super) want_failed: bool,
   /// Set while a constant or a global's first value is checked, which
   /// runs none of the program's functions.
   pub(super) constant: Option<ConstUse>,
@@ -565,6 +569,7 @@ impl<'a> FnCx<'a> {
       f: FnState::new(ret),
       enclosing: Vec::new(),
       into_shared: false,
+      want_failed: false,
       next: Next::default(),
       assigning: false,
       unsafe_depth: 0,
@@ -1012,6 +1017,16 @@ impl<'a> FnCx<'a> {
     }
   }
 
+  /// Checks a value that is wanted as a `want`, which is a type the program
+  /// states, and not one still being inferred.
+  pub(super) fn expr_as(&mut self, e: &Expr, want: &Ty, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
+    let outer = self.want_failed;
+    self.want_failed |= *want == Ty::Error;
+    let done = self.expr(e, Some(want), out);
+    self.want_failed = outer;
+    done
+  }
+
   /// The inferred type arguments, or an error naming the first unknown one.
   pub(super) fn type_args(
     &mut self,
@@ -1021,7 +1036,7 @@ impl<'a> FnCx<'a> {
     span: Span,
   ) -> Option<Vec<Ty>> {
     if let Some(i) = inf.bindings.iter().position(Option::is_none) {
-      if !inf.tainted {
+      if !inf.tainted && !self.want_failed {
         let msg = format!(
           "cannot infer the type parameter `{}` of `{what}`; nothing here says what it is, so give the result a type, for example with `let x: ... =`",
           params[i]

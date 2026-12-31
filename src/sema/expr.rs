@@ -1625,7 +1625,10 @@ impl<'a> FnCx<'a> {
         continue;
       }
       self.next.lending = lending;
-      let (op, got) = self.expr(value, Some(&inf.hint(fty)), out);
+      let (op, got) = match fty {
+        Ty::Error => self.expr_as(value, fty, out),
+        _ => self.expr(value, Some(&inf.hint(fty)), out),
+      };
       self.unify(&mut inf, fty, &got, value.span);
       let later_calls = fields[i + 1..].iter().any(|(_, v)| has_call(v));
       let op = self.pin(op, &got, later_calls, value.span, out);

@@ -162,6 +162,12 @@ impl SourceMap {
     ((i as u32 + 1) << LINE_BITS) | line.min((1 << LINE_BITS) - 1)
   }
 
+  /// The file and 1-based line of an offset, as `file:line`.
+  pub fn file_line(&self, offset: u32) -> String {
+    let line = self.loc(offset) & ((1 << LINE_BITS) - 1);
+    format!("{}:{line}", self.file(offset).1.name)
+  }
+
   pub fn record(&self, d: &Diag) -> Record {
     let (_, f) = self.file(d.span.start);
     let start = (d.span.start - f.base) as usize;
