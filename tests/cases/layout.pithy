@@ -38,7 +38,7 @@ const UV: i32 = @offset_of(Vertex, uv) // the type the context wants, as a liter
 fn main() {
   let ours = [
     @size_of(Vertex), @align_of(Vertex), @offset_of(Vertex, uv), @offset_of(Vertex, brightness),
-    @size_of(Padded), @align_of(Padded), @offset_of(Padded, b), @offset_of(Padded, c),
+    @size_of(Padded), @align_of(Padded), @offset_of(Padded, b), @offset_of(Padded, c,),
     @size_of(Mixed), @align_of(Mixed), @offset_of(Mixed, p), @offset_of(Mixed, n),
     @size_of(Header), @align_of(Header), @offset_of(Header, size), @offset_of(Header, flags),
     @size_of(Block), @align_of(Block), @offset_of(Block, v),

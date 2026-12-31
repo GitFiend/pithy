@@ -336,7 +336,13 @@ pub fn close(fd: i32) {
 // Gives whether each is ready, all `false` after a timeout.
 pub fn poll(fds: Vec[i32], timeout_ms: i64): Vec[bool] {
   var ready = [false; fds.len]
-  let ms = if timeout_ms > 2147483647 { 2147483647 as i32 } else if timeout_ms < 0 { -1 as i32 } else { timeout_ms as i32 }
+  let ms = if timeout_ms > 2147483647 {
+    2147483647 as i32
+  } else if timeout_ms < 0 {
+    -1 as i32
+  } else {
+    timeout_ms as i32
+  }
   os_poll(fds, fds.len as i32, mut ready, ms)
   return ready
 }
@@ -389,7 +395,15 @@ extern fn os_read_stdin(mut size: ptr[usize], mut err: ptr[i32]): ptr[u8]
 @name("pithy_os_write_stream")
 extern fn os_write_stream(to_stderr: bool, data: ptr[u8], size: usize)
 @name("pithy_os_spawn")
-extern fn os_spawn(args: ptr[u8], len: usize, argc: i32, dir: cstr, mut pid: i32, mut out: i32, mut err: i32): i32
+extern fn os_spawn(
+  args: ptr[u8],
+  len: usize,
+  argc: i32,
+  dir: cstr,
+  mut pid: i32,
+  mut out: i32,
+  mut err: i32,
+): i32
 @name("pithy_os_wait")
 extern fn os_wait(pid: i32): i32
 @name("pithy_os_kill")

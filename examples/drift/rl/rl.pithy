@@ -38,8 +38,22 @@ pub const FLAG_VSYNC_HINT: u32 = 0x40
 @name("DrawCircleLinesV") pub extern fn draw_circle_lines(centre: Vector2, radius: f32, c: Color)
 @name("DrawTriangle") pub extern fn draw_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color)
 @name("DrawLineEx") pub extern fn draw_line(from: Vector2, to: Vector2, thick: f32, c: Color)
-@name("DrawPoly") pub extern fn draw_poly(centre: Vector2, sides: i32, radius: f32, rotation: f32, c: Color)
-@name("DrawRing") pub extern fn draw_ring(centre: Vector2, inner: f32, outer: f32, start: f32, end: f32, segments: i32, c: Color)
+@name("DrawPoly") pub extern fn draw_poly(
+  centre: Vector2,
+  sides: i32,
+  radius: f32,
+  rotation: f32,
+  c: Color,
+)
+@name("DrawRing") pub extern fn draw_ring(
+  centre: Vector2,
+  inner: f32,
+  outer: f32,
+  start: f32,
+  end: f32,
+  segments: i32,
+  c: Color,
+)
 @name("DrawText") pub extern fn draw_text(text: cstr, x: i32, y: i32, size: i32, c: Color)
 @name("MeasureText") pub extern fn measure_text(text: cstr, size: i32): i32
 @name("Fade") pub extern fn fade(c: Color, alpha: f32): Color

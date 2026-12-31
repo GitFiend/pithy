@@ -1663,6 +1663,7 @@ impl Parser {
       while self.eat(&Tok::Dot) {
         fields.push(self.ident("a field name")?);
       }
+      self.eat(&Tok::Comma);
     }
     self.expect(Tok::RParen)?;
     Ok(ExprKind::Layout(which, ty, fields))
