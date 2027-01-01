@@ -99,12 +99,17 @@ fn parse(text: String): Result[Grid, String] {
     if grid.height == 0 {
       grid.width = line.len
     } else if line.len != grid.width {
-      return Result.Err("line " + (grid.height + 1).str() + " is " + line.len.str() + " wide, not " + grid.width.str())
+      return Result.Err(
+        "line " + (grid.height + 1).str() + " is " + line.len.str() + " wide, not " +
+          grid.width.str()
+      )
     }
     for b in line {
       match b {
         '.' | '~' | '^' | '#' | 'S' | 'E' => grid.cells.push(b)
-        _ => return Result.Err("unknown cell '" + [b].utf8() + "' on line " + (grid.height + 1).str())
+        _ => return Result.Err(
+          "unknown cell '" + [b].utf8() + "' on line " + (grid.height + 1).str()
+        )
       }
     }
     grid.height += 1
@@ -130,7 +135,12 @@ fn pos(g: Grid, i: i64): Pos {
 fn neighbours(g: Grid, i: i64): Vec[i64] {
   let p = g.pos(i)
   var out: Vec[i64] = []
-  let moves: [Pos; 4] = [Pos { x: 1, y: 0 }, Pos { x: -1, y: 0 }, Pos { x: 0, y: 1 }, Pos { x: 0, y: -1 }]
+  let moves: [Pos; 4] = [
+    Pos { x: 1, y: 0 },
+    Pos { x: -1, y: 0 },
+    Pos { x: 0, y: 1 },
+    Pos { x: 0, y: -1 },
+  ]
   for m in moves {
     let x = p.x + m.x
     let y = p.y + m.y

@@ -2,15 +2,27 @@
 // standard input and writes it, formatted, to standard output.
 //
 // It works on tokens, without parsing. Line breaks end statements, so it
-// keeps the author's, and works out the rest: the indentation, the spaces
-// within a line, the empty lines between lines, and the columns of comments.
-// `src/fmt.rs` gives it only files that parse, and checks that what comes
-// back has the same tokens and comments. Its tokens must match those of
+// keeps the author's, adds some where a line is too long, and works out the
+// rest: the indentation, the spaces within a line, the empty lines between
+// lines, and the columns of comments. `src/fmt.rs` gives it only files that
+// parse, and checks that what comes back has the same tokens and comments, but
+// for the comma that ends a list. Its tokens must match those of
 // `src/lexer.rs`.
 //
 // The rules:
 // - Two spaces for each level of indentation, and one more level for a line
-//   that carries on from the one above.
+//   that carries on from the one above, or two in the condition of an `if` or
+//   a `while`, so that it does not look like the first line of the block.
+// - Code goes up to column 100. A longer line is broken, from the outside in,
+//   at the first of these that it has:
+//   - its blocks, each statement on a line of its own;
+//   - its loosest operators, if that is enough, each ending its line;
+//   - its widest brackets, each item on a line of its own with a comma after
+//     it, and the closing bracket under the start of the line. An only
+//     argument with brackets of its own, or a function that comes last, is
+//     broken in place of the call round it. A list of names and numbers has as
+//     many on a line as fit.
+//   Lines are never joined, and comments and strings are never broken.
 // - At most one empty line in a row, and none at the start or end of a block.
 // - The comments that end consecutive lines at the same indentation share a
 //   column. Comments that already share one, on lines whose code starts in
@@ -19,6 +31,7 @@
 //   reach them, they go one space after the longest line. A comment on a line
 //   of its own below one, further in than the code, stays in the column.
 
+import "math"
 import "os"
 
 enum Kind {
@@ -41,6 +54,7 @@ struct Level {
   brace: bool // `{` or the top level, where a line break can end a statement
   indent: i64 // of the line that the closing bracket starts
   start: i64  // the indentation of the latest statement
+  tests: bool // the latest statement is at the condition of an `if` or `while`
   head: i64   // of the `if`, `match` and so on whose block is next, or -1
 }
 
@@ -49,12 +63,18 @@ struct Line {
   indent: i64
   code: String
   comment: String
-  hangs: bool // a comment alone, under the one that ends the line above
-  col: i64    // the column its first token had in the source
-  at: i64     // the column its comment had in the source
+  hangs: bool    // a comment alone, under the one that ends the line above
+  col: i64       // the column its first token had in the source
+  at: i64        // the column its comment had in the source
+  from: i64      // its first token
+  ends: Vec[i64] // where each token of its code ends in `code`, in characters
+  rest: i64      // the indentation of a line that carries on from this one
 }
 
 const INDENT = "  "
+
+// The most columns that code takes. A comment after it can go past them.
+const WIDTH = 100
 
 fn main() {
   var src = ""
@@ -63,7 +83,7 @@ fn main() {
     src += line
     src += "\n"
   }
-  os.write_stdout(render(layout(lex(src))))
+  os.write_stdout(render(wrap(lex(src))))
 }
 
 // Tokens, as `src/lexer.rs` has them.
@@ -71,7 +91,8 @@ fn main() {
 const KEYWORDS = "fn struct enum trait let var const mut if else while for in match return break continue as extern unsafe try pub import"
 
 // The operators of more than one character, longest first.
-const OPERATORS = "<<= >>= +%= -%= *%= << >> +% -% *% &= |= ^= == != <= >= && || => .. += -= *= /= %="
+const OPERATORS =
+  "<<= >>= +%= -%= *%= << >> +% -% *% &= |= ^= == != <= >= && || => .. += -= *= /= %="
 
 fn lex(s: String): Vec[Tok] {
   let keywords = KEYWORDS.words()
@@ -223,14 +244,18 @@ fn goes_on(t: Tok): bool {
 
 // Whether the token starts something that has a block.
 fn heads_block(t: Tok): bool {
-  return t.is_word("if") || t.is_word("while") || t.is_word("for") || t.is_word("match") || t.is_word("fn")
+  return t.is_word("if") ||
+    t.is_word("while") ||
+    t.is_word("for") ||
+    t.is_word("match") ||
+    t.is_word("fn")
 }
 
 // Lines
 
 fn layout(toks: Vec[Tok]): Vec[Line] {
   var lines: Vec[Line] = []
-  var levels = [Level { brace: true, indent: -1, start: 0, head: -1 }]
+  var levels = [Level { brace: true, indent: -1, start: 0, tests: false, head: -1 }]
   // The last token that is not a comment, and whether it is a `-` with one
   // operand. A `;` at the start is as good as nothing.
   var last = Tok { kind: Kind.Punct, text: ";", lines: 0, col: 0 }
@@ -248,10 +273,11 @@ fn layout(toks: Vec[Tok]): Vec[Line] {
       if t.closes() {
         indent = level.indent
       } else if joined {
-        indent += 1
+        indent += if level.tests { 2 } else { 1 }
       }
       if !joined && !comment {
         levels[levels.len - 1].start = indent
+        levels[levels.len - 1].tests = false
         levels[levels.len - 1].head = -1
       }
       var hangs = false
@@ -264,7 +290,18 @@ fn layout(toks: Vec[Tok]): Vec[Line] {
         hangs = hung && indent <= lines[anchor].indent && t.col > lines[anchor].col
       }
       let blank = t.lines > 1 && i > 0 && !toks[i - 1].opens() && !t.closes()
-      lines.push(Line { blank: blank, indent: indent, code: "", comment: "", hangs: hangs, col: t.col, at: t.col })
+      lines.push(Line {
+        blank: blank,
+        indent: indent,
+        code: "",
+        comment: "",
+        hangs: hangs,
+        col: t.col,
+        at: t.col,
+        from: i,
+        ends: [],
+        rest: if joined { indent } else { indent + 1 },
+      })
     }
     let line = lines.len - 1
     if comment {
@@ -279,6 +316,7 @@ fn layout(toks: Vec[Tok]): Vec[Line] {
       lines[line].code += " "
     }
     lines[line].code += t.text
+    lines[line].ends.push(width(lines[line].code, 0, lines[line].code.len))
 
     if t.closes() && levels.len > 1 {
       levels.pop()
@@ -294,17 +332,369 @@ fn layout(toks: Vec[Tok]): Vec[Line] {
           indent = level.head
         }
         levels[levels.len - 1].head = -1
+        levels[levels.len - 1].tests = false
       }
-      levels.push(Level { brace: brace, indent: indent, start: indent, head: -1 })
+      levels.push(Level { brace: brace, indent: indent, start: indent, tests: false, head: -1 })
     } else if t.heads_block() {
       levels[levels.len - 1].head = lines[line].indent
+      let tests = t.is_word("if") || t.is_word("while")
+      levels[levels.len - 1].tests = tests
+      if tests && lines[line].rest == lines[line].indent + 1 {
+        lines[line].rest += 1
+      }
     } else if t.is("=>") {
       levels[levels.len - 1].head = -1
+      levels[levels.len - 1].tests = false
     }
     last = t
     unary = negates
   }
   return lines
+}
+
+// Long lines
+//
+// `layout` indents a file whatever its line breaks are, so to wrap a line is
+// only to choose where to add some. Each round adds one step of them to every
+// line that is too long, and lays the file out again, until none can be helped.
+
+// What the brackets of a file are, by token.
+struct Brackets {
+  other: Vec[i64]  // the bracket that goes with this one, or -1
+  block: Vec[bool] // whether this `{` holds statements or arms
+}
+
+// What a round adds, by the token that it goes after.
+struct Edits { breaks: Vec[i64], commas: Vec[i64] }
+
+fn wrap(source: Vec[Tok]): Vec[Line] {
+  var toks = source
+  while true {
+    let lines = layout(toks)
+    var e = Edits { breaks: [], commas: [] }
+    if lines.any(fn(l) { return l.too_long() }) {
+      let b = brackets(toks)
+      for line in lines {
+        if line.too_long() {
+          split(mut e, toks, b, line)
+        }
+      }
+    }
+    if e.breaks.len == 0 {
+      return lines
+    }
+    toks = toks.edited(e)
+  }
+}
+
+fn too_long(line: Line): bool {
+  return line.ends.len > 1 && line.code_end() > WIDTH
+}
+
+fn edited(toks: Vec[Tok], e: Edits): Vec[Tok] {
+  var next = toks
+  for i in e.breaks {
+    if next[i + 1].lines == 0 {
+      next[i + 1].lines = 1
+    }
+  }
+  var comma = [false; toks.len]
+  for i in e.commas {
+    comma[i] = true
+  }
+  var out: Vec[Tok] = []
+  for i, t in next {
+    out.push(t)
+    if comma[i] {
+      out.push(Tok { kind: Kind.Punct, text: ",", lines: 0, col: t.col })
+    }
+  }
+  return out
+}
+
+fn brackets(toks: Vec[Tok]): Brackets {
+  var b = Brackets { other: [-1; toks.len], block: [false; toks.len] }
+  var open: Vec[i64] = []
+  // The word whose block the next `{` is, or "", in each open bracket and at
+  // the top level.
+  var heads = [""]
+  var last = ""
+  for i, t in toks {
+    if t.kind == Kind.Comment {
+      continue
+    }
+    let level = heads.len - 1
+    if t.opens() {
+      if t.is("{") {
+        b.block[i] = heads[level] != "" || last == "=>" || last == "else" || last == "unsafe"
+        heads[level] = ""
+      }
+      open.push(i)
+      heads.push("")
+    } else if t.closes() {
+      let Option.Some(start) = open.pop() else { continue }
+      heads.pop()
+      b.other[i] = start
+      b.other[start] = i
+    } else if t.heads_block() {
+      heads[level] = t.text
+    } else if t.is(",") || t.is("=>") || t.is("=") && heads[level] == "fn" || t.declares_list() {
+      // The type of a function has no block, nor has one of C.
+      heads[level] = ""
+    }
+    last = t.text
+  }
+  return b
+}
+
+fn declares_list(t: Tok): bool {
+  return t.is_word("struct") || t.is_word("enum") || t.is_word("trait") || t.is_word("import")
+}
+
+// Adds the breaks of the next step for a line that is too long.
+fn split(mut e: Edits, toks: Vec[Tok], b: Brackets, line: Line) {
+  let to = line.from + line.ends.len
+  // The tokens that are in no bracket that the line opens.
+  let outer = b.outside(line.from, to)
+
+  // Items of brackets that an earlier line opened.
+  let commas = outer.filter(fn(i) { return toks[i].is(",") && i + 1 < to })
+  if commas.len > 0 {
+    e.breaks.append(if toks[line.from..to].plain() { line.filled(commas) } else { commas })
+    return
+  }
+
+  let blocks = outer.filter(fn(i) { return b.block[i] && i + 1 < b.other[i] && b.other[i] < to })
+  if blocks.len > 0 {
+    for i in blocks {
+      e.open_block(toks, b, i)
+    }
+    return
+  }
+
+  let operators = loosest(toks, outer, to)
+  var at_operators: Vec[i64] = []
+  if operators.len > 0 {
+    let first = toks[operators[0]]
+    at_operators = if first.is("&&") || first.is("||") { operators } else { line.filled(operators) }
+    if line.fits(at_operators) {
+      e.breaks.append(at_operators)
+      return
+    }
+  }
+
+  var widest = -1
+  var most = 0
+  for i in outer {
+    if toks[i].opens() && i + 1 < to && i + 1 < b.other[i] && line.worth_opening(toks, b, i) {
+      let inside = line.end(math.min(b.other[i], to) - 1) - line.end(i)
+      // An index or type arguments only if there is nothing else.
+      let size = if toks.indexes(i) { 1 } else { inside + 1 }
+      if size > most {
+        widest = i
+        most = size
+      }
+    }
+  }
+  if widest >= 0 {
+    e.open(toks, b, line, widest)
+    return
+  }
+  if at_operators.len > 0 {
+    e.breaks.append(at_operators)
+    return
+  }
+  // The value of a `let` or an assignment, if it has room below.
+  for i in outer {
+    if toks[i].is("=") && i + 1 < to && line.fits([i]) {
+      e.breaks.push(i)
+      return
+    }
+  }
+}
+
+// The tokens from `from` up to `to` that are in none of the brackets opened
+// there, with those brackets.
+fn outside(b: Brackets, from: i64, to: i64): Vec[i64] {
+  var out: Vec[i64] = []
+  var i = from
+  while i < to {
+    out.push(i)
+    i = if b.other[i] > i { b.other[i] } else { i + 1 }
+  }
+  return out
+}
+
+// Where a token of the line ends, in characters from the start of its code.
+fn end(line: Line, i: i64): i64 {
+  return line.ends[i - line.from]
+}
+
+// Those of `points` to break after so that each line takes as much as fits.
+fn filled(line: Line, points: Vec[i64]): Vec[i64] {
+  var out: Vec[i64] = []
+  var start = 0
+  var room = WIDTH - INDENT.len * line.indent
+  for n, p in points {
+    let next = if n + 1 < points.len {
+      line.end(points[n + 1])
+    } else {
+      line.ends[line.ends.len - 1]
+    }
+    if next - start > room {
+      out.push(p)
+      // Past the space that follows it.
+      start = line.end(p) + 1
+      room = WIDTH - INDENT.len * line.rest
+    }
+  }
+  return out
+}
+
+// Whether every part of the line fits when it is broken after `points`.
+fn fits(line: Line, points: Vec[i64]): bool {
+  var start = 0
+  var room = WIDTH - INDENT.len * line.indent
+  for p in points {
+    if line.end(p) - start > room {
+      return false
+    }
+    start = line.end(p) + 1
+    room = WIDTH - INDENT.len * line.rest
+  }
+  return line.ends[line.ends.len - 1] - start <= room
+}
+
+// The operators among `outer` that bind the least, after any `=` or `=>`. If
+// there are none after a `=>`, those of the pattern.
+fn loosest(toks: Vec[Tok], outer: Vec[i64], to: i64): Vec[i64] {
+  var out: Vec[i64] = []
+  var pattern: Vec[i64] = []
+  var least = 0
+  for i in outer {
+    if i + 1 >= to || i == 0 {
+      continue
+    }
+    if (toks[i].is("=") || toks[i].is("=>")) && !toks[i + 1].is("{") {
+      if toks[i].is("=>") {
+        pattern = out
+      }
+      out = []
+      least = 0
+    }
+    let binds = if toks[i - 1].ends_value() { toks[i].binds() } else { 0 }
+    if binds > 0 && (least == 0 || binds < least) {
+      out = []
+      least = binds
+    }
+    if binds > 0 && binds == least {
+      out.push(i)
+    }
+  }
+  return if out.len > 0 { out } else { pattern }
+}
+
+// How tightly an operator with two operands binds, as in `src/parser.rs`, or 0.
+fn binds(t: Tok): i64 {
+  if t.kind != Kind.Punct {
+    return 0
+  }
+  return match t.text {
+    "||" => 1
+    "&&" => 2
+    "==" | "!=" | "<" | "<=" | ">" | ">=" => 3
+    "+" | "-" | "+%" | "-%" | "|" | "^" => 5
+    "*" | "/" | "%" | "*%" | "&" | "<<" | ">>" => 6
+    _ => 0
+  }
+}
+
+// Whether the tokens are only names, numbers and the like with commas between.
+fn plain(toks: Vec[Tok]): bool {
+  for i, t in toks {
+    let sign = t.is("-") && (i == 0 || !toks[i - 1].ends_value())
+    let value = t.kind == Kind.Word || t.kind == Kind.Literal
+    // What closes the list can follow it.
+    if !value && !sign && !t.is(",") && !t.is(".") && !t.closes() {
+      return false
+    }
+  }
+  return true
+}
+
+// Whether the bracket is an index, type parameters or type arguments.
+fn indexes(toks: Vec[Tok], i: i64): bool {
+  return toks[i].is("[") && i > 0 && toks[i - 1].ends_value() && !toks[i - 1].is("}")
+}
+
+// Whether to open the brackets at `i` makes the line shorter by more than a
+// few characters: a lone long string is as well left where it is.
+fn worth_opening(line: Line, toks: Vec[Tok], b: Brackets, i: i64): bool {
+  let close = b.other[i]
+  if close >= line.from + line.ends.len || b.outside(i + 1, close).len > 1 {
+    return true
+  }
+  return line.end(close - 1) - line.end(i) <= WIDTH - INDENT.len * (line.indent + 1)
+}
+
+// Puts each item that the brackets at `i` hold on a line of its own. If they
+// can stay round their last item, that is opened in their place.
+fn open(mut e: Edits, toks: Vec[Tok], b: Brackets, line: Line, i: i64) {
+  let close = b.other[i]
+  let commas = b.outside(i + 1, close).filter(fn(k) { return toks[k].is(",") })
+  let inner = b.last_item(toks, i, commas)
+  if inner >= 0 && inner < line.from + line.ends.len && toks[inner + 1].lines == 0 {
+    if INDENT.len * line.indent + line.end(inner) <= WIDTH {
+      if b.block[inner] {
+        e.open_block(toks, b, inner)
+      } else {
+        e.open(toks, b, line, inner)
+      }
+      return
+    }
+  }
+
+  e.breaks.push(i)
+  // A list of plain items is filled in the next round, now that it has lines
+  // of its own.
+  if toks[i].is("(") || !toks[i + 1..close].plain() {
+    e.breaks.append(commas)
+  }
+  e.breaks.push(close - 1)
+  let last = toks[close - 1]
+  if commas.len > 0 && !last.is(",") && last.kind != Kind.Comment {
+    e.commas.push(close - 1)
+  }
+}
+
+// The brackets that end the last item of those at `i`, if to open them instead
+// reads better: a block of a function, or what the only item holds. -1 if not.
+fn last_item(b: Brackets, toks: Vec[Tok], i: i64, commas: Vec[i64]): i64 {
+  let end = b.other[i] - 1
+  if toks[i].is("{") || !toks[end].closes() || b.other[end] + 1 == end {
+    return -1
+  }
+  let inner = b.other[end]
+  if b.block[inner] {
+    let first = if commas.len > 0 { commas[commas.len - 1] + 1 } else { i + 1 }
+    return if toks[first].is_word("fn") { inner } else { -1 }
+  }
+  let operator = b.outside(i + 1, inner).any(fn(k) {
+    return toks[k].binds() > 0 && toks[k - 1].ends_value()
+  })
+  return if commas.len > 0 || operator || toks.indexes(inner) { -1 } else { inner }
+}
+
+// Puts each statement or arm of the block at `i` on a line of its own.
+fn open_block(mut e: Edits, toks: Vec[Tok], b: Brackets, i: i64) {
+  let close = b.other[i]
+  e.breaks.push(i)
+  for k in b.outside(i + 1, close) {
+    if toks[k].is(";") || toks[k].is(",") {
+      e.breaks.push(k)
+    }
+  }
+  e.breaks.push(close - 1)
 }
 
 // Whether a space goes between two tokens of a line. `unary` says that `a` is

@@ -12,7 +12,7 @@ trait Shape {
   fn unit(): Self                                 // error: the first parameter of a trait function must have the type `Self`
   fn scale(k: f32, s: Self): Self                 // error: the first parameter of a trait function must have the type `Self`
 }
-trait Shape {}                                      // error: trait `Shape` is already defined
+trait Shape {}                                      // error: trait `Shape` is already defined; the other is at err_traits.pithy:
 trait Grow { fn grow(mut x: Self) }
 trait OddEq { fn eq(a: Self, b: i64): bool }
 

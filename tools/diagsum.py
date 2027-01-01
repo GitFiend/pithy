@@ -1,4 +1,4 @@
-"""Summarize a Pithy diagnostics log: per session, per error id, and the
+"""Summarize a Pithy diagnostics log: per session, per kind of error, and the
 tests that compiled but failed.
 
 usage: python3 tools/diagsum.py <log dir> [session prefix] [--diffs]
@@ -6,7 +6,7 @@ usage: python3 tools/diagsum.py <log dir> [session prefix] [--diffs]
 --diffs shows, for each test failure episode, the edits between its first
 failing run and the run where it passed.
 """
-import collections, difflib, json, os, sys
+import collections, difflib, json, os, re, sys
 from pathlib import Path
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -15,8 +15,25 @@ d = Path(args[0])
 prefix = args[1] if len(args) > 1 else ""
 lines = [json.loads(l) for l in (d / "log.jsonl").read_text().splitlines() if l.strip()]
 lines = [l for l in lines if (l.get("session") or "").startswith(prefix)]
+
+
+def kind(diag):
+    """An error's message without the names in it. The `id` names a line of the
+    compiler, which moves as the compiler changes. What follows a `;` is
+    advice, which also changes and depends on the program."""
+    msg = re.sub(r"`[^`]*`", "`_`", diag["msg"])
+    return re.split(r"; ", msg)[0][:150]
+
+
+def distinct(diags):
+    """The errors of one command, each once. `pithy check` used to log an error
+    of a shared package again for every package that imports it."""
+    return list({(x["file"], x["line"], x["col"], x["id"]): x for x in diags}.values())
+
+
 by_session = collections.defaultdict(list)
 for l in lines:
+    l["diags"] = distinct(l["diags"])
     by_session[l["session"]].append(l)
 
 # `check` stops before C, so its stage is "check" whether it worked or not.
@@ -24,7 +41,7 @@ compiling = {"build", "run", "test", "emit-c", "check"}
 ids = collections.Counter()
 id_sessions = collections.defaultdict(set)
 id_examples = collections.defaultdict(list)
-# An "episode" for an id: consecutive compiles in a session where it appears.
+# An "episode" for a kind of error: consecutive compiles in a session where it appears.
 id_streak_max = collections.Counter()
 
 for s, ls in by_session.items():
@@ -42,12 +59,13 @@ for s, ls in by_session.items():
           f"ended {'ok' if comp and comp[-1]['exit'] == 0 else 'NOT ok'}")
     streak = collections.Counter()
     for l in comp:
-        here = {x["id"] for x in l["diags"]}
+        here = {kind(x) for x in l["diags"]}
         for x in l["diags"]:
-            ids[x["id"]] += 1
-            id_sessions[x["id"]].add(s)
-            if len(id_examples[x["id"]]) < 4 and x["msg"] not in id_examples[x["id"]]:
-                id_examples[x["id"]].append(x["msg"])
+            k = kind(x)
+            ids[k] += 1
+            id_sessions[k].add(s)
+            if len(id_examples[k]) < 4 and x["msg"] not in id_examples[k]:
+                id_examples[k].append(x["msg"])
         for i in list(streak):
             if i not in here:
                 streak[i] = 0
@@ -58,7 +76,7 @@ for s, ls in by_session.items():
             if l["stage"] == "cc":
                 print(f"  C COMPILE ERROR (compiler bug?): {e[:300]!r}")
 
-print("\nerror ids, most frequent first (count, sessions, longest run of consecutive compiles):")
+print("\nerrors by message, most frequent first (count, sessions, longest run of consecutive compiles):")
 for i, n in ids.most_common():
     print(f"  {n:3} {len(id_sessions[i])} {id_streak_max[i]:2}  {i}")
     for m in id_examples[i]:

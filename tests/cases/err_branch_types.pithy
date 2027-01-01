@@ -1,0 +1,9 @@
+// Branches that no other gives a type, and ones that differ.
+fn main() {
+  let b = true
+  let x: f32 = 1.5
+  let n = if b { Option.None } else { Option.None }          // error: cannot infer the type parameter `T` of `Option.None`
+                                                             // error: cannot infer the type parameter `T` of `Option.None`
+  let s = if b { "a" } else { x }                            // error: expected `String`, found `f32`
+  let o = if b { Option.Some("a") } else { Option.Some(x) }  // error: expected `String`, found `f32`
+}

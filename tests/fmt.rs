@@ -148,9 +148,9 @@ fn lines_that_go_on() {
       _ => 3
     }
   if a &&
-    b.any(fn(x) {
-      return x
-    }) {
+      b.any(fn(x) {
+        return x
+      }) {
     g()
   }
   match x {
@@ -162,6 +162,162 @@ fn lines_that_go_on() {
 }
 ",
   );
+}
+
+/// Formats the body of a function, with 100 columns for the code.
+#[track_caller]
+fn check_body(src: &str, expected: &str) {
+  let indented = |s: &str| s.lines().map(|l| format!("  {l}\n")).collect::<String>();
+  check(
+    &format!("fn f() {{\n{}}}\n", indented(src)),
+    &format!("fn f() {{\n{}}}\n", indented(expected)),
+  );
+}
+
+#[test]
+fn a_line_that_just_fits() {
+  // The indentation counts, and a comment does not.
+  let fits = format!("fn f() {{\n  g(aa, {}) // why\n}}\n", "b".repeat(91));
+  assert_eq!(fits.lines().nth(1).unwrap().find(" //"), Some(100));
+  unchanged(&fits);
+  let long = "b".repeat(92);
+  check(
+    &format!("fn f() {{\n  g(aa, {long}) // why\n}}\n"),
+    &format!("fn f() {{\n  g(\n    aa,\n    {long},\n  ) // why\n}}\n"),
+  );
+}
+
+#[test]
+fn long_lists() {
+  // An item on each line, broken in turn only if it is too long itself.
+  check_body(
+    "m.slab([vec2(at.x - 80, at.y - 76), vec2(at.x - 6, at.y - 42), vec2(at.x - 6, at.y + 42), vec2(at.x - 80, 7)], -52, dark())",
+    "m.slab(
+  [
+    vec2(at.x - 80, at.y - 76),
+    vec2(at.x - 6, at.y - 42),
+    vec2(at.x - 6, at.y + 42),
+    vec2(at.x - 80, 7),
+  ],
+  -52,
+  dark(),
+)",
+  );
+  // Names and numbers fill the lines.
+  check_body(
+    "for name in [\"Asteroid2\", \"Asteroid3\", \"Asteroid4\", \"Asteroid5\", r.first, r.second, -100000, -200000, -300000] {\n}",
+    "for name in [
+  \"Asteroid2\", \"Asteroid3\", \"Asteroid4\", \"Asteroid5\", r.first, r.second, -100000, -200000,
+  -300000,
+] {
+}",
+  );
+  check(
+    "import \"stargame/game/planets\" { cloud_height, cloud_zoom, depth, disc, flight, clearance, space_zoom, sun_direction }\n",
+    "import \"stargame/game/planets\" {
+  cloud_height, cloud_zoom, depth, disc, flight, clearance, space_zoom, sun_direction,
+}
+",
+  );
+  check(
+    "pub extern fn request_device(adapter: ptr[Adapter], descriptor: ptr[DeviceDescriptor], callback_info: Callback): Future\n",
+    "pub extern fn request_device(
+  adapter: ptr[Adapter],
+  descriptor: ptr[DeviceDescriptor],
+  callback_info: Callback,
+): Future
+",
+  );
+}
+
+#[test]
+fn brackets_that_stay_together() {
+  // Round an only argument, and a function that comes last.
+  check_body(
+    "return Option.Some(Paint { colour: colour(\"#484D54\"), rough: 0.5, metal: 0.25, detail: Detail.Panels, fine: 0.6 })",
+    "return Option.Some(Paint {
+  colour: colour(\"#484D54\"),
+  rough: 0.5,
+  metal: 0.25,
+  detail: Detail.Panels,
+  fine: 0.6,
+})",
+  );
+  check_body(
+    "let pieces = cells.fold(0, fn(sum, cell) { return sum + whole.piece(cell.outline, PIECE_DEPTH, inside).volume() })",
+    "let pieces = cells.fold(0, fn(sum, cell) {
+  return sum + whole.piece(cell.outline, PIECE_DEPTH, inside).volume()
+})",
+  );
+  // What is around a function of several lines can still be broken.
+  check_body(
+    "run(the_first_argument_of_the_call, the_second_argument_of_the_call, the_third_argument, fn(first) {\n  g()\n})",
+    "run(
+  the_first_argument_of_the_call,
+  the_second_argument_of_the_call,
+  the_third_argument,
+  fn(first) {
+    g()
+  },
+)",
+  );
+}
+
+#[test]
+fn long_blocks() {
+  check_body(
+    "let question = if verb == \"merge\" { \"Merge \" + name + \" into \" + current } else { \"Rebase \" + current + \" onto \" + name }",
+    "let question = if verb == \"merge\" {
+  \"Merge \" + name + \" into \" + current
+} else {
+  \"Rebase \" + current + \" onto \" + name
+}",
+  );
+  check_body(
+    "match first_of_the_values { 1 => the_first_function(), 2 => the_second_function(), _ => the_last_function() }",
+    "match first_of_the_values {
+  1 => the_first_function(),
+  2 => the_second_function(),
+  _ => the_last_function()
+}",
+  );
+}
+
+#[test]
+fn long_operators() {
+  // The operator ends the line, since a statement would end without it. The
+  // loosest ones go first, and arithmetic fills the lines.
+  check_body(
+    "let ahead = STANDOFF + size + max(speed, top * WORTH) * 0.1 + max(speed * speed, top * top * WORTH) / (2 * PLANNED)",
+    "let ahead = STANDOFF + size + max(speed, top * WORTH) * 0.1 +
+  max(speed * speed, top * top * WORTH) / (2 * PLANNED)",
+  );
+  // Further in than the block, and one to a line.
+  check_body(
+    "if o.solid && id != g.player && o.centre.distance(m.centre) < 2500 && widest_of_the_gaps(m, o).width <= 0 {\n  g()\n}",
+    "if o.solid &&
+    id != g.player &&
+    o.centre.distance(m.centre) < 2500 &&
+    widest_of_the_gaps(m, o).width <= 0 {
+  g()
+}",
+  );
+  check_body(
+    "match w {\n  World.Earthlike | World.Desert | World.Shrouded | World.Molten | World.Hazy | World.Moon | World.Icy => true\n}",
+    "match w {
+  World.Earthlike | World.Desert | World.Shrouded | World.Molten | World.Hazy | World.Moon |
+    World.Icy => true
+}",
+  );
+}
+
+#[test]
+fn long_lines_that_stay() {
+  // Lines are never joined, and a long string or comment is left alone.
+  unchanged("fn f() {\n  g(\n    1,\n    2,\n  )\n}\n");
+  let long = "a ".repeat(60);
+  unchanged(&format!("// {}\n", long.trim()));
+  check_body(&format!("print(\"{long}\")"), &format!("print(\"{long}\")"));
 }
 
 #[test]

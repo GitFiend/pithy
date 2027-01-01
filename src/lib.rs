@@ -186,6 +186,15 @@ impl Failure {
     }
   }
 
+  /// Leaves out the diagnostics that `keep` is false for.
+  pub fn retain(&mut self, keep: impl Fn(&diag::Record) -> bool) {
+    let kept: Vec<bool> = self.records.iter().map(keep).collect();
+    let mut kept_messages = kept.iter();
+    self.messages.retain(|_| *kept_messages.next().unwrap());
+    let mut kept_records = kept.iter();
+    self.records.retain(|_| *kept_records.next().unwrap());
+  }
+
   /// All the diagnostics, rendered.
   pub fn text(&self) -> String {
     self.messages.concat()

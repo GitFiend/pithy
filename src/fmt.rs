@@ -1,6 +1,7 @@
 //! `pithy fmt`. The formatter is a Pithy program, `src/fmt/fmt.pithy`, which
 //! is compiled the first time it is needed. Here are the files to format, and
-//! the check that formatting one changes nothing but its white space.
+//! the check that formatting one changes nothing but its white space, and the
+//! comma after the last item of a list.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
@@ -140,9 +141,11 @@ impl Formatter {
     let formatted = self
       .run(text)
       .map_err(|e| format!("{name}: error: the formatter failed; this is a bug in pithy: {e}"))?;
-    if !lexer::lex(&formatted)
-      .is_ok_and(|after| pieces(text, &tokens) == pieces(&formatted, &after))
-    {
+    let same = lexer::lex(&formatted).is_ok_and(|after| {
+      pieces(text, &tokens) == pieces(&formatted, &after)
+        && parser::parse_prelude(after).1.is_empty()
+    });
+    if !same {
       return Err(format!(
         "{name}: error: formatting would change more than white space, so the file is left as it is; this is a bug in pithy"
       ));
@@ -194,7 +197,9 @@ enum Piece<'a> {
   Comment(&'a str, bool),
 }
 
-/// Everything in a file but its white space.
+/// Everything in a file but its white space, and what a list or a block can
+/// have or leave out before the bracket that closes it: a comma, and the end
+/// of a line.
 fn pieces<'a>(text: &'a str, tokens: &[Token]) -> Vec<Piece<'a>> {
   let mut pieces = Vec::new();
   let mut end = 0;
@@ -215,6 +220,16 @@ fn pieces<'a>(text: &'a str, tokens: &[Token]) -> Vec<Piece<'a>> {
         end = start;
       }
       _ => {
+        if matches!(t.tok, Tok::RParen | Tok::RBracket | Tok::RBrace) {
+          let last = pieces
+            .iter()
+            .rposition(|p| !matches!(p, Piece::Comment(..)));
+          if let Some(i) = last
+            && matches!(pieces[i], Piece::Newline | Piece::Token(","))
+          {
+            pieces.remove(i);
+          }
+        }
         pieces.push(Piece::Token(&text[start..next]));
         end = next;
       }
@@ -241,12 +256,18 @@ mod tests {
     assert!(same("x // a\n\n\n  // b\ny", "\nx   // a\n// b\n y\n\n"));
     assert!(same("f(a,\nb)", "f(a, b)\n"));
     assert!(same("x // a", "x // a\n"));
+    assert!(same("f(a, b)", "f(\n  a,\n  b,\n)"));
+    assert!(same("[a, b // c\n]", "[a, b, // c\n]"));
+    assert!(same("{ a }", "{\n  a\n}"));
   }
 
   #[test]
   fn nothing_else_may() {
     assert!(!same("x\ny", "x y"));
     assert!(!same("x y", "xy"));
+    assert!(!same("[a, b]", "[a b]"));
+    assert!(!same("[a]", "[a,,]"));
+    assert!(!same("{ a; b }", "{ a b }"));
     assert!(!same("255", "0xFF"));
     assert!(!same("\"a\"", "\"a \""));
     assert!(!same("x // a", "x"));

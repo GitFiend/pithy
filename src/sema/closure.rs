@@ -123,7 +123,7 @@ impl<'a> FnCx<'a> {
           Ty::Error
         }
         (None, None) => {
-          if want.is_none() {
+          if want.is_none() && !self.want_failed {
             let msg = format!(
               "nothing here says what type `{0}` is; write it, as in `{0}: i32`",
               p.name.name
@@ -571,6 +571,7 @@ impl<'a> FnCx<'a> {
         },
         ..(**w).clone()
       },
+      (_, None) if self.want_failed => return bad(),
       (&[_], None) => {
         let msg = format!(
           "`{name}` is generic, and nothing here says which types it is used with; give the variable a type, as in `let f: fn(i64): i64 = {name}`"

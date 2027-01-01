@@ -11,6 +11,19 @@ pub(super) struct ValueTarget {
   pub(super) result: Option<(LocalId, Ty)>,
 }
 
+/// What an expression says of its own type, from least to most.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Says {
+  /// Not enough, whatever it holds: `Option.None`, `[]`, `Result.Ok(1)`.
+  Nothing,
+  /// It is a number literal, whose type the context picks.
+  Number,
+  /// It may take checking it to know.
+  Something,
+  /// It has a type that nothing around it could change.
+  Fixed,
+}
+
 impl<'a> FnCx<'a> {
   pub(super) fn block(&mut self, b: &Block, out: &mut Vec<ir::Stmt>) {
     self.f.scopes.push(HashMap::new());
@@ -50,10 +63,14 @@ impl<'a> FnCx<'a> {
         // `let _ = value` evaluates the value and releases it at once,
         // binding nothing, so it can be written any number of times.
         let want = ty.as_ref().map(|t| self.resolve(t));
-        let (_, got) = self.expr(init, want.as_ref(), out);
-        if let Some(want) = want {
-          self.expect(&got, &want, init.span);
-        }
+        let got = match want {
+          Some(want) => {
+            let (_, got) = self.expr_as(init, &want, out);
+            self.expect(&got, &want, init.span);
+            got
+          }
+          None => self.expr(init, None, out).1,
+        };
         self.check_kept(&got, init.span);
       }
       StmtKind::Let {
@@ -64,13 +81,13 @@ impl<'a> FnCx<'a> {
       } => {
         let want = ty.as_ref().map(|t| self.resolve(t));
         let typed = want.is_some();
-        let (op, got) = self.expr(init, want.as_ref(), out);
-        let ty = match want {
+        let (op, ty) = match want {
           Some(want) => {
+            let (op, got) = self.expr_as(init, &want, out);
             self.expect(&got, &want, init.span);
-            want
+            (op, want)
           }
-          None => got,
+          None => self.expr(init, None, out),
         };
         let ty = if ty == Ty::Unit {
           self.err(init.span, "this call returns no value");
@@ -269,7 +286,7 @@ impl<'a> FnCx<'a> {
             None
           }
           Some(e) => {
-            let (op, ty) = self.expr(e, Some(&ret), out);
+            let (op, ty) = self.expr_as(e, &ret, out);
             self.expect(&ty, &ret, e.span);
             Some(op)
           }
@@ -963,20 +980,124 @@ impl<'a> FnCx<'a> {
       hint: hint.cloned(),
       result: None,
     };
+    // Only the order they are checked in: each has code of its own.
+    let else_first = self.branch_order(&[then, els], hint)[0] == 1;
+    let mut else_ir = Vec::new();
+    if else_first {
+      self.value_block(els, &mut target, &mut else_ir);
+    }
     let mut then_ir = Vec::new();
     self.f.scopes.push(HashMap::new());
     let (c, held) = self.if_head(binds, cond, span, out, &mut then_ir);
     self.value_block(then, &mut target, &mut then_ir);
     self.release(held);
     self.f.scopes.pop();
-    let mut else_ir = Vec::new();
-    self.value_block(els, &mut target, &mut else_ir);
+    if !else_first {
+      self.value_block(els, &mut target, &mut else_ir);
+    }
     let line = self.g.sm.loc(span.start);
     let stmt = ir::Stmt {
       kind: ir::StmtKind::If(c, then_ir, else_ir),
       line,
     };
     self.finish_value(target, stmt, span, out)
+  }
+
+  /// The order to check the branches of an `if` or `match` used as a value
+  /// in. The first gives the others its type, so with no type wanted, one
+  /// that cannot say its own, as `Option.None` cannot, waits for one that
+  /// may, and a number literal for one whose type nothing could change.
+  /// Otherwise they are in the order they are written.
+  fn branch_order(&self, branches: &[&Block], want: Option<&Ty>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..branches.len()).collect();
+    if want.is_none_or(Ty::has_error) {
+      let says: Vec<Says> = branches.iter().map(|b| self.block_says(b)).collect();
+      let fixed = says.contains(&Says::Fixed);
+      order.sort_by_key(|&i| match says[i] {
+        Says::Nothing => 2,
+        Says::Number if fixed => 1,
+        _ => 0,
+      });
+    }
+    order
+  }
+
+  /// What the value of a branch says of its type, before it is checked.
+  fn block_says(&self, b: &Block) -> Says {
+    match b.stmts.last().map(|s| &s.kind) {
+      Some(StmtKind::Expr(e)) => self.says(e),
+      Some(StmtKind::If {
+        then,
+        els: Some(els),
+        ..
+      }) => self.block_says(then).max(self.block_says(els)),
+      Some(StmtKind::Match { arms, .. }) => self.arms_say(arms),
+      Some(StmtKind::Unsafe(b)) => self.block_says(b),
+      // It gives no value.
+      Some(StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue) => Says::Nothing,
+      _ => Says::Something,
+    }
+  }
+
+  fn arms_say(&self, arms: &[Arm]) -> Says {
+    let says = arms.iter().map(|a| self.block_says(&a.body));
+    says.max().unwrap_or(Says::Something)
+  }
+
+  fn says(&self, e: &Expr) -> Says {
+    if untyped(e).is_some() {
+      return Says::Number;
+    }
+    // Whether each type parameter of what is made is in the type of
+    // something it is made from.
+    let settled =
+      |params: usize, from: &[&Ty]| (0..params).all(|i| from.iter().any(|t| t.has_param(i)));
+    match &e.kind {
+      ExprKind::ArrayLit(elems) if elems.is_empty() => Says::Nothing,
+      ExprKind::If { then, els, .. } => self.block_says(then).max(self.block_says(els)),
+      ExprKind::Match { arms, .. } => self.arms_say(arms),
+      ExprKind::Unsafe(b) => self.block_says(b),
+      ExprKind::Field(base, name)
+      | ExprKind::MethodCall {
+        recv: base, name, ..
+      } if let Some(eid) = self.enum_named(base) => {
+        let def = &self.g.tt.enums[eid];
+        if def.params.is_empty() {
+          return Says::Fixed;
+        }
+        let args: &[Arg] = match &e.kind {
+          ExprKind::MethodCall { args, .. } => args,
+          _ => &[],
+        };
+        let Some(v) = def.variants.iter().find(|v| v.name == name.name) else {
+          return Says::Something;
+        };
+        if !settled(def.params.len(), &v.payload.iter().collect::<Vec<_>>()) {
+          return Says::Nothing;
+        }
+        // It says as much as the least that it is made from does.
+        let least = args.iter().map(|a| self.says(&a.expr)).min();
+        least.unwrap_or(Says::Fixed)
+      }
+      ExprKind::Call { callee, .. } => {
+        let fns = self.g.callee_fns(callee.span, &callee.name);
+        let open = |&f: &ir::FuncId| {
+          let sig = &self.g.sigs[f];
+          let from: Vec<&Ty> = sig.params.iter().map(|p| &p.ty).collect();
+          (0..sig.type_params.len())
+            .any(|i| sig.ret.has_param(i) && !from.iter().any(|t| t.has_param(i)))
+        };
+        if !fns.is_empty() && fns.iter().all(open) {
+          Says::Nothing
+        } else if self.typed_there(e) {
+          Says::Fixed
+        } else {
+          Says::Something
+        }
+      }
+      _ if self.typed_there(e) => Says::Fixed,
+      _ => Says::Something,
+    }
   }
 
   /// Declares the result of an `if` or `match` used as a value, then adds
@@ -1184,7 +1305,15 @@ impl<'a> FnCx<'a> {
     // passed, or `None` if the arm takes every value, and its body.
     let mut tested: Vec<(Vec<ir::Stmt>, Option<LocalId>, Vec<ir::Stmt>)> = Vec::new();
     let last = arms.len().saturating_sub(1);
-    for (i, (arm, pat)) in arms.iter().zip(&pats).enumerate() {
+    let order = match value.as_deref() {
+      Some(target) => {
+        let bodies: Vec<&Block> = arms.iter().map(|a| &a.body).collect();
+        self.branch_order(&bodies, target.hint.as_ref())
+      }
+      None => (0..arms.len()).collect(),
+    };
+    for &i in &order {
+      let (arm, pat) = (&arms[i], &pats[i]);
       let mut cond_ir = Vec::new();
       // An exhaustive `match` needs no test for its last arm, which
       // cannot have a guard: the arms before would cover every value.
@@ -1245,6 +1374,9 @@ impl<'a> FnCx<'a> {
       self.f.scopes.pop();
       tested.push((cond_ir, cond, body));
     }
+    let mut in_order: Vec<_> = order.into_iter().zip(tested).collect();
+    in_order.sort_by_key(|&(i, _)| i);
+    let tested: Vec<_> = in_order.into_iter().map(|(_, arm)| arm).collect();
 
     if flat {
       let tag = self.temp(out, Ty::Int(IntTy::U32), Rvalue::Tag(place.clone()), span);

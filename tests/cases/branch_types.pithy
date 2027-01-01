@@ -1,0 +1,104 @@
+// Any branch of an `if` or `match` used as a value can say its type, not
+// only the first.
+
+struct P { x: f32 }
+enum Shape { Dot, Square(i64) }
+
+fn none[T](): Option[T] { return Option.None }
+
+fn show(o: Option[f32]): String {
+  return if let Option.Some(x) = o { x.str() } else { "none" }
+}
+
+fn noted(what: String): bool {
+  print(what)
+  return true
+}
+
+fn pick(b: bool, x: f32) {
+  print(show(if b { Option.None } else { Option.Some(x) }))
+  let o = if b { Option.None } else { Option.Some(x) }
+  print(show(o))
+  let list = if b { [] } else { [x] }
+  print(list.len)
+  let n = if b { 0 } else { x }
+  print(n * 2.0)
+  let m = match o {
+    Option.None => 0
+    Option.Some(y) => y
+  }
+  print(m + x)
+  let called = if b { none() } else { Option.Some(x) }
+  print(show(called))
+  let chain = if b { Option.None } else if x > 9.0 { Option.None } else { Option.Some(x) }
+  print(show(chain))
+  // A variable that the branch declares.
+  let half = if b { 1 } else {
+    let h = x / 2.0
+    h
+  }
+  print(half * 1.0)
+  let numbers = if b { Option.Some(0) } else { Option.Some(x) }
+  print(show(numbers))
+  let shape = if b { Shape.Dot } else { Shape.Square(2) }
+  print(match shape {
+    Shape.Dot => 0
+    Shape.Square(s) => s
+  })
+}
+
+fn main() {
+  pick(true, 1.5)
+  // expect: none
+  // expect: none
+  // expect: 0
+  // expect: 0
+  // expect: 1.5
+  // expect: none
+  // expect: none
+  // expect: 1
+  // expect: 0
+  // expect: 0
+  pick(false, 1.5)
+  // expect: 1.5
+  // expect: 1.5
+  // expect: 1
+  // expect: 3
+  // expect: 3
+  // expect: 1.5
+  // expect: 1.5
+  // expect: 0.75
+  // expect: 1.5
+  // expect: 2
+
+  // The condition still runs first, and only one branch does.
+  let a = if noted("cond") { Option.None } else {
+    print("else")
+    Option.Some(P { x: 1.0 })
+  }
+  // expect: cond
+  print(a.is_none()) // expect: true
+
+  // The branch of an `if mut` borrows what it changes, and the other does not.
+  var g = Option.Some([1, 2])
+  let first = if mut Option.Some(v) = g {
+    v.push(3)
+    Option.None
+  } else {
+    Option.Some(g.is_none())
+  }
+  print(first.is_none()) // expect: true
+  print(g.unwrap().len)  // expect: 3
+
+  // A guard, and an arm that leaves.
+  for i in 0..3 {
+    let word = match i {
+      0 => Option.None
+      _ if i == 1 => continue
+      _ => Option.Some("two")
+    }
+    print(word.unwrap_or("nothing"))
+  }
+  // expect: nothing
+  // expect: two
+}

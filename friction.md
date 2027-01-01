@@ -69,7 +69,7 @@ The first section is the copies and allocations a program could not avoid, becau
 - [ ] **A function cannot make a value that lends.** Only the literals written in the call lend, so a helper cannot turn a `String` into the `{data, length}` view C wants.
   - Seen in `render/renderer.pithy`: `wgpu.StringView { data: vs, length: vs.len as usize }` is written out 9 times, for entry points and labels.
   - Also a pointer field that is there only sometimes: a pass's `timestamp_writes` is lent when the GPU is timed, and null when not. Since only literals written in the call lend, pithygame's `render/renderer.pithy` `open_pass` writes the whole `begin_render_pass` call twice, once with `timestamp_writes: [...]` and once without (Dec 18, 2026).
-  - **design.md:** "Lending pointers to C". A `from`-like conversion applied where a literal lends, or a way for a function's result to borrow its argument for the call, would cover it.
+  - **design.md:** "Lending pointers to C". A `from`-like conversion applied where a literal lends, or a way for a function's result to borrow its argument for the call, would cover it. The field that is there only sometimes is fixed: a `ptr[T]` is lent an `Option[T]` (Dec 31, 2026; "Lending an `Option`").
 - [ ] **What a field default can be.** A default is a constant, and constants cannot hold a `Map` or NaN.
   - A `Map` field has to be given in every literal: `Font { faces: [] }` in `render/text.pithy`, and `Gen { zeros: [] }` in `tools/wgpugen`.
   - WebGPU's `depthClearValue` defaults to NaN, so its field has no default and every depth attachment must give it.
@@ -83,7 +83,8 @@ The first section is the copies and allocations a program could not avoid, becau
   - So the program's own line has to be found from the stack, and the golden tests cannot check these traps, as they expect a line in the test file.
   - **Possible direction:** a std function that checks its arguments reports its caller's line, as Rust's `#[track_caller]` does.
   - **Fixed Dec 15, 2026:** `overwrite`, `insert`, `remove`, `swap` and `truncate` on a `Vec`, `math.abs`, and the `os` functions that trap on text that is not UTF-8 or a negative size report the line of the call. design.md: Modules, "A library trap caused by an argument".
-- [ ] **Shadowing a package's name through a pattern.** The parser no longer treats `name.f` as package `name` after `let`, `var`, a parameter, a `for` variable or a closure's parameter named `name` binds it. It does not yet do so for names bound by `match` and `if let` patterns.
+- [x] **Shadowing a package's name through a pattern.** The parser no longer treats `name.f` as package `name` after `let`, `var`, a parameter, a `for` variable or a closure's parameter named `name` binds it. It did not do so for names bound by `match` and `if let` patterns.
+  - **Fixed Dec 27, 2026**, when a variable came to hide an imported package of its name: one bound by `match` or `if let` does too.
 - [x] **The language server has its own copy of the compiler.** `pithy-lsp` links the compiler as a library, so `cargo install --path .` updates `pithy` but not the language server, which goes on reporting the old compiler's errors until `cargo install --path lsp` too. From Dec 7 to Dec 8, 2026, an editor showed every `= value` on a field as a parse error, because `pithy-lsp` was built on Dec 6, before field defaults.
   - **Possible direction:** one command that installs both, or a language server that says which compiler commit it was built from when it differs from `pithy --version`'s.
   - **Fixed Dec 11, 2026:** `pithy --version` prints the commit, and `pithy-lsp` shows a warning in the editor when it starts if the `pithy` on its `PATH` was built from another. An install command was left out: `pithy` cannot install itself from a fresh clone, so it would only wrap the two `cargo install` lines.
@@ -172,23 +173,26 @@ From splitting pithygame's `game` into a package for each feature, Dec 27, 2026.
 
 From giving pithygame's scene a depth buffer, Dec 29, 2026.
 
-- [ ] **A `ptr` field cannot be lent something in one case and be null in another.** A field takes a value to lend, or a `ptr` such as `c.null()`, and an `if` between the two has no one type. An empty `Vec` does not do either, as it lends a pointer that is not null.
+- [x] **A `ptr` field cannot be lent something in one case and be null in another.** A field takes a value to lend, or a `ptr` such as `c.null()`, and an `if` between the two has no one type. An empty `Vec` does not do either, as it lends a pointer that is not null.
   - Seen in pithygame, `game/render/renderer.pithy`: `object_pipeline` and `height_pipeline` are the same 30-line descriptor, but for `depth_stencil`, the targets and the samples; and `open_pass`, `open_scene` and `post_pipeline` each write their descriptor twice, for `timestamp_writes` or `blend`.
   - **Workaround:** the whole call written out once for each case.
-  - **Perhaps:** a `ptr[T]` field that is lent an `Option[T]`, `None` being null.
+  - **Fixed Dec 31, 2026:** a `ptr[T]` is lent an `Option[T]`, `None` being null. design.md: Lending an `Option`.
 
 ## Asking about the elements of a `Vec`
 
 From cutting pithygame's rocks into pieces, Dec 29, 2026.
 
-- [ ] **There is no `any` or `all` for a `Vec`.** I guessed both while asking whether every corner of a triangle is on one side of a line.
+- [x] **There is no `any` or `all` for a `Vec`.** I guessed both while asking whether every corner of a triangle is on one side of a line.
   - Seen in pithygame, `engine/mesh/mesh.pithy`, `piece`.
   - **Workaround:** a loop. It was needed there in the end anyway, as lists made for each of 180,000 triangles cost about 0.04 s.
-- [ ] **Trying one `Option` after another nests a `match` for each.** `game/models.pithy` asks three packages in turn for a shape, and hands on each `Some` by hand.
+  - **Fixed Dec 31, 2026:** `v.any(f)` and `v.all(f)`, in `vec`. design.md: Asking about a `Vec`'s elements.
+- [x] **Trying one `Option` after another nests a `match` for each.** `game/models.pithy` asks three packages in turn for a shape, and hands on each `Some` by hand.
   - **Perhaps:** an `or_else(fn)` for `Option`, if it is not there under another name.
   - The same for `map`: `game/render/renderer.pithy` has a function, `sorted`, only to apply another to what an `Option[Mesh]` holds.
-- [ ] **gcc warns of `free` on a borrowed `Vec`'s header, in a program that is right.** `-Wfree-nonheap-object`, in `release_Vec_u8` inlined into `vec_copy_Vec_u8`, where a part of a `Vec` is appended (`engine/graphics`, saving a picture). It came when the program first used `par_map` for its shapes.
+  - **Fixed Dec 31, 2026:** `a(name).or_else(fn() { return b(name) })`. `map` stays out, as `if let` does it in a line. design.md: Helpers on `Option` and `Result`.
+- [x] **gcc warns of `free` on a borrowed `Vec`'s header, in a program that is right.** `-Wfree-nonheap-object`, in `release_Vec_u8` inlined into `vec_copy_Vec_u8`, where a part of a `Vec` is appended (`engine/graphics`, saving a picture). It came when the program first used `par_map` for its shapes.
   - **Cost:** twenty lines of C at every release build, which look like a fault in the program. I have only read the generated code's guard for `PITHY_BORROWED`, not proved it.
+  - **Fixed Dec 31, 2026:** the warning was wrong, but the code it named was not needed. For a `Vec` copied into itself, `vec_copy` gave the source a count and released it after, which gcc could not tell from a release of the view: with `par_map` in the program counts are atomic, so it no longer sees that the view's is `PITHY_BORROWED`. The source of such a copy always has an owner of its own, so both are gone.
 
 ## A UI library
 

@@ -384,7 +384,12 @@ module.exports = grammar({
       field('name', $.identifier),
       '(',
       field('type', $._type),
-      optional(seq(',', field('field', $.identifier), repeat(seq('.', field('field', $.identifier))))),
+      optional(seq(
+        ',',
+        field('field', $.identifier),
+        repeat(seq('.', field('field', $.identifier))),
+        optional(','),
+      )),
       ')',
     ),
 

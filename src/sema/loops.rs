@@ -6,7 +6,7 @@
 use super::*;
 
 /// The prelude's `Option`, and its `Some` and `None` variants.
-fn option(g: &Globals) -> (usize, usize, usize) {
+pub(super) fn option(g: &Globals) -> (usize, usize, usize) {
   let Some(TypeDef::Enum(eid)) = g.types.get("Option").copied() else {
     panic!("the prelude must declare `Option`");
   };

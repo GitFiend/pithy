@@ -1,6 +1,7 @@
 //! The state of the function being checked (`FnCx`): its variables and
 //! scopes, temporaries, type matching and inference, and lending to C.
 
+use super::loops::option;
 use super::*;
 
 /// The last line of a body, when it is an expression: what someone used to
@@ -225,6 +226,17 @@ pub(super) fn fill(pattern: &Ty, bindings: &[Option<Ty>], blank_unknown: bool) -
     Ty::Fn(f) => f.map(sub),
     _ => pattern.clone(),
   }
+}
+
+/// What `option_want` finds in a value.
+#[derive(Default)]
+struct OptionArms {
+  /// A variant of `Option` is written in it.
+  any: bool,
+  /// What a `Some` written in it should hold.
+  held: Option<Ty>,
+  /// A part of it has a type of its own.
+  other: bool,
 }
 
 /// The type arguments being worked out for one call, literal or constructor.
@@ -519,6 +531,10 @@ pub(super) struct FnCx<'a> {
   /// although they are not `return`, `break` or `continue`: calls of
   /// `never` functions, `assert(false)`, and loops with no way out.
   pub(super) leaving: HashSet<Span>,
+  /// Set while a value is checked whose type is written with an error, as
+  /// in `let x: Vec[Typo] = ...`. That is already reported, and so says why
+  /// a type in the value cannot be inferred.
+  pub(super) want_failed: bool,
   /// Set while a constant or a global's first value is checked, which
   /// runs none of the program's functions.
   pub(super) constant: Option<ConstUse>,
@@ -565,6 +581,7 @@ impl<'a> FnCx<'a> {
       f: FnState::new(ret),
       enclosing: Vec::new(),
       into_shared: false,
+      want_failed: false,
       next: Next::default(),
       assigning: false,
       unsafe_depth: 0,
@@ -868,7 +885,18 @@ impl<'a> FnCx<'a> {
         "a `String` cannot be lent with `mut`, because C could write bytes that are not UTF-8"
           .to_string()
       }
+      Ty::Ptr(_) if is_mut && self.option_held(ty).is_some() => {
+        "an `Option` cannot be lent with `mut`, because C would write through a null pointer when it is `None`"
+          .to_string()
+      }
+      Ty::Ptr(_) if self.option_held(ty) == Some(param) => format!(
+        "an `Option[{0}]` holds a pointer already, so it is not lent; `unwrap_or(c.null())` gives the `{0}`, null for a `None`",
+        self.name(param)
+      ),
       Ty::Ptr(elem) => {
+        // An `Option` lends what it holds, and a `None` is null.
+        let whole = ty;
+        let ty = self.option_held(ty).unwrap_or(ty);
         let fits = match ty {
           Ty::Vec(e) | Ty::Array(e, _) => e == elem,
           Ty::Str => **elem == Ty::Int(IntTy::U8),
@@ -889,15 +917,85 @@ impl<'a> FnCx<'a> {
         } else {
           ""
         };
+        let or_option = if std::ptr::eq(ty, whole) {
+          ""
+        } else {
+          ", or an `Option` of one"
+        };
         format!(
-          "a `ptr[{elem}]` {what} takes {}, a `Vec[{elem}]` or a `[{elem}; n]`{also}, not {}",
+          "a `ptr[{elem}]` {what} takes {}, a `Vec[{elem}]` or a `[{elem}; n]`{also}{or_option}, not {}",
           a(&elem),
-          a(&self.name(ty))
+          a(&self.name(whole))
         )
       }
       _ => unreachable!("only a `ptr` or a `cstr` is lent"),
     };
     self.err(span, msg);
+  }
+
+  /// What an `Option` of this type holds, or `None` for any other type.
+  fn option_held<'t>(&self, ty: &'t Ty) -> Option<&'t Ty> {
+    match ty {
+      Ty::Enum(eid, args) if *eid == option(self.g).0 => args.first(),
+      _ => None,
+    }
+  }
+
+  /// For a value lent to a `ptr[elem]` that is written there as an
+  /// `Option.Some(...)` or an `Option.None`, or is an `if` or a `match`
+  /// with one in an arm: the type to check it with, if it needs one. The
+  /// outer `None` is for any other value.
+  pub(super) fn option_want(&self, value: &Expr, elem: &Ty) -> Option<Option<Ty>> {
+    let mut found = OptionArms::default();
+    self.option_arms(value, elem, false, &mut found);
+    let held = match (found.held, found.other) {
+      (Some(ty), _) => Some(ty),
+      // Another arm says what it is.
+      (None, true) => None,
+      (None, false) => Some(elem.clone()),
+    };
+    found
+      .any
+      .then(|| held.map(|ty| Ty::Enum(option(self.g).0, vec![ty])))
+  }
+
+  fn option_arms(&self, value: &Expr, elem: &Ty, in_arm: bool, found: &mut OptionArms) {
+    let is_option = |e: &Expr| self.enum_named(e) == Some(option(self.g).0);
+    let mut arm = |b: &Block| {
+      if let Some(last) = tail_expr(b) {
+        self.option_arms(last, elem, true, found);
+      }
+    };
+    match &value.kind {
+      ExprKind::If { then, els, .. } => {
+        arm(then);
+        arm(els);
+      }
+      ExprKind::Match { arms, .. } => arms.iter().for_each(|a| arm(&a.body)),
+      ExprKind::Field(base, _) if is_option(base) => found.any = true,
+      ExprKind::MethodCall { recv, args, .. } if is_option(recv) => {
+        found.any = true;
+        let bytes = *elem == Ty::Int(IntTy::U8);
+        // A payload with a type of its own keeps it. Bytes are C's
+        // `void *`, so only a number is one of them.
+        let held = args.first().and_then(|a| match &a.expr.kind {
+          _ if untyped(&a.expr).is_some() => Some(elem.clone()),
+          _ if bytes => None,
+          ExprKind::StructLit { .. } => Some(elem.clone()),
+          ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat(..) => Some(
+            match super::expr::literal_len(&a.expr).filter(|_| !in_arm) {
+              Some(n) => Ty::Array(Rc::new(elem.clone()), n),
+              // Arms can have different lengths.
+              None => Ty::Vec(Rc::new(elem.clone())),
+            },
+          ),
+          _ => None,
+        });
+        found.other |= held.is_none();
+        found.held = found.held.take().or(held);
+      }
+      _ => found.other = true,
+    }
   }
 
   /// The local an immutable lend points at: a `String` with a zero byte
@@ -1012,6 +1110,16 @@ impl<'a> FnCx<'a> {
     }
   }
 
+  /// Checks a value that is wanted as a `want`, which is a type the program
+  /// states, and not one still being inferred.
+  pub(super) fn expr_as(&mut self, e: &Expr, want: &Ty, out: &mut Vec<ir::Stmt>) -> (Operand, Ty) {
+    let outer = self.want_failed;
+    self.want_failed |= *want == Ty::Error;
+    let done = self.expr(e, Some(want), out);
+    self.want_failed = outer;
+    done
+  }
+
   /// The inferred type arguments, or an error naming the first unknown one.
   pub(super) fn type_args(
     &mut self,
@@ -1021,7 +1129,7 @@ impl<'a> FnCx<'a> {
     span: Span,
   ) -> Option<Vec<Ty>> {
     if let Some(i) = inf.bindings.iter().position(Option::is_none) {
-      if !inf.tainted {
+      if !inf.tainted && !self.want_failed {
         let msg = format!(
           "cannot infer the type parameter `{}` of `{what}`; nothing here says what it is, so give the result a type, for example with `let x: ... =`",
           params[i]

@@ -1625,7 +1625,10 @@ impl<'a> FnCx<'a> {
         continue;
       }
       self.next.lending = lending;
-      let (op, got) = self.expr(value, Some(&inf.hint(fty)), out);
+      let (op, got) = match fty {
+        Ty::Error => self.expr_as(value, fty, out),
+        _ => self.expr(value, Some(&inf.hint(fty)), out),
+      };
       self.unify(&mut inf, fty, &got, value.span);
       let later_calls = fields[i + 1..].iter().any(|(_, v)| has_call(v));
       let op = self.pin(op, &got, later_calls, value.span, out);
@@ -1741,14 +1744,18 @@ impl<'a> FnCx<'a> {
       _ if lending => (**elem).clone(),
       _ => fty.clone(),
     };
+    let want = match self.option_want(value, elem) {
+      Some(option) if lending => option,
+      _ => Some(want),
+    };
     self.next.lending = lending;
-    let (op, got) = self.expr(value, Some(&want), out);
+    let (op, got) = self.expr(value, want.as_ref(), out);
     if got == *fty || got == Ty::Error {
       return (op, got);
     }
     if !lending {
       let msg = format!(
-        "expected `{}`, found `{}`; a value is lent to a `ptr` field only in the arguments of an `extern fn` call, where it lives until the call returns",
+        "expected `{}`, found `{}`; a value is lent to a `ptr` field only in the arguments of an `extern fn` call, where it lives until the call returns; one inside an `Option.Some`, an `if` or a `match` there does not lend",
         self.name(fty),
         self.name(&got)
       );

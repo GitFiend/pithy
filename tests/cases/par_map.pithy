@@ -50,7 +50,7 @@ fn total(v: Vec[i64]): i64 {
   return sum
 }
 
-fn all[T: Send](v: Vec[T]): Vec[T] { return v.par_map(fn(x) { return x }) }
+fn same[T: Send](v: Vec[T]): Vec[T] { return v.par_map(fn(x) { return x }) }
 
 fn main() {
   let none: Vec[i64] = []
@@ -83,7 +83,7 @@ fn main() {
 
   // The results own what they share with the elements, with each other and
   // with a worker's constants.
-  var kept = all(world.units)
+  var kept = same(world.units)
   kept[3].path[0] = 100
   kept[3].name += "!"
   print(world.units[3].path[0])            // expect: 3

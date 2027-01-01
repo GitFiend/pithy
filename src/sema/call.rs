@@ -367,7 +367,7 @@ impl<'a> FnCx<'a> {
     };
     if is("Option") {
       return Some(format!(
-        "`Option` has `is_some`, `is_none`, `unwrap` and `unwrap_or`{expect}; for the rest, take the value out with `let Option.Some(x) = v else {{ ... }}`, a `match`, or `try v`"
+        "`Option` has `is_some`, `is_none`, `unwrap`, `unwrap_or` and `or_else`{expect}; for the rest, take the value out with `let Option.Some(x) = v else {{ ... }}`, a `match`, or `try v`"
       ));
     }
     if is("Result") {
@@ -440,16 +440,28 @@ impl<'a> FnCx<'a> {
   /// `as`, a call of a function whose return type is not generic, and
   /// arithmetic on these. Not `[]` or `Option.None`, say, which need one.
   fn self_typed(&self, e: &Expr) -> bool {
+    self.typed(e, false)
+  }
+
+  /// The same, for an expression in a branch that has not been checked: a
+  /// name that is not known yet is taken for a variable the branch or its
+  /// pattern declares.
+  pub(super) fn typed_there(&self, e: &Expr) -> bool {
+    self.typed(e, true)
+  }
+
+  fn typed(&self, e: &Expr, unseen: bool) -> bool {
     match &e.kind {
-      ExprKind::Name(n) => matches!(
-        self.meaning(n, e.span),
-        Meaning::Local | Meaning::Global | Meaning::Const
-      ),
+      ExprKind::Name(n) => match self.meaning(n, e.span) {
+        Meaning::Local | Meaning::Global | Meaning::Const => true,
+        Meaning::Unknown => unseen,
+        _ => false,
+      },
       ExprKind::Field(base, _)
       | ExprKind::Index(base, ..)
       | ExprKind::Unary(_, base)
-      | ExprKind::MethodCall { recv: base, .. } => self.self_typed(base),
-      ExprKind::Binary(_, _, l, r) => self.self_typed(l) || self.self_typed(r),
+      | ExprKind::MethodCall { recv: base, .. } => self.typed(base, unseen),
+      ExprKind::Binary(_, _, l, r) => self.typed(l, unseen) || self.typed(r, unseen),
       ExprKind::Cast(..) | ExprKind::Range(..) => true,
       ExprKind::Call { callee, .. } => {
         let fns = self.g.callee_fns(callee.span, &callee.name);
@@ -738,7 +750,7 @@ impl<'a> FnCx<'a> {
           "unknown function `{name}`; package `{}` has one, which `{name}(x, ...)` reaches through the type of `x`",
           g.pkgs.names[p],
         ),
-        _ if g.test_keys.contains(&key(here, name)) => {
+        _ if g.test_keys.contains_key(&key(here, name)) => {
           format!("`{name}` is a test, which only `pithy test` calls")
         }
         _ => match g.named_elsewhere(callee.span, name) {
@@ -890,6 +902,7 @@ impl<'a> FnCx<'a> {
             .flatten()
             .or_else(|| self.elsewhere_hint(callee.span, name, ty))
             .or_else(|| self.helper_hint(ty, name))
+            .or_else(|| float_compare_hint(ty, name))
             .or_else(|| self.order_hint(short, ty, reach))
           {
             msg = format!("{msg}; {hint}");
@@ -1152,6 +1165,12 @@ impl<'a> FnCx<'a> {
               _ if concrete => param.ty.clone(),
               _ => inf.hint(&param.ty),
             };
+            let want = match &param.ty {
+              Ty::Ptr(elem) if is_extern && let Some(option) = self.option_want(arg, elem) => {
+                option
+              }
+              _ => Some(want),
+            };
             self.into_shared = new_box;
             // A `[...]` for a `Vec` parameter is a fixed array in this
             // function's frame, passed as a view.
@@ -1161,7 +1180,10 @@ impl<'a> FnCx<'a> {
               fixed: to_vec && super::expr::literal_len(arg).is_some(),
               view: true,
             };
-            let mut r = self.expr(arg, Some(&want), out);
+            let mut r = match param.ty {
+              Ty::Error => self.expr_as(arg, &Ty::Error, out),
+              _ => self.expr(arg, want.as_ref(), out),
+            };
             if to_vec && let Ty::Array(elem, n) = r.1.clone() {
               r = self.array_as_vec(r.0, &elem, n, true, arg.span, out);
             }
@@ -1512,4 +1534,12 @@ fn ordinal(n: usize) -> String {
     Some(w) => w.to_string(),
     None => format!("{n}th"),
   }
+}
+
+/// For `compare` called on a float, which has none.
+fn float_compare_hint(ty: &Ty, name: &str) -> Option<String> {
+  (name == "compare" && matches!(ty, Ty::Float(_))).then(|| {
+    "a float has none, as `NaN` has no place in an order; `a.total_compare(b)` gives one for sorting"
+      .to_string()
+  })
 }
