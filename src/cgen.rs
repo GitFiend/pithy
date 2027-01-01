@@ -649,6 +649,7 @@ const STRING_HELPERS: &[&str] = &[
   "str_cstr",
   "str_from_c",
   "str_append",
+  "str_append_slow",
   "str_concat",
   "str_eq",
   "str_hash",
@@ -2306,10 +2307,11 @@ static inline {opt} {get_remove}({n} *h, {k} key, bool remove) {{
     let from_c = h("str_from_c");
     let release = self.helper("release", &Ty::Str);
     let retain = self.helper("retain", &Ty::Str);
-    let (alloc, lit, append, concat, eq, print, check) = (
+    let (alloc, lit, append, append_slow, concat, eq, print, check) = (
       h("vec_alloc"),
       h("str_lit"),
       h("str_append"),
+      h("str_append_slow"),
       h("str_concat"),
       h("str_eq"),
       h("str_print"),
@@ -2392,10 +2394,10 @@ static inline {n} {lit}(const char *text, size_t len) {{
     return v;
 }}
 
-// Appends the bytes of `tail`, which may be the buffer `*h` itself.
-static inline void {append}({n} *h, {n} tail) {{
-    size_t add = tail ? tail->len : 0;
-    if (add == 0) return;
+// Appends the bytes of `tail`, of which there are some, where `*h` has no
+// room for them or its buffer is shared. `tail` may be that buffer.
+static PITHY_SLOW void {append_slow}({n} *h, {n} tail) {{
+    size_t add = tail->len;
     {n} old = *h;
     size_t len = old ? old->len : 0;
     size_t total;
@@ -2419,6 +2421,20 @@ static inline void {append}({n} *h, {n} tail) {{
     memcpy(v->data + len, tail->data, add);
     v->len = total;
     *h = v;
+}}
+
+// Appends the bytes of `tail`, which may be the buffer `*h` itself. Inlined,
+// so that the C compiler can copy a short literal without calling `memcpy`.
+static inline PITHY_INLINE void {append}({n} *h, {n} tail) {{
+    size_t add = tail ? tail->len : 0;
+    if (add == 0) return;
+    {n} v = *h;
+    if (!v || PITHY_COUNT(v) != 1 || v->cap - v->len < add) {{
+        {append_slow}(h, tail);
+        return;
+    }}
+    memcpy(v->data + v->len, tail->data, add);
+    v->len += add;
 }}
 
 // `first` and then the bytes of the `n` texts in `rest`, for a chain of `+`.
