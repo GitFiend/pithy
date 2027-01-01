@@ -1,0 +1,161 @@
+// The length of a `Vec` and where its elements are is read once before a loop
+// that changes neither. Each loop here does change one of them, in a way of
+// its own, or comes close to it, so that a stale one would be seen, by what
+// is printed or by the sanitizer.
+
+struct Grid { cells: Vec[i64], rows: Vec[Vec[i64]], name: String }
+
+fn grow(mut v: Vec[i64]) { v.push(v.len) }
+
+fn pushes(mut v: Vec[i64]): i64 {
+  var sum = 0
+  var i = 0
+  while i < v.len {
+    sum += v[i]
+    if v.len < 100 { v.push(1) }
+    i += 1
+  }
+  return sum
+}
+
+fn pops(mut v: Vec[i64]): i64 {
+  var n = 0
+  while v.len > 0 {
+    if v[v.len - 1] < 0 { return -1 }
+    v.pop()
+    n += 1
+  }
+  return n
+}
+
+fn lends(mut v: Vec[i64]): i64 {
+  var last = 0
+  for _ in 0..50 {
+    grow(mut v)
+    last = v[v.len - 1]
+  }
+  return last
+}
+
+fn replaces(): i64 {
+  var v = [1, 2]
+  var sum = 0
+  for i in 0..5 {
+    sum += v[v.len - 1]
+    v = [i, i * 2, i * 3]
+  }
+  return sum
+}
+
+// The write copies a buffer that is shared again on each pass.
+fn shares(): String {
+  var v = [0, 0, 0]
+  var kept: Vec[Vec[i64]] = []
+  for i in 0..3 {
+    kept.push(v)
+    v[i] = i + 1
+    v[0] += v[i]
+  }
+  return kept.str() + " " + v.str()
+}
+
+fn in_branch(n: i64): i64 {
+  var v = [5]
+  var sum = 0
+  for i in 0..n {
+    sum += v[i % v.len]
+    if i == 3 {
+      for j in 0..40 { v.push(j) }
+    }
+  }
+  return sum + v.len
+}
+
+// The inner loop changes nothing, and the outer one does.
+fn nested(): i64 {
+  var v = [1]
+  var sum = 0
+  for i in 0..20 {
+    for j in 0..v.len { sum += v[j] }
+    v.push(i)
+  }
+  return sum
+}
+
+fn fields(mut g: Grid): i64 {
+  for i in 0..g.cells.len {
+    g.cells[i] += 1
+    g.rows.push([g.cells[i]])
+    g.name += "x"
+  }
+  for r in 0..g.rows.len {
+    for c in 0..g.rows[r].len { g.rows[r][c] *= 2 }
+    g.rows[r].push(r)
+  }
+  var sum = 0
+  for row in g.rows {
+    for x in row { sum += x }
+  }
+  return sum + g.name.len
+}
+
+fn replaces_struct(): i64 {
+  var g = Grid { cells: [1, 2], rows: [], name: "" }
+  var sum = 0
+  for i in 0..4 {
+    sum += g.cells[1]
+    g = Grid { cells: [i, i + 10], rows: [], name: "" }
+  }
+  return sum
+}
+
+fn text(): String {
+  var s = "ab"
+  var i = 0
+  while i < s.len {
+    if s[i] == 'a' && s.len < 40 { s += "ba" }
+    i += 1
+  }
+  return s.len.str()
+}
+
+fn through_closure(): i64 {
+  var v = [1, 2, 3]
+  var sum = 0
+  for i in 0..3 {
+    let big = v.filter(fn(x) { return x > v[0] + i })
+    sum += big.len * 10 + v[i]
+    v.push(sum)
+  }
+  return sum
+}
+
+fn never_runs(v: Vec[i64]): i64 {
+  var sum = 7
+  for i in 0..v.len { sum += v[i] }
+  var i = 0
+  while i < v.len { i += 1 + v[i] }
+  return sum
+}
+
+fn main() {
+  var a = [2]
+  print(pushes(mut a))       // expect: 101
+  print(a.len)               // expect: 100
+  print(pops(mut a))         // expect: 100
+  print(lends(mut a))        // expect: 49
+  print(replaces())          // expect: 20
+  print(shares())            // expect: [[0, 0, 0], [2, 0, 0], [4, 2, 0]] [7, 2, 3]
+  print(in_branch(10))       // expect: 94
+  print(nested())            // expect: 1160
+  var g = Grid { cells: [1, 2, 3], rows: [], name: "" }
+  let before = g
+  print(fields(mut g))       // expect: 24
+  print(before.cells)        // expect: [1, 2, 3]
+  print(replaces_struct())   // expect: 35
+  print(text())              // expect: 40
+  print(through_closure())   // expect: 66
+  print(never_runs([]))      // expect: 7
+  var w = [3, 1, 2]
+  for i in 0..4 { w[i] += 1 } // trap: index out of bounds at
+}

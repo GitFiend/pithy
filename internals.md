@@ -50,6 +50,12 @@ In `if let Option.Some(x) = v.pop()`, the `Option` is in a temporary that the wh
 
 **`push` keeps its slow path apart** (built Jan 1, 2027). A `push` tests that the buffer exists, has one owner and has room, and stores the element; `vec_room`, never inlined, does the rest when one of those fails. `bench/paths`, which pushes each cell it reaches, took 6% less time on one core.
 
+### Where the elements are, read once
+
+**Read before the loop** (built Jan 1, 2027, `src/headers.rs`). Each `v[i]` reads the length of the buffer and the pointer to its elements from memory, and the pointer to the buffer too when `v` is a `mut` parameter. In a loop that also writes, the C compiler seldom can tell that these stay the same, and reads them again each time. So the last pass reads them into C variables before a loop in which nothing can change them: no mention of the local there may replace the `Vec`, change its length, lend it `mut`, or write an element through a step that could copy a shared buffer first. Each index is still checked, against that length. An inner loop uses what was read before the outer one where the outer one allows it.
+
+With Clang, `bench/dijkstra` took 12% less time, `bench/life` 10%, `bench/ecs` 6% and `bench/paths` 4%. With GCC, `dijkstra` took 22% less: it then picks the smaller child in the heap without a branch. `swap` counts as a change, though it keeps the buffer when that is the `Vec`'s own, so a loop that calls it gains nothing. `tests/cases/loop_header.pithy` has loops that change a `Vec` in each way.
+
 ### Bounds and overflow checks in loops
 
 Every index is bounds-checked and every `+`, `-` and `*` on integers is overflow-checked, which are part of what makes the language safe. In a loop each check runs on every pass, and because each can trap, the C compiler can neither vectorize the loop nor keep values in registers across it: a matrix multiply ran 7.9 times slower than Rust's.

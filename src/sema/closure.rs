@@ -440,6 +440,7 @@ fn give_unit(body: &mut Vec<ir::Stmt>, unit: &Ty, locals: &mut Vec<ir::Local>, l
       global: false,
       by_addr: false,
       place_arg: false,
+      header: false,
     });
     [
       ir::StmtKind::Let(id, Rvalue::Struct(Vec::new())),

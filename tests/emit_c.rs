@@ -484,3 +484,34 @@ fn main() {
   let body = &c[start..start + c[start..].find("\n}\n").unwrap()];
   assert!(!body.contains("retain"), "{body}");
 }
+
+#[test]
+fn a_loop_reads_the_length_of_a_vec_once_when_nothing_changes_it() {
+  let program = |change: &str| {
+    let text = r#"fn work(mut v: Vec[i64], n: i64) {
+  var i = n
+  while i > 0 {
+    v[i] = v[i / 2] + 1
+    CHANGE
+    i = i / 2
+  }
+}
+
+fn main() {
+  var v = [1, 2, 3]
+  work(mut v, 2)
+  print(v)
+}
+"#;
+    let c = whole_c("header", &text.replace("CHANGE", change));
+    let start = c.find("void p_work(Vec_i64 *v_0, int64_t n_1) {").unwrap();
+    let body = &c[start..start + c[start..].find("\n}\n").unwrap()];
+    body[body.find("for (;;)").unwrap()..].to_string()
+  };
+  let quiet = program("");
+  assert!(!quiet.contains("v_0"), "{quiet}");
+  for change in ["v.push(1)", "v.pop()", "v = [i]", "v.swap(0, 1)"] {
+    let looped = program(change);
+    assert!(!looped.contains("_data["), "{change}: {looped}");
+  }
+}

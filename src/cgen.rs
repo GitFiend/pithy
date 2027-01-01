@@ -2566,6 +2566,19 @@ static inline {n} {cstr}({n} s, int line) {{
     self.out.push('\n');
   }
 
+  /// The C value of the length of the `Vec`, `String` or `Map` at a place.
+  fn len(&self, f: &Func, place: &Place, line: TrapLine) -> String {
+    if f.locals[place.local].header && place.proj.is_empty() {
+      return format!("{}_len", local_ident(f, place.local));
+    }
+    let (value, ty) = self.place_typed(f, place, line, false);
+    let kind = match ty {
+      Ty::Map(..) => "map_len",
+      _ => "vec_len",
+    };
+    format!("{}({value})", self.helper(kind, &ty))
+  }
+
   /// The C lvalue for a place and its type. With `write`, every shared
   /// `Vec` buffer and `Map` table on the way is made unique first,
   /// outermost first, and a `Map` key with a fallback is added if missing.
@@ -2573,9 +2586,26 @@ static inline {n} {cstr}({n} s, int line) {{
     let root = &f.locals[place.local];
     let mut s = local_name(f, place.local);
     let mut ty = root.ty.clone();
+    let mut steps = &place.proj[..];
+    if root.header {
+      let [first, rest @ ..] = steps else {
+        unreachable!("a header is used for an element or a length");
+      };
+      s = local_ident(f, place.local);
+      s = match first {
+        Proj::InBounds(index) => format!("{s}_data[(uint64_t){}]", operand(f, index)),
+        Proj::Index(index) | Proj::UniqueIndex(index) => format!(
+          "{s}_data[pithy_idx((uint64_t){}, {s}_len, {line})]",
+          operand(f, index)
+        ),
+        _ => unreachable!("a header is used for an element or a length"),
+      };
+      ty = first.ty(&ty, &self.p.types);
+      steps = rest;
+    }
     // The handle of a `Shared` box that the place locks while it is found.
     let mut entered = None;
-    for proj in &place.proj {
+    for proj in steps {
       ty = match (proj, &ty) {
         (Proj::Deref, Ty::Shared(inner)) => {
           // Looking a `Map` key up runs the key's `hash` and `eq`,
@@ -2930,6 +2960,19 @@ static inline {n} {cstr}({n} s, int line) {{
       StmtKind::MakeUnique(place) => {
         let (vec, ty) = self.place_typed(f, place, line, true);
         let text = format!("{}(&{vec});", self.helper("vec_unique", &ty));
+        self.line(indent, &text);
+      }
+      StmtKind::Header(id, place) => {
+        let (vec, ty) = self.place_typed(f, place, line, false);
+        let elem = match &ty {
+          Ty::Vec(elem) => self.c_type(elem),
+          _ => self.c_type(&Ty::Int(IntTy::U8)),
+        };
+        let name = local_ident(f, *id);
+        let len = self.helper("vec_len", &ty);
+        let text = format!(
+          "const size_t {name}_len = {len}({vec}); {elem} *const {name}_data = {vec} ? {vec}->data : NULL;"
+        );
         self.line(indent, &text);
       }
       StmtKind::Borrow(id, place) => {
@@ -3436,13 +3479,7 @@ static inline {n} {cstr}({n} s, int line) {{
         for fact in facts {
           let (sym, bound) = match fact {
             Fact::Fits(sym) => (sym, None),
-            Fact::InLen(sym, place) => {
-              let (vec, vec_ty) = self.place_typed(f, place, line, false);
-              (
-                sym,
-                Some(format!("{}({vec})", self.helper("vec_len", &vec_ty))),
-              )
-            }
+            Fact::InLen(sym, place) => (sym, Some(self.len(f, place, line))),
             Fact::Below(sym, n) => (sym, Some(format!("{n}ull"))),
           };
           let value = self.sym(f, sym, &name, &mut known, indent);
@@ -3845,15 +3882,7 @@ static inline {n} {cstr}({n} s, int line) {{
         }
         return;
       }
-      Rvalue::Len(place) => {
-        let (vec, vec_ty) = self.place_typed(f, place, line, false);
-        let kind = if matches!(vec_ty, Ty::Map(..)) {
-          "map_len"
-        } else {
-          "vec_len"
-        };
-        format!("{}({vec})", self.helper(kind, &vec_ty))
-      }
+      Rvalue::Len(place) => self.len(f, place, line),
       Rvalue::MapNew(entries) => {
         if entries.is_empty() {
           "NULL".to_string()

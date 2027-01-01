@@ -13,6 +13,7 @@ pub mod dead;
 pub mod diag;
 pub mod doc;
 pub mod fmt;
+pub mod headers;
 pub mod install;
 pub mod ir;
 pub mod lexer;
@@ -277,6 +278,7 @@ pub fn compile(program: &str, packages: &[Package], options: Options) -> Result<
   unique::hoist(&mut program_ir);
   abi::choose(&mut program_ir);
   bounds::version(&mut program_ir);
+  headers::read_once(&mut program_ir);
   let names: Vec<&str> = sm.names().collect();
   let std_c: Vec<(String, &str)> = STD
     .iter()

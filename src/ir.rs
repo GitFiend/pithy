@@ -125,6 +125,10 @@ pub struct Local {
   /// call is given the place's address, and the temporary is never made.
   /// Set by `abi.rs`.
   pub place_arg: bool,
+  /// Stands for a `Vec` or a `String` whose length and elements a `Header`
+  /// statement found before a loop. Only a place whose first step is to an
+  /// element, or a length, starts from it.
+  pub header: bool,
 }
 
 impl Local {
@@ -247,6 +251,10 @@ pub enum StmtKind {
   /// another value shares it. Added before a loop whose element writes
   /// then need no check: see `unique.rs`.
   MakeUnique(Place),
+  /// Declares a `header` local, with the length of the `Vec` or `String` at
+  /// the place and where its elements are. Added before a loop that changes
+  /// neither: see `headers.rs`.
+  Header(LocalId, Place),
   /// Added by the ownership pass: one more owner of the local's heap data.
   Retain(LocalId),
   /// Added by the ownership pass: the local gives up its heap data.
@@ -704,9 +712,10 @@ impl StmtKind {
         place.each_local(visit);
         ops(&[i, j], visit);
       }
-      StmtKind::Borrow(_, place) | StmtKind::MakeUnique(place) | StmtKind::MapClear(place) => {
-        place.each_local(visit)
-      }
+      StmtKind::Borrow(_, place)
+      | StmtKind::MakeUnique(place)
+      | StmtKind::Header(_, place)
+      | StmtKind::MapClear(place) => place.each_local(visit),
       StmtKind::If(op, ..)
       | StmtKind::Switch { tag: op, .. }
       | StmtKind::Return(Some(op))
@@ -781,6 +790,7 @@ macro_rules! each_access {
           StmtKind::Reserve(place, _) => visit(place, Access::Reserve),
           StmtKind::Truncate(place, _) => visit(place, Access::Truncate),
           StmtKind::MakeUnique(place) => visit(place, Access::MakeUnique),
+          StmtKind::Header(_, place) => visit(place, Access::Read),
           StmtKind::MapClear(place) => visit(place, Access::Write),
           _ => {}
         }
