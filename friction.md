@@ -75,6 +75,7 @@ The first section is the copies and allocations a program could not avoid, becau
   - WebGPU's `depthClearValue` defaults to NaN, so its field has no default and every depth attachment must give it.
   - A struct whose private fields all have defaults still cannot be written in another package. design.md's "Field defaults" entry notes this as possible later.
   - An empty `Vec` default is refused if its element holds a `Shared`: `readbacks: Vec[Readback] = []`, in pithygame's `render/timing.pithy`, was "a constant cannot hold a `Shared[Mapping]`", though an empty `Vec` holds none. The field has no default, and the literal that turns the timer off gives `readbacks: []` (Dec 18, 2026).
+  - An empty `Map` is refused whatever it holds: `m: Map[i64, String] = []` is "a constant cannot hold a `Map[i64, String]`". Hit in pithyui, along with the `Vec` of `Shared` again; its constructors give the empty values instead (Dec 31, 2026).
 - [ ] **A `drop` runs only in a `Shared`.** A type that holds C handles and is kept as a field of another cannot give them back itself: it has to be boxed, or have a `release` its owner's `drop` calls.
   - Seen in pithygame's `render/timing.pithy`: `GpuTimer`'s query set and buffers are released by `Renderer`'s `drop` calling `r.timer.release()`, as `Target`s already are with `release_target`. A missed call leaks the handles rather than failing (Dec 18, 2026).
   - **design.md:** the decision that a `drop` belongs to a value in a `Shared` box.
@@ -192,3 +193,23 @@ From cutting pithygame's rocks into pieces, Dec 29, 2026.
 - [x] **gcc warns of `free` on a borrowed `Vec`'s header, in a program that is right.** `-Wfree-nonheap-object`, in `release_Vec_u8` inlined into `vec_copy_Vec_u8`, where a part of a `Vec` is appended (`engine/graphics`, saving a picture). It came when the program first used `par_map` for its shapes.
   - **Cost:** twenty lines of C at every release build, which look like a fault in the program. I have only read the generated code's guard for `PITHY_BORROWED`, not proved it.
   - **Fixed Dec 31, 2026:** the warning was wrong, but the code it named was not needed. For a `Vec` copied into itself, `vec_copy` gave the source a count and released it after, which gcc could not tell from a release of the view: with `par_map` in the program counts are atomic, so it no longer sees that the view's is `PITHY_BORROWED`. The source of such a copy always has an owner of its own, so both are gone.
+
+## A UI library
+
+From building a spike of a UI library, `../pithyui`, Dec 31, 2026.
+
+- [ ] **A closure borrows all of a variable, though it uses one field.** `ui.list(mut app.list, n, fn(mut ui, i, r) { ... app.lines[i] ... })` is "this `mut` argument is borrowed by the closure passed in the same call, which uses `app`". An immediate-mode UI keeps its state in one struct and passes a part of it to change beside a closure that reads the rest, so this comes up at every list.
+  - Seen in pithyui: `show` in `app.pithy`, and the list tests in `ui/ui_test.pithy`.
+  - **Workaround:** `var list = app.list`, the call with `mut list`, then `app.list = list`. It costs little to run, but the closure sees the old `app.list`, and a forgotten last line loses the change without a word.
+  - **design.md:** Two `mut` arguments are compared by their paths, but for a closure "the check is per variable". Comparing the paths a closure uses would accept `app.lines[i]` beside `mut app.list`. It would not be enough for `app.pithy` as written: its closure calls `ui.diff_row(app, i, r)`, which takes all of `app` and reads `app.list.selected`. That function would have to take the parts it reads.
+- [ ] **A test cannot use the GPU on macOS once its frameworks need another process.** pithyui's tests of a hidden window failed each time under `pithy test`, with "Connection init failed at lookup" for `MTLCompilerService` and then "Parent device is lost". The same code passes as a program.
+  - **Likely cause, not proved:** `pithy_start_test` in `src/test_runner.h` forks for each test and runs it without an `exec`, and Apple's frameworks do not support that.
+  - **Workaround:** `checks/voiceover` is a program, run with `pithy run checks/voiceover`. So `pithy test` does not run it, and it has to be remembered.
+  - **Perhaps:** the child starts the test program again, with the name of the one test to run.
+- [ ] **A project cannot import another project's packages.** An import is a path from the project's own `pithy.mod`, or the standard library's.
+  - Seen in pithyui, which needs the `sdl` and `wgpu` bindings and the GPU setup that pithygame has in `engine/`.
+  - **Cost:** they were copied, about 3,100 lines without the tests, most of them the generated `webgpu.pithy`. A fix to one has to be made in both, and a rewrite of gitfiend3 over pithyui would need a third copy, or to live in the same project.
+- [ ] **Giving a function a second form stops its calls with a literal.** With only `mk(s: f32)`, `mk(2)` works. Add `mk(s: f32, n: i64)` and it is "there is no function `mk` for a first argument of type `i64`", though both take an `f32` first. `2.0` fails too, as an `f64`.
+  - Seen in pithyui, `text/text.pithy`: `new_fonts(scale)` and a form for tests that takes the atlas's size as well.
+  - **Workaround:** the second function has another name, `fonts_with`.
+  - **design.md:** "A literal as a first argument" gives the literal the type of the next argument, which does not help here. **Perhaps:** when every function of that name and number of parameters takes the same number type first, the literal takes it.
