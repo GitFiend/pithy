@@ -66,11 +66,18 @@ struct Gen {
   in_box: bool,
   /// The next place has to be in a global.
   in_global: bool,
+  /// The next place is a part of a variable, if there is one to use.
+  in_var: bool,
   /// A place in a box that is locked, for the next body to use.
   locked: Option<Place>,
   /// The type of box that a program about them has the most of, so that two
   /// of its variables can have one box.
   box_ty: Option<Ty>,
+  /// The parts of variables that the calls being made borrow. A place that
+  /// is picked overlaps none of them, and is often beside one.
+  beside: Vec<Place>,
+  /// Whether the program is to borrow two parts of a variable in one call.
+  parts: bool,
   /// How many calls and closures the expression being made is inside.
   nested: usize,
   /// Whether the program has generic types and functions.
@@ -92,6 +99,22 @@ struct Gen {
   /// `open` on, which are being made as well, with less.
   depth: Option<Var>,
   open: usize,
+}
+
+fn vars_of(places: &[Place]) -> Vec<Var> {
+  places.iter().map(|p| p.var).collect()
+}
+
+/// The variables that are borrowed whole.
+fn whole(borrowed: &[Place]) -> Vec<Var> {
+  let whole = borrowed.iter().filter(|p| p.steps.is_empty());
+  whole.map(|p| p.var).collect()
+}
+
+/// The places that are only a part of a variable.
+fn in_part(borrowed: &[Place]) -> Vec<Place> {
+  let part = borrowed.iter().filter(|p| !p.steps.is_empty());
+  part.cloned().collect()
 }
 
 /// What a function starts with, before it has a body.
@@ -130,12 +153,15 @@ pub fn program(seed: u64) -> Program {
   // Nor would one with a number too large for a small type.
   let narrow = !conflict && rng.percent(15);
   let generic = rng.percent(45);
-  let mut best: Option<(usize, Program)> = None;
+  // Few programs borrow two parts of a variable in one call.
+  let parts = rng.percent(30);
+  let mut best: Option<((bool, usize), Program)> = None;
   for _ in 0..TRIES {
-    if let Some((ran, program)) = one(rng.next(), focus, (conflict, narrow), generic)
-      && best.as_ref().is_none_or(|(most, _)| ran > *most)
-    {
-      best = Some((ran, program));
+    if let Some((ran, program)) = one(rng.next(), focus, (conflict, narrow), (generic, parts)) {
+      let score = (parts && program.parts_apart() > 0, ran);
+      if best.as_ref().is_none_or(|(most, _)| score > *most) {
+        best = Some((score, program));
+      }
     }
   }
   let Some((_, mut program)) = best else {
@@ -151,7 +177,7 @@ fn one(
   seed: u64,
   focus: Focus,
   (conflict, narrow): (bool, bool),
-  generic: bool,
+  (generic, parts): (bool, bool),
 ) -> Option<(usize, Program)> {
   let mut g = Gen {
     rng: Rng::new(seed),
@@ -169,8 +195,11 @@ fn one(
     fn_types: Vec::new(),
     in_box: false,
     in_global: false,
+    in_var: false,
     locked: None,
     box_ty: None,
+    beside: Vec::new(),
+    parts,
     nested: 0,
     generic,
     plain: 0,
@@ -1195,6 +1224,33 @@ impl Gen {
       self.show(var, access);
       params.push((var, is_mut));
     }
+    // What a call can give a part of a variable, and a closure that uses
+    // another part.
+    if self.rng.percent(if self.parts { 60 } else { 10 }) {
+      let parts: Vec<Ty> = (self.program.structs[..self.plain].iter())
+        .filter(|fields| fields.len() > 1)
+        .flatten()
+        .filter(|t| !matches!(t, Ty::Fn(..)))
+        .cloned()
+        .collect();
+      if !parts.is_empty() {
+        let ty = self.rng.pick(&parts).clone();
+        let part = self.new_var(ty);
+        self.show(part, Access::Change);
+        params.push((part, true));
+        // One that gives nothing is there to change something.
+        let acts = |t: &&Ty| matches!(t, Ty::Fn(_, None));
+        let acts: Vec<Ty> = self.fn_types.iter().filter(acts).cloned().collect();
+        let ty = match acts.is_empty() {
+          true => Ty::Fn(vec![], None),
+          false => self.rng.pick(&acts).clone(),
+        };
+        let lent = self.new_var(ty);
+        self.program.lent.insert(lent);
+        self.show(lent, Access::Read);
+        params.push((lent, false));
+      }
+    }
     // A box and what is in it, which a call can give the same of.
     let about = matches!(self.focus, Focus::Shared | Focus::Fn | Focus::Drop);
     let both = (about && self.rng.percent(60)).then(|| {
@@ -1380,6 +1436,7 @@ impl Gen {
   ) -> Option<(Place, Ty)> {
     let in_box = std::mem::take(&mut self.in_box);
     let in_global = std::mem::take(&mut self.in_global);
+    let in_var = std::mem::take(&mut self.in_var);
     let mut wanted: Vec<Ty> = Vec::new();
     let mut found: Vec<(Place, Ty)> = Vec::new();
     for local in &self.scope {
@@ -1420,6 +1477,17 @@ impl Gen {
       matches!(self.focus, Focus::Shared | Focus::Fn | Focus::Drop) && self.rng.percent(40);
     if in_box || (lean && found.iter().any(|(p, _)| self.program.boxed(p))) {
       found.retain(|(p, _)| self.program.boxed(p));
+    }
+    let inside = |p: &Place| !p.steps.is_empty() && !self.program.boxed(p);
+    if in_var && found.iter().any(|(p, _)| inside(p)) {
+      found.retain(|(p, _)| inside(p));
+    }
+    if !self.beside.is_empty() {
+      found.retain(|(p, _)| !self.beside.iter().any(|b| self.program.overlap(b, p)));
+      let near = |p: &Place| self.beside.iter().any(|b| b.var == p.var);
+      if found.iter().any(|(p, _)| near(p)) && self.rng.percent(80) {
+        found.retain(|(p, _)| near(p));
+      }
     }
     if found.is_empty() {
       return None;
@@ -2040,6 +2108,7 @@ impl Gen {
     let mut args = Vec::new();
     // Two `mut` arguments may not overlap.
     let mut borrowed = Vec::new();
+    let lends = self.lends(f);
     let params = func.params;
     // The same box for the two parameters that `func` makes for one.
     let shared = self.box_ty.clone().and_then(|ty| self.any_var(&ty));
@@ -2071,14 +2140,14 @@ impl Gen {
       let want = self.program.vars[param].clone();
       let want = self.program.subst(&want, &with);
       if let (Some(var), Some(Ty::Shared(inner))) = (shared, &self.box_ty)
-        && (needed || !borrowed.contains(&var))
+        && (needed || !vars_of(&borrowed).contains(&var))
         && (!is_mut || **inner == want || self.can_change(var))
       {
         if is_mut && self.box_ty.as_ref() == Some(&want) {
-          if borrowed.contains(&var) {
+          if vars_of(&borrowed).contains(&var) {
             return None;
           }
-          borrowed.push(var);
+          borrowed.push(Place::var(var));
         }
         if self.box_ty.as_ref() == Some(&want) {
           args.push(match is_mut {
@@ -2110,8 +2179,10 @@ impl Gen {
         continue;
       }
       args.push(if is_mut {
-        let (p, _) = self.place(Access::Change, |t| *t == want, &borrowed)?;
-        borrowed.push(p.var);
+        // A closure of the same call can then use another part.
+        self.in_var = lends && self.rng.percent(70);
+        let p = self.mut_arg(&want, &borrowed)?;
+        borrowed.push(p.clone());
         Arg::Mut(p)
       } else {
         Arg::Value(self.expr(&want, 1))
@@ -2120,29 +2191,70 @@ impl Gen {
     Some(Expr::new(ty, ExprKind::Call(f, args)))
   }
 
-  /// What to give a parameter that is lent a function, and the variables
-  /// that a `mut` argument then cannot be.
-  fn lent_fn(&mut self, ty: &Ty, changes: bool, borrowed: &[Var]) -> (Expr, Vec<Var>) {
+  /// A `mut` argument that overlaps nothing the call borrows already. It can
+  /// be another part of the same variable.
+  fn mut_arg(&mut self, want: &Ty, borrowed: &[Place]) -> Option<Place> {
+    let before = self.beside.len();
+    self.beside.extend(in_part(borrowed));
+    let near = self.place(Access::Change, |t| t == want, &whole(borrowed));
+    self.beside.truncate(before);
+    match near {
+      Some((p, _)) if !borrowed.iter().any(|b| self.program.overlap(b, &p)) => Some(p),
+      _ => Some(
+        self
+          .place(Access::Change, |t| t == want, &vars_of(borrowed))?
+          .0,
+      ),
+    }
+  }
+
+  /// What a function lent to a call uses, if it is a closure written there.
+  fn uses(&self, e: &Expr) -> Vec<Place> {
+    match &e.kind {
+      ExprKind::Fn(params, body) => self.program.outer_places(params, body),
+      _ => vec![],
+    }
+  }
+
+  /// What to give a parameter that is lent a function, and the places that
+  /// a `mut` argument then cannot overlap.
+  fn lent_fn(&mut self, ty: &Ty, changes: bool, borrowed: &[Place]) -> (Expr, Vec<Place>) {
     let own: Vec<Var> = (self.scope.iter())
       .filter(|l| self.program.lent.contains(&l.var) && self.program.vars[l.var] == *ty)
       .filter(|l| l.access != Access::Nothing)
       .map(|l| l.var)
       .collect();
-    if !own.is_empty() && self.rng.percent(40) {
+    // Beside a part of a variable, a closure written here has most to show.
+    let parts = in_part(borrowed);
+    let other = parts.is_empty() || self.rng.percent(20);
+    if other && !own.is_empty() && self.rng.percent(40) {
       let var = *self.rng.pick(&own);
       return (self.read(Place::var(var)), vec![]);
     }
-    if self.rng.percent(25)
-      && let Some((p, _)) = self.place(Access::Read, |t| t == ty, borrowed)
+    if other
+      && self.rng.percent(25)
+      && let Some((p, _)) = self.place(Access::Read, |t| t == ty, &vars_of(borrowed))
     {
       return (self.read(p), vec![]);
     }
-    let e = self.a_closure(ty, Some((changes, borrowed)), true);
-    let uses = match &e.kind {
-      ExprKind::Fn(params, body) => names(params, body).outer.into_iter().collect(),
-      _ => vec![],
-    };
-    (e, uses)
+    // Whether it uses only other parts of what the call borrows shows once
+    // it is made.
+    if !parts.is_empty() {
+      for _ in 0..3 {
+        let before = self.beside.len();
+        self.beside.extend(parts.iter().cloned());
+        let e = self.a_closure(ty, Some((changes, &whole(borrowed))), true);
+        self.beside.truncate(before);
+        let used = self.uses(&e);
+        let overlaps = |p| borrowed.iter().any(|b| self.program.overlap(b, p));
+        if !used.iter().any(overlaps) {
+          return (e, used);
+        }
+      }
+    }
+    let e = self.a_closure(ty, Some((changes, &vars_of(borrowed))), true);
+    let used = self.uses(&e);
+    (e, used)
   }
 
   /// The variables that a closure that can be stored cannot use, as it would
@@ -2340,13 +2452,13 @@ impl Gen {
     if !changes && params.iter().any(|p| p.1) {
       return None;
     }
-    let mut borrowed = vec![p.var];
+    let mut borrowed = vec![Place::var(p.var)];
     let root = self.program.vars[p.var].clone();
     let mut args = Vec::new();
     for (want, is_mut) in params {
       args.push(if is_mut {
-        let (p, _) = self.place(Access::Change, |t| *t == want, &borrowed)?;
-        borrowed.push(p.var);
+        let p = self.mut_arg(&want, &borrowed)?;
+        borrowed.push(p.clone());
         Arg::Mut(p)
       } else {
         // At times a call that can replace the function.
@@ -2682,7 +2794,12 @@ impl Gen {
         if calls.is_empty() || self.rng.percent(30) {
           StmtKind::Do(self.call_value(None, true)?)
         } else {
-          let f = *self.rng.pick(&calls);
+          let both = |f: &usize| self.lends(*f) && self.changes(*f);
+          let both: Vec<usize> = calls.iter().copied().filter(both).collect();
+          let f = match !both.is_empty() && self.rng.percent(50) {
+            true => *self.rng.pick(&both),
+            false => *self.rng.pick(&calls),
+          };
           StmtKind::Do(self.call_of(f, true)?)
         }
       }

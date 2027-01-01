@@ -364,6 +364,20 @@ mod tests {
     });
   }
 
+  /// The compiler compares places for these, which a change to the generator
+  /// could easily leave out.
+  #[test]
+  fn some_programs_borrow_two_parts_of_a_variable() {
+    let apart = |seed| usize::from(generate::program(seed).parts_apart() > 0);
+    let found: usize = std::thread::scope(|scope| {
+      let workers: Vec<_> = (0..8)
+        .map(|w| scope.spawn(move || (w..48).step_by(8).map(apart).sum::<usize>()))
+        .collect();
+      workers.into_iter().map(|w| w.join().unwrap()).sum()
+    });
+    assert!(found >= 3, "only {found} of 48 programs do");
+  }
+
   #[test]
   fn a_seed_gives_one_program() {
     let text = |seed| packages::split(&generate::program(seed)).whole();

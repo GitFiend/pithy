@@ -283,6 +283,18 @@ fn spots(program: &Program) -> Vec<Spot> {
           let line = format!("print(x{var}.contains(x{var}.remove(0)))");
           add(i + 1, rule, line);
         }
+        let rule = "a closure uses what the call changes";
+        let uses = |of: &str| format!("{of}.retain(fn(wrong) {{ return {of}.len > 0 }})");
+        match &program.vars[*var] {
+          Ty::Vec(_) => add(i + 1, rule, uses(&format!("x{var}"))),
+          Ty::Struct(s) => {
+            let is_vec = |t: &Ty| matches!(t, Ty::Vec(_));
+            if let Some(field) = program.structs[*s].iter().position(is_vec) {
+              add(i + 1, rule, uses(&format!("x{var}.f{field}")));
+            }
+          }
+          _ => {}
+        }
       }
       let inner: Vec<Var> = (s.blocks().into_iter())
         .flat_map(|b| b.iter())

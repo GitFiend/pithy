@@ -2,7 +2,7 @@
 //!
 //! Every variable has an id of its own in the whole program.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -665,20 +665,18 @@ impl Expr {
     }
   }
 
-  /// The variables it names itself, not in an expression inside it.
-  fn vars(&self) -> Vec<Var> {
-    let muts = |args: &[Arg]| -> Vec<Var> {
-      (args.iter())
-        .filter_map(|a| match a {
-          Arg::Mut(p) => Some(p.var),
-          Arg::Value(_) => None,
-        })
-        .collect()
+  /// The places it names itself, not in an expression inside it.
+  fn places(&self) -> Vec<&Place> {
+    let muts = |args| {
+      <[Arg]>::iter(args).filter_map(|a| match a {
+        Arg::Mut(p) => Some(p),
+        Arg::Value(_) => None,
+      })
     };
     match &self.kind {
-      ExprKind::Place(p) => vec![p.var],
-      ExprKind::Call(_, args) => muts(args),
-      ExprKind::CallFn(p, args) => [vec![p.var], muts(args)].concat(),
+      ExprKind::Place(p) => vec![p],
+      ExprKind::Call(_, args) => muts(args).collect(),
+      ExprKind::CallFn(p, args) => [p].into_iter().chain(muts(args)).collect(),
       _ => vec![],
     }
   }
@@ -754,33 +752,55 @@ impl Stmt {
     )
   }
 
-  /// The variables it declares, and those that places of its own name.
-  fn vars(&self) -> (Vec<Var>, Vec<Var>) {
+  /// The place it names itself, not in an expression or a block inside it.
+  fn place(&self) -> Option<Place> {
     use StmtKind::*;
-    let some = |v: &Option<Var>| v.iter().copied().collect::<std::vec::Vec<_>>();
-    let named = |arms: &[Arm]| {
-      arms
-        .iter()
+    match &self.kind {
+      While { var, .. } => Some(Place::var(*var)),
+      Take { place: p, .. }
+      | IfMut(_, p, ..)
+      | ParEach(_, _, p, _)
+      | Assign(p, ..)
+      | Vec(_, p, _)
+      | EachMut(_, _, p, _)
+      | EachMapMut(_, _, p, _)
+      | MatchMut(p, ..) => Some(p.clone()),
+      _ => None,
+    }
+  }
+
+  /// The variables it declares.
+  fn declared(&self) -> Vec<Var> {
+    use StmtKind::*;
+    match &self.kind {
+      Let { var, .. }
+      | IfLet(var, ..)
+      | Range(var, ..)
+      | Keys(var, _)
+      | Take { var, .. }
+      | IfMut(var, ..)
+      | Spawn(var, _) => vec![*var],
+      Closure { var, param, .. } | Pipe { var, param, .. } => vec![*var, *param],
+      ParEach(i, var, ..) => vec![*i, *var],
+      Each(i, var, ..) | EachMut(i, var, ..) => i.iter().chain([var]).copied().collect(),
+      EachMap(k, v, ..) | EachMapMut(k, v, ..) => vec![*k, *v],
+      Match(_, arms, _) | MatchMut(_, arms, _) => (arms.iter())
         .flat_map(|a| a.vars.iter().flatten())
         .copied()
-        .collect()
-    };
-    match &self.kind {
-      Let { var, .. } | IfLet(var, ..) | Range(var, ..) | Keys(var, _) => (vec![*var], vec![]),
-      Take { var, place, .. } | IfMut(var, place, ..) => (vec![*var], vec![place.var]),
-      Closure { var, param, .. } | Pipe { var, param, .. } => (vec![*var, *param], vec![]),
-      ParEach(i, var, p, _) => (vec![*i, *var], vec![p.var]),
-      Spawn(var, _) => (vec![*var], vec![]),
-      Assign(p, ..) | Vec(_, p, _) => (vec![], vec![p.var]),
-      Each(i, var, ..) => ([some(i), vec![*var]].concat(), vec![]),
-      EachMut(i, var, p, _) => ([some(i), vec![*var]].concat(), vec![p.var]),
-      While { var, .. } => (vec![], vec![*var]),
-      EachMap(k, v, ..) => (vec![*k, *v], vec![]),
-      EachMapMut(k, v, p, _) => (vec![*k, *v], vec![p.var]),
-      Match(_, arms, _) => (named(arms), vec![]),
-      MatchMut(p, arms, _) => (named(arms), vec![p.var]),
-      Do(_) | Print(_) | If(..) | Block(_) | Break | Continue | Return(_) | Yield(_) | Join(_)
-      | Wrong(_) => (vec![], vec![]),
+        .collect(),
+      While { .. }
+      | Assign(..)
+      | Vec(..)
+      | Do(_)
+      | Print(_)
+      | If(..)
+      | Block(_)
+      | Break
+      | Continue
+      | Return(_)
+      | Yield(_)
+      | Join(_)
+      | Wrong(_) => vec![],
     }
   }
 }
@@ -799,16 +819,15 @@ pub fn names(params: &[(Var, bool)], body: &Block) -> Names {
   let mut one = Program::of_body(body.clone());
   one.each_block(&mut |block| {
     for s in block {
-      let (declares, uses) = s.vars();
-      own.extend(declares);
-      used.extend(uses);
+      own.extend(s.declared());
+      used.extend(s.place().map(|p| p.var));
     }
   });
   one.each_expr(&mut |e| {
     if let ExprKind::Fn(params, _) = &e.kind {
       own.extend(params.iter().map(|(v, _)| *v));
     }
-    used.extend(e.vars());
+    used.extend(e.places().iter().map(|p| p.var));
   });
   let outer = used.difference(&own).copied().collect();
   Names { own, outer }
@@ -950,6 +969,95 @@ impl Program {
     p.boxed() || self.globals.contains_key(&p.var)
   }
 
+  /// Whether two places can be one, or one inside the other, so that a call
+  /// cannot borrow the first with `mut` and use the second. A box and a
+  /// global are locked whole, and a fallback can move all of its `Map`.
+  pub fn overlap(&self, a: &Place, b: &Place) -> bool {
+    if a.var != b.var || self.globals.contains_key(&a.var) {
+      return a.var == b.var;
+    }
+    for steps in a.steps.iter().zip(&b.steps) {
+      match steps {
+        (Step::Field(x), Step::Field(y)) if x != y => return false,
+        (Step::KeyOr(..) | Step::Value, _) | (_, Step::KeyOr(..) | Step::Value) => return true,
+        _ => {}
+      }
+    }
+    true
+  }
+
+  /// The places that a closure lent to a call uses in the variables around
+  /// it. One inside it that can be stored copies each variable whole.
+  pub fn outer_places(&self, params: &[(Var, bool)], body: &Block) -> Vec<Place> {
+    let outer = names(params, body).outer;
+    let mut found = Vec::new();
+    let mut one = Program::of_body(body.clone());
+    one.each_block(&mut |block| {
+      for s in block {
+        found.extend(s.place());
+        if let StmtKind::Spawn(_, body) = &s.kind {
+          found.extend(names(&[], body).outer.into_iter().map(Place::var));
+        }
+      }
+    });
+    // The closures that are lent, which come after the call they are in.
+    let mut lent: HashSet<*const Expr> = HashSet::new();
+    one.each_expr(&mut |e| {
+      found.extend(e.places().into_iter().cloned());
+      match &e.kind {
+        ExprKind::Call(f, args) => {
+          for (a, (param, _)) in args.iter().zip(&self.funcs[*f].params) {
+            if let Arg::Value(a) = a
+              && self.lent.contains(param)
+            {
+              lent.insert(a);
+            }
+          }
+        }
+        ExprKind::Fn(params, body) if !lent.contains(&std::ptr::from_ref(e)) => {
+          found.extend(names(params, body).outer.into_iter().map(Place::var));
+        }
+        _ => {}
+      }
+    });
+    found.retain(|p| outer.contains(&p.var));
+    found
+  }
+
+  /// How often a call borrows a part of a variable with `mut` beside a
+  /// closure, or another `mut` argument, that uses another part of it.
+  pub fn parts_apart(&self) -> usize {
+    let mut n = 0;
+    for f in self.reached() {
+      Program::of_body(self.funcs[f].body.clone()).each_expr(&mut |e| {
+        let ExprKind::Call(_, args) = &e.kind else {
+          return;
+        };
+        let used: Vec<Vec<Place>> = (args.iter())
+          .map(|a| match a {
+            Arg::Mut(p) => vec![p.clone()],
+            Arg::Value(e) => match &e.kind {
+              ExprKind::Fn(params, body) => self.outer_places(params, body),
+              _ => vec![],
+            },
+          })
+          .collect();
+        for (i, a) in args.iter().enumerate() {
+          if let Arg::Mut(p) = a
+            && !self.boxed(p)
+          {
+            let others = used.iter().enumerate().filter(|(j, _)| *j != i);
+            let apart = |u: &Place| u.var == p.var && !self.overlap(u, p);
+            n += others
+              .filter(|(_, places)| places.iter().any(apart))
+              .count();
+          }
+        }
+      });
+    }
+    n
+  }
+
   /// The type of a place.
   pub fn type_of(&self, p: &Place) -> &Ty {
     let mut ty = &self.vars[p.var];
@@ -1001,7 +1109,9 @@ impl Program {
   pub fn plain(&self, ty: &Ty) -> Expr {
     fn uses(e: &mut Expr, out: &mut Vec<Expr>) {
       if let ExprKind::Place(p) = &e.kind
-        && !out.iter().any(|o| o.vars() == [p.var])
+        && !out
+          .iter()
+          .any(|o| matches!(o.places()[..], [q] if q.var == p.var))
       {
         out.push(e.clone());
       }
