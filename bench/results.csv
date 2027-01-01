@@ -227,3 +227,39 @@ date,commit,machine,runs,bench,impl,median_s,min_s,vs_rust,peak_mb,allocs,cpu_s,
 2027-01-01T15:02,3263e2b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,words,pithy,0.234,0.233,1.09,63.9,9622,0.233,clang version 23.1.7
 2027-01-01T15:02,3263e2b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,words,rust,0.215,0.213,1.00,64.2,4143,0.214,
 2027-01-01T15:02,3263e2b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,words,rust-checked,0.219,0.219,1.02,64.1,4143,0.218,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,bigstruct,pithy,0.115,0.114,0.88,18.5,15,0.114,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,bigstruct,rust,0.131,0.128,1.00,18.5,24,0.130,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,bigstruct,rust-checked,0.131,0.131,1.00,18.6,24,0.131,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,binarytrees,pithy,0.592,0.590,0.48,27.2,29797062,0.590,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,binarytrees,rust,1.231,1.226,1.00,35.9,59943622,1.226,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,binarytrees,rust-checked,1.235,1.231,1.00,35.8,59943622,1.230,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,dijkstra,pithy,0.347,0.345,1.31,18.8,291,0.345,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,dijkstra,rust,0.266,0.265,1.00,18.8,300,0.265,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,dijkstra,rust-checked,0.266,0.266,1.00,18.8,300,0.265,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,ecs,pithy,0.214,0.213,1.23,18.8,64395,0.213,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,ecs,rust,0.174,0.174,1.00,18.8,66144,0.174,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,ecs,rust-checked,0.176,0.175,1.01,18.8,66144,0.175,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,json,pithy,0.215,0.214,1.25,35.6,3459775,0.214,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,json,rust,0.172,0.170,1.00,36.3,3226874,0.171,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,json,rust-checked,0.173,0.172,1.01,36.3,3226874,0.172,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,life,pithy,0.407,0.406,1.12,18.8,8209,0.406,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,life,rust,0.365,0.363,1.00,18.8,7194,0.363,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,life,rust-checked,0.326,0.325,0.89,18.8,7194,0.325,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,matmul,pithy,0.149,0.147,1.00,26.4,4,0.148,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,matmul,rust,0.149,0.149,1.00,26.3,13,0.148,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,matmul,rust-checked,0.150,0.149,1.00,26.2,13,0.149,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,nbody,pithy,0.432,0.430,1.29,18.8,2,0.430,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,nbody,rust,0.334,0.329,1.00,18.8,11,0.333,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,nbody,rust-checked,0.332,0.326,0.99,18.8,11,0.331,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,orders,pithy,0.225,0.223,1.05,18.8,3073596,0.224,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,orders,rust,0.214,0.214,1.00,18.8,3414867,0.213,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,orders,rust-checked,0.212,0.212,0.99,18.8,3414867,0.211,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,paths,pithy,0.732,0.732,1.03,18.8,1012905,10.691,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,paths,rust,0.710,0.709,1.00,18.8,1020564,10.277,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,paths,rust-checked,0.710,0.709,1.00,18.8,1020564,10.266,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,sieve,pithy,0.345,0.343,0.97,52.5,9,0.343,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,sieve,rust,0.355,0.352,1.00,52.7,18,0.354,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,sieve,rust-checked,0.442,0.441,1.24,52.7,18,0.440,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,words,pithy,0.199,0.196,0.90,63.9,9622,0.198,clang version 23.1.7
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,words,rust,0.220,0.219,1.00,64.2,4143,0.219,
+2027-01-01T15:21,baedc6b,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,3,words,rust-checked,0.218,0.218,0.99,64.2,4143,0.217,
