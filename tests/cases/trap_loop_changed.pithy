@@ -1,0 +1,17 @@
+// An index from a local that starts as something the loop does not change,
+// and is then changed in the pass, is checked on every pass.
+fn look(v: Vec[i64], r: i64, size: i64): i64 {
+  var sum = 0
+  for k in 0..4 {
+    var nr = r
+    if k == 3 { nr += 1000 }
+    let to = nr * size
+    sum += v[to] // trap: index out of bounds at
+  }
+  return sum
+}
+
+fn main() {
+  let v = [1, 2, 3, 4]
+  print(look(v[..3], 1, 2)) // never printed
+}

@@ -181,7 +181,8 @@ struct Cx<'a> {
   locals: &'a [Local],
   /// The locals the loop body declares, writes or lends.
   written: HashSet<LocalId>,
-  /// The value each local the body declares once with `let` gets.
+  /// The value of each local the body declares once with `let` and never
+  /// changes.
   defs: HashMap<LocalId, Rvalue>,
   /// The locals from before the loop that it changes only by a step.
   steps: BTreeMap<LocalId, Step>,
@@ -505,10 +506,17 @@ fn keeps_len(used: Use) -> bool {
   }
 }
 
-/// The locals the body declares, or whose value it could change: by
-/// anything but reading them, or by capturing them.
+/// The locals the body declares, or whose value it could change.
 fn written(body: &[Stmt]) -> HashSet<LocalId> {
   let mut found = declared(body);
+  found.extend(changed(body));
+  found
+}
+
+/// The locals whose value the body could change after they have one: by
+/// anything but reading them, or by capturing them.
+fn changed(body: &[Stmt]) -> HashSet<LocalId> {
+  let mut found = HashSet::new();
   walk(body, &mut |stmt| {
     stmt.kind.each_access(&mut |place, access| {
       if !matches!(access, Access::Read | Access::Len) {
@@ -609,7 +617,9 @@ fn steps(
   found
 }
 
-/// The value of each local the body declares with a single `let`.
+/// The value of each local the body declares with a single `let` and never
+/// changes, so that it has that value wherever it is used. Without the
+/// second part, `var nr = r` and then `nr += 1` would pass for `r`.
 fn defs(body: &[Stmt]) -> HashMap<LocalId, Rvalue> {
   let mut found: HashMap<LocalId, Option<Rvalue>> = HashMap::new();
   walk(body, &mut |stmt| {
@@ -620,8 +630,10 @@ fn defs(body: &[Stmt]) -> HashMap<LocalId, Rvalue> {
         .or_insert(Some(rv.clone()));
     }
   });
+  let changed = changed(body);
   found
     .into_iter()
+    .filter(|(id, _)| !changed.contains(id))
     .filter_map(|(id, rv)| Some((id, rv?)))
     .collect()
 }
