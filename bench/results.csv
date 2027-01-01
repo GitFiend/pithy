@@ -1,184 +1,193 @@
-date,commit,machine,runs,bench,impl,median_s,min_s,vs_rust,peak_mb,allocs
-2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,pithy,0.495,0.495,3.81,2.6,72
-2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,rust,0.130,0.129,1.00,2.8,77
-2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,rust-checked,0.130,0.130,1.00,2.8,77
-2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,pithy,1.006,1.004,1.19,35.6,59943729
-2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,rust,0.848,0.840,1.00,18.9,59943675
-2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,rust-checked,0.867,0.860,1.02,18.9,59943675
-2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,pithy,0.386,0.384,1.50,10.9,348
-2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,rust,0.257,0.256,1.00,12.1,353
-2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,rust-checked,0.262,0.259,1.02,12.1,353
-2026-12-09T18:01,cd41328,Darwin arm64,5,life,pithy,0.520,0.519,1.26,2.5,8266
-2026-12-09T18:01,cd41328,Darwin arm64,5,life,rust,0.414,0.411,1.00,2.6,7247
-2026-12-09T18:01,cd41328,Darwin arm64,5,life,rust-checked,0.400,0.397,0.97,2.6,7247
-2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,pithy,1.210,1.209,7.86,25.8,61
-2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,rust,0.154,0.154,1.00,26.0,66
-2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,rust-checked,0.154,0.153,1.00,26.0,66
-2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,pithy,0.427,0.426,1.46,1.7,59
-2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,rust,0.293,0.291,1.00,1.9,64
-2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,rust-checked,0.292,0.289,1.00,1.9,64
-2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,pithy,0.800,0.796,1.27,52.2,66
-2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,rust,0.631,0.627,1.00,52.3,71
-2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,rust-checked,0.730,0.723,1.16,52.3,71
-2026-12-09T18:01,cd41328,Darwin arm64,5,words,pithy,0.441,0.435,1.89,65.4,16008318
-2026-12-09T18:01,cd41328,Darwin arm64,5,words,rust,0.234,0.232,1.00,65.7,4196
-2026-12-09T18:01,cd41328,Darwin arm64,5,words,rust-checked,0.231,0.230,0.99,65.7,4196
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,bigstruct,pithy,0.132,0.132,1.02,2.6,72
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,bigstruct,rust,0.130,0.130,1.00,2.8,77
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,bigstruct,rust-checked,0.130,0.130,1.00,2.8,77
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,binarytrees,pithy,0.996,0.995,1.18,35.5,59943713
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,binarytrees,rust,0.847,0.839,1.00,18.9,59943675
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,binarytrees,rust-checked,0.867,0.862,1.02,18.9,59943675
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,dijkstra,pithy,0.384,0.384,1.46,10.9,348
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,dijkstra,rust,0.263,0.263,1.00,12.1,353
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,dijkstra,rust-checked,0.266,0.265,1.01,12.1,353
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,life,pithy,0.521,0.521,1.26,2.5,8266
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,life,rust,0.415,0.413,1.00,2.6,7247
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,life,rust-checked,0.408,0.407,0.98,2.6,7247
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,matmul,pithy,1.213,1.210,7.87,25.8,61
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,matmul,rust,0.154,0.154,1.00,26.0,66
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,matmul,rust-checked,0.154,0.154,1.00,26.0,66
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,nbody,pithy,0.426,0.426,1.45,1.7,59
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,nbody,rust,0.294,0.293,1.00,1.9,64
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,nbody,rust-checked,0.293,0.292,1.00,1.9,64
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,sieve,pithy,0.803,0.800,1.28,52.2,66
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,sieve,rust,0.628,0.628,1.00,52.3,71
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,sieve,rust-checked,0.720,0.718,1.15,52.3,71
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,words,pithy,0.252,0.250,1.14,65.4,12411
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,words,rust,0.222,0.221,1.00,65.7,4196
-2026-12-09T18:34,51dd9e4,Darwin arm64,5,words,rust-checked,0.223,0.222,1.00,65.7,4196
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,bigstruct,pithy,0.132,0.131,1.01,2.6,72
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,bigstruct,rust,0.130,0.130,1.00,2.8,77
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,bigstruct,rust-checked,0.130,0.130,1.00,2.8,77
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,binarytrees,pithy,0.994,0.994,1.18,35.5,59943713
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,binarytrees,rust,0.846,0.839,1.00,18.9,59943675
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,binarytrees,rust-checked,0.865,0.860,1.02,18.9,59943675
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,dijkstra,pithy,0.359,0.358,1.36,10.9,348
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,dijkstra,rust,0.263,0.262,1.00,12.1,353
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,dijkstra,rust-checked,0.266,0.264,1.01,12.1,353
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,life,pithy,0.467,0.466,1.13,2.5,8266
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,life,rust,0.415,0.414,1.00,2.6,7247
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,life,rust-checked,0.406,0.404,0.98,2.6,7247
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,matmul,pithy,0.159,0.158,1.03,25.8,61
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,matmul,rust,0.154,0.153,1.00,26.0,66
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,matmul,rust-checked,0.154,0.153,1.00,26.0,66
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,nbody,pithy,0.413,0.413,1.39,1.7,59
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,nbody,rust,0.298,0.294,1.00,1.9,64
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,nbody,rust-checked,0.300,0.299,1.01,1.9,64
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,sieve,pithy,0.815,0.795,1.29,52.2,66
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,sieve,rust,0.631,0.629,1.00,52.3,71
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,sieve,rust-checked,0.722,0.718,1.14,52.3,71
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,words,pithy,0.253,0.252,1.14,65.4,12411
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,words,rust,0.222,0.221,1.00,65.7,4196
-2026-12-09T19:52,3d61f5a,Darwin arm64,5,words,rust-checked,0.224,0.224,1.01,65.7,4196
-2026-12-09T20:46,dc446c0,Darwin arm64,5,bigstruct,pithy,0.119,0.119,0.92,2.6,72
-2026-12-09T20:46,dc446c0,Darwin arm64,5,bigstruct,rust,0.130,0.130,1.00,2.8,77
-2026-12-09T20:46,dc446c0,Darwin arm64,5,bigstruct,rust-checked,0.131,0.130,1.00,2.8,77
-2026-12-09T20:46,dc446c0,Darwin arm64,5,binarytrees,pithy,0.675,0.672,0.80,18.6,29797153
-2026-12-09T20:46,dc446c0,Darwin arm64,5,binarytrees,rust,0.846,0.846,1.00,18.9,59943675
-2026-12-09T20:46,dc446c0,Darwin arm64,5,binarytrees,rust-checked,0.867,0.862,1.02,18.9,59943675
-2026-12-09T20:46,dc446c0,Darwin arm64,5,dijkstra,pithy,0.360,0.359,1.37,10.9,348
-2026-12-09T20:46,dc446c0,Darwin arm64,5,dijkstra,rust,0.263,0.262,1.00,12.1,353
-2026-12-09T20:46,dc446c0,Darwin arm64,5,dijkstra,rust-checked,0.266,0.265,1.01,12.1,353
-2026-12-09T20:46,dc446c0,Darwin arm64,5,life,pithy,0.469,0.468,1.13,2.5,8266
-2026-12-09T20:46,dc446c0,Darwin arm64,5,life,rust,0.414,0.414,1.00,2.6,7247
-2026-12-09T20:46,dc446c0,Darwin arm64,5,life,rust-checked,0.408,0.406,0.98,2.6,7247
-2026-12-09T20:46,dc446c0,Darwin arm64,5,matmul,pithy,0.158,0.158,1.04,25.8,61
-2026-12-09T20:46,dc446c0,Darwin arm64,5,matmul,rust,0.153,0.153,1.00,26.0,66
-2026-12-09T20:46,dc446c0,Darwin arm64,5,matmul,rust-checked,0.153,0.153,1.00,26.0,66
-2026-12-09T20:46,dc446c0,Darwin arm64,5,nbody,pithy,0.460,0.459,1.57,1.7,59
-2026-12-09T20:46,dc446c0,Darwin arm64,5,nbody,rust,0.293,0.293,1.00,1.9,64
-2026-12-09T20:46,dc446c0,Darwin arm64,5,nbody,rust-checked,0.294,0.293,1.00,1.9,64
-2026-12-09T20:46,dc446c0,Darwin arm64,5,sieve,pithy,0.658,0.644,0.97,52.2,66
-2026-12-09T20:46,dc446c0,Darwin arm64,5,sieve,rust,0.675,0.635,1.00,52.3,71
-2026-12-09T20:46,dc446c0,Darwin arm64,5,sieve,rust-checked,0.755,0.741,1.12,52.3,71
-2026-12-09T20:46,dc446c0,Darwin arm64,5,words,pithy,0.255,0.255,1.11,65.4,12411
-2026-12-09T20:46,dc446c0,Darwin arm64,5,words,rust,0.230,0.221,1.00,65.7,4196
-2026-12-09T20:46,dc446c0,Darwin arm64,5,words,rust-checked,0.223,0.223,0.97,65.7,4196
-2026-12-09T21:49,62f18bc+,Darwin arm64,5,json,pithy,0.436,0.434,2.63,46.8,5497349
-2026-12-09T21:49,62f18bc+,Darwin arm64,5,json,rust,0.165,0.165,1.00,40.6,3226927
-2026-12-09T21:49,62f18bc+,Darwin arm64,5,json,rust-checked,0.172,0.171,1.04,40.6,3226927
-2026-12-09T21:49,62f18bc+,Darwin arm64,5,orders,pithy,0.452,0.445,2.02,48.3,7874366
-2026-12-09T21:49,62f18bc+,Darwin arm64,5,orders,rust,0.224,0.224,1.00,34.2,3414920
-2026-12-09T21:49,62f18bc+,Darwin arm64,5,orders,rust-checked,0.226,0.225,1.01,34.2,3414920
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,bigstruct,pithy,0.119,0.119,0.92,2.6,72
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,bigstruct,rust,0.130,0.129,1.00,2.8,77
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,bigstruct,rust-checked,0.129,0.129,1.00,2.8,77
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,binarytrees,pithy,0.672,0.661,0.80,18.6,29797153
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,binarytrees,rust,0.841,0.839,1.00,18.9,59943675
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,binarytrees,rust-checked,0.871,0.863,1.04,18.8,59943675
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,dijkstra,pithy,0.360,0.358,1.39,10.9,348
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,dijkstra,rust,0.258,0.257,1.00,12.1,353
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,dijkstra,rust-checked,0.260,0.259,1.01,12.1,353
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,json,pithy,0.331,0.331,1.95,46.8,5497349
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,json,rust,0.170,0.170,1.00,40.6,3226927
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,json,rust-checked,0.176,0.176,1.03,40.3,3226927
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,life,pithy,0.467,0.466,1.13,2.5,8266
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,life,rust,0.415,0.413,1.00,2.6,7247
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,life,rust-checked,0.402,0.398,0.97,2.6,7247
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,matmul,pithy,0.159,0.159,1.03,25.8,61
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,matmul,rust,0.154,0.153,1.00,26.0,66
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,matmul,rust-checked,0.153,0.153,1.00,26.0,66
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,nbody,pithy,0.461,0.461,1.58,1.7,59
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,nbody,rust,0.293,0.291,1.00,1.9,64
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,nbody,rust-checked,0.291,0.290,1.00,1.9,64
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,orders,pithy,0.451,0.449,1.96,48.3,7874366
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,orders,rust,0.230,0.229,1.00,34.2,3414920
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,sieve,pithy,0.627,0.625,0.99,52.2,66
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,sieve,rust,0.631,0.627,1.00,52.3,71
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,sieve,rust-checked,0.727,0.719,1.15,52.3,71
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,words,pithy,0.258,0.257,1.15,65.4,12411
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,words,rust,0.224,0.220,1.00,65.7,4196
-2026-12-09T22:27,43d35b1+,Darwin arm64,5,words,rust-checked,0.222,0.221,0.99,65.7,4196
-2026-12-10T10:29,8075371+,Darwin arm64,5,binarytrees,pithy,0.590,0.588,0.69,18.6,29797153
-2026-12-10T10:29,8075371+,Darwin arm64,5,binarytrees,rust,0.852,0.836,1.00,18.9,59943675
-2026-12-10T10:29,8075371+,Darwin arm64,5,binarytrees,rust-checked,0.873,0.862,1.02,18.8,59943675
-2026-12-10T11:07,ad1f81f+,Darwin arm64,5,json,pithy,0.317,0.315,1.85,46.9,5271604
-2026-12-10T11:07,ad1f81f+,Darwin arm64,5,json,rust,0.171,0.169,1.00,40.6,3226927
-2026-12-10T11:07,ad1f81f+,Darwin arm64,5,json,rust-checked,0.176,0.176,1.03,40.6,3226927
-2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,pithy,0.453,0.451,1.97,48.4,7873601
-2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,rust,0.230,0.229,1.00,34.2,3414920
-2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920
-2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,pithy,0.285,0.284,1.68,46.9,4646719
-2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,rust,0.170,0.170,1.00,40.6,3226927
-2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,rust-checked,0.176,0.176,1.03,40.5,3226927
-2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,pithy,0.337,0.337,1.48,48.3,5475648
-2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,rust,0.228,0.226,1.00,34.2,3414920
-2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920
-2026-12-10T12:50,3e5ecfd+,Darwin arm64,5,ecs,pithy,0.221,0.220,1.34,7.1,176167
-2026-12-10T12:50,3e5ecfd+,Darwin arm64,5,ecs,rust,0.165,0.165,1.00,8.1,66197
-2026-12-10T12:50,3e5ecfd+,Darwin arm64,5,ecs,rust-checked,0.168,0.167,1.02,8.1,66197
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,bigstruct,pithy,0.165,0.164,1.28,18.4,15
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,bigstruct,rust,0.129,0.126,1.00,18.4,24
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,bigstruct,rust-checked,0.130,0.129,1.01,18.4,24
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,binarytrees,pithy,0.699,0.693,0.57,27.3,29797062
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,binarytrees,rust,1.224,1.207,1.00,35.9,59943622
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,binarytrees,rust-checked,1.239,1.217,1.01,35.9,59943622
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,pithy,0.350,0.346,1.31,18.5,291
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,rust,0.266,0.265,1.00,18.5,300
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,rust-checked,0.270,0.268,1.01,18.5,300
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,ecs,pithy,0.300,0.299,1.69,18.5,64395
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,ecs,rust,0.177,0.175,1.00,18.5,66144
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,ecs,rust-checked,0.180,0.179,1.02,18.5,66144
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,json,pithy,0.265,0.264,1.55,35.6,3684620
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,json,rust,0.171,0.170,1.00,36.3,3226874
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,json,rust-checked,0.175,0.173,1.02,36.3,3226874
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,life,pithy,0.418,0.417,1.14,18.5,8209
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,life,rust,0.365,0.365,1.00,18.5,7194
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,life,rust-checked,0.327,0.326,0.90,18.5,7194
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,matmul,pithy,0.268,0.267,1.77,26.3,4
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,matmul,rust,0.152,0.151,1.00,26.2,13
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,matmul,rust-checked,0.151,0.151,1.00,26.2,13
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,nbody,pithy,0.448,0.447,1.34,18.5,2
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,nbody,rust,0.335,0.334,1.00,18.5,11
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,nbody,rust-checked,0.335,0.332,1.00,18.5,11
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,orders,pithy,0.225,0.224,1.05,18.5,3073569
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,orders,rust,0.213,0.212,1.00,18.5,3414867
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,orders,rust-checked,0.213,0.210,1.00,18.5,3414867
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,sieve,pithy,0.332,0.330,0.93,52.4,9
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,sieve,rust,0.358,0.357,1.00,52.6,18
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,sieve,rust-checked,0.444,0.443,1.24,52.7,18
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,words,pithy,0.198,0.197,0.91,63.9,9622
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,words,rust,0.217,0.217,1.00,64.1,4143
-2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,words,rust-checked,0.220,0.218,1.01,64.2,4143
+date,commit,machine,runs,bench,impl,median_s,min_s,vs_rust,peak_mb,allocs,cpu_s
+2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,pithy,0.495,0.495,3.81,2.6,72,
+2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,rust,0.130,0.129,1.00,2.8,77,
+2026-12-09T18:01,cd41328,Darwin arm64,5,bigstruct,rust-checked,0.130,0.130,1.00,2.8,77,
+2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,pithy,1.006,1.004,1.19,35.6,59943729,
+2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,rust,0.848,0.840,1.00,18.9,59943675,
+2026-12-09T18:01,cd41328,Darwin arm64,5,binarytrees,rust-checked,0.867,0.860,1.02,18.9,59943675,
+2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,pithy,0.386,0.384,1.50,10.9,348,
+2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,rust,0.257,0.256,1.00,12.1,353,
+2026-12-09T18:01,cd41328,Darwin arm64,5,dijkstra,rust-checked,0.262,0.259,1.02,12.1,353,
+2026-12-09T18:01,cd41328,Darwin arm64,5,life,pithy,0.520,0.519,1.26,2.5,8266,
+2026-12-09T18:01,cd41328,Darwin arm64,5,life,rust,0.414,0.411,1.00,2.6,7247,
+2026-12-09T18:01,cd41328,Darwin arm64,5,life,rust-checked,0.400,0.397,0.97,2.6,7247,
+2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,pithy,1.210,1.209,7.86,25.8,61,
+2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,rust,0.154,0.154,1.00,26.0,66,
+2026-12-09T18:01,cd41328,Darwin arm64,5,matmul,rust-checked,0.154,0.153,1.00,26.0,66,
+2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,pithy,0.427,0.426,1.46,1.7,59,
+2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,rust,0.293,0.291,1.00,1.9,64,
+2026-12-09T18:01,cd41328,Darwin arm64,5,nbody,rust-checked,0.292,0.289,1.00,1.9,64,
+2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,pithy,0.800,0.796,1.27,52.2,66,
+2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,rust,0.631,0.627,1.00,52.3,71,
+2026-12-09T18:01,cd41328,Darwin arm64,5,sieve,rust-checked,0.730,0.723,1.16,52.3,71,
+2026-12-09T18:01,cd41328,Darwin arm64,5,words,pithy,0.441,0.435,1.89,65.4,16008318,
+2026-12-09T18:01,cd41328,Darwin arm64,5,words,rust,0.234,0.232,1.00,65.7,4196,
+2026-12-09T18:01,cd41328,Darwin arm64,5,words,rust-checked,0.231,0.230,0.99,65.7,4196,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,bigstruct,pithy,0.132,0.132,1.02,2.6,72,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,bigstruct,rust,0.130,0.130,1.00,2.8,77,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,bigstruct,rust-checked,0.130,0.130,1.00,2.8,77,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,binarytrees,pithy,0.996,0.995,1.18,35.5,59943713,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,binarytrees,rust,0.847,0.839,1.00,18.9,59943675,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,binarytrees,rust-checked,0.867,0.862,1.02,18.9,59943675,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,dijkstra,pithy,0.384,0.384,1.46,10.9,348,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,dijkstra,rust,0.263,0.263,1.00,12.1,353,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,dijkstra,rust-checked,0.266,0.265,1.01,12.1,353,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,life,pithy,0.521,0.521,1.26,2.5,8266,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,life,rust,0.415,0.413,1.00,2.6,7247,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,life,rust-checked,0.408,0.407,0.98,2.6,7247,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,matmul,pithy,1.213,1.210,7.87,25.8,61,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,matmul,rust,0.154,0.154,1.00,26.0,66,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,matmul,rust-checked,0.154,0.154,1.00,26.0,66,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,nbody,pithy,0.426,0.426,1.45,1.7,59,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,nbody,rust,0.294,0.293,1.00,1.9,64,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,nbody,rust-checked,0.293,0.292,1.00,1.9,64,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,sieve,pithy,0.803,0.800,1.28,52.2,66,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,sieve,rust,0.628,0.628,1.00,52.3,71,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,sieve,rust-checked,0.720,0.718,1.15,52.3,71,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,words,pithy,0.252,0.250,1.14,65.4,12411,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,words,rust,0.222,0.221,1.00,65.7,4196,
+2026-12-09T18:34,51dd9e4,Darwin arm64,5,words,rust-checked,0.223,0.222,1.00,65.7,4196,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,bigstruct,pithy,0.132,0.131,1.01,2.6,72,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,bigstruct,rust,0.130,0.130,1.00,2.8,77,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,bigstruct,rust-checked,0.130,0.130,1.00,2.8,77,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,binarytrees,pithy,0.994,0.994,1.18,35.5,59943713,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,binarytrees,rust,0.846,0.839,1.00,18.9,59943675,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,binarytrees,rust-checked,0.865,0.860,1.02,18.9,59943675,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,dijkstra,pithy,0.359,0.358,1.36,10.9,348,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,dijkstra,rust,0.263,0.262,1.00,12.1,353,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,dijkstra,rust-checked,0.266,0.264,1.01,12.1,353,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,life,pithy,0.467,0.466,1.13,2.5,8266,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,life,rust,0.415,0.414,1.00,2.6,7247,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,life,rust-checked,0.406,0.404,0.98,2.6,7247,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,matmul,pithy,0.159,0.158,1.03,25.8,61,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,matmul,rust,0.154,0.153,1.00,26.0,66,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,matmul,rust-checked,0.154,0.153,1.00,26.0,66,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,nbody,pithy,0.413,0.413,1.39,1.7,59,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,nbody,rust,0.298,0.294,1.00,1.9,64,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,nbody,rust-checked,0.300,0.299,1.01,1.9,64,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,sieve,pithy,0.815,0.795,1.29,52.2,66,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,sieve,rust,0.631,0.629,1.00,52.3,71,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,sieve,rust-checked,0.722,0.718,1.14,52.3,71,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,words,pithy,0.253,0.252,1.14,65.4,12411,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,words,rust,0.222,0.221,1.00,65.7,4196,
+2026-12-09T19:52,3d61f5a,Darwin arm64,5,words,rust-checked,0.224,0.224,1.01,65.7,4196,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,bigstruct,pithy,0.119,0.119,0.92,2.6,72,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,bigstruct,rust,0.130,0.130,1.00,2.8,77,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,bigstruct,rust-checked,0.131,0.130,1.00,2.8,77,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,binarytrees,pithy,0.675,0.672,0.80,18.6,29797153,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,binarytrees,rust,0.846,0.846,1.00,18.9,59943675,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,binarytrees,rust-checked,0.867,0.862,1.02,18.9,59943675,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,dijkstra,pithy,0.360,0.359,1.37,10.9,348,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,dijkstra,rust,0.263,0.262,1.00,12.1,353,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,dijkstra,rust-checked,0.266,0.265,1.01,12.1,353,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,life,pithy,0.469,0.468,1.13,2.5,8266,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,life,rust,0.414,0.414,1.00,2.6,7247,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,life,rust-checked,0.408,0.406,0.98,2.6,7247,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,matmul,pithy,0.158,0.158,1.04,25.8,61,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,matmul,rust,0.153,0.153,1.00,26.0,66,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,matmul,rust-checked,0.153,0.153,1.00,26.0,66,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,nbody,pithy,0.460,0.459,1.57,1.7,59,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,nbody,rust,0.293,0.293,1.00,1.9,64,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,nbody,rust-checked,0.294,0.293,1.00,1.9,64,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,sieve,pithy,0.658,0.644,0.97,52.2,66,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,sieve,rust,0.675,0.635,1.00,52.3,71,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,sieve,rust-checked,0.755,0.741,1.12,52.3,71,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,words,pithy,0.255,0.255,1.11,65.4,12411,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,words,rust,0.230,0.221,1.00,65.7,4196,
+2026-12-09T20:46,dc446c0,Darwin arm64,5,words,rust-checked,0.223,0.223,0.97,65.7,4196,
+2026-12-09T21:49,62f18bc+,Darwin arm64,5,json,pithy,0.436,0.434,2.63,46.8,5497349,
+2026-12-09T21:49,62f18bc+,Darwin arm64,5,json,rust,0.165,0.165,1.00,40.6,3226927,
+2026-12-09T21:49,62f18bc+,Darwin arm64,5,json,rust-checked,0.172,0.171,1.04,40.6,3226927,
+2026-12-09T21:49,62f18bc+,Darwin arm64,5,orders,pithy,0.452,0.445,2.02,48.3,7874366,
+2026-12-09T21:49,62f18bc+,Darwin arm64,5,orders,rust,0.224,0.224,1.00,34.2,3414920,
+2026-12-09T21:49,62f18bc+,Darwin arm64,5,orders,rust-checked,0.226,0.225,1.01,34.2,3414920,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,bigstruct,pithy,0.119,0.119,0.92,2.6,72,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,bigstruct,rust,0.130,0.129,1.00,2.8,77,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,bigstruct,rust-checked,0.129,0.129,1.00,2.8,77,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,binarytrees,pithy,0.672,0.661,0.80,18.6,29797153,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,binarytrees,rust,0.841,0.839,1.00,18.9,59943675,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,binarytrees,rust-checked,0.871,0.863,1.04,18.8,59943675,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,dijkstra,pithy,0.360,0.358,1.39,10.9,348,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,dijkstra,rust,0.258,0.257,1.00,12.1,353,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,dijkstra,rust-checked,0.260,0.259,1.01,12.1,353,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,json,pithy,0.331,0.331,1.95,46.8,5497349,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,json,rust,0.170,0.170,1.00,40.6,3226927,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,json,rust-checked,0.176,0.176,1.03,40.3,3226927,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,life,pithy,0.467,0.466,1.13,2.5,8266,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,life,rust,0.415,0.413,1.00,2.6,7247,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,life,rust-checked,0.402,0.398,0.97,2.6,7247,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,matmul,pithy,0.159,0.159,1.03,25.8,61,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,matmul,rust,0.154,0.153,1.00,26.0,66,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,matmul,rust-checked,0.153,0.153,1.00,26.0,66,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,nbody,pithy,0.461,0.461,1.58,1.7,59,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,nbody,rust,0.293,0.291,1.00,1.9,64,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,nbody,rust-checked,0.291,0.290,1.00,1.9,64,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,orders,pithy,0.451,0.449,1.96,48.3,7874366,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,orders,rust,0.230,0.229,1.00,34.2,3414920,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,sieve,pithy,0.627,0.625,0.99,52.2,66,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,sieve,rust,0.631,0.627,1.00,52.3,71,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,sieve,rust-checked,0.727,0.719,1.15,52.3,71,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,words,pithy,0.258,0.257,1.15,65.4,12411,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,words,rust,0.224,0.220,1.00,65.7,4196,
+2026-12-09T22:27,43d35b1+,Darwin arm64,5,words,rust-checked,0.222,0.221,0.99,65.7,4196,
+2026-12-10T10:29,8075371+,Darwin arm64,5,binarytrees,pithy,0.590,0.588,0.69,18.6,29797153,
+2026-12-10T10:29,8075371+,Darwin arm64,5,binarytrees,rust,0.852,0.836,1.00,18.9,59943675,
+2026-12-10T10:29,8075371+,Darwin arm64,5,binarytrees,rust-checked,0.873,0.862,1.02,18.8,59943675,
+2026-12-10T11:07,ad1f81f+,Darwin arm64,5,json,pithy,0.317,0.315,1.85,46.9,5271604,
+2026-12-10T11:07,ad1f81f+,Darwin arm64,5,json,rust,0.171,0.169,1.00,40.6,3226927,
+2026-12-10T11:07,ad1f81f+,Darwin arm64,5,json,rust-checked,0.176,0.176,1.03,40.6,3226927,
+2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,pithy,0.453,0.451,1.97,48.4,7873601,
+2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,rust,0.230,0.229,1.00,34.2,3414920,
+2026-12-10T11:07,ad1f81f+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920,
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,pithy,0.285,0.284,1.68,46.9,4646719,
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,rust,0.170,0.170,1.00,40.6,3226927,
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,json,rust-checked,0.176,0.176,1.03,40.5,3226927,
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,pithy,0.337,0.337,1.48,48.3,5475648,
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,rust,0.228,0.226,1.00,34.2,3414920,
+2026-12-10T11:13,6d72b9e+,Darwin arm64,5,orders,rust-checked,0.232,0.231,1.01,34.2,3414920,
+2026-12-10T12:50,3e5ecfd+,Darwin arm64,5,ecs,pithy,0.221,0.220,1.34,7.1,176167,
+2026-12-10T12:50,3e5ecfd+,Darwin arm64,5,ecs,rust,0.165,0.165,1.00,8.1,66197,
+2026-12-10T12:50,3e5ecfd+,Darwin arm64,5,ecs,rust-checked,0.168,0.167,1.02,8.1,66197,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,bigstruct,pithy,0.165,0.164,1.28,18.4,15,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,bigstruct,rust,0.129,0.126,1.00,18.4,24,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,bigstruct,rust-checked,0.130,0.129,1.01,18.4,24,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,binarytrees,pithy,0.699,0.693,0.57,27.3,29797062,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,binarytrees,rust,1.224,1.207,1.00,35.9,59943622,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,binarytrees,rust-checked,1.239,1.217,1.01,35.9,59943622,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,pithy,0.350,0.346,1.31,18.5,291,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,rust,0.266,0.265,1.00,18.5,300,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,rust-checked,0.270,0.268,1.01,18.5,300,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,ecs,pithy,0.300,0.299,1.69,18.5,64395,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,ecs,rust,0.177,0.175,1.00,18.5,66144,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,ecs,rust-checked,0.180,0.179,1.02,18.5,66144,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,json,pithy,0.265,0.264,1.55,35.6,3684620,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,json,rust,0.171,0.170,1.00,36.3,3226874,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,json,rust-checked,0.175,0.173,1.02,36.3,3226874,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,life,pithy,0.418,0.417,1.14,18.5,8209,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,life,rust,0.365,0.365,1.00,18.5,7194,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,life,rust-checked,0.327,0.326,0.90,18.5,7194,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,matmul,pithy,0.268,0.267,1.77,26.3,4,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,matmul,rust,0.152,0.151,1.00,26.2,13,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,matmul,rust-checked,0.151,0.151,1.00,26.2,13,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,nbody,pithy,0.448,0.447,1.34,18.5,2,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,nbody,rust,0.335,0.334,1.00,18.5,11,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,nbody,rust-checked,0.335,0.332,1.00,18.5,11,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,orders,pithy,0.225,0.224,1.05,18.5,3073569,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,orders,rust,0.213,0.212,1.00,18.5,3414867,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,orders,rust-checked,0.213,0.210,1.00,18.5,3414867,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,sieve,pithy,0.332,0.330,0.93,52.4,9,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,sieve,rust,0.358,0.357,1.00,52.6,18,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,sieve,rust-checked,0.444,0.443,1.24,52.7,18,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,words,pithy,0.198,0.197,0.91,63.9,9622,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,words,rust,0.217,0.217,1.00,64.1,4143,
+2026-12-29T21:40,fb68a7a+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,words,rust-checked,0.220,0.218,1.01,64.2,4143,
+2027-01-01T14:32,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,paths,pithy,1.029,1.025,1.44,18.4,1012905,15.129
+2027-01-01T14:32,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,paths,rust,0.713,0.711,1.00,18.4,1020570,10.333
+2027-01-01T14:32,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,paths,rust-checked,0.715,0.712,1.00,18.4,1020564,10.392
+2027-01-01T14:41,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,paths,pithy,0.953,0.948,1.34,18.5,1012905,14.032
+2027-01-01T14:41,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,paths,rust,0.712,0.711,1.00,18.5,1020564,10.330
+2027-01-01T14:41,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,paths,rust-checked,0.714,0.710,1.00,18.5,1020564,10.295
+2027-01-01T14:41,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,pithy,0.345,0.344,1.29,18.5,291,0.344
+2027-01-01T14:41,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,rust,0.267,0.263,1.00,18.5,300,0.266
+2027-01-01T14:41,4cf15bd+,Linux x86_64 AMD Ryzen 7 7800X3D 8-Core Processor,5,dijkstra,rust-checked,0.268,0.266,1.00,18.5,300,0.267

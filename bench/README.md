@@ -14,8 +14,9 @@ Each program is built three ways: Pithy with `pithy build --release` (C at
 `-O2`), Rust with `rustc -C opt-level=3` as Cargo's release profile does,
 and Rust with overflow checks on, since Pithy always traps on overflow. The
 table gives the median and fastest of the timed runs, the median against
-plain Rust's, peak memory, and the number of heap allocations, counted by
-`alloc_count.c`, which the runner loads into each program. Each run adds its
+plain Rust's, peak memory, the number of heap allocations, counted by
+`alloc_count.c`, which the runner loads into each program, and the median CPU
+time of all threads together (recorded since Jan 1, 2027). Each run adds its
 rows to `results.csv` with the date, the commit and the machine, so a change
 to the compiler shows up against the runs before it. The machine is the
 system, the architecture and the CPU model; times are comparable only
@@ -36,8 +37,10 @@ better, since each run times Rust on the same machine. Rows before Dec 19,
 | `json` | Parse text into a recursive enum, walk it, transform and sort it with closures, write it back: `Result` and `try`, element and payload bindings, string building |
 | `orders` | Comma-separated lines with malformed ones: `split_ranges` (`split` until Dec 29, 2026), `parse_int`, `Result` errors, `Map`s with `String` keys, `Shared` records reached from two indexes, `sort_by`, padded report |
 | `ecs` | An entity-component system written as a game would first write it: stores of components found through ids with generations, swap-removal, `Option` lookups, `String` components, a store written while others are read |
+| `paths` | Threads: `par_map` over breadth-first searches of one grid, with scratch `Vec`s and results allocated by the workers and calls of uneven length, then a short `par_each`. Uses every core, so times also depend on how many there are |
 
 The Rust is idiomatic safe Rust: checked indexing, `&` and `&mut` borrows,
-`Box` for trees, the standard `HashMap`, `Rc<RefCell<_>>` where Pithy has `Shared`. The heap in `dijkstra` is written by
+`Box` for trees, the standard `HashMap`, `Rc<RefCell<_>>` where Pithy has `Shared`, scoped threads taking chunks of the
+same size where Pithy has parallel loops. The heap in `dijkstra` is written by
 hand in both, so that both run the same code. Floating-point results are
 printed as integers, so that both languages print them alike.

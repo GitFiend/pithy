@@ -1,0 +1,131 @@
+// Paths: units find their way across a grid on every core. Each tick, every
+// unit searches for a shortest path to its goal, breadth first, then moves
+// along it, and then some walls open and others close, so the next tick has
+// to search again. `par_map` with a grid that all the workers read, scratch
+// `Vec`s allocated in each call, results that are `Vec`s, calls that take
+// uneven times, and `par_each`.
+
+const SIZE = 200
+const UNITS = 2000
+const TICKS = 30
+const STEPS = 20
+const CHANGES = 400
+
+struct Rng { state: u64 }
+
+fn below(mut r: Rng, n: i64): i64 {
+  r.state = r.state *% 6364136223846793005 +% 1442695040888963407
+  return ((r.state >> 33) % (n as u64)) as i64
+}
+
+struct Grid { size: i64, wall: Vec[bool] }
+
+struct Unit { at: i64, goal: i64, rng: Rng, arrived: i64, stuck: i64, walked: i64 }
+
+// The cells from `start` to `goal`, without `start`, or none if there is no
+// way. It searches from the goal, so that `next` leads from any cell it
+// reached towards the goal.
+fn find_path(grid: Grid, start: i64, goal: i64): Vec[i32] {
+  var path: Vec[i32] = []
+  if start == goal || grid.wall[goal] { return path }
+  let size = grid.size
+  var next = [-1 as i32; size * size]
+  var queue: Vec[i32] = []
+  next[goal] = goal as i32
+  queue.push(goal as i32)
+  var head = 0
+  while head < queue.len && next[start] < 0 {
+    let cell = queue[head] as i64
+    head += 1
+    let r = cell / size
+    let c = cell % size
+    for k in 0..4 {
+      var nr = r
+      var nc = c
+      if k == 0 { nr -= 1 } else if k == 1 { nr += 1 } else if k == 2 { nc -= 1 } else { nc += 1 }
+      if nr < 0 || nr >= size || nc < 0 || nc >= size { continue }
+      let to = nr * size + nc
+      // A wall can close on a unit, which can still walk out of it.
+      if next[to] >= 0 || grid.wall[to] && to != start { continue }
+      next[to] = cell as i32
+      queue.push(to as i32)
+    }
+  }
+  if next[start] < 0 { return path }
+  var at = start
+  while at != goal {
+    at = next[at] as i64
+    path.push(at as i32)
+  }
+  return path
+}
+
+fn step(mut u: Unit, path: Vec[i32], cells: i64) {
+  if path.len == 0 {
+    u.stuck += 1
+    u.goal = below(mut u.rng, cells)
+    return
+  }
+  let n = if path.len < STEPS { path.len } else { STEPS }
+  u.at = path[n - 1] as i64
+  u.walked += n
+  if u.at == u.goal {
+    u.arrived += 1
+    u.goal = below(mut u.rng, cells)
+  }
+}
+
+fn main() {
+  let cells = SIZE * SIZE
+  var rng = Rng { state: 42 }
+  var grid = Grid { size: SIZE, wall: [] }
+  for _ in 0..cells { grid.wall.push(below(mut rng, 100) < 25) }
+  var units: Vec[Unit] = []
+  for i in 0..UNITS {
+    let at = below(mut rng, cells)
+    let goal = below(mut rng, cells)
+    units.push(Unit {
+      at: at,
+      goal: goal,
+      rng: Rng { state: i as u64 + 1 },
+      arrived: 0,
+      stuck: 0,
+      walked: 0,
+    })
+  }
+
+  for tick in 0..TICKS {
+    let paths = units.par_map(fn(u) { return find_path(grid, u.at, u.goal) })
+    units.par_each(fn(i, mut u) { step(mut u, paths[i], cells) })
+
+    var longest = 0
+    var total = 0
+    for p in paths {
+      total += p.len
+      if p.len > longest { longest = p.len }
+    }
+    print(tick.str() + ": " + total.str() + " cells, longest " + longest.str())
+
+    // Move walls: one cell opens as another closes.
+    for _ in 0..CHANGES {
+      let a = below(mut rng, cells)
+      let b = below(mut rng, cells)
+      let t = grid.wall[a]
+      grid.wall[a] = grid.wall[b]
+      grid.wall[b] = t
+    }
+  }
+
+  var arrived = 0
+  var stuck = 0
+  var walked = 0
+  var check: u64 = 0
+  for u in units {
+    arrived += u.arrived
+    stuck += u.stuck
+    walked += u.walked
+    check = check *% 1000003 +% (u.at as u64)
+  }
+  print("arrived " + arrived.str() + ", stuck " + stuck.str() + ", walked " + walked.str())
+  print(check)
+}

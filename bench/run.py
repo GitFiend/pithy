@@ -14,7 +14,8 @@ same, then timed over several runs.
     bench/run.py --no-record     do not add the results to results.csv
 
 The table gives the median and fastest run, the median against plain
-Rust's, peak memory and the number of allocations. Results are added to
+Rust's, peak memory, the number of allocations and the median CPU time,
+which is more than the wall time in a program with threads. Results are added to
 bench/results.csv with the date and commit, so that a change shows up
 against the runs before it.
 """
@@ -58,7 +59,7 @@ def build(names):
 
 
 def run_once(exe, env=None):
-    """Runs the program, giving its output, wall time and peak memory."""
+    """Runs the program, giving its output, wall time, CPU time and peak memory."""
     start = time.perf_counter()
     proc = subprocess.Popen([exe], stdout=subprocess.PIPE, env=env)
     out = proc.stdout.read()
@@ -69,14 +70,14 @@ def run_once(exe, env=None):
         sys.exit(f"{exe} exited with status {proc.returncode}")
     # Bytes on macOS, kilobytes on Linux.
     peak = usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
-    return out, elapsed, peak
+    return out, elapsed, usage.ru_utime + usage.ru_stime, peak
 
 
 def allocations(exe, shim):
     with tempfile.NamedTemporaryFile(mode="r") as f:
         env = dict(os.environ, BENCH_ALLOCS=f.name)
         env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = str(shim)
-        out, _, _ = run_once(exe, env)
+        out, _, _, _ = run_once(exe, env)
         text = f.read().strip()
     return out, int(text) if text else None
 
@@ -128,13 +129,14 @@ def main():
 
     rows = []
     for name in names:
-        outputs, allocs, times, peaks = {}, {}, {}, {}
+        outputs, allocs, times, cpus, peaks = {}, {}, {}, {}, {}
         for impl in IMPLS:
             exe = BUILD / name / impl
             outputs[impl], allocs[impl] = allocations(exe, shim)
             runs = [run_once(exe) for _ in range(args.runs)]
-            times[impl] = [t for _, t, _ in runs]
-            peaks[impl] = max(p for _, _, p in runs)
+            times[impl] = [t for _, t, _, _ in runs]
+            cpus[impl] = [c for _, _, c, _ in runs]
+            peaks[impl] = max(p for _, _, _, p in runs)
         if len(set(outputs.values())) != 1:
             for impl in IMPLS:
                 print(f"--- {name} {impl}:\n{outputs[impl].decode()}", file=sys.stderr)
@@ -151,11 +153,12 @@ def main():
                     "vs_rust": f"{median / base:.2f}",
                     "peak_mb": f"{peaks[impl] / 1e6:.1f}",
                     "allocs": "" if allocs[impl] is None else str(allocs[impl]),
+                    "cpu_s": f"{statistics.median(cpus[impl]):.3f}",
                 }
             )
         print(f"{name}: done", file=sys.stderr)
 
-    cols = ["bench", "impl", "median_s", "min_s", "vs_rust", "peak_mb", "allocs"]
+    cols = ["bench", "impl", "median_s", "min_s", "vs_rust", "peak_mb", "allocs", "cpu_s"]
     widths = {c: max(len(c), *(len(r[c]) for r in rows)) for c in cols}
     print("  ".join(c.ljust(widths[c]) for c in cols))
     for r in rows:
