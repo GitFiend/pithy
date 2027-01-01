@@ -11,8 +11,8 @@ bench/run.py --no-record     # do not add the results to results.csv
 ```
 
 Each program is built three ways: Pithy with `pithy build --release` (C at
-`-O2`), Rust with `rustc -C opt-level=3` as Cargo's release profile does,
-and Rust with overflow checks on, since Pithy always traps on overflow. The
+`-O3`), Rust with `rustc -C opt-level=3` as Cargo's release profile does, and
+Rust with overflow checks on, since Pithy always traps on overflow. The
 table gives the median and fastest of the timed runs, the median against
 plain Rust's, peak memory, the number of heap allocations, counted by
 `alloc_count.c`, which the runner loads into each program, and the median CPU
@@ -22,7 +22,9 @@ to the compiler shows up against the runs before it. The machine is the
 system, the architecture and the CPU model; times are comparable only
 between rows from the same one, while `vs_rust` carries across machines
 better, since each run times Rust on the same machine. Rows before Dec 19,
-2026 give only the system and the architecture.
+2026 give only the system and the architecture. The `cc` column is the C
+compiler Pithy used: `$CC`, or else `clang` when it is installed, or else `cc`.
+Rows without it used `cc`, which is GCC on Linux, at `-O2`.
 
 | Benchmark | What it stresses |
 | --- | --- |

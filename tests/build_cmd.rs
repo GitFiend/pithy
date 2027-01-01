@@ -119,23 +119,77 @@ fn a_build_is_fast_or_for_release_but_not_both() {
   );
 }
 
+/// What `pithy build` prints to standard error in `dir`, where it fails.
+fn failed_build(dir: &Path, mode: &[&str], env: [(&str, Option<&str>); 2]) -> String {
+  let mut cmd = Command::new(env!("CARGO_BIN_EXE_pithy"));
+  cmd.arg("build").args(mode).current_dir(dir);
+  for (name, value) in env {
+    match value {
+      Some(value) => cmd.env(name, value),
+      None => cmd.env_remove(name),
+    };
+  }
+  let out = cmd.output().unwrap();
+  assert!(!out.status.success());
+  String::from_utf8(out.stderr).unwrap()
+}
+
+/// The modes of a build, as its arguments.
+const MODES: [&[&str]; 3] = [&[], &["--fast"], &["--release"]];
+
 #[test]
-fn a_fast_build_uses_the_compiler_in_cc() {
-  let dir = scratch("fast-cc");
+fn every_build_uses_the_compiler_in_cc() {
+  let dir = scratch("cc-variable");
   fs::write(dir.join("main.pithy"), MAIN).unwrap();
+  let path = std::env::var("PATH").unwrap();
+  for mode in MODES {
+    let env = [("CC", Some("no-such-compiler")), ("PATH", Some(&*path))];
+    let stderr = failed_build(&dir, mode, env);
+    assert!(
+      stderr.contains("cannot run the C compiler `no-such-compiler`"),
+      "{stderr}"
+    );
+  }
+  fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_uses_clang_when_it_is_there_and_cc_otherwise() {
+  use std::os::unix::fs::PermissionsExt;
+  let dir = scratch("cc-choice");
+  fs::write(dir.join("main.pithy"), MAIN).unwrap();
+  // Compilers that only say which they are. Both, and then `cc` alone.
+  let bin = dir.join("bin");
+  fs::create_dir(&bin).unwrap();
+  for name in ["clang", "cc"] {
+    let file = bin.join(name);
+    fs::write(&file, format!("#!/bin/sh\necho {name} ran >&2\nexit 1\n")).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+  }
+  for expected in ["clang ran", "cc ran"] {
+    for mode in MODES {
+      let stderr = failed_build(&dir, mode, [("CC", None), ("PATH", bin.to_str())]);
+      assert!(stderr.contains(expected), "{mode:?}: {stderr}");
+    }
+    let _ = fs::remove_file(bin.join("clang"));
+  }
+  fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Clang's sanitizer would stop C that calls a Pithy function with a
+/// `void *` for its `ptr[App]`.
+#[test]
+fn a_sanitized_program_can_be_called_from_c() {
   let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
-    .args(["build", "--fast"])
-    .current_dir(&dir)
-    .env("CC", "no-such-compiler")
+    .args(["run", "--sanitize"])
+    .args(["extern_callback.pithy", "extern_callback.c"])
+    .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases"))
     .output()
     .unwrap();
-  assert!(!out.status.success());
   let stderr = String::from_utf8_lossy(&out.stderr);
-  assert!(
-    stderr.contains("cannot run the C compiler `no-such-compiler`"),
-    "{stderr}"
-  );
-  fs::remove_dir_all(&dir).unwrap();
+  assert!(out.status.success(), "{stderr}");
+  assert!(!stderr.contains("runtime error"), "{stderr}");
 }
 
 #[test]

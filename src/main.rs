@@ -59,8 +59,8 @@ options:
   -- <args>     for `run`: pass the rest of the arguments to the program
   --version     print the git commit the compiler was built from
 
-The C compiler is taken from $CC, or `cc` if unset. With `--fast` and no
-$CC, it is `clang` if that is installed.";
+The C compiler is taken from $CC. If that is unset, it is `clang` when that
+is installed, or else `cc`.";
 
 fn main() -> ExitCode {
   log::start(env::args().skip(1).collect());
@@ -297,7 +297,7 @@ fn run() -> Result<u8, String> {
     .map(|f| f.to_string_lossy().into_owned());
   link.splice(0..0, package_c);
 
-  let compiler = cc::compiler(mode);
+  let compiler = cc::compiler();
   let libraries = || {
     let all: Vec<pithy::link::Library> = packages
       .iter()
@@ -546,7 +546,7 @@ fn run_tests(
     .map(|f| f.to_string_lossy().into_owned())
     .collect();
   inputs.extend(link.iter().cloned());
-  let compiler = cc::compiler(mode);
+  let compiler = cc::compiler();
   let all: Vec<pithy::link::Library> = packages
     .iter()
     .flat_map(|p| p.links.iter().cloned())

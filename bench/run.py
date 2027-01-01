@@ -25,6 +25,7 @@ import csv
 import datetime
 import os
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
@@ -42,6 +43,12 @@ def sh(*cmd, **kw):
     subprocess.run(cmd, check=True, **kw)
 
 
+def compiler():
+    """The C compiler for Pithy's builds, chosen as `compiler` in src/cc.rs
+    does. Passed on as $CC, so that the one recorded is the one used."""
+    return os.environ.get("CC") or ("clang" if shutil.which("clang") else "cc")
+
+
 def build(names):
     sh("cargo", "build", "--quiet", "--release", cwd=ROOT)
     pithy = ROOT / "target" / "release" / "pithy"
@@ -51,7 +58,7 @@ def build(names):
     for name in names:
         src, out = BENCH / name, BUILD / name
         out.mkdir(exist_ok=True)
-        sh(pithy, "build", "--release", src / "main.pithy", "-o", out / "pithy")
+        sh(pithy, "build", "--release", src / "main.pithy", "-o", out / "pithy", env=dict(os.environ, CC=compiler()))
         rustc = ["rustc", "--edition", "2024", "-C", "opt-level=3", src / "main.rs"]
         sh(*rustc, "-o", out / "rust")
         sh(*rustc, "-C", "overflow-checks=on", "-o", out / "rust-checked")
@@ -169,12 +176,14 @@ def main():
         new = not path.exists()
         stamp = datetime.datetime.now().isoformat(timespec="minutes")
         where = machine()
+        version = subprocess.run([compiler(), "--version"], capture_output=True, text=True)
+        cc = version.stdout.partition("\n")[0]
         with path.open("a", newline="") as f:
             w = csv.writer(f)
             if new:
-                w.writerow(["date", "commit", "machine", "runs", *cols])
+                w.writerow(["date", "commit", "machine", "runs", *cols, "cc"])
             for r in rows:
-                w.writerow([stamp, commit(), where, args.runs, *(r[c] for c in cols)])
+                w.writerow([stamp, commit(), where, args.runs, *(r[c] for c in cols), cc if r["impl"] == "pithy" else ""])
         print(f"added to {path.relative_to(ROOT)}", file=sys.stderr)
 
 

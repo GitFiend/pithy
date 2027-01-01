@@ -39,7 +39,7 @@ In priority order:
 
 ## Install
 
-Pithy needs Rust 1.88 or later with Cargo, GCC or Clang found as `cc` on your `PATH` (set `CC` to use another), and a 64-bit target.
+Pithy needs Rust 1.88 or later with Cargo, Clang or GCC on your `PATH` (it uses `clang` when that is installed, or else `cc`; set `CC` to use another), and a 64-bit target.
 
 ```sh
 cargo install --path .        # puts `pithy` in ~/.cargo/bin
@@ -106,9 +106,9 @@ Only the executable is installed. A program that opens files beside its source b
 
 A dev build compiles each source file to its own C file, compiles those in parallel, and caches the results in `$XDG_CACHE_HOME/pithy` (or `~/.cache/pithy`), so the next build recompiles only the files whose code, or a constant, type or function it uses, changed. On Linux it links with `mold`, or else `lld`, when one is installed, as linking is most of the time of a build that changed little.
 
-With `--fast`, a build works in the same way but at `-O1`, for a program that is too slow to work on in a dev build, such as a game. It uses `clang` when that is installed and `$CC` is not set, since Clang is quicker than GCC at this and made faster programs. A game of 30,000 lines took 1.9 s to build from nothing and 0.5 s after a change to one function, against 1.2 s and 0.4 s for a dev build and 15 s for a release build with GCC, and its heaviest work ran about ten times faster than in a dev build. A debugger still finds the Pithy lines, but cannot show every variable.
+With `--fast`, a build works in the same way but at `-O1`, for a program that is too slow to work on in a dev build, such as a game. With Clang, a game of 30,000 lines took 1.9 s to build from nothing and 0.5 s after a change to one function, against 1.2 s and 0.4 s for a dev build and 15 s for a release build with GCC, and its heaviest work ran about ten times faster than in a dev build. A debugger still finds the Pithy lines, but cannot show every variable.
 
-A release build compiles the program as one C file with `-O2` so the C compiler can optimise across all of it, and drops the functions nothing calls.
+A release build compiles the program as one C file with `-O3` so the C compiler can optimise across all of it, and drops the functions nothing calls. Clang is the better choice here: it built a program in 3.4 s that took GCC 8.8 s, and what it builds is usually faster.
 
 ### Debugging
 

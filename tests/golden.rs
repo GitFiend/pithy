@@ -153,13 +153,15 @@ fn run_case(path: &Path) -> Result<(), String> {
     fs::write(&c_path, text).map_err(|e| e.to_string())?;
     c_paths.push(c_path);
   }
+  let version = Command::new("cc")
+    .arg("--version")
+    .output()
+    .map_err(|e| format!("cannot run cc: {e}"))?
+    .stdout;
   let cc = Command::new("cc")
-    .args([
-      "-std=c11",
-      "-g",
-      "-fsanitize=address,undefined",
-      "-fno-sanitize-recover=undefined",
-    ])
+    .arg("-std=c11")
+    .args(pithy::cc::sanitizers(&version))
+    .arg("-fno-sanitize-recover=undefined")
     .args(["-Wall", "-Wextra", "-Werror", "-Wno-unused"])
     // Clang's -Wunused group excludes -Wunused-parameter (GCC's includes it).
     .arg("-Wno-unused-parameter")

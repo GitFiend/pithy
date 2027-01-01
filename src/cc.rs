@@ -16,14 +16,26 @@ use std::{env, fs, thread};
 use crate::CProgram;
 use crate::link::Flags;
 
-/// The C compiler: `$CC`, or `cc`. A fast build takes `clang` over `cc`
-/// when it is on `PATH`: at `-O1`, Clang built pithygame in 1.9 s and GCC in
-/// 3.4 s, and what Clang built ran twice as fast.
-pub fn compiler(mode: Mode) -> String {
+/// The C compiler: `$CC`, or `clang` when it is on `PATH`, or `cc`. Clang
+/// built pithygit for release in 3.4 s and GCC in 8.8 s, was quicker in the
+/// other modes too, and what it built ran faster in most of `bench/`.
+pub fn compiler() -> String {
   env::var("CC").unwrap_or_else(|_| {
-    let clang = mode == Mode::Fast && on_path("clang");
-    if clang { "clang" } else { "cc" }.to_string()
+    let found = if on_path("clang") { "clang" } else { "cc" };
+    found.to_string()
   })
+}
+
+/// The flags that build with the sanitizers, for a compiler whose
+/// `--version` prints `version`. Clang's check of the type a function is
+/// called by is left out, and GCC has none: it stops a callback that takes a
+/// `ptr[App]` where C passes its `void *`, as C callbacks do.
+pub fn sanitizers(version: &[u8]) -> Vec<&'static str> {
+  let mut flags = vec!["-g", "-fsanitize=address,undefined"];
+  if String::from_utf8_lossy(version).contains("clang") {
+    flags.push("-fno-sanitize=function");
+  }
+  flags
 }
 
 /// Whether a directory of `PATH` has a file called `name`.
@@ -99,11 +111,15 @@ pub fn build(
   link: &[String],
   libraries: &Flags,
 ) -> Result<(), String> {
-  let compiler = compiler(mode);
-  let sanitize_flags: &[&str] = if sanitize {
-    &["-g", "-fsanitize=address,undefined"]
-  } else {
-    &[]
+  let compiler = compiler();
+  let version = Command::new(&compiler)
+    .arg("--version")
+    .output()
+    .map_err(|e| format!("cannot run the C compiler `{compiler}`: {e}"))?
+    .stdout;
+  let sanitize_flags = match sanitize {
+    true => sanitizers(&version),
+    false => Vec::new(),
   };
   // A dev build is not optimised, so that a debugger can show every
   // variable; `-Og` already loses some. Functions each in a section of
@@ -111,7 +127,7 @@ pub fn build(
   let optimise: &[&str] = match mode {
     Mode::Dev => &["-O0", "-g"],
     Mode::Fast => &["-O1", "-g"],
-    Mode::Release => &["-O2", "-ffunction-sections", "-fdata-sections"],
+    Mode::Release => &["-O3", "-ffunction-sections", "-fdata-sections"],
   };
   let mut link_flags: Vec<&str> = optimise.to_vec();
   if mode == Mode::Release {
@@ -125,15 +141,10 @@ pub fn build(
       link_flags.push("-s");
     }
   }
-  link_flags.extend(sanitize_flags);
+  link_flags.extend(&sanitize_flags);
   let mut flags = vec!["-std=c11"];
   flags.extend(optimise);
   flags.extend(sanitize_flags);
-  let version = Command::new(&compiler)
-    .arg("--version")
-    .output()
-    .map_err(|e| format!("cannot run the C compiler `{compiler}`: {e}"))?
-    .stdout;
 
   // Without a cache, the objects go in a directory of this build's own. A
   // directory that cannot be written is no cache.
