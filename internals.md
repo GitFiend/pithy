@@ -16,6 +16,8 @@ A value read out of one that itself shares a count, such as `f.value` for an ele
 
 `sort_by` sorts the indexes of the elements, which are plain numbers, and then moves each element once, as bytes, with the private builtin `permute` (built Dec 10, 2026). Rearranging elements leaves each with its one owner, so no count changes. The earlier merge sort pushed every element into a new `Vec` on each pass, a count up and then down per element per pass, and allocated a buffer per pass. `bench/json`, which sorts 15,000 records by a closure, went from 1.94 times Rust's time to 1.86. `permute` traps unless its order holds each index once, since a repeated index would give one value two owners. `swap` is a builtin for the same reason (Dec 10, 2026): it exchanges the bytes of two elements, where the version written in Pithy counted both twice.
 
+It sorts each half to the end before the other, and eight elements or fewer in place by insertion, with nothing allocated (Jan 1, 2027). The merge sort before it went over all the elements on each of its passes, so that in `bench/json` the 15,000 records it was sorting fell out of the processor's cache each time: 1.64 million misses a round against 0.61. The same benchmark sorts the six fields of each record, which took three allocations.
+
 ### Passing arguments
 
 - **By address above 16 bytes.** Built Dec 9, 2026 (`src/abi.rs`): a read-only parameter larger than 16 bytes, what C passes in two registers, is passed by address, except in closures, `extern` functions, and the `hash` and `eq` that the map helpers call by value. Before, C copied a 280-byte struct into every call, which made a benchmark that passes one per particle 3.8 times slower than Rust's `&Params`; it is now level with it.

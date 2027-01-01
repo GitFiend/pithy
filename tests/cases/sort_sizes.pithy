@@ -1,0 +1,41 @@
+// `sort_by` at every size around where it stops sorting in place, and some
+// larger: in order, equal elements in the order they were in, none lost.
+
+struct Item { key: i64, at: i64, name: String }
+
+fn check(n: i64, keys: i64, mut state: u64): bool {
+  var v: Vec[Item] = []
+  for i in 0..n {
+    state = state *% 6364136223846793005 +% 1442695040888963407
+    v.push(Item { key: ((state >> 33) % (keys as u64)) as i64, at: i, name: "n" + i.str() })
+  }
+  let before = v
+  v.sort_by(fn(a, b) { return a.key.compare(b.key) })
+  if v.len != n { return false }
+  for i in 1..n {
+    let a = v[i - 1]
+    let b = v[i]
+    if a.key > b.key || (a.key == b.key && a.at >= b.at) { return false }
+  }
+  for x in v {
+    if before[x.at] != x { return false }
+  }
+  return true
+}
+
+fn main() {
+  var state: u64 = 7
+  var bad = 0
+  for n in 0..70 {
+    for keys in 1..6 {
+      if !check(n, keys * keys, mut state) { bad += 1 }
+    }
+  }
+  print(bad)                                // expect: 0
+  print(check(1000, 50, mut state))         // expect: true
+  print(check(1025, 1000000, mut state))    // expect: true
+  var down: Vec[i64] = []
+  for i in 0..9 { down.push(9 - i) }
+  down.sort()
+  print(down)                               // expect: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+}
