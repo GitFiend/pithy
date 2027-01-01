@@ -14,6 +14,10 @@
 
 _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 
+// A function for what seldom runs, kept out of the code that calls it. A
+// macro, since `cdecls.rs` reads a function's name from before its first `(`.
+#define PITHY_SLOW __attribute__((noinline, cold))
+
 // A program is several C files that share this header and the declarations
 // after it. State the files share is defined in the one that defines
 // PITHY_MAIN_PART, which has `main`, and declared in the others. Its

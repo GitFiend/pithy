@@ -596,6 +596,7 @@ const VEC_HELPERS: &[&str] = &[
   "vec_alloc",
   "vec_own",
   "vec_unique",
+  "vec_room",
   "vec_push",
   "vec_reserve",
   "vec_truncate",
@@ -1747,6 +1748,7 @@ static inline {opt} {upgrade}({n} b) {{
     };
     let counted = self.count_copy(&shown, "keep * sizeof *old->data");
     let own = h("vec_own");
+    let room = h("vec_room");
     let reserve = h("vec_reserve");
     let truncate = h("vec_truncate");
     let copy = h("vec_copy");
@@ -1835,9 +1837,11 @@ static inline {n} {from_ptr}({e} const *p, size_t count) {{
     return v;
 }}
 
-static inline void {push}({n} *h, {e} value) {{
-    {unique}(h);
-    {n} v = *h;
+// The handle's own buffer, with room for one more element. Apart from
+// `push` and never inlined, so that what runs for nearly every element is
+// small, and the handle can stay in a register around it.
+static PITHY_SLOW {n} {room}({n} v) {{
+    {unique}(&v);
     if (!v) {{
         v = {alloc}(4);
     }} else if (v->len == v->cap) {{
@@ -1846,8 +1850,13 @@ static inline void {push}({n} *h, {e} value) {{
         v->cap = cap;
         v->data = v->items;
     }}
+    return v;
+}}
+
+static inline void {push}({n} *h, {e} value) {{
+    {n} v = *h;
+    if (!v || PITHY_COUNT(v) != 1 || v->len == v->cap) *h = v = {room}(v);
     v->data[v->len++] = value;
-    *h = v;
 }}
 
 // Makes room for `extra` more elements in one allocation, so that as many

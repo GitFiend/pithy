@@ -44,6 +44,8 @@ In `if let Option.Some(x) = v.pop()`, the `Option` is in a temporary that the wh
 
 **Hoisted out of loops** (built Dec 9, 2026). When a loop writes elements of a `Vec` that a local reaches through fields only, and nothing in the loop can share its buffer again, the check runs once before the loop and the writes skip it. Sharing again needs the `Vec` used as a whole value: copied, stored, passed to a call, captured or replaced. So the pass (`src/unique.rs`) hoists only when every mention of the local in the loop is an element, a part apart from the `Vec`, or an operation such as `len` that keeps the buffer its own. A loop that sets every element of a million `i64`s 500 times went from 0.37 s to 0.21 s at `-O2`, as the C compiler can vectorize a loop with no check in it. The cost is a copy of a shared buffer before a loop that then writes nothing, which the check in the loop would not have made; programs see no difference. Not yet covered: a call such as `v.push(x)`, which takes `v` as `mut` and so could replace it, keeps the loop's checks until the compiler knows what a function does with its parameters; and a row reached through an index, `rows[r][c]` in a loop over `c`. Merging adjacent checks is not built.
 
+**`push` keeps its slow path apart** (built Jan 1, 2027). A `push` tests that the buffer exists, has one owner and has room, and stores the element; `vec_room`, never inlined, does the rest when one of those fails. `bench/paths`, which pushes each cell it reaches, took 6% less time on one core.
+
 ### Bounds and overflow checks in loops
 
 Every index is bounds-checked and every `+`, `-` and `*` on integers is overflow-checked, which are part of what makes the language safe. In a loop each check runs on every pass, and because each can trap, the C compiler can neither vectorize the loop nor keep values in registers across it: a matrix multiply ran 7.9 times slower than Rust's.
@@ -66,7 +68,7 @@ What it costs:
 
 - One more load to reach the elements, through `data`. A loop that sums a `Vec` of a million `i64`s and changes each element, 200 times, took the same time before and after at `-O2` (about 395 ms either way; the C compiler keeps `data` in a register), and 6% longer at `-O0`.
 - One more word in each buffer.
-- Every place that allocates or grows a buffer sets `data`, which is in the C emitter's `vec_alloc`, `vec_push`, `vec_reserve` and `String`'s append.
+- Every place that allocates or grows a buffer sets `data`, which is in the C emitter's `vec_alloc`, `vec_room`, `vec_reserve` and `String`'s append.
 
 **Parts that become views** (built Dec 29, 2026, `src/views.rs`). Sema makes a view where a part is read in its own statement, and a copy elsewhere. Before the ownership pass, a copy becomes a view when nobody can tell: it is never stored, changed, or reached by a closure or a pointer, and no statement up to its last use changes the variable or the field it is a part of. So `let rest = line[1..]`, `out += s[a..b]`, `p.out += p.text[a..b]` and the operands of `+` copy nothing, and `s += s[1..]` still does. Left as copies:
 
