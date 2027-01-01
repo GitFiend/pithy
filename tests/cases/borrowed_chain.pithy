@@ -1,0 +1,82 @@
+// A value read out of an element shares its count, also when that is the last
+// use of the element, for as long as nothing changes what holds them both.
+// Each function here changes it while the value is used, so the value has to
+// have a count of its own (the sanitizer would see it if not).
+
+struct Entry { key: String, words: Vec[String] }
+struct Page { entry: Entry, title: String }
+
+fn page(n: i64): Page {
+  let s = n.str()
+  return Page { entry: Entry { key: "k" + s, words: ["a" + s, "b" + s] }, title: "t" + s }
+}
+
+fn replace_after(): String {
+  var pages = [page(1), page(2)]
+  let p = pages[0]
+  let e = p.entry
+  let words = e.words
+  pages[0] = page(3)
+  return words.join(" ")
+}
+
+fn clear_after(): String {
+  var pages = [page(4)]
+  let p = pages[0]
+  let words = p.entry.words
+  pages = []
+  return words[1] + pages.len.str()
+}
+
+fn change_inside(mut pages: Vec[Page], words: Vec[String]): String {
+  pages[0].entry.words[0] = "new"
+  pages.truncate(0)
+  return words.join("+")
+}
+
+fn lend_both(): String {
+  var pages = [page(5)]
+  let p = pages[0]
+  let words = p.entry.words
+  return change_inside(mut pages, words) + pages.len.str()
+}
+
+fn change_in_branch(change: bool): String {
+  var pages = [page(6), page(7)]
+  let p = pages[1]
+  let e = p.entry
+  if change { pages.pop() }
+  return e.key + e.words[0] + pages.len.str()
+}
+
+fn store_last(pages: Vec[Page]): Vec[Vec[String]] {
+  var out: Vec[Vec[String]] = []
+  for p in pages {
+    let e = p.entry
+    out.push(e.words)
+  }
+  return out
+}
+
+fn only_read(pages: Vec[Page], mut out: String) {
+  for p in pages {
+    let e = p.entry
+    for w in e.words { out += w }
+  }
+}
+
+fn main() {
+  print(replace_after())           // expect: a1 b1
+  print(clear_after())             // expect: b40
+  print(lend_both())               // expect: a5+b50
+  print(change_in_branch(true))    // expect: k7a71
+  print(change_in_branch(false))   // expect: k7a72
+  var pages = [page(8), page(9)]
+  var kept = store_last(pages)
+  pages[0].entry.words[0] = "x"
+  kept[1].push("y")
+  print(kept)                      // expect: [[a8, b8], [a9, b9, y]]
+  var out = ""
+  only_read(pages, mut out)
+  print(out)                       // expect: xb8a9b9
+}

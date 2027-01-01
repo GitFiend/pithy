@@ -448,8 +448,8 @@ impl Cx<'_> {
   /// - `root` holds its value until the local's last use: it is a
   ///   parameter, a variable, a local of an enclosing block, or a
   ///   temporary of this block used at least as long. When `root` itself
-  ///   shares a count, its own last use must come no earlier, so that what
-  ///   it borrows from is watched for as long.
+  ///   shares a count, it holds nothing of its own, so all this must be so
+  ///   of what it borrows from, and of what that does, for as long.
   fn borrowed(
     &self,
     stmts: &[Stmt],
@@ -457,7 +457,8 @@ impl Cx<'_> {
     last: &HashMap<LocalId, usize>,
     entry: &[LocalId],
   ) -> HashSet<LocalId> {
-    let mut borrowed = HashSet::new();
+    // The local each one borrows from.
+    let mut lender: HashMap<LocalId, LocalId> = HashMap::new();
     // What the block was handed ends in it, as what it declares does.
     let mut declared: HashSet<LocalId> = entry.iter().copied().collect();
     for (i, stmt) in stmts.iter().enumerate() {
@@ -480,20 +481,24 @@ impl Cx<'_> {
       }
       let j = last.get(&id).copied().unwrap_or(i);
       let outlives = |l: LocalId| last.get(&l).is_some_and(|&r| r >= j);
-      if (borrowed.contains(&root) || (declared.contains(&root) && !self.is_var[root]))
-        && !outlives(root)
-      {
+      // `root`, what it borrows from, and so on to the one that owns.
+      let roots: Vec<LocalId> =
+        std::iter::successors(Some(root), |r| lender.get(r).copied()).collect();
+      let owner = roots[roots.len() - 1];
+      if declared.contains(&owner) && !self.is_var[owner] && !outlives(owner) {
         continue;
       }
       let quiet = (i + 1..=j).all(|k| {
-        let counted = counts[k].contains_key(&id) || counts[k].contains_key(&root);
-        !counted || !self.disturbs(&stmts[k], id, root)
+        roots.iter().all(|&root| {
+          let counted = counts[k].contains_key(&id) || counts[k].contains_key(&root);
+          !counted || !self.disturbs(&stmts[k], id, root)
+        })
       });
       if quiet {
-        borrowed.insert(id);
+        lender.insert(id, root);
       }
     }
-    borrowed
+    lender.into_keys().collect()
   }
 
   /// Whether the statement, or one nested in it, could change `id` or

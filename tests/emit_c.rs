@@ -458,3 +458,29 @@ fn main() {
   assert!(!boxed("before"), "{c}");
   assert!(boxed("kept"), "{c}");
 }
+
+#[test]
+fn a_field_of_an_element_lent_as_its_last_use_takes_no_count() {
+  let c = whole_c(
+    "last-field",
+    r#"struct Entry { key: String, words: Vec[String] }
+
+fn size(words: Vec[String], mut total: i64) {
+  for w in words { total += w.len }
+}
+
+fn sum(entries: Vec[Entry]): i64 {
+  var total = 0
+  for e in entries { size(e.words, mut total) }
+  return total
+}
+
+fn main() {
+  print(sum([Entry { key: "a", words: ["b", "cd"] }]))
+}
+"#,
+  );
+  let start = c.find("int64_t p_sum(Vec_Entry entries_0) {").unwrap();
+  let body = &c[start..start + c[start..].find("\n}\n").unwrap()];
+  assert!(!body.contains("retain"), "{body}");
+}
