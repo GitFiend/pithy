@@ -991,9 +991,10 @@ impl<'a> FnCx<'a> {
       mut_roots.extend(self.lookup(&used));
     }
     let aliased = |this: &Self, op: &Operand| matches!(op, Operand::Local(id) if mut_roots.contains(&this.source(*id)));
-    // The variables that closures in this call capture, and its `mut` arguments.
-    let mut captured: Vec<LocalId> = Vec::new();
-    let mut mut_args: Vec<(LocalId, Span)> = Vec::new();
+    // What closures in this call use of the variables around them, and its
+    // `mut` arguments.
+    let mut captured: Vec<Path> = Vec::new();
+    let mut mut_args: Vec<(Path, Span)> = Vec::new();
 
     // The types of a function value are those of this function, with
     // nothing left to infer.
@@ -1007,7 +1008,6 @@ impl<'a> FnCx<'a> {
     let is_extern = matches!(target, Callee::User(fid) if g.extern_fns.contains(&fid));
     let mut inf = Infer::new(sig.type_params.len(), &sig.ret, hint);
     let mut ir_args = Vec::new();
-    let mut mut_paths: Vec<Path> = Vec::new();
     // The handles of the `Shared` boxes that `mut` arguments point into.
     let mut locks: Vec<(LocalId, Span)> = Vec::new();
     // The collection of a loop over a function, which its body borrows,
@@ -1252,14 +1252,13 @@ impl<'a> FnCx<'a> {
         self.unify(&mut inf, &param.ty, &pi.ty, arg.span);
       }
       if pi.var.is_some() {
-        if mut_paths.iter().any(|p| overlaps(p, &pi.path)) {
+        if mut_args.iter().any(|(p, _)| overlaps(p, &pi.path)) {
           self.err(
             arg.span,
             "this `mut` argument overlaps another `mut` argument of the same call",
           );
         }
-        mut_args.push((pi.path.root, arg.span));
-        mut_paths.push(pi.path.clone());
+        mut_args.push((pi.path.clone(), arg.span));
       }
       if pi.shared {
         locks.push((pi.place.local, arg.span));
@@ -1267,16 +1266,20 @@ impl<'a> FnCx<'a> {
       ir_args.push(ir::Arg::Mut(pi.place));
     }
     self.check_stale(name, method, &all, &sig.params, used_from);
-    // A closure borrows what it captures for the length of the call. A
-    // loop's body cannot use its collection, which says so.
-    let receiver = held.as_ref().map(|(path, _)| path.root);
-    for (root, arg_span) in mut_args {
-      if captured.contains(&root) && Some(root) != receiver {
+    // A closure borrows what it uses for the length of the call. The body of
+    // a loop is checked against a collection it changes as it is lowered.
+    let skip = usize::from(matches!(held, Some((_, true))));
+    for (path, arg_span) in mut_args.iter().skip(skip) {
+      if let Some(used) = captured.iter().find(|used| overlaps(used, path)) {
+        let all = match used.steps.len() < path.steps.len() {
+          true => "all of ",
+          false => "",
+        };
         let msg = format!(
-          "this `mut` argument is borrowed by the closure passed in the same call, which uses `{}`",
-          self.f.locals[root].name.as_deref().unwrap_or("it")
+          "this `mut` argument is borrowed by the closure passed in the same call, which uses {all}`{}`",
+          self.path_name(used)
         );
-        self.err(arg_span, msg);
+        self.err(*arg_span, msg);
       }
     }
 
@@ -1476,7 +1479,7 @@ impl<'a> FnCx<'a> {
     &mut self,
     arg: &Expr,
     want: &Ty,
-    captured: &mut Vec<LocalId>,
+    captured: &mut Vec<Path>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     let Ty::Fn(want_fn) = want else {

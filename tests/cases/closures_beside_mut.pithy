@@ -1,0 +1,127 @@
+// A closure lent to a call borrows only the places it uses, so a `mut`
+// argument can be another part of the same variable.
+
+struct List {
+  selected: i64
+  offset: i64
+}
+
+struct Pane {
+  scroll: i64
+  rows: Vec[String]
+}
+
+struct App {
+  list: List
+  other: List
+  lines: Vec[String]
+  panes: Vec[Pane]
+  by_name: Map[String, Pane]
+  clicks: i64
+}
+
+struct Tree {
+  left: Option[Tree]
+  right: Option[Tree]
+  n: i64
+}
+
+fn rows(mut l: List, n: i64, body: fn(i64)) {
+  for i in 0..n {
+    l.offset += 1
+    body(i)
+  }
+}
+
+fn grow(mut v: Vec[String], body: fn()) {
+  for i in 0..40 {
+    v.push(i.str())
+    body()
+  }
+}
+
+fn bump(mut n: i64, body: fn()) {
+  n += 1
+  body()
+  n += 1
+}
+
+fn walk(mut l: List, mut v: Vec[String], body: fn(i64): bool) {
+  for i in 0..3 {
+    l.offset += 1
+    v.push("w")
+    if !body(i) { return }
+  }
+}
+
+fn show(lines: Vec[String], i: i64) {
+  print(lines[i])
+}
+
+// In a closure, and through a `mut` parameter.
+fn nested(mut app: App) {
+  rows(mut app.list, 1, fn(i) {
+    rows(mut app.other, 2, fn(j) {
+      app.lines[j] += "!"
+      app.clicks += 1
+    })
+  })
+}
+
+fn new_app(): App {
+  return App {
+    list: List { selected: 0, offset: 0 }
+    other: List { selected: 0, offset: 0 }
+    lines: ["a", "b"]
+    panes: [Pane { scroll: 0, rows: ["p"] }, Pane { scroll: 0, rows: ["q"] }]
+    by_name: ["x": Pane { scroll: 0, rows: ["r"] }]
+    clicks: 0
+  }
+}
+
+fn main() {
+  var app = new_app()
+  rows(mut app.list, 2, fn(i) { print(app.lines[i]) })
+  // expect: a
+  // expect: b
+  rows(mut app.list, 2, fn(i) { show(app.lines, i) })
+  // expect: a
+  // expect: b
+  print(app.list.offset) // expect: 4
+
+  // The closure changes a part while the function changes another.
+  let before = app.lines
+  grow(mut app.lines, fn() { app.clicks += 1 })
+  rows(mut app.list, 1, fn(i) { app.lines.push("new") })
+  print(app.lines.len) // expect: 43
+  print(before.len)    // expect: 2
+  print(app.clicks)    // expect: 40
+
+  nested(mut app)
+  print(app.lines[0])     // expect: a!
+  print(app.clicks)       // expect: 42
+  print(app.other.offset) // expect: 2
+
+  // Fields of elements, which may be of the same element.
+  let panes = app.panes
+  bump(mut app.panes[0].scroll, fn() { app.panes[0].rows.push("s") })
+  print(app.panes[0].scroll)   // expect: 2
+  print(app.panes[0].rows.len) // expect: 2
+  print(panes[0].rows.len)     // expect: 1
+  bump(mut app.by_name["x"].scroll, fn() { app.by_name["x"].rows = [] })
+  print(app.by_name["x"].scroll)   // expect: 2
+  print(app.by_name["x"].rows.len) // expect: 0
+
+  // A loop over a function that lends another part of the variable.
+  for i in app.list.walk(mut app.lines) {
+    app.clicks += i
+  }
+  print(app.clicks)    // expect: 45
+  print(app.lines.len) // expect: 46
+
+  // Fields that the type keeps in boxes.
+  let leaf = Tree { left: Option.None, right: Option.None, n: 1 }
+  var t = Tree { left: Option.Some(leaf), right: Option.Some(leaf), n: 0 }
+  bump(mut t.n, fn() { t.left = t.right })
+  print(t.n) // expect: 2
+}

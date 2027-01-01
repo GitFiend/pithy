@@ -123,7 +123,7 @@ swap(mut v[i], mut v[j])    // rejected: the elements may be the same
 
 - A parameter is a read-only borrow unless declared `mut`.
 - A `mut` argument must be marked `mut` at the call and must be a variable, field or element reachable from a `var` or a `mut` parameter.
-- Two `mut` arguments of one call may not overlap.
+- Two `mut` arguments of one call may not overlap. Places in a `Map` overlap when one of them has a fallback, `m[k else d]`, since adding the key moves the other values.
 - `x.f(a)` means `f(x, a)`, and both find the same `f`; see [Packages](#packages). If the first parameter of `f` is `mut`, `x` is borrowed mutably without a marker.
 - Arguments are evaluated left to right. An argument cannot change what the call has already read for an earlier one, or for the value it is called on: in `g.marks.get(g.mark(id))`, where `mark` pushes onto `g.marks`, `get` would use the list from before the push, so it is an error, and the fix is `let at = g.mark(id)` first. A number or a `bool` read earlier is just that value, so `f(p.at, p.next())` is allowed, and so is a `Shared` or another handle, whose copy reaches the same thing. The compiler cannot see a change to a global, or through a `Shared`: there the call uses the value from before.
 
@@ -591,7 +591,7 @@ update(mut points, 0, fn(mut p) { p.x += 1 })
 - `return` leaves the closure, not the function around it. `break` and `continue` cannot leave a closure. The body of a [loop over a function](#loops-over-your-own-types) is a closure that the compiler writes, and in it they work as in any loop.
 - A closure passed to a function uses the variables around it directly. It can read any of them, and change those declared with `var` or borrowed as `mut`, just as code written in the same place could.
 - A closure passed to a parameter of type `fn(...)` is lent for the call. The function can call it or pass it on as an argument, and nothing else: it cannot be stored in a variable, a struct or a collection, or returned.
-- A variable that such a closure uses cannot also be a `mut` argument of the same call. Passed as an ordinary argument it is copied first, so in `each(v, fn(x) { v.push(x) })` the function goes through `v` as it was.
+- What such a closure uses cannot also be a `mut` argument of the same call. Another part of the same variable can: `rows(mut app.list, fn(i) { print(app.lines[i]) })` is fine, but not with `show(app, i)` in the closure, which uses all of `app`. Passed as an ordinary argument it is copied first, so in `each(v, fn(x) { v.push(x) })` the function goes through `v` as it was.
 
 A closure can also be stored and returned:
 

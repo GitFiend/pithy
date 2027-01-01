@@ -1,0 +1,76 @@
+struct Part {
+  n: i64
+  v: Vec[i64]
+}
+
+struct App {
+  a: Part
+  b: Part
+  m: Map[i64, Part]
+  all: Vec[Part]
+}
+
+fn bump(mut n: i64, body: fn()) {
+  n += 1
+  body()
+}
+
+fn two(mut x: i64, mut y: i64) {
+  x += 1
+  y += 1
+}
+
+fn change(mut p: Part, body: fn()) {
+  p.v = []
+  body()
+}
+
+fn walk(a: Vec[i64], mut b: Part, body: fn(i64): bool) {
+  for x in a {
+    b.n += 1
+    if !body(x) { return }
+  }
+}
+
+fn reset(mut app: App, body: fn()) {
+  app.all = []
+  body()
+}
+
+fn total(app: App): i64 { return app.a.n + app.b.n }
+
+fn main() {
+  let none = Part { n: 0, v: [] }
+  var app = App { a: none, b: none, m: [], all: [none] }
+
+  change(mut app.a, fn() { app.a.n = 1 })      // error: closure passed in the same call, which uses `app.a.n`
+  bump(mut app.a.n, fn() { app.a = none })     // error: closure passed in the same call, which uses all of `app.a`
+  change(mut app.a, fn() { print(total(app)) }) // error: closure passed in the same call, which uses all of `app`
+  reset(mut app, fn() { app.b.n = 1 })         // error: closure passed in the same call, which uses `app.b.n`
+  change(mut app.a, fn() {                     // error: closure passed in the same call, which uses `app.a.v`
+    bump(mut app.b.n, fn() { app.a.v.push(1) })
+  })
+  change(mut app.a, fn() {                     // error: closure passed in the same call, which uses `app.a.v`
+    for x in app.a.v { print(x) }
+  })
+  change(mut app.a, fn() {                     // error: closure passed in the same call, which uses all of `app`
+    let later = fn() { print(app.b.n) }
+    later()
+  })
+
+  // Two elements may be the same one, and a `Vec` can be replaced.
+  change(mut app.all[0], fn() { app.all[1].n = 1 }) // error: closure passed in the same call, which uses `app.all`
+  bump(mut app.all[0].n, fn() { app.all.push(none) }) // error: closure passed in the same call, which uses all of `app.all`
+
+  // A key that is added moves the other values.
+  bump(mut app.m[1].n, fn() { app.m[2] = none })           // error: closure passed in the same call, which uses all of `app.m`
+  bump(mut app.m[1].n, fn() { app.m[2 else none].v = [] }) // error: closure passed in the same call, which uses `app.m`
+  bump(mut app.m[1 else none].n, fn() { app.m[2].v = [] }) // error: closure passed in the same call, which uses `app.m`
+  two(mut app.m[1].n, mut app.m[2].n)           // error: this `mut` argument overlaps another `mut` argument
+  two(mut app.m[1 else none].n, mut app.m[2 else none].n) // error: this `mut` argument overlaps another `mut` argument
+
+  // The body of a loop, beside an argument that is not its collection.
+  for x in app.a.v.walk(mut app.b) { // error: closure passed in the same call, which uses `app.b.v`
+    app.b.v = []
+  }
+}

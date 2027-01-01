@@ -68,9 +68,9 @@ impl<'a> FnCx<'a> {
   /// far as it is known.
   ///
   /// A closure that is not `boxed` cannot outlive the call it is passed
-  /// to, so the addresses are those of the variables themselves, which are
-  /// added to `captured`. A `boxed` one can be stored, and gets a copy of
-  /// each variable as it is now.
+  /// to, so the addresses are those of the variables themselves, and the
+  /// places in them that it uses are added to `captured`. A `boxed` one can
+  /// be stored, and gets a copy of each variable as it is now.
   #[allow(clippy::too_many_arguments)]
   pub(super) fn closure(
     &mut self,
@@ -80,7 +80,7 @@ impl<'a> FnCx<'a> {
     body: &Block,
     want: Option<&FnTy>,
     boxed: bool,
-    captured: &mut Vec<LocalId>,
+    captured: &mut Vec<Path>,
     out: &mut Vec<ir::Stmt>,
   ) -> (Operand, Ty) {
     // A loop's body, which the call checking it has set aside.
@@ -372,8 +372,6 @@ impl<'a> FnCx<'a> {
         };
         *outer = copy;
       }
-    } else {
-      captured.extend(&outer_ids);
     }
     if let Some(found) = self.g.loose_drop(&done.ret) {
       let msg = self.g.loose_drop_msg("this closure would return", &found);
@@ -408,9 +406,37 @@ impl<'a> FnCx<'a> {
       caller_line: false,
       extern_sym: None,
     });
+    if !boxed {
+      self.lent_uses(func, &outer_ids, captured);
+    }
     let env = if boxed { ir::Env::Boxed } else { ir::Env::Lent };
     let rv = Rvalue::Closure(func, own_params(self.type_params), outer_ids, env);
     (self.temp(out, ty.clone(), rv, e.span), ty)
+  }
+
+  /// Adds to `uses` each place that the lowered closure `func`, which is lent
+  /// to a call, uses in the variables it captured. They are `outer` in the
+  /// function around it, in the order of its captures. What a closure lent
+  /// inside it uses counts as well.
+  fn lent_uses(&self, func: ir::FuncId, outer: &[LocalId], uses: &mut Vec<Path>) {
+    let f = &self.closures[func - self.closure_base];
+    let captures = f.captures.as_deref().unwrap_or_default();
+    let mut add = |mut path: Path| {
+      if let Some(i) = captures.iter().position(|id| *id == path.root) {
+        path.root = outer[i];
+        if !uses.contains(&path) {
+          uses.push(path);
+        }
+      }
+    };
+    ir::walk(&f.body, &mut |s| {
+      s.kind.each_access(&mut |place, _| add(path_of(place)));
+      if let ir::StmtKind::Let(_, Rvalue::Closure(inner, _, ids, ir::Env::Lent)) = &s.kind {
+        let mut nested = Vec::new();
+        self.lent_uses(*inner, ids, &mut nested);
+        nested.into_iter().for_each(&mut add);
+      }
+    });
   }
 }
 

@@ -7,12 +7,16 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(super) enum Step {
   Field(usize),
-  /// Any index or key: two elements of one array or `Map` are assumed to overlap.
+  /// Any index or key: two elements of one array or `Map` are assumed to be
+  /// the same one.
   Index,
+  /// A key with a fallback, `m[k else d]`. Changing the place can add the
+  /// key, which moves every value of the `Map`.
+  KeyOr,
 }
 
 /// A root variable and the steps taken from it, as used by the exclusivity rule.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Path {
   pub(super) root: LocalId,
   pub(super) steps: Vec<Step>,
@@ -36,9 +40,45 @@ pub(super) struct PlaceUse {
   pub(super) writes: bool,
 }
 
-/// Two paths overlap when one is a prefix of the other.
+/// Two paths overlap when one is a prefix of the other, or when one can add
+/// a key to a `Map` that the other goes through.
 pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
-  a.root == b.root && a.steps.iter().zip(&b.steps).all(|(x, y)| x == y)
+  if a.root != b.root {
+    return false;
+  }
+  for steps in a.steps.iter().zip(&b.steps) {
+    match steps {
+      (Step::KeyOr, _) | (_, Step::KeyOr) => return true,
+      (x, y) if x != y => return false,
+      _ => {}
+    }
+  }
+  true
+}
+
+/// The path of a place in lowered code, as far as the exclusivity rule tells
+/// places apart: a payload counts as all of its enum.
+pub(super) fn path_of(place: &Place) -> Path {
+  let mut steps = Vec::new();
+  for proj in &place.proj {
+    steps.push(match proj {
+      Proj::Field(i) => Step::Field(*i),
+      // The box counts as part of what holds it, as in `unbox`.
+      Proj::Deref => continue,
+      Proj::KeyOr(..) => Step::KeyOr,
+      Proj::Index(_)
+      | Proj::UniqueIndex(_)
+      | Proj::InBounds(_)
+      | Proj::Key(_)
+      | Proj::SlotKey(_)
+      | Proj::SlotValue(_) => Step::Index,
+      Proj::Payload { .. } => break,
+    });
+  }
+  Path {
+    root: place.local,
+    steps,
+  }
 }
 
 pub(super) struct PlaceInfo {
@@ -301,6 +341,26 @@ impl<'a> FnCx<'a> {
     } else {
       None
     }
+  }
+
+  /// A path as the program would write it, for a diagnostic: the variable
+  /// and the fields from it, up to the first index or key.
+  pub(super) fn path_name(&self, path: &Path) -> String {
+    let local = &self.f.locals[path.root];
+    let mut name = local.name.clone().unwrap_or("it".to_string());
+    let mut ty = local.ty.clone();
+    for step in &path.steps {
+      while let Ty::Rc(inner) = ty {
+        ty = (*inner).clone();
+      }
+      let (Step::Field(i), Ty::Struct(sid, args)) = (step, &ty) else {
+        break;
+      };
+      let (field, field_ty) = &self.g.tt.structs[*sid].fields[*i];
+      name = format!("{name}.{field}");
+      ty = field_ty.subst(args);
+    }
+    name
   }
 
   /// Records a use of a place in a variable; see `check_stale`.
@@ -584,8 +644,11 @@ impl<'a> FnCx<'a> {
           if !ok {
             return None;
           }
+          pi.path.steps.push(match proj {
+            Proj::KeyOr(..) => Step::KeyOr,
+            _ => Step::Index,
+          });
           pi.place.proj.push(proj);
-          pi.path.steps.push(Step::Index);
           pi.ty = value_ty;
           return Some(pi);
         }
