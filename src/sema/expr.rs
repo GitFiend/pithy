@@ -257,9 +257,12 @@ impl<'a> FnCx<'a> {
       ExprKind::Cast(inner, ty) => {
         let to = self.resolve(ty);
         let usize_ty = Ty::Int(IntTy::Usize);
-        let hint = match &to {
+        let u64_ty = Ty::Int(IntTy::U64);
+        let hint = match (&to, &inner.kind) {
           // An address is a `usize`. A `try` may give a pointer instead.
-          Ty::Ptr(_) if !matches!(inner.kind, ExprKind::Try(_)) => Some(&usize_ty),
+          (Ty::Ptr(_), kind) if !matches!(kind, ExprKind::Try(_)) => Some(&usize_ty),
+          // Too large for an `i64`, a literal's own type.
+          (_, ExprKind::Int(v)) if i64::try_from(*v).is_err() => Some(&u64_ty),
           _ => None,
         };
         let (op, from) = self.expr(inner, hint, out);

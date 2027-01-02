@@ -3,6 +3,10 @@
 // includes it after `runtime.h` when a program reaches one of these. Each
 // returns plain data, and reports a failure as an `errno` code.
 
+#ifdef _WIN32
+#error "the package `os` does not work on Windows yet"
+#endif
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>

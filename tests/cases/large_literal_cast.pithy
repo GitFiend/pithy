@@ -1,0 +1,19 @@
+// A literal too large for an `i64` is a `u64` before `as`, and is then
+// converted as any other value is.
+
+const TOP = 0xffffffffffffffff as u64
+
+fn top[T: Int](x: T): bool { return x == 0xffffffffffffffff as T }
+
+fn main() {
+  print(0xc004000000000000 as u64)          // expect: 13836183955189006336
+  print((9223372036854775808) as u64)       // expect: 9223372036854775808
+  print(9223372036854775807 as u64)         // expect: 9223372036854775807
+  print(TOP)                                // expect: 18446744073709551615
+  print(0xffffffffffffffff as usize)        // expect: 18446744073709551615
+  print(0x8000000000000000 as f64 == 9223372036854775808.0) // expect: true
+  print(0x8000000000000000 as f32 == 9223372036854775808.0) // expect: true
+  print(top(TOP))                           // expect: true
+  print(TOP == 0xffffffffffffffff as u64)   // expect: true
+  print(0xffffffffffffffff as i64)          // trap: conversion out of range at
+}

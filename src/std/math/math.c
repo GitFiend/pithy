@@ -1,7 +1,9 @@
 // The C side of the `math` package, included as `os.c` is. Each function is
-// one of <math.h>, or a macro of it, under a name of the package's own.
+// one of <math.h>, or a macro of it, under a name of the package's own, apart
+// from those at the end.
 
 #include <math.h>
+#include <string.h>
 
 double pithy_math_inf(void) { return INFINITY; }
 double pithy_math_nan(void) { return NAN; }
@@ -53,6 +55,12 @@ bool pithy_math_is_nan(double x) { return isnan(x); }
 bool pithy_math_is_nanf(float x) { return isnan(x); }
 bool pithy_math_is_finite(double x) { return isfinite(x); }
 bool pithy_math_is_finitef(float x) { return isfinite(x); }
+
+// A float's bits, and the float with them.
+uint64_t pithy_math_bits(double x) { uint64_t r; memcpy(&r, &x, sizeof r); return r; }
+uint32_t pithy_math_bitsf(float x) { uint32_t r; memcpy(&r, &x, sizeof r); return r; }
+double pithy_math_from_bits(uint64_t x) { double r; memcpy(&r, &x, sizeof r); return r; }
+float pithy_math_from_bitsf(uint32_t x) { float r; memcpy(&r, &x, sizeof r); return r; }
 
 // Whether `a op b` overflows its type, with the result, wrapped when it does,
 // in `*r`. One for each of `add`, `sub` and `mul` and each integer type.

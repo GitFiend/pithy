@@ -119,6 +119,74 @@ fn a_build_is_fast_or_for_release_but_not_both() {
   );
 }
 
+/// Runs `pithy` with `args` in `dir` and no `$CC`, and returns whether it
+/// succeeded and what it printed to standard error.
+fn pithy(dir: &Path, args: &[&str]) -> (bool, String) {
+  let out = Command::new(env!("CARGO_BIN_EXE_pithy"))
+    .args(args)
+    .env_remove("CC")
+    .current_dir(dir)
+    .output()
+    .unwrap();
+  let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+  (out.status.success(), stderr)
+}
+
+#[test]
+fn a_target_chooses_the_files_for_its_system() {
+  let dir = scratch("target-files");
+  fs::write(dir.join("main.pithy"), "fn main() {\n  print(here())\n}\n").unwrap();
+  let here = "fn here(): String {\n  return \"Windows\"\n}\n";
+  fs::write(dir.join("here_windows.pithy"), here).unwrap();
+  let (ok, err) = pithy(&dir, &["check", "--target", "windows-x86_64"]);
+  assert!(ok, "{err}");
+  if !cfg!(windows) {
+    assert!(!pithy(&dir, &["check"]).0);
+  }
+  fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_target_has_to_be_one_it_builds_for() {
+  let dir = scratch("target-unknown");
+  let (ok, err) = pithy(&dir, &["build", "--target", "windows"]);
+  assert!(!ok);
+  assert!(err.starts_with("unknown target `windows`"), "{err}");
+  assert!(err.contains("`windows-x86_64`"), "{err}");
+  // It could not run the program.
+  let (ok, err) = pithy(&dir, &["run", "--target", "windows-x86_64"]);
+  assert!(!ok);
+  assert!(err.contains("take `--target`"), "{err}");
+  fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_compiler_for_this_system_is_not_used_for_windows() {
+  let dir = scratch("target-cc");
+  fs::write(dir.join("main.pithy"), MAIN).unwrap();
+  let env = [("CC", Some("cc")), ("PITHY_UNUSED", None)];
+  let err = failed_build(&dir, &["--target", "windows-x86_64"], env);
+  assert!(err.contains("not for windows-x86_64"), "{err}");
+  fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_program_for_windows_is_an_exe() {
+  let dir = scratch("target-exe");
+  let prog = dir.join("hello");
+  fs::create_dir_all(&prog).unwrap();
+  fs::write(prog.join("main.pithy"), MAIN).unwrap();
+  let (ok, err) = pithy(&prog, &["build", "--release", "--target", "windows-x86_64"]);
+  if !ok && err.contains("needs Zig") {
+    eprintln!("SKIP a_program_for_windows_is_an_exe: {err}");
+    return;
+  }
+  assert!(ok, "{err}");
+  assert!(fs::read(prog.join("hello.exe")).unwrap().starts_with(b"MZ"));
+  fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What `pithy build` prints to standard error in `dir`, where it fails.
 fn failed_build(dir: &Path, mode: &[&str], env: [(&str, Option<&str>); 2]) -> String {
   let mut cmd = Command::new(env!("CARGO_BIN_EXE_pithy"));

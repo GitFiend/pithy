@@ -1012,9 +1012,10 @@ fn main(args: Vec[String]): i32 {
 | `math.floor`, `ceil`, `round`, `trunc`, `abs` | `round` takes halves away from zero |
 | `math.pow(x, y)`, `atan2(y, x)`, `hypot(x, y)`, `min(a, b)`, `max(a, b)` | `min` and `max` give the other value when one is `NaN` |
 | `math.is_nan(x)`, `math.is_finite(x)` | A `bool` |
+| `math.bits(x)`, `math.from_bits(n)` | The bits of an `f32` as a `u32` or of an `f64` as a `u64`, and the float with those bits |
 | `math.min(a, b)`, `max(a, b)`, `abs(x)` on integers | For every integer type, and `abs` for every signed one. `abs` traps with `integer overflow` on the most negative value, as negating it does |
 
-Each function in `math` takes and returns an `f64`, or an `f32` when its first argument is one, apart from the integer `min`, `max` and `abs`. Like float arithmetic, none of them traps: a result out of range is infinite, and one with no answer, such as `math.sqrt(-1.0)`, is `NaN`. Programs are linked with C's maths library, `-lm`.
+Each function in `math` takes and returns an `f64`, or an `f32` when its first argument is one, apart from the integer `min`, `max` and `abs`, `is_nan` and `is_finite`, and `bits` and `from_bits`. Like float arithmetic, none of them traps: a result out of range is infinite, and one with no answer, such as `math.sqrt(-1.0)`, is `NaN`. Programs are linked with C's maths library, `-lm`.
 
 | `import "time"` | Does |
 | --- | --- |
@@ -1093,7 +1094,7 @@ link "SDL2"
 - **`link "framework:Metal"`** links a macOS framework, and is an error on any other system, so it goes in a file for macOS, as below.
 - `link` is special only at the top of a file, so it can still be a name.
 
-A file whose name ends in `_linux`, `_macos` or `_windows`, before `.pithy`, `.c` or `_test.pithy`, is part of its package only on that system, as in Go. Other systems never read it, so it can hold the `link` lines, the C and the code that only one system has:
+A file whose name ends in `_linux`, `_macos` or `_windows`, before `.pithy`, `.c` or `_test.pithy`, is part of its package only in a program for that system, as in Go. Other systems never read it, so it can hold the `link` lines, the C and the code that only one system has:
 
 ```
 // wgpu/link.pithy
@@ -1114,7 +1115,7 @@ link "framework:QuartzCore"
 - No C header is needed. The compiler writes the declaration itself and binds it to the symbol. Macros, variadic functions such as `printf`, and variables such as `errno` have no such symbol; wrap them in a C file in the package.
 - **Traps.** A trap ends the program at once, with no exit handlers. A package's C file can register a function to run first with `int pithy_on_trap(void (*hook)(void))`, declared in that file, which returns -1 once 16 are registered. The functions run the newest first, once each, before the trap's message is printed, so a package that takes over something outside the process, such as the terminal, can give it back and the message is seen.
 - An `extern fn` that is never called is left out, so a binding to a function the platform lacks does no harm.
-- Pithy's types map to C's by width: `i32` for `int`, `i64` for `long` on the 64-bit Unix targets the compiler supports, `u8` for `unsigned char`, `bool` for `bool`, `f32` for `float`.
+- Pithy's types map to C's by width: `i32` for `int`, `i64` for `long` on 64-bit Unix (on Windows, `long` is `i32`), `u8` for `unsigned char`, `bool` for `bool`, `f32` for `float`.
 
 A `ptr[T]` parameter takes a pointer, and a `cstr` parameter takes C text:
 
@@ -1296,7 +1297,7 @@ attribute(1, 2, STRIDE, @offset_of(Vertex, uv))   // C's offsetof(Vertex, uv)
 Inference flows from the context into an expression and never from later code:
 
 - A `let` or `var` without an annotation takes the type of its initializer.
-- A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i64` and a float literal is `f64`.
+- A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i64` and a float literal is `f64`. An integer literal converted with `as` that is too large for an `i64` is a `u64`, so `0xc004000000000000 as u64` works.
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
 - A closure takes its parameter types from the type its context requires, and its return type from there or from its first `return`.
 - A `[...]` literal becomes a fixed array when the required type is one, and is a `Vec` otherwise. An empty `[]` becomes a `Map` when the required type is one.

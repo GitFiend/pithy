@@ -80,13 +80,13 @@ pub struct Chan[T] {
   if in_loop() {
     cannot_wait()
   }
-  return opened(next(raw(ch), true))
+  return opened(raw(ch), next(raw(ch), true))
 }
 
 // Takes the oldest value out, or gives `None` at once when there is none.
 // `done` says whether another can come.
 pub fn try_recv[T](ch: Chan[T]): Option[T] {
-  return opened(next(raw(ch), false))
+  return opened(raw(ch), next(raw(ch), false))
 }
 
 // Closes the channel. What is in it can still be received, and nothing more
@@ -100,10 +100,10 @@ pub fn done[T](ch: Chan[T]): bool {
   return done_raw(raw(ch))
 }
 
-fn opened[T](message: ptr[Raw]): Option[T] {
+fn opened[T](queue: ptr[Raw], message: ptr[Raw]): Option[T] {
   if c.is_null(message) { return Option.None }
   let value: T = take(message)
-  taken(message)
+  taken(queue, message)
   return Option.Some(value)
 }
 
@@ -162,7 +162,7 @@ extern fn free(raw: ptr[Raw])
 @name("pithy_thread_next")
 extern fn next(queue: ptr[Raw], wait: bool): ptr[Raw]
 @name("pithy_thread_taken")
-extern fn taken(message: ptr[Raw])
+extern fn taken(queue: ptr[Raw], message: ptr[Raw])
 @name("pithy_thread_close")
 extern fn close_raw(queue: ptr[Raw])
 @name("pithy_thread_done")

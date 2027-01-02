@@ -1,0 +1,29 @@
+// Each kind of heap block, with more alignment than `malloc` gives. On Windows
+// such a block has a `free` of its own.
+
+@align(64)
+struct Wide {
+  n: i64
+}
+
+fn main() {
+  var v: Vec[Wide] = []
+  for i in 0..100 {
+    v.push(Wide { n: i })
+  }
+  let w = v
+  v.push(Wide { n: 100 })
+  print(w.len + v.len)                 // expect: 201
+  var m: Map[i64, Wide] = []
+  for i in 0..100 {
+    m[i] = Wide { n: i }
+  }
+  print(m.len)                         // expect: 100
+  let s = shared(Wide { n: 7 })
+  let t = s
+  print(t.value.n)                     // expect: 7
+  let k = Wide { n: 5 }
+  let fs: Vec[fn(i64): i64] = [fn(x) { return x + k.n }]
+  let f = fs[0]
+  print(f(1))                          // expect: 6
+}
