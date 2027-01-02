@@ -228,3 +228,6 @@ From adding a skinned person to pithygame, Jan 2, 2027.
   - Seen in `tests/cases/math.pithy`, testing `math.from_bits`.
   - **Workaround:** `let word: u64 = 0xc004000000000000`.
   - **Fixed Jan 2, 2027:** such a literal is a `u64` before `as`. design.md: Default integer type.
+- [ ] **A constant in a test file clashes with one in the package.** Adding `const THINGS` to `stations/rooms.pithy` broke `station_mesh_test.pithy`, which had its own `THINGS`, with a cascade of errors in the test file about the wrong type.
+  - The one error that says it is a clash was easy to miss among them. Leaving out those that follow from it would help.
+- [ ] **`let mut Option.Some(r) = … else` is not allowed, though `if mut Option.Some(r) = …` is.** To change what an optional field holds, the rest of the function has to go inside the `if`.
