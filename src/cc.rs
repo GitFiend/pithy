@@ -15,15 +15,91 @@ use std::{env, fs, thread};
 
 use crate::CProgram;
 use crate::link::Flags;
+use crate::target::Target;
 
-/// The C compiler: `$CC`, or `clang` when it is on `PATH`, or `cc`. Clang
-/// built pithygit for release in 3.4 s and GCC in 8.8 s, was quicker in the
-/// other modes too, and what it built ran faster in most of `bench/`.
-pub fn compiler() -> String {
-  env::var("CC").unwrap_or_else(|_| {
-    let found = if on_path("clang") { "clang" } else { "cc" };
-    found.to_string()
-  })
+/// The C compiler for a target, and the arguments every use of it starts with.
+pub struct Compiler {
+  pub target: Target,
+  program: String,
+  args: &'static [&'static str],
+}
+
+impl Compiler {
+  /// For the system this runs on: `$CC`, or `clang` when it is on `PATH`, or
+  /// `cc`. Clang built pithygit for release in 3.4 s and GCC in 8.8 s, was
+  /// quicker in the other modes too, and what it built ran faster in most of
+  /// `bench/`.
+  ///
+  /// For Windows from another system: `$CC`, which must build for Windows, or
+  /// `zig cc`, which comes with the headers and libraries that takes.
+  pub fn new(target: Target) -> Result<Compiler, String> {
+    let given = env::var("CC").ok();
+    if target == Target::HOST {
+      let found = || if on_path("clang") { "clang" } else { "cc" }.to_string();
+      return Ok(Compiler::host(&given.unwrap_or_else(found)));
+    }
+    let Some(program) = given else {
+      if !on_path("zig") {
+        return Err(format!(
+          "building for {target} needs Zig, whose C compiler builds for Windows; install it, or set CC to another that does, such as `x86_64-w64-mingw32-gcc`"
+        ));
+      }
+      return Ok(Compiler {
+        target,
+        program: "zig".to_string(),
+        // Zig turns on UndefinedBehaviorSanitizer unless told not to.
+        args: &[
+          "cc",
+          "-target",
+          "x86_64-windows-gnu",
+          "-fno-sanitize=undefined",
+        ],
+      });
+    };
+    // Any other would quietly build a program for the wrong system.
+    let machine = Command::new(&program)
+      .arg("-dumpmachine")
+      .output()
+      .map_err(|e| format!("cannot run the C compiler `{program}`: {e}"))?
+      .stdout;
+    let machine = String::from_utf8_lossy(&machine);
+    if !(machine.contains("mingw") || machine.contains("windows-gnu")) {
+      return Err(format!(
+        "CC is `{program}`, which builds for `{}`, not for {target}; set it to a compiler such as `x86_64-w64-mingw32-gcc`, or unset it to use Zig",
+        machine.trim()
+      ));
+    }
+    Ok(Compiler {
+      target,
+      program,
+      args: &[],
+    })
+  }
+
+  /// A compiler by its name, which builds for the system this runs on.
+  pub fn host(program: &str) -> Compiler {
+    Compiler {
+      target: Target::HOST,
+      program: program.to_string(),
+      args: &[],
+    }
+  }
+
+  pub fn command(&self) -> Command {
+    let mut command = Command::new(&self.program);
+    command.args(self.args);
+    command
+  }
+
+  /// What a program for the target must be linked with, whatever the mode.
+  pub fn link_flags(&self) -> &'static [&'static str] {
+    match self.target.is_windows() {
+      // A program for Windows says how large its stack is. This is the
+      // usual size elsewhere; the linkers' own are smaller or vary.
+      true => &["-Wl,--stack,8388608"],
+      false => &[],
+    }
+  }
 }
 
 /// The flags that build with the sanitizers, for a compiler whose
@@ -106,16 +182,22 @@ pub enum Mode {
 pub fn build(
   program: &CProgram,
   exe: &Path,
+  compiler: &Compiler,
   mode: Mode,
   sanitize: bool,
   link: &[String],
   libraries: &Flags,
 ) -> Result<(), String> {
-  let compiler = compiler();
-  let version = Command::new(&compiler)
+  let name = &compiler.program;
+  let target = compiler.target;
+  if sanitize && target.is_windows() {
+    return Err("`--sanitize` does not work for Windows yet".to_string());
+  }
+  let version = compiler
+    .command()
     .arg("--version")
     .output()
-    .map_err(|e| format!("cannot run the C compiler `{compiler}`: {e}"))?
+    .map_err(|e| format!("cannot run the C compiler `{name}`: {e}"))?
     .stdout;
   let sanitize_flags = match sanitize {
     true => sanitizers(&version),
@@ -131,17 +213,18 @@ pub fn build(
   };
   let mut link_flags: Vec<&str> = optimise.to_vec();
   if mode == Mode::Release {
-    link_flags.push(if cfg!(target_os = "macos") {
+    link_flags.push(if target.is_macos() {
       "-Wl,-dead_strip"
     } else {
       "-Wl,--gc-sections"
     });
     // A sanitizer's reports need the symbols.
-    if !sanitize && !cfg!(target_os = "macos") {
+    if !sanitize && !target.is_macos() {
       link_flags.push("-s");
     }
   }
   link_flags.extend(&sanitize_flags);
+  link_flags.extend(compiler.link_flags());
   let mut flags = vec!["-std=c11"];
   flags.extend(optimise);
   flags.extend(sanitize_flags);
@@ -167,11 +250,12 @@ pub fn build(
     let mut hasher = DefaultHasher::new();
     (
       text,
-      &compiler,
+      name,
+      compiler.args,
       &version,
       &flags,
-      env::consts::OS,
-      env::consts::ARCH,
+      target.os,
+      target.arch,
     )
       .hash(&mut hasher);
     let key = format!("{:016x}", hasher.finish());
@@ -201,7 +285,8 @@ pub fn build(
       .and_then(|()| fs::rename(&c_part, &c_path))
       .map_err(|e| format!("cannot write {}: {e}", c_path.display()))?;
     let status = in_turn(|| {
-      Command::new(&compiler)
+      compiler
+        .command()
         .args(&flags)
         .arg("-c")
         .arg("-o")
@@ -220,7 +305,7 @@ pub fn build(
       Ok(_) => {
         Err("the C compiler rejected the generated code; this is a bug in pithy".to_string())
       }
-      Err(e) => Err(format!("cannot run the C compiler `{compiler}`: {e}")),
+      Err(e) => Err(format!("cannot run the C compiler `{name}`: {e}")),
     };
     let _ = fs::remove_file(&part);
     result
@@ -253,7 +338,7 @@ pub fn build(
 
   let result = objects.and_then(|objects| {
     let command = |linker: Option<&str>| {
-      let mut c = Command::new(&compiler);
+      let mut c = compiler.command();
       if let Some(linker) = linker {
         c.arg(format!("-fuse-ld={linker}"));
       }
@@ -276,7 +361,7 @@ pub fn build(
     // A faster linker is tried quietly. When it fails, for whatever
     // reason, the usual one links, and reports what is wrong as before.
     if mode != Mode::Release
-      && let Some(linker) = fast_linker()
+      && let Some(linker) = fast_linker(target)
       && in_turn(|| command(Some(linker)).output())
         .is_ok_and(|o| o.status.success())
     {
@@ -289,7 +374,7 @@ pub fn build(
         "linking failed; if a C function the program declares is missing, add a `link \"name\"` line for the library that defines it"
           .to_string(),
       ),
-      Err(e) => Err(format!("cannot run the C compiler `{compiler}`: {e}")),
+      Err(e) => Err(format!("cannot run the C compiler `{name}`: {e}")),
     }
   });
   match cache {
@@ -305,9 +390,9 @@ pub fn build(
 /// linked each time it is built: `mold`, else `lld`, when the C compiler can find
 /// it on `PATH`. Linking pithygame, with wgpu-native's static library, took
 /// 0.54 s with GNU ld and 0.03 s with mold. Not on macOS, whose own linker
-/// is already fast.
-fn fast_linker() -> Option<&'static str> {
-  if cfg!(target_os = "macos") {
+/// is already fast, nor for another system, which these may not link for.
+fn fast_linker(target: Target) -> Option<&'static str> {
+  if target.is_macos() || target != Target::HOST {
     return None;
   }
   ["mold", "lld"]

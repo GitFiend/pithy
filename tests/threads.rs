@@ -24,7 +24,7 @@ fn c_of(case: &str) -> String {
   let path = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("tests/cases")
     .join(case);
-  let packages = pithy::load(&path).unwrap();
+  let packages = pithy::load(&path, pithy::target::Target::HOST).unwrap();
   let options = pithy::Options::default();
   pithy::compile(case, &packages, options).unwrap().single()
 }

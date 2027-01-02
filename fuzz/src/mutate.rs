@@ -25,7 +25,7 @@ pub fn cases(root: &Path) -> Vec<Case> {
   paths.sort();
   (paths.iter())
     .filter_map(|p| {
-      let packages = pithy::load(p).ok()?;
+      let packages = pithy::load(p, pithy::target::Target::HOST).ok()?;
       let text = &packages[0].files[0].text;
       let tokens = tokens(text);
       let plain = packages[0].links.is_empty() && !text.contains("// link:");

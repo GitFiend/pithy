@@ -11,6 +11,7 @@ use std::{env, fs, process, thread};
 
 use crate::diag::{Diag, SourceMap};
 use crate::lexer::{self, Tok, Token};
+use crate::target::Target;
 use crate::{Package, Source, cc, link, parser, shown};
 
 const FORMATTER: &str = include_str!("fmt/fmt.pithy");
@@ -81,7 +82,16 @@ impl Formatter {
     // Built once and kept, so built to run fast.
     let build = |exe: &Path| {
       let mode = cc::Mode::Release;
-      cc::build(&c_source, exe, mode, false, &[], &link::Flags::default())
+      let compiler = cc::Compiler::new(Target::HOST)?;
+      cc::build(
+        &c_source,
+        exe,
+        &compiler,
+        mode,
+        false,
+        &[],
+        &link::Flags::default(),
+      )
     };
 
     if let Some(dir) = cache.filter(|dir| fs::create_dir_all(dir).is_ok()) {

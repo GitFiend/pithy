@@ -11,24 +11,44 @@ static PITHY_TLS struct pithy_thread *pithy_thread_self;
 // as it is used.
 #define PITHY_THREAD_STACK ((size_t)8 * 1024 * 1024)
 
+// Gives a thread's attributes that stack.
+static int pithy_thread_attr(pthread_attr_t *attr) {
+    int err = pthread_attr_init(attr);
+#ifndef _WIN32
+    if (err == 0) err = pthread_attr_setstacksize(attr, PITHY_THREAD_STACK);
+#endif
+    // On Windows a thread's stack is as large as the program says its main
+    // one is, which the compiler makes the same size. To ask for it here would
+    // take all of the memory at once.
+    return err;
+}
+
+// What a new thread does for `PITHY_STACK_CHECK`.
+static void pithy_thread_stack_init(void) {
+#ifdef _WIN32
+    pithy_stack_init();
+#else
+    // As in `pithy_stack_init`: the C library keeps some of the stack.
+    pithy_stack_limit = (uintptr_t)__builtin_frame_address(0) - PITHY_THREAD_STACK + 2 * PITHY_STACK_MARGIN;
+#endif
+}
+
 static void *pithy_thread_main(void *p) {
     struct pithy_thread *t = p;
     pithy_thread_self = t;
-    // As in `pithy_stack_init`: the C library keeps some of the stack.
-    pithy_stack_limit = (uintptr_t)__builtin_frame_address(0) - PITHY_THREAD_STACK + 2 * PITHY_STACK_MARGIN;
+    pithy_thread_stack_init();
     t->run(t);
     pithy_release_kept();
     return NULL;
 }
 
-struct pithy_thread *pithy_thread_start(void (*run)(struct pithy_thread *), void (*fn)(void), void *env, void *result) {
+struct pithy_thread *pithy_thread_start(void (*run)(struct pithy_thread *), void (*fn)(void), void *env, void *result, size_t result_align) {
     struct pithy_thread *t = pithy_alloc(NULL, 0, sizeof *t, 0, 0, _Alignof(struct pithy_thread));
-    *t = (struct pithy_thread){.run = run, .fn = fn, .env = env, .result = result};
+    *t = (struct pithy_thread){.run = run, .fn = fn, .env = env, .result = result, .result_align = result_align};
     pthread_mutex_init(&t->lock, NULL);
     pithy_fn_retain(env);
     pthread_attr_t attr;
-    if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, PITHY_THREAD_STACK) != 0 ||
-        pthread_create(&t->id, &attr, pithy_thread_main, t) != 0) {
+    if (pithy_thread_attr(&attr) != 0 || pthread_create(&t->id, &attr, pithy_thread_main, t) != 0) {
         pithy_trap("the system cannot start another thread", 0);
     }
     pthread_attr_destroy(&attr);
@@ -57,16 +77,21 @@ struct pithy_chan {
     void (*release)(void *value);
 };
 
+// A message has the alignment of its value, if that is larger than its own.
+static size_t pithy_message_align(const struct pithy_chan *c) {
+    return PITHY_MAX(c->align, _Alignof(struct pithy_message));
+}
+
 static void pithy_chan_drop(struct pithy_handle *h) {
     struct pithy_chan *c = (struct pithy_chan *)h;
     for (struct pithy_message *m = c->first, *next; m; m = next) {
         next = m->next;
         if (c->release) c->release(m->value);
-        free(m);
+        pithy_free(m, pithy_message_align(c));
     }
     pthread_mutex_destroy(&c->lock);
     pthread_cond_destroy(&c->changed);
-    free(c);
+    pithy_free(c, _Alignof(struct pithy_chan));
 }
 
 struct pithy_handle *pithy_chan_new(size_t size, size_t align, void (*release)(void *value)) {
@@ -79,7 +104,7 @@ struct pithy_handle *pithy_chan_new(size_t size, size_t align, void (*release)(v
 
 bool pithy_chan_put(struct pithy_handle *h, void *value) {
     struct pithy_chan *c = (struct pithy_chan *)h;
-    size_t align = PITHY_MAX(c->align, _Alignof(struct pithy_message));
+    size_t align = pithy_message_align(c);
     size_t start = (sizeof(struct pithy_message) + align - 1) / align * align;
     struct pithy_message *m = pithy_alloc(NULL, 0, start, 1, c->size, align);
     m->value = (char *)m + start;
@@ -96,7 +121,7 @@ bool pithy_chan_put(struct pithy_handle *h, void *value) {
     pthread_mutex_unlock(&c->lock);
     if (!open) {
         if (c->release) c->release(m->value);
-        free(m);
+        pithy_free(m, pithy_message_align(c));
     }
     return open;
 }
@@ -130,8 +155,8 @@ struct pithy_message *pithy_thread_next(struct pithy_chan *c, bool wait) {
     return m;
 }
 
-void pithy_thread_taken(struct pithy_message *m) {
-    free(m);
+void pithy_thread_taken(struct pithy_chan *c, struct pithy_message *m) {
+    pithy_free(m, pithy_message_align(c));
 }
 
 void pithy_thread_close(struct pithy_chan *c) {
@@ -178,8 +203,8 @@ void pithy_thread_wait(struct pithy_thread *t) {
 void pithy_thread_free(struct pithy_thread *t) {
     pithy_fn_release(t->env);
     pthread_mutex_destroy(&t->lock);
-    free(t->result);
-    free(t);
+    pithy_free(t->result, t->result_align);
+    pithy_free(t, _Alignof(struct pithy_thread));
 }
 
 // ---- parallel loops ----
@@ -217,7 +242,7 @@ static void pithy_loop_work(struct pithy_loop *l) {
 
 static void *pithy_pool_main(void *unused) {
     (void)unused;
-    pithy_stack_limit = (uintptr_t)__builtin_frame_address(0) - PITHY_THREAD_STACK + 2 * PITHY_STACK_MARGIN;
+    pithy_thread_stack_init();
     pithy_in_par = true;
     pthread_mutex_lock(&pithy_pool.lock);
     for (;;) {
@@ -247,10 +272,13 @@ static void *pithy_pool_main(void *unused) {
 // none, the loops still run.
 static void pithy_pool_start(void) {
     pithy_pool.started = true;
+#ifdef _WIN32
+    long cores = pthread_num_processors_np();
+#else
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     pthread_attr_t attr;
-    if (pthread_attr_init(&attr) != 0) return;
-    pthread_attr_setstacksize(&attr, PITHY_THREAD_STACK);
+    if (pithy_thread_attr(&attr) != 0) return;
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     for (long i = 1; i < cores; i++) {
         pthread_t id;
