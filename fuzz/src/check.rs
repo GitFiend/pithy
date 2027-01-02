@@ -246,7 +246,9 @@ impl Bench {
         detail,
       });
     }
-    let ran = self.run(&exe).map_err(|e| trouble(&e))?;
+    let ran = self
+      .run(&exe, expected.trap.is_some())
+      .map_err(|e| trouble(&e))?;
     let bug = |kind: String, detail: String| {
       Err(Bug {
         kind: format!("{kind} ({})", build.name),
@@ -305,10 +307,16 @@ impl Bench {
     fs::write(path, text).map_err(|e| trouble(&e))
   }
 
-  fn run(&self, exe: &Path) -> std::io::Result<Ran> {
+  fn run(&self, exe: &Path, traps: bool) -> std::io::Result<Ran> {
     let (out, err) = (self.dir.join("out"), self.dir.join("err"));
     // The limit on file sizes is for a wrong program that prints for ever.
-    let mut child = Command::new("sh")
+    let mut command = Command::new("sh");
+    if traps {
+      // A trap ends the process at once, with no thread joined, which
+      // ThreadSanitizer would call a leak. It still reports races.
+      command.env("TSAN_OPTIONS", "report_thread_leaks=0");
+    }
+    let mut child = command
       .args(["-c", "ulimit -f 20000; exec \"$0\""])
       .arg(exe)
       .stdin(Stdio::null())
