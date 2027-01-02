@@ -45,8 +45,7 @@ fn main() {
   print(math.bits(1.0) == 0x3ff0000000000000)     // expect: true
   print(math.bits(x) == 0x40100000)               // expect: true
   print(math.from_bits(0x40100000 as u32))        // expect: 2.25
-  let word: u64 = 0xc004000000000000
-  print(math.from_bits(word))                     // expect: -2.5
+  print(math.from_bits(0xc004000000000000 as u64)) // expect: -2.5
   print(math.from_bits(math.bits(0.1)) == 0.1)    // expect: true
   print(math.bits(-0.0) == 0)                     // expect: false
   print(math.is_nan(math.from_bits(0x7fc00000 as u32))) // expect: true

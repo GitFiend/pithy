@@ -1297,7 +1297,7 @@ attribute(1, 2, STRIDE, @offset_of(Vertex, uv))   // C's offsetof(Vertex, uv)
 Inference flows from the context into an expression and never from later code:
 
 - A `let` or `var` without an annotation takes the type of its initializer.
-- A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i64` and a float literal is `f64`.
+- A numeric literal takes the type its context requires, such as a parameter type, a field type or the other operand. Without one, an integer literal is `i64` and a float literal is `f64`. An integer literal converted with `as` that is too large for an `i64` is a `u64`, so `0xc004000000000000 as u64` works.
 - A generic call or constructor uses the required type for any type parameter its arguments leave open.
 - A closure takes its parameter types from the type its context requires, and its return type from there or from its first `return`.
 - A `[...]` literal becomes a fixed array when the required type is one, and is a `Vec` otherwise. An empty `[]` becomes a `Map` when the required type is one.

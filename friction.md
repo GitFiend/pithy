@@ -224,7 +224,7 @@ From adding a skinned person to pithygame, Jan 2, 2027.
 - [x] **A method on a `Vec` of a package's own type needs an import, and one on the type does not.** `pose.carries()` works for a `skin.Skinned`, but `pose.blend(other, t)` for a `Vec[skin.Placement]` needs `import "stargame/engine/skin" { blend }`, as the type is `vec`'s.
   - **Cost:** small: the error names the import to add.
   - **Decided Jan 2, 2027:** left as it is. A `Vec[T]` belongs to `vec` whatever `T` is; design.md: Methods and bounds. A type with several such functions can be a struct that holds the `Vec`, whose functions then need no import.
-- [ ] **A literal too large for an `i64` cannot be written with `as u64`.** `0xc004000000000000 as u64` is "literal `13836183955189006336` does not fit in `i64`", as the literal is an `i64` before the `as` is looked at.
+- [x] **A literal too large for an `i64` cannot be written with `as u64`.** `0xc004000000000000 as u64` is "literal `13836183955189006336` does not fit in `i64`", as the literal is an `i64` before the `as` is looked at.
   - Seen in `tests/cases/math.pithy`, testing `math.from_bits`.
   - **Workaround:** `let word: u64 = 0xc004000000000000`.
-  - **Perhaps:** a literal right before `as` that does not fit an `i64` but fits the integer type named takes that type.
+  - **Fixed Jan 2, 2027:** such a literal is a `u64` before `as`. design.md: Default integer type.
