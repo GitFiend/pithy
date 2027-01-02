@@ -114,7 +114,7 @@ A release build compiles the program as one C file with `-O3` so the C compiler 
 
 `pithy build --target windows-x86_64` builds a program for Windows from Linux or macOS. It uses `zig cc`, so install [Zig](https://ziglang.org), or set `CC` to another compiler that builds for Windows. `check` and `emit-c` take `--target` too.
 
-This is a prototype, tested only in Wine. A program that uses `os`, `thread`, `par_map`, `par_each`, or a `main` that takes arguments does not build for Windows yet, and the compiler and `pithy test` do not run there.
+This is a prototype, tested only in Wine. A program that uses `os`, or a `main` that takes arguments, does not build for Windows yet, and the compiler and `pithy test` do not run there.
 
 ### Debugging
 

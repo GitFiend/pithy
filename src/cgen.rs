@@ -3728,7 +3728,7 @@ static inline {n} {cstr}({n} s, int line) {{
         let ret = fn_ty.ret.clone();
         let (run, ret, v) = (self.thread_run(&ret), self.c_type(&ret), op(body));
         format!(
-          "({c_ty})pithy_thread_start({run}, (void (*)(void)){v}.fn, {v}.env, pithy_alloc(NULL, 0, 0, 1, PITHY_MAX(sizeof({ret}), 1), __alignof__({ret})))"
+          "({c_ty})pithy_thread_start({run}, (void (*)(void)){v}.fn, {v}.env, pithy_alloc(NULL, 0, 0, 1, PITHY_MAX(sizeof({ret}), 1), __alignof__({ret})), __alignof__({ret}))"
         )
       }
       Rvalue::ParMap(v, body) => {

@@ -19,7 +19,7 @@
 //! Generated C is built with warnings as errors and run under ASan and UBSan.
 //! Where Zig and Wine are installed, `golden_windows` also builds every program
 //! for Windows, without the sanitizers, and runs it in Wine. It leaves out
-//! those that use `os` or `thread`, which do not work on Windows yet.
+//! those that use `os`, which does not work on Windows yet.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -166,7 +166,7 @@ fn run_case(path: &Path, setup: &Setup) -> Result<(), String> {
     }
   };
 
-  // As `os.c` and `thread.c` say.
+  // As `os.c` says.
   let unported = "does not work on Windows yet";
   if target.is_windows() && c_source.files().iter().any(|f| f.contains(unported)) {
     setup.left_out.fetch_add(1, Ordering::Relaxed);
@@ -407,5 +407,5 @@ fn golden_windows() {
   cases.retain(|c| !c.ends_with("link_os"));
   run_all(&cases, &setup);
   let left_out = setup.left_out.into_inner();
-  eprintln!("left out, as they use `os` or `thread`: {left_out}");
+  eprintln!("left out, as they use `os`: {left_out}");
 }

@@ -576,6 +576,7 @@ bool pithy_chan_put(struct pithy_handle *h, void *value);
 struct pithy_thread {
     // First, as in a channel's message, so that both are taken alike.
     void *result;
+    size_t result_align;
     pthread_t id;
     // Calls the function and stores its result, sent, in `result`.
     void (*run)(struct pithy_thread *t);
@@ -592,8 +593,8 @@ struct pithy_thread {
 // on this thread and the pool's, and returns when all are done.
 void pithy_par_run(size_t n, void (*run)(void *of, size_t i, size_t end), void *of);
 
-// In `thread.c`. `result` is room for the result.
-struct pithy_thread *pithy_thread_start(void (*run)(struct pithy_thread *), void (*fn)(void), void *env, void *result);
+// In `thread.c`. `result` is room for the result, from `pithy_alloc`.
+struct pithy_thread *pithy_thread_start(void (*run)(struct pithy_thread *), void (*fn)(void), void *env, void *result, size_t result_align);
 #endif
 
 // Ends the lock that a `Shared` box was under while a place in it was found.

@@ -55,7 +55,7 @@ A program whose `link` lines name a library that is not installed is skipped, wi
 
 A directory case with a `pithy.mod` is a project, and its subdirectories are its packages. A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
 
-Where Zig and Wine are installed, `golden_windows` builds the same programs for Windows and runs them in Wine, without the sanitizers, and is skipped with a note otherwise. It leaves out those that use `os` or `thread`, which are not ported, and says how many. Wine's settings are in the test's own directory under `target/`, not in `~/.wine`. Wine is not Windows: a pass says little of the console, how a stack overflow ends, or speed.
+Where Zig and Wine are installed, `golden_windows` builds the same programs for Windows and runs them in Wine, without the sanitizers, and is skipped with a note otherwise. It leaves out those that use `os`, which is not ported, and says how many. Wine's settings are in the test's own directory under `target/`, not in `~/.wine`. Wine is not Windows: a pass says little of the console, how a stack overflow ends, or speed.
 
 The other files in `tests/` each cover one command or tool, as their names say: `doc.rs` (which also compiles the `pithy` blocks of `docs/quick.md` as one program), `fmt.rs`, `test_cmd.rs`, `check_cmd.rs`, `build_cmd.rs`, `copies.rs` (what `--copies` counts, and for which line), `threads.rs` (the programs that use threads, under ThreadSanitizer), `names.rs` (what each name refers to, for tools) and `usage.rs`.
 

@@ -1,0 +1,31 @@
+// What passes between threads, with more alignment than `malloc` gives: a
+// thread's result, messages that are taken, left and refused, and the elements
+// of a parallel loop. On Windows such a block has a `free` of its own.
+
+import "thread"
+
+@align(64)
+struct Wide {
+  n: i64
+}
+
+fn main() {
+  let t = thread.spawn(fn() { return Wide { n: 3 } })
+  print(t.join().n) // expect: 3
+  let ch: thread.Chan[Wide] = thread.chan()
+  for i in 0..100 {
+    ch.send(Wide { n: i })
+  }
+  var sum = 0
+  for _ in 0..50 {
+    if let Option.Some(w) = ch.recv() {
+      sum += w.n
+    }
+  }
+  print(sum) // expect: 1225
+  ch.close()
+  print(ch.send(Wide { n: 0 })) // expect: false
+  let v = [Wide { n: 1 }, Wide { n: 2 }, Wide { n: 3 }]
+  let doubled = v.par_map(fn(w) { return Wide { n: w.n * 2 } })
+  print(doubled[2].n) // expect: 6
+}
