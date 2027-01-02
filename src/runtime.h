@@ -10,7 +10,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <malloc.h>
+// The few functions of Windows used here are declared as `windows.h` does,
+// without including it: it defines macros with names as plain as `small`.
+__declspec(dllimport) void __stdcall GetCurrentThreadStackLimits(uintptr_t *low, uintptr_t *high);
+__declspec(dllimport) void __stdcall Sleep(unsigned long ms);
+#else
 #include <sys/resource.h>
+#endif
 
 _Static_assert(sizeof(size_t) == 8, "pithy needs a 64-bit target");
 
@@ -80,15 +90,24 @@ PITHY_SHARED char pithy_trapped;
 PITHY_SHARED PITHY_TLS bool pithy_trapping;
 static inline void pithy_trap_start(void) {
     if (!pithy_trapping && __atomic_test_and_set(&pithy_trapped, __ATOMIC_SEQ_CST)) {
+#ifdef _WIN32
+        for (;;) Sleep(0xffffffff);
+#else
         for (;;) pause();
+#endif
     }
     pithy_trapping = true;
     fflush(stdout);
     pithy_run_trap_hooks();
 }
 // Keeps what one `print` writes together.
+#ifdef _WIN32
+#define PITHY_PRINT_START() _lock_file(stdout)
+#define PITHY_PRINT_END() _unlock_file(stdout)
+#else
 #define PITHY_PRINT_START() flockfile(stdout)
 #define PITHY_PRINT_END() funlockfile(stdout)
+#endif
 #else
 static inline void pithy_trap_start(void) {
     fflush(stdout);
@@ -155,6 +174,12 @@ PITHY_SHARED PITHY_TLS uintptr_t pithy_stack_limit;
 
 static inline void pithy_stack_init(void) {
     const uintptr_t margin = PITHY_STACK_MARGIN;
+#ifdef _WIN32
+    // Windows says where the stack ends, so there is nothing to guess.
+    uintptr_t low, high;
+    GetCurrentThreadStackLimits(&low, &high);
+    if (high - low > 4 * margin) pithy_stack_limit = low + margin;
+#else
     uintptr_t size = 8 * 1024 * 1024;
     struct rlimit rl;
     if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
@@ -164,6 +189,7 @@ static inline void pithy_stack_init(void) {
     // the C start-up code.
     uintptr_t top = (uintptr_t)__builtin_frame_address(0);
     if (size > 4 * margin && top > size) pithy_stack_limit = top - size + 2 * margin;
+#endif
 }
 
 // A trap that a recursion too deep for the stack ends in. Stacks grow down
@@ -184,6 +210,19 @@ static inline _Noreturn void pithy_out_of_memory(void) {
 // The command line, for `os.args`.
 PITHY_SHARED int pithy_argc;
 PITHY_SHARED char **pithy_argv;
+
+// What `main` does before the program's own code.
+static inline void pithy_start(int argc, char **argv) {
+    pithy_argc = argc;
+    pithy_argv = argv;
+    pithy_stack_init();
+#ifdef _WIN32
+    // Otherwise each `\n` is written as `\r\n`, and read the other way.
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
+}
 
 #define PITHY_MAX(a, b) ((a) > (b) ? (a) : (b))
 
@@ -224,6 +263,14 @@ static inline size_t pithy_count_less(size_t *count) {
 #define PITHY_LESS(p) (--(p)->count)
 #endif
 
+// Frees what `pithy_alloc` gave for the same `align`. On Windows a block with a
+// large alignment is not one that `free` takes.
+#ifdef _WIN32
+#define pithy_free(p, align) ((align) <= _Alignof(max_align_t) ? free(p) : _aligned_free(p))
+#else
+#define pithy_free(p, align) free(p)
+#endif
+
 // Allocates or grows a buffer of a header followed by `cap` elements, at an
 // address that is a multiple of `align`. `old_bytes` is the size of the old
 // buffer, if there is one.
@@ -242,11 +289,15 @@ static inline void *pithy_alloc(void *old, size_t old_bytes, size_t header, size
     // block. `aligned_alloc` wants a size that is a multiple of `align`.
     if (__builtin_add_overflow(bytes, align - 1, &bytes)) pithy_out_of_memory();
     bytes &= ~(align - 1);
+#ifdef _WIN32
+    void *p = _aligned_malloc(bytes, align);
+#else
     void *p = aligned_alloc(align, bytes);
+#endif
     if (!p) pithy_out_of_memory();
     if (old) {
         memcpy(p, old, old_bytes < bytes ? old_bytes : bytes);
-        free(old);
+        pithy_free(old, align);
     }
     return p;
 }

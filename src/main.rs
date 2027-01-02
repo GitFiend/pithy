@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use std::{env, fs, thread};
 
 use pithy::copies::Counts;
+use pithy::target::Target;
 use pithy::turns::Turns;
 use pithy::{cc, log};
 
@@ -41,7 +42,8 @@ C inputs, for `build`, `run`, `test` and `install`: C sources, objects and libra
 (.c, .o, .a, .so, .dylib) to compile and link with the program.
 
 options:
-  -o <path>     output path for `build` (default: the source name without its extension)
+  -o <path>     output path for `build` (default: the source name without its
+                extension, or with `.exe` for Windows)
   -l<name>      link the C library `name`, as `-lm`
   -L<dir>       look for libraries in `dir`
   --by-file     for `loc`: count each file too, those with the most code first
@@ -55,12 +57,15 @@ options:
                 build, but a debugger cannot show every variable
   --copies      for `run` and `test`: say afterwards which lines copied a
                 shared buffer by writing to it, how often and how much
+  --target <t>  for `build`, `check` and `emit-c`: the system the program is
+                for, as in `windows-x86_64` (default: this one)
   --sanitize    build with AddressSanitizer and UndefinedBehaviorSanitizer
   -- <args>     for `run`: pass the rest of the arguments to the program
   --version     print the git commit the compiler was built from
 
 The C compiler is taken from $CC. If that is unset, it is `clang` when that
-is installed, or else `cc`.";
+is installed, or else `cc`. To build for Windows from another system
+it is `zig cc`.";
 
 fn main() -> ExitCode {
   log::start(env::args().skip(1).collect());
@@ -98,6 +103,7 @@ const COMMANDS: &[&str] = &[
 const TAKES: &[(&str, &[&str])] = &[
   ("`-o`", &["build"]),
   ("`--sanitize`", &["build", "run", "test"]),
+  ("`--target`", &["build", "check", "emit-c"]),
   ("`--copies`", &["run", "test"]),
   ("`--fast`", &["build", "run", "test"]),
   ("`--release`", &["build", "run", "test", "install"]),
@@ -126,6 +132,7 @@ fn run() -> Result<u8, String> {
   let mut command = None;
   let mut input = None;
   let mut output = None;
+  let mut target = None;
   let mut sanitize = false;
   let mut copies = false;
   let mut fast = false;
@@ -144,6 +151,10 @@ fn run() -> Result<u8, String> {
         break;
       }
       "-o" => output = Some(PathBuf::from(args.next().ok_or("`-o` needs a path")?)),
+      "--target" => {
+        let name = args.next().ok_or("`--target` needs a system")?;
+        target = Some(Target::parse(&name)?);
+      }
       "--sanitize" => sanitize = true,
       "--copies" => copies = true,
       "--fast" => fast = true,
@@ -183,6 +194,7 @@ fn run() -> Result<u8, String> {
   }
   let given = [
     (output.is_some(), "`-o`"),
+    (target.is_some(), "`--target`"),
     (sanitize, "`--sanitize`"),
     (copies, "`--copies`"),
     (fast, "`--fast`"),
@@ -205,6 +217,7 @@ fn run() -> Result<u8, String> {
   if fast && release {
     return Err("`--fast` and `--release` are two ways to build; give one".to_string());
   }
+  let target = target.unwrap_or(Target::HOST);
   let mode = if release || command == "install" {
     cc::Mode::Release
   } else if fast {
@@ -244,7 +257,7 @@ fn run() -> Result<u8, String> {
   }
 
   if command == "check" {
-    return check(&input);
+    return check(&input, target);
   }
 
   if command == "dead" {
@@ -278,7 +291,7 @@ fn run() -> Result<u8, String> {
 
   let counts = copies.then(Counts::new).transpose()?;
   log::stage("load");
-  let packages = pithy::load(&input)?;
+  let packages = pithy::load(&input, target)?;
   log::packages(&packages);
   log::stage("compile");
   let options = pithy::Options {
@@ -297,13 +310,12 @@ fn run() -> Result<u8, String> {
     .map(|f| f.to_string_lossy().into_owned());
   link.splice(0..0, package_c);
 
-  let compiler = cc::compiler();
-  let libraries = || {
+  let libraries = |compiler: &cc::Compiler| {
     let all: Vec<pithy::link::Library> = packages
       .iter()
       .flat_map(|p| p.links.iter().cloned())
       .collect();
-    pithy::link::resolve(&all, &compiler)
+    pithy::link::resolve(&all, compiler)
   };
   match command.as_str() {
     "emit-c" => {
@@ -312,9 +324,11 @@ fn run() -> Result<u8, String> {
     }
     "build" => {
       // A directory builds into the current one, named after its package.
+      let compiler = cc::Compiler::new(target)?;
+      let windows = target.is_windows();
       let exe = output.unwrap_or_else(|| match input.is_dir() {
-        true => PathBuf::from(pithy::program_name(&input)),
-        false => input.with_extension(""),
+        true => PathBuf::from(pithy::program_name(&input) + if windows { ".exe" } else { "" }),
+        false => input.with_extension(if windows { "exe" } else { "" }),
       });
       if exe.is_dir() {
         return Err(format!(
@@ -323,15 +337,32 @@ fn run() -> Result<u8, String> {
         ));
       }
       log::stage("cc");
-      cc::build(&c_source, &exe, mode, sanitize, &link, &libraries()?)?;
+      cc::build(
+        &c_source,
+        &exe,
+        &compiler,
+        mode,
+        sanitize,
+        &link,
+        &libraries(&compiler)?,
+      )?;
       Ok(0)
     }
     "install" => {
+      let compiler = cc::Compiler::new(target)?;
       let dir = pithy::install::bin_dir()?;
       let name = pithy::install::program_name(&input);
       let part = pithy::install::prepare(&dir, &name)?;
       log::stage("cc");
-      if let Err(e) = cc::build(&c_source, &part, mode, sanitize, &link, &libraries()?) {
+      if let Err(e) = cc::build(
+        &c_source,
+        &part,
+        &compiler,
+        mode,
+        sanitize,
+        &link,
+        &libraries(&compiler)?,
+      ) {
         let _ = fs::remove_file(&part);
         return Err(e);
       }
@@ -343,9 +374,18 @@ fn run() -> Result<u8, String> {
       Ok(0)
     }
     "run" => {
+      let compiler = cc::Compiler::new(target)?;
       let exe = env::temp_dir().join(format!("pithy-{}", std::process::id()));
       log::stage("cc");
-      cc::build(&c_source, &exe, mode, sanitize, &link, &libraries()?)?;
+      cc::build(
+        &c_source,
+        &exe,
+        &compiler,
+        mode,
+        sanitize,
+        &link,
+        &libraries(&compiler)?,
+      )?;
       log::stage("run");
       let mut command = Command::new(&exe);
       command.args(&program_args);
@@ -516,7 +556,7 @@ fn run_tests(
   } = options;
   let counts = copies.then(Counts::new).transpose()?;
   tested.stage = "load";
-  let packages = pithy::load_tests(input)?;
+  let packages = pithy::load_tests(input, Target::HOST)?;
   log::packages(&packages);
   tested.stage = "compile";
   let tests = match pithy::is_test_file(input) && input.is_file() {
@@ -546,7 +586,7 @@ fn run_tests(
     .map(|f| f.to_string_lossy().into_owned())
     .collect();
   inputs.extend(link.iter().cloned());
-  let compiler = cc::compiler();
+  let compiler = cc::Compiler::new(Target::HOST)?;
   let all: Vec<pithy::link::Library> = packages
     .iter()
     .flat_map(|p| p.links.iter().cloned())
@@ -554,7 +594,9 @@ fn run_tests(
   let libraries = pithy::link::resolve(&all, &compiler)?;
   let exe = env::temp_dir().join(cc::unique("test"));
   tested.stage = "cc";
-  cc::build(&c_source, &exe, mode, sanitize, &inputs, &libraries)?;
+  cc::build(
+    &c_source, &exe, &compiler, mode, sanitize, &inputs, &libraries,
+  )?;
   tested.stage = "run";
   let mut command = Command::new(&exe);
   command.args(filter);
@@ -594,7 +636,7 @@ fn run_tests(
 /// files, as `build` and `test` would but without compiling C, and fails
 /// if any has an error. An error in a package that several import is shown
 /// once.
-fn check(input: &Path) -> Result<u8, String> {
+fn check(input: &Path, target: Target) -> Result<u8, String> {
   let mut dirs = Vec::new();
   if input.is_dir() {
     pithy::package_dirs(
@@ -619,7 +661,7 @@ fn check(input: &Path) -> Result<u8, String> {
   let mut ok = true;
   for dir in &dirs {
     log::stage("load");
-    let messages = match pithy::load_tests(dir) {
+    let messages = match pithy::load_tests(dir, target) {
       Err(msg) => {
         log::error(&msg);
         vec![msg]

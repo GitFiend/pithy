@@ -302,7 +302,7 @@ pub fn emit(
     let count = captures.len();
     write!(
             g.out,
-            "\nstruct {name} {{ size_t count; void (*drop)(void *); void *slots[{count}];{fields} }};\n\nstatic inline void {drop}(void *p) {{\n    struct {name} *box = p;{releases}\n    free(box);\n}}\n"
+            "\nstruct {name} {{ size_t count; void (*drop)(void *); void *slots[{count}];{fields} }};\n\nstatic inline void {drop}(void *p) {{\n    struct {name} *box = p;{releases}\n    pithy_free(box, __alignof__(*box));\n}}\n"
         )
         .unwrap();
     g.boxes.insert(id, (name, drop));
@@ -357,7 +357,7 @@ pub fn emit(
     let code = std::mem::take(&mut g.out);
     parts[part].1.push_str(&code);
   }
-  let mut text = "\nint main(int argc, char **argv) {\n    pithy_argc = argc;\n    pithy_argv = argv;\n    pithy_stack_init();\n".to_string();
+  let mut text = "\nint main(int argc, char **argv) {\n    pithy_start(argc, argv);\n".to_string();
   if sources.copies {
     text.push_str("    pithy_copies_start();\n");
   }
@@ -1313,8 +1313,13 @@ impl Gen<'_> {
       for ty in &boxes {
         // A dead `Shared` box stays while a `Weak` points at it.
         let (inner, kind, link, free) = match ty {
-          Ty::Rc(inner) => (inner, "rc_dead", "count", "free(b);"),
-          Ty::Shared(inner) => (inner, "shared_dead", "busy", "if (--b->weak == 0) free(b);"),
+          Ty::Rc(inner) => (inner, "rc_dead", "count", "pithy_free(b, __alignof__(*b));"),
+          Ty::Shared(inner) => (
+            inner,
+            "shared_dead",
+            "busy",
+            "if (--b->weak == 0) pithy_free(b, __alignof__(*b));",
+          ),
           _ => unreachable!(),
         };
         let (n, dead) = (&self.type_names[ty], self.helper(kind, ty));
@@ -1568,7 +1573,7 @@ impl Gen<'_> {
     {draining} = false;"
       )
     } else {
-      "free(b);".to_string()
+      "pithy_free(b, __alignof__(*b));".to_string()
     };
     format!(
       r#"
@@ -1634,7 +1639,10 @@ static inline void {release}({n} *h) {{
     {draining} = false;"
       )
     } else {
-      format!("{}if (--b->weak == 0) free(b);", self.drop_call(inner))
+      format!(
+        "{}if (--b->weak == 0) pithy_free(b, __alignof__(*b));",
+        self.drop_call(inner)
+      )
     };
     format!(
       r#"
@@ -1704,7 +1712,7 @@ static inline void {retain}(const {n} *h) {{
 
 static inline void {release}({n} *h) {{
     {n} b = *h;
-    if (--b->weak == 0) free(b);
+    if (--b->weak == 0) pithy_free(b, __alignof__(*b));
 }}
 "#
     );
@@ -1949,8 +1957,8 @@ static inline void {permute}({n} *h, const int64_t *order, size_t n) {{
         seen[from] = 1;
         v->data[i] = old[from];
     }}
-    free(old);
-    free(seen);
+    pithy_free(old, __alignof__({e}));
+    pithy_free(seen, 1);
 }}
 
 // A view of part of another buffer is copied, as it is being stored.
@@ -1976,7 +1984,7 @@ static inline void {release}({n} *h) {{
     for (size_t i = 0; i < v->len; i++) {{
         {release_elem}
     }}
-    free(v);
+    pithy_free(v, __alignof__(*v));
 }}
 "#
     );
@@ -2121,7 +2129,7 @@ static inline void {retain}(const {n} *h) {{
 static inline void {release}({n} *h) {{
     {n} m = *h;
     if (!m || PITHY_LESS(m) > 0) return;{release_entries}
-    free(m);
+    pithy_free(m, PITHY_MAX(_Alignof({s}), _Alignof(struct {n}_buf)));
 }}
 "#
     );
@@ -2210,7 +2218,7 @@ static inline {s} *{entry}({n} *h, {k} key, bool *added) {{
             for (size_t i = 0; i < m->cap; i++) {{
                 if (m->ctrl[i]) *{claim}(grown, pithy_map_hash({hash_fn}(from[i].key))) = from[i];
             }}
-            free(m);
+            pithy_free(m, PITHY_MAX(_Alignof({s}), _Alignof(struct {n}_buf)));
         }}
         *h = m = grown;
     }}

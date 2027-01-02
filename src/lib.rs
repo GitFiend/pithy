@@ -25,6 +25,7 @@ pub mod mono;
 pub mod own;
 pub mod parser;
 pub mod sema;
+pub mod target;
 pub mod threads;
 pub mod turns;
 pub mod types;
@@ -36,6 +37,8 @@ pub use cgen::CProgram;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use target::Target;
 
 /// Source that is compiled in front of every program.
 const PRELUDE: &str = include_str!("std/prelude.pithy");
@@ -125,8 +128,8 @@ pub struct Package {
 
 impl Package {
   /// Reads the package in `dir`, with its test files when `tests` is set.
-  fn read(path: String, dir: &Path, tests: bool) -> Result<Package, String> {
-    let files = read_dir_or_file(dir, tests)?;
+  fn read(path: String, dir: &Path, tests: bool, target: Target) -> Result<Package, String> {
+    let files = read_dir_or_file(dir, tests, target)?;
     // A path in a `link` line is relative to the package's directory.
     let pkg_dir = dir_of(dir);
     let links = (files.iter())
@@ -139,7 +142,7 @@ impl Package {
     Ok(Package {
       path,
       files,
-      c_files: c_files_of(dir, tests)?,
+      c_files: c_files_of(dir, tests, target)?,
       links,
     })
   }
@@ -240,27 +243,19 @@ pub const VERSION: &str = env!("PITHY_GIT_REV");
 /// The end of the name of a test file.
 pub const TEST_SUFFIX: &str = "_test.pithy";
 
-/// The operating systems a file can be for, by the end of its name, as in
-/// `window_macos.pithy` or `glue_linux.c`, and the one the compiler runs on.
-pub const OSES: [&str; 3] = ["linux", "macos", "windows"];
-pub const OS: &str = if cfg!(target_os = "macos") {
-  "macos"
-} else if cfg!(target_os = "windows") {
-  "windows"
-} else {
-  "linux"
-};
-
-/// Whether a file of a package's directory is part of the package here: a
+/// Whether a file of a package's directory is part of the package on `target`: a
 /// name that ends in `_` and an operating system, before the extension
 /// and any `_test`, is for that system only.
-pub fn for_this_os(path: &Path) -> bool {
+pub fn for_target(path: &Path, target: Target) -> bool {
   let Some(stem) = path.file_stem().and_then(|n| n.to_str()) else {
     return true;
   };
   let stem = stem.strip_suffix("_test").unwrap_or(stem);
-  match OSES.iter().find(|os| stem.ends_with(&format!("_{os}"))) {
-    Some(os) => *os == OS,
+  match target::OSES
+    .iter()
+    .find(|os| stem.ends_with(&format!("_{os}")))
+  {
+    Some(os) => *os == target.os,
     None => true,
   }
 }
@@ -538,22 +533,23 @@ pub const MOD_FILE: &str = "pithy.mod";
 /// `.pithy` files are the main package. The packages it imports are found
 /// from the `pithy.mod` in its directory or one above, whose `module game`
 /// line makes `game/geom` the directory `geom` next to it. Packages may
-/// import each other in a cycle.
-pub fn load(input: &Path) -> Result<Vec<Package>, String> {
-  load_with(input, false)
+/// import each other in a cycle. Files for a system other than `target`'s are
+/// left out.
+pub fn load(input: &Path, target: Target) -> Result<Vec<Package>, String> {
+  load_with(input, false, target)
 }
 
 /// Reads a program as `load` does, for `pithy test`: the package `input`
 /// names also gets its test files. The packages it imports do not. A test
 /// file is part of its directory's package, so naming one reads that.
-pub fn load_tests(input: &Path) -> Result<Vec<Package>, String> {
+pub fn load_tests(input: &Path, target: Target) -> Result<Vec<Package>, String> {
   if is_test_file(input) && input.is_file() {
-    return load_with(&dir_of(input), true);
+    return load_with(&dir_of(input), true, target);
   }
-  load_with(input, true)
+  load_with(input, true, target)
 }
 
-fn load_with(input: &Path, tests: bool) -> Result<Vec<Package>, String> {
+fn load_with(input: &Path, tests: bool, target: Target) -> Result<Vec<Package>, String> {
   let dir = dir_of(input);
   let root = find_module(&dir)?;
   if let Some((_, module)) = &root
@@ -563,7 +559,12 @@ fn load_with(input: &Path, tests: bool) -> Result<Vec<Package>, String> {
       "the module `{module}` has the name of a package of the standard library; choose another in {MOD_FILE}"
     ));
   }
-  let mut packages = vec![Package::read(import_path(&root, input), input, tests)?];
+  let mut packages = vec![Package::read(
+    import_path(&root, input),
+    input,
+    tests,
+    target,
+  )?];
   let mut next = 0;
   while next < packages.len() {
     let imports: Vec<(String, String)> = packages[next]
@@ -604,7 +605,7 @@ fn load_with(input: &Path, tests: bool) -> Result<Vec<Package>, String> {
           pkg_dir.display()
         ));
       }
-      packages.push(Package::read(path.clone(), &pkg_dir, false)?);
+      packages.push(Package::read(path.clone(), &pkg_dir, false, target)?);
     }
     next += 1;
   }
@@ -676,7 +677,7 @@ fn package_files(input: &Path, extensions: &[&str]) -> Result<Vec<PathBuf>, Stri
 /// the packages it imports.
 fn load_one(input: &Path) -> Result<Package, String> {
   let root = find_module(&dir_of(input))?;
-  Package::read(import_path(&root, input), input, false)
+  Package::read(import_path(&root, input), input, false, Target::HOST)
 }
 
 /// The name of the program in `input`, which `build` names the executable
@@ -820,10 +821,10 @@ fn header_of(file: &Source) -> (Vec<String>, Vec<link::Library>) {
   (paths, links)
 }
 
-/// The `.c` files of a package's directory for this system, in name order,
+/// The `.c` files of a package's directory for `target`, in name order,
 /// leaving out those whose names end in `_test.c` unless `tests` is set, as
 /// `read_dir_or_file` leaves out test files. A single file has none.
-fn c_files_of(input: &Path, tests: bool) -> Result<Vec<PathBuf>, String> {
+fn c_files_of(input: &Path, tests: bool, target: Target) -> Result<Vec<PathBuf>, String> {
   if !input.is_dir() {
     return Ok(Vec::new());
   }
@@ -831,7 +832,7 @@ fn c_files_of(input: &Path, tests: bool) -> Result<Vec<PathBuf>, String> {
   let mut paths: Vec<PathBuf> = entries
     .filter_map(|e| e.ok().map(|e| e.path()))
     .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "c"))
-    .filter(|p| for_this_os(p))
+    .filter(|p| for_target(p, target))
     .filter(|p| tests || !is_for_tests(p))
     .collect();
   paths.sort();
@@ -841,7 +842,7 @@ fn c_files_of(input: &Path, tests: bool) -> Result<Vec<PathBuf>, String> {
 /// One file, or every `.pithy` file of a directory in name order, leaving
 /// out its test files unless `tests` is set. A file named alone is read
 /// whatever its name.
-fn read_dir_or_file(input: &Path, tests: bool) -> Result<Vec<Source>, String> {
+fn read_dir_or_file(input: &Path, tests: bool, target: Target) -> Result<Vec<Source>, String> {
   let read = |path: &Path| {
     fs::read_to_string(path)
       .map(|text| Source {
@@ -858,7 +859,7 @@ fn read_dir_or_file(input: &Path, tests: bool) -> Result<Vec<Source>, String> {
     .filter_map(|e| e.ok().map(|e| e.path()))
     .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "pithy"))
     .filter(|p| tests || !is_test_file(p))
-    .filter(|p| for_this_os(p))
+    .filter(|p| for_target(p, target))
     .collect();
   if paths.is_empty() {
     return Err(format!("{} has no .pithy files", shown(input)));

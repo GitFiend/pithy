@@ -2,6 +2,10 @@
 // calls a thread's function and sends its result is written for each type of
 // result by `cgen.rs`, and `struct pithy_thread` is in `runtime.h`.
 
+#ifdef _WIN32
+#error "the package `thread` does not work on Windows yet"
+#endif
+
 bool pithy_thread_cancelled(void);
 
 // The thread this one is, or NULL for the main thread.

@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::{FuncDecl, Ident, Item, implicit_fn};
 use crate::diag::{LINE_BITS, SourceMap, Span};
 use crate::sema::{NameKind, NameUse};
+use crate::target::Target;
 use crate::{Failure, Options, Package, TEST_SUFFIX, Tests, lexer, mono};
 
 /// The packages that can use each other's declarations: those of a module,
@@ -61,7 +62,8 @@ pub struct Decl {
 /// The projects with packages in `input`, a file or a directory, each read
 /// whole, since a use can be anywhere in it.
 pub fn projects(input: &Path) -> Result<Vec<Project>, String> {
-  let pithy_file = |p: &Path| p.extension().is_some_and(|e| e == "pithy") && crate::for_this_os(p);
+  let pithy_file =
+    |p: &Path| p.extension().is_some_and(|e| e == "pithy") && crate::for_target(p, Target::HOST);
   let packages_in = |dir: &Path| {
     let mut dirs = Vec::new();
     crate::package_dirs(dir, &pithy_file, &mut dirs).map(|()| dirs)
@@ -80,7 +82,7 @@ pub fn projects(input: &Path) -> Result<Vec<Project>, String> {
   for input in &inputs {
     let module = crate::find_module(&crate::dir_of(input))?;
     let root = module.as_ref().map(|(root, _)| root.clone());
-    let wanted: Vec<String> = (crate::read_dir_or_file(input, true)?.into_iter())
+    let wanted: Vec<String> = (crate::read_dir_or_file(input, true, Target::HOST)?.into_iter())
       .map(|f| f.name)
       .collect();
     if root.is_some()
@@ -107,7 +109,9 @@ pub fn projects(input: &Path) -> Result<Vec<Project>, String> {
     };
     for dir in &dirs {
       let path = crate::import_path(&module, dir);
-      project.packages.push(Package::read(path, dir, true)?);
+      project
+        .packages
+        .push(Package::read(path, dir, true, Target::HOST)?);
       if dir.is_dir() {
         project.other_os.extend(other_os_names(dir)?);
       }
@@ -124,7 +128,7 @@ fn other_os_names(dir: &Path) -> Result<Vec<String>, String> {
   let mut names = Vec::new();
   for entry in fs::read_dir(dir).map_err(cannot)? {
     let path = entry.map_err(cannot)?.path();
-    if path.extension().is_none_or(|e| e != "pithy") || crate::for_this_os(&path) {
+    if path.extension().is_none_or(|e| e != "pithy") || crate::for_target(&path, Target::HOST) {
       continue;
     }
     let text = fs::read_to_string(&path).map_err(cannot)?;

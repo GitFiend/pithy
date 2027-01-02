@@ -65,7 +65,7 @@ impl State {
   /// packages it imports.
   fn check(&mut self, dir: &Path) -> Published {
     let mut found: HashMap<PathBuf, Vec<Diagnostic>> = HashMap::new();
-    match pithy::load_tests(dir) {
+    match pithy::load_tests(dir, pithy::target::Target::HOST) {
       // Such as a package that cannot be found: shown at the top of each
       // open file of the package.
       Err(msg) => {

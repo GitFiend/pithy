@@ -110,6 +110,12 @@ With `--fast`, a build works in the same way but at `-O1`, for a program that is
 
 A release build compiles the program as one C file with `-O3` so the C compiler can optimise across all of it, and drops the functions nothing calls. Clang is the better choice here: it built a program in 3.4 s that took GCC 8.8 s, and what it builds is usually faster.
 
+### Building for Windows
+
+`pithy build --target windows-x86_64` builds a program for Windows from Linux or macOS. It uses `zig cc`, so install [Zig](https://ziglang.org), or set `CC` to another compiler that builds for Windows. `check` and `emit-c` take `--target` too.
+
+This is a prototype, tested only in Wine. A program that uses `os`, `thread`, `par_map`, `par_each`, or a `main` that takes arguments does not build for Windows yet, and the compiler and `pithy test` do not run there.
+
 ### Debugging
 
 A dev build can be debugged with `gdb` or `lldb` at the Pithy source:

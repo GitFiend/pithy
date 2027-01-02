@@ -17,11 +17,19 @@
 //! skipped, with a note.
 //!
 //! Generated C is built with warnings as errors and run under ASan and UBSan.
+//! Where Zig and Wine are installed, `golden_windows` also builds every program
+//! for Windows, without the sanitizers, and runs it in Wine. It leaves out
+//! those that use `os` or `thread`, which do not work on Windows yet.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::{fs, thread};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{env, fs, thread};
+
+use pithy::cc::Compiler;
+use pithy::target::{Target, WINDOWS};
 
 fn expectations<'a>(src: &'a str, marker: &str) -> Vec<&'a str> {
   src
@@ -42,9 +50,9 @@ fn lines<'a>(src: &'a str, marker: &str) -> Vec<&'a str> {
 
 /// The packages of a case, with each file named as diagnostics show it: by
 /// its path from `tests/cases`.
-fn load(path: &Path) -> Result<Vec<pithy::Package>, String> {
+fn load(path: &Path, target: Target) -> Result<Vec<pithy::Package>, String> {
   let cases = path.parent().unwrap().canonicalize().unwrap();
-  let mut packages = pithy::load(path)?;
+  let mut packages = pithy::load(path, target)?;
   for f in packages.iter_mut().flat_map(|p| &mut p.files) {
     let full = Path::new(&f.name)
       .canonicalize()
@@ -58,9 +66,36 @@ fn load(path: &Path) -> Result<Vec<pithy::Package>, String> {
   Ok(packages)
 }
 
-fn run_case(path: &Path) -> Result<(), String> {
+/// How the cases are built and run.
+struct Setup<'a> {
+  compiler: Compiler,
+  /// Where the C and the programs go.
+  dir: &'a Path,
+  /// Wine's directory of settings, for programs that run in it.
+  wine: Option<&'a Path>,
+  /// How many cases use a package that does not work on the target yet.
+  left_out: AtomicUsize,
+}
+
+/// A command that runs a program for Windows in Wine, or Wine itself.
+fn wine(prefix: &Path, program: &Path) -> Command {
+  let mut command = Command::new("wine");
+  command
+    .arg(program)
+    .env("WINEPREFIX", prefix)
+    .env("WINEDEBUG", "-all")
+    // So that it does not offer to install them, nor show a crash in a window.
+    .env(
+      "WINEDLLOVERRIDES",
+      "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=",
+    );
+  command
+}
+
+fn run_case(path: &Path, setup: &Setup) -> Result<(), String> {
+  let target = setup.compiler.target;
   let name = path.file_name().unwrap().to_string_lossy().into_owned();
-  let packages = match load(path) {
+  let packages = match load(path, target) {
     Ok(packages) => packages,
     // A package that cannot be found is reported before anything is
     // compiled, as one message. The case's own files give the errors.
@@ -131,11 +166,18 @@ fn run_case(path: &Path) -> Result<(), String> {
     }
   };
 
+  // As `os.c` and `thread.c` say.
+  let unported = "does not work on Windows yet";
+  if target.is_windows() && c_source.files().iter().any(|f| f.contains(unported)) {
+    setup.left_out.fetch_add(1, Ordering::Relaxed);
+    return Ok(());
+  }
+
   let links: Vec<pithy::link::Library> = packages
     .iter()
     .flat_map(|p| p.links.iter().cloned())
     .collect();
-  let libraries = match pithy::link::resolve(&links, "cc") {
+  let libraries = match pithy::link::resolve(&links, &setup.compiler) {
     Ok(flags) => flags,
     Err(msg) => {
       eprintln!("SKIP {}: {msg}", path.display());
@@ -145,23 +187,30 @@ fn run_case(path: &Path) -> Result<(), String> {
 
   // The program's C files, compiled and linked together as `pithy build`
   // does, so that what they share is checked too.
-  let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-  let exe = dir.join(format!("{name}.bin"));
+  let dir = setup.dir;
+  let exe = dir.join(format!(
+    "{name}.{}",
+    if target.is_windows() { "exe" } else { "bin" }
+  ));
   let mut c_paths = Vec::new();
   for (i, text) in c_source.files().iter().enumerate() {
     let c_path = dir.join(format!("{name}.{i}.c"));
     fs::write(&c_path, text).map_err(|e| e.to_string())?;
     c_paths.push(c_path);
   }
-  let version = Command::new("cc")
-    .arg("--version")
-    .output()
-    .map_err(|e| format!("cannot run cc: {e}"))?
-    .stdout;
-  let cc = Command::new("cc")
+  let mut cc = setup.compiler.command();
+  if !target.is_windows() {
+    let version = (setup.compiler.command())
+      .arg("--version")
+      .output()
+      .map_err(|e| format!("cannot run cc: {e}"))?
+      .stdout;
+    cc.args(pithy::cc::sanitizers(&version))
+      .arg("-fno-sanitize-recover=undefined");
+  }
+  let cc = cc
     .arg("-std=c11")
-    .args(pithy::cc::sanitizers(&version))
-    .arg("-fno-sanitize-recover=undefined")
+    .args(setup.compiler.link_flags())
     .args(["-Wall", "-Wextra", "-Werror", "-Wno-unused"])
     // Clang's -Wunused group excludes -Wunused-parameter (GCC's includes it).
     .arg("-Wno-unused-parameter")
@@ -202,7 +251,11 @@ fn run_case(path: &Path) -> Result<(), String> {
     .iter()
     .map(|l| format!("{l}\n"))
     .collect();
-  let mut child = Command::new(&exe)
+  let mut command = match setup.wine {
+    Some(prefix) => wine(prefix, &exe),
+    None => Command::new(&exe),
+  };
+  let mut child = command
     .args(
       expectations(&src, "// args:")
         .iter()
@@ -267,8 +320,8 @@ fn run_case(path: &Path) -> Result<(), String> {
   }
 }
 
-#[test]
-fn golden() {
+/// The programs in `tests/cases` and `examples`.
+fn cases() -> Vec<PathBuf> {
   let root = Path::new(env!("CARGO_MANIFEST_DIR"));
   let mut cases = Vec::new();
   for dir in ["tests/cases", "examples"] {
@@ -282,21 +335,77 @@ fn golden() {
     assert!(!found.is_empty(), "no programs in {}", dir.display());
     cases.append(&mut found);
   }
+  cases
+}
 
-  let results: Vec<_> = thread::scope(|scope| {
-    let handles: Vec<_> = cases
-      .iter()
-      .map(|case| scope.spawn(move || run_case(case)))
-      .collect();
-    handles.into_iter().map(|h| h.join().unwrap()).collect()
-  });
-
-  let mut failures = 0;
-  for (case, result) in cases.iter().zip(results) {
-    if let Err(msg) = result {
-      failures += 1;
-      eprintln!("FAIL {}\n{msg}\n", case.display());
+/// Runs the cases, as many at once as there are processors.
+fn run_all(cases: &[PathBuf], setup: &Setup) {
+  let next = AtomicUsize::new(0);
+  let failures = Mutex::new(Vec::new());
+  thread::scope(|scope| {
+    for _ in 0..pithy::cc::processors() {
+      // The compiler recurses; see `test` in `main.rs`.
+      let work = || {
+        while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+          if let Err(msg) = run_case(case, setup) {
+            failures.lock().unwrap().push((case, msg));
+          }
+        }
+      };
+      thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn_scoped(scope, work)
+        .unwrap();
     }
+  });
+  let mut failures = failures.into_inner().unwrap();
+  failures.sort();
+  for (case, msg) in &failures {
+    eprintln!("FAIL {}\n{msg}\n", case.display());
   }
-  assert!(failures == 0, "{failures} of {} cases failed", cases.len());
+  let failed = failures.len();
+  assert!(failed == 0, "{failed} of {} cases failed", cases.len());
+}
+
+#[test]
+fn golden() {
+  let setup = Setup {
+    // Not Clang, which `pithy build` prefers, so that both are used.
+    compiler: Compiler::host("cc"),
+    dir: Path::new(env!("CARGO_TARGET_TMPDIR")),
+    wine: None,
+    left_out: AtomicUsize::new(0),
+  };
+  run_all(&cases(), &setup);
+}
+
+#[test]
+fn golden_windows() {
+  let found = |name: &str| {
+    let path = env::var_os("PATH").unwrap_or_default();
+    env::split_paths(&path).any(|d| d.join(name).is_file())
+  };
+  if Target::HOST == WINDOWS || !found("zig") || !found("wine") {
+    eprintln!("SKIP golden_windows: it needs Zig and Wine");
+    return;
+  }
+  let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("windows");
+  let prefix = dir.join("wine");
+  fs::create_dir_all(&prefix).unwrap();
+  // Made once, before many programs at the same time would each try to.
+  let made = wine(&prefix, Path::new("wineboot")).arg("-u").output();
+  assert!(made.unwrap().status.success(), "wineboot failed");
+  let setup = Setup {
+    compiler: Compiler::new(WINDOWS).unwrap(),
+    dir: &dir,
+    wine: Some(&prefix),
+    left_out: AtomicUsize::new(0),
+  };
+  // `link_os` has a file for Windows that does not compile, which shows that
+  // other systems never read it.
+  let mut cases = cases();
+  cases.retain(|c| !c.ends_with("link_os"));
+  run_all(&cases, &setup);
+  let left_out = setup.left_out.into_inner();
+  eprintln!("left out, as they use `os` or `thread`: {left_out}");
 }

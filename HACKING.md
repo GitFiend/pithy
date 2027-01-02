@@ -17,7 +17,7 @@ lexer → parser → sema → mono → own → cgen → cc
 - `threads.rs` checks, after `mono`, that nothing a thread runs uses a mutable global.
 - `std/` holds the prelude and the standard library's packages, embedded in the compiler. A package's `.c` file is its C side.
 - `fmt/fmt.pithy` is the formatter, a Pithy program that `fmt.rs` compiles on first use. Its tokens must match `lexer.rs`.
-- `dead.rs` is `pithy dead`, which follows the names the checker resolved from every `main` of a project. `loc.rs` is `pithy loc`, `doc.rs` is `pithy doc`, `copies.rs` and `copies.h` are `--copies`, `log.rs` the diagnostics log, `test_runner.h` runs the tests of a program and `turns.rs` limits how many run at once over every package, `link.rs` finds C libraries, and `lib.rs` finds a program's packages and drives the stages.
+- `dead.rs` is `pithy dead`, which follows the names the checker resolved from every `main` of a project. `loc.rs` is `pithy loc`, `doc.rs` is `pithy doc`, `copies.rs` and `copies.h` are `--copies`, `log.rs` the diagnostics log, `test_runner.h` runs the tests of a program and `turns.rs` limits how many run at once over every package, `link.rs` finds C libraries, `target.rs` is what `--target` names, and `lib.rs` finds a program's packages and drives the stages.
 - `lsp/` is the language server, a crate of its own so that the compiler has no dependencies.
 - `fuzz/` looks for compiler bugs with random programs; see [Fuzzing](#fuzzing).
 - `docs/language.md` and `docs/quick.md` are embedded by `pithy doc`.
@@ -54,6 +54,8 @@ The test runner compiles every program in `tests/cases` and `examples`, each a `
 A program whose `link` lines name a library that is not installed is skipped, with a note on standard error, so that `drift` needs raylib only where it is there.
 
 A directory case with a `pithy.mod` is a project, and its subdirectories are its packages. A directory's comments are read from its files in name order. A file with `// error:` comments must produce exactly those diagnostics and no others. A program may write files in the directory that the environment variable `PITHY_TEST_DIR` names.
+
+Where Zig and Wine are installed, `golden_windows` builds the same programs for Windows and runs them in Wine, without the sanitizers, and is skipped with a note otherwise. It leaves out those that use `os` or `thread`, which are not ported, and says how many. Wine's settings are in the test's own directory under `target/`, not in `~/.wine`. Wine is not Windows: a pass says little of the console, how a stack overflow ends, or speed.
 
 The other files in `tests/` each cover one command or tool, as their names say: `doc.rs` (which also compiles the `pithy` blocks of `docs/quick.md` as one program), `fmt.rs`, `test_cmd.rs`, `check_cmd.rs`, `build_cmd.rs`, `copies.rs` (what `--copies` counts, and for which line), `threads.rs` (the programs that use threads, under ThreadSanitizer), `names.rs` (what each name refers to, for tools) and `usage.rs`.
 
