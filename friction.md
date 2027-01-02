@@ -213,3 +213,18 @@ From building a spike of a UI library, `../pithyui`, Dec 31, 2026.
   - Seen in pithyui, `text/text.pithy`: `new_fonts(scale)` and a form for tests that takes the atlas's size as well.
   - **Workaround:** the second function has another name, `fonts_with`.
   - **design.md:** "A literal as a first argument" gives the literal the type of the next argument, which does not help here. **Perhaps:** when every function of that name and number of parameters takes the same number type first, the literal takes it.
+
+## Landing and walking in pithygame
+
+From adding a skinned person to pithygame, Jan 2, 2027.
+
+- [x] **Bytes cannot be read as a float without a `@union`.** A `.glb` file is a `Vec[u8]` of little-endian floats, and nothing in the standard library gives an `f32` from a `u32`'s bits or from four bytes.
+  - Seen in pithygame, `engine/skin/gltf.pithy`: `word`, `Bits` and `float_of`, which needs `unsafe` for something that cannot go wrong.
+  - **Fixed Jan 2, 2027:** `math.from_bits` gives an `f32` from a `u32` and an `f64` from a `u64`, and `math.bits` is its opposite. design.md: Maths.
+- [x] **A method on a `Vec` of a package's own type needs an import, and one on the type does not.** `pose.carries()` works for a `skin.Skinned`, but `pose.blend(other, t)` for a `Vec[skin.Placement]` needs `import "stargame/engine/skin" { blend }`, as the type is `vec`'s.
+  - **Cost:** small: the error names the import to add.
+  - **Decided Jan 2, 2027:** left as it is. A `Vec[T]` belongs to `vec` whatever `T` is; design.md: Methods and bounds. A type with several such functions can be a struct that holds the `Vec`, whose functions then need no import.
+- [ ] **A literal too large for an `i64` cannot be written with `as u64`.** `0xc004000000000000 as u64` is "literal `13836183955189006336` does not fit in `i64`", as the literal is an `i64` before the `as` is looked at.
+  - Seen in `tests/cases/math.pithy`, testing `math.from_bits`.
+  - **Workaround:** `let word: u64 = 0xc004000000000000`.
+  - **Perhaps:** a literal right before `as` that does not fit an `i64` but fits the integer type named takes that type.

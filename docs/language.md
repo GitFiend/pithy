@@ -1012,9 +1012,10 @@ fn main(args: Vec[String]): i32 {
 | `math.floor`, `ceil`, `round`, `trunc`, `abs` | `round` takes halves away from zero |
 | `math.pow(x, y)`, `atan2(y, x)`, `hypot(x, y)`, `min(a, b)`, `max(a, b)` | `min` and `max` give the other value when one is `NaN` |
 | `math.is_nan(x)`, `math.is_finite(x)` | A `bool` |
+| `math.bits(x)`, `math.from_bits(n)` | The bits of an `f32` as a `u32` or of an `f64` as a `u64`, and the float with those bits |
 | `math.min(a, b)`, `max(a, b)`, `abs(x)` on integers | For every integer type, and `abs` for every signed one. `abs` traps with `integer overflow` on the most negative value, as negating it does |
 
-Each function in `math` takes and returns an `f64`, or an `f32` when its first argument is one, apart from the integer `min`, `max` and `abs`. Like float arithmetic, none of them traps: a result out of range is infinite, and one with no answer, such as `math.sqrt(-1.0)`, is `NaN`. Programs are linked with C's maths library, `-lm`.
+Each function in `math` takes and returns an `f64`, or an `f32` when its first argument is one, apart from the integer `min`, `max` and `abs`, `is_nan` and `is_finite`, and `bits` and `from_bits`. Like float arithmetic, none of them traps: a result out of range is infinite, and one with no answer, such as `math.sqrt(-1.0)`, is `NaN`. Programs are linked with C's maths library, `-lm`.
 
 | `import "time"` | Does |
 | --- | --- |
